@@ -1,0 +1,364 @@
+{
+  "dsl_version": "0.1",
+  "module_id": "park_policy_v1",
+  "source_document_ids": [
+    "park_policy"
+  ],
+  "declarations": [
+    {
+      "kind": "symbol",
+      "symbol_id": "is_low_season",
+      "name": "is_low_season",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "Visit occurs in low season",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "park_policy",
+          "start": 0,
+          "end": 500
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "admission_fee",
+      "name": "admission_fee",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "Final admission fee",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "park_policy",
+          "start": 0,
+          "end": 500
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "available_budget",
+      "name": "available_budget",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "Available budget",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "park_policy",
+          "start": 0,
+          "end": 500
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "is_entry_allowed",
+      "name": "is_entry_allowed",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "Whether entry is affordable",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "park_policy",
+          "start": 0,
+          "end": 500
+        }
+      ],
+      "status": "PUBLISHED"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "low_season_fee",
+      "name": "Low-season fee",
+      "guard": {
+        "op": "ref",
+        "symbol_id": "is_low_season",
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "admission_fee",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 75,
+            "denominator": 2
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "park_policy",
+          "start": 0,
+          "end": 500
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "EXAMPLE"
+    },
+    {
+      "rule_id": "regular_fee",
+      "name": "Regular fee",
+      "guard": {
+        "op": "not",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": {
+          "op": "ref",
+          "symbol_id": "is_low_season",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "admission_fee",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 50,
+            "denominator": 1
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "park_policy",
+          "start": 0,
+          "end": 500
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "EXAMPLE"
+    },
+    {
+      "rule_id": "entry_definition",
+      "name": "Entry affordability",
+      "guard": {
+        "op": "bool",
+        "symbol_id": null,
+        "bool_value": true,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "is_entry_allowed",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "ge",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": {
+            "op": "ref",
+            "symbol_id": "available_budget",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "right": {
+            "op": "ref",
+            "symbol_id": "admission_fee",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "park_policy",
+          "start": 0,
+          "end": 500
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "EXAMPLE"
+    }
+  ],
+  "ambiguities": [],
+  "unsupported_fragments": [],
+  "build_metadata": {}
+}
