@@ -350,10 +350,10 @@ def test_checkpoint_090_api_routes_are_registered(tmp_path: Path) -> None:
     app = create_app(db_path=str(tmp_path / "api.db"))
     with TestClient(app) as client:
         health = client.get("/api/health").json()
-        assert health["checkpoint_version"] == "0.9.0"
+        assert health["checkpoint_version"] == "0.10.0"
         paths = {getattr(route, "path", None) for route in app.routes}
         assert "/api/evaluations/annotation-projects" in paths
         assert "/api/evaluations/annotation-projects/{project_id}/assignments/next" in paths
         assert "/api/evaluations/certification-drift" in paths
         assert "/api/evaluations/release-attestations" in paths
-        assert app.version == "0.9.0"
+        assert app.version == "0.10.0"

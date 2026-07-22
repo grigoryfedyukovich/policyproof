@@ -17,7 +17,7 @@ from app.security.auth import (
     AuthSettings,
     Principal,
     Role,
-    TokenService,
+    TokenVerifier,
     principal_for_disabled_auth,
 )
 from app.storage.tenant import TenantScopedRepository
@@ -54,7 +54,7 @@ def install_authentication_middleware(
     application: FastAPI,
     *,
     settings: AuthSettings,
-    token_service: TokenService,
+    token_service: TokenVerifier,
 ) -> None:
     """Install authentication, active-membership, and tenant-binding middleware.
 
@@ -90,52 +90,58 @@ def install_authentication_middleware(
                     error_code="INVALID_TOKEN",
                     authenticate=True,
                 )
-            repository = request.app.state.repository
-            if principal.token_id is not None and repository.is_token_revoked(principal.token_id):
-                return _rejection(
-                    request,
-                    401,
-                    detail="Token has been revoked.",
-                    error_code="TOKEN_REVOKED",
-                    authenticate=True,
-                )
-            membership = repository.get_tenant_membership(
-                tenant_id=principal.tenant_id,
-                user_id=principal.user_id,
-            )
-            if membership is None or membership["disabled"]:
-                return _rejection(
-                    request,
-                    403,
-                    detail="Tenant membership is inactive.",
-                    error_code="MEMBERSHIP_REQUIRED",
-                )
-            try:
-                allowed_roles = {Role(item) for item in membership["roles"]}
-            except ValueError:
-                return _rejection(
-                    request,
-                    403,
-                    detail="Tenant membership contains invalid roles.",
-                    error_code="MEMBERSHIP_INVALID",
-                )
-            if not set(principal.roles).issubset(allowed_roles):
-                return _rejection(
-                    request,
-                    403,
-                    detail="Token roles exceed the active tenant membership.",
-                    error_code="ROLE_MISMATCH",
-                )
         elif not exempt:
             principal = principal_for_disabled_auth()
 
-        if principal is not None:
+        if principal is None:
+            return await call_next(request)
+
+        repository = request.app.state.repository
+        with repository.request_scope(principal.tenant_id):
+            if settings.required:
+                if principal.token_id is not None and repository.is_token_revoked(
+                    principal.token_id
+                ):
+                    return _rejection(
+                        request,
+                        401,
+                        detail="Token has been revoked.",
+                        error_code="TOKEN_REVOKED",
+                        authenticate=True,
+                    )
+                membership = repository.get_tenant_membership(
+                    tenant_id=principal.tenant_id,
+                    user_id=principal.user_id,
+                )
+                if membership is None or membership["disabled"]:
+                    return _rejection(
+                        request,
+                        403,
+                        detail="Tenant membership is inactive.",
+                        error_code="MEMBERSHIP_REQUIRED",
+                    )
+                try:
+                    allowed_roles = {Role(item) for item in membership["roles"]}
+                except ValueError:
+                    return _rejection(
+                        request,
+                        403,
+                        detail="Tenant membership contains invalid roles.",
+                        error_code="MEMBERSHIP_INVALID",
+                    )
+                if not set(principal.roles).issubset(allowed_roles):
+                    return _rejection(
+                        request,
+                        403,
+                        detail="Token roles exceed the active tenant membership.",
+                        error_code="ROLE_MISMATCH",
+                    )
             request.state.principal = principal
             request.state.tenant_repository = TenantScopedRepository(
-                request.app.state.repository,
+                repository,
                 principal.tenant_id,
             )
-        return await call_next(request)
+            return await call_next(request)
 
 
 def install_observability_middleware(application: FastAPI) -> None:

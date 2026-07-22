@@ -9,7 +9,7 @@ import secrets
 import time
 from collections.abc import Iterable
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -93,6 +93,10 @@ class Principal(BaseModel):
     def require(self, permission: Permission) -> None:
         if not self.allows(permission):
             raise AuthError(f"principal {self.user_id!r} lacks permission {permission.value}")
+
+
+class TokenVerifier(Protocol):
+    def verify(self, token: str, *, now: int | None = None) -> Principal: ...
 
 
 class AuthSettings(BaseModel):

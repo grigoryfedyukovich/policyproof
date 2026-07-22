@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from app.documents.structure import parse_text_source
+from app.dsl.ast import BOOL, PolicyModule, SymbolDecl
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.renderer import render_module
 from app.evaluation.annotation_ops import (
@@ -33,11 +34,16 @@ from app.evaluation.live_certification import (
     run_corpus_live_certification_replay,
 )
 from app.evaluation.pilot import generate_pilot_manifest, run_pilot_benchmark
+from app.evaluation.retrieval_certification import (
+    RetrievalCertificationCase,
+    run_retrieval_certification,
+)
 from app.examples import demo_claims, park_policy
 from app.llm.provider import FixtureStructuredOutputProvider
 from app.llm.schemas import AnswerRevisionEnvelope, TranslationEnvelope
 from app.llm.services import AnswerRevisionService, ClaimTranslationService
 from app.policy_builder.linting import lint_module
+from app.policy_builder.retrieval import DeterministicHashEmbedder
 from app.security.auth import AuthSettings, Role, TokenService
 from app.storage.factory import create_repository
 from app.verifier.refinement import refine_answer
@@ -135,6 +141,51 @@ Seniors older than 65 receive a 40% discount."""
         media_type="text/markdown",
     )
     print(structured.model_dump_json(indent=2))
+
+
+def retrieval_certification_demo() -> None:
+    module = PolicyModule(
+        module_id="retrieval-demo",
+        declarations=(
+            SymbolDecl(
+                symbol_id="refund_delay",
+                name="refund delay threshold",
+                aliases=("delay hours",),
+                sort=BOOL,
+                description="Whether the required delay for a refund is met",
+            ),
+            SymbolDecl(
+                symbol_id="bereavement_exception",
+                name="bereavement exception",
+                sort=BOOL,
+                description="Whether a death-related refund exception applies",
+            ),
+        ),
+        rules=(),
+    )
+    report = run_retrieval_certification(
+        (
+            RetrievalCertificationCase(
+                case_id="refund-delay",
+                policy_model=module,
+                query="required flight delay hours for refund",
+                relevant_symbol_ids=("refund_delay",),
+            ),
+            RetrievalCertificationCase(
+                case_id="bereavement",
+                policy_model=module,
+                query="death or bereavement exception",
+                relevant_symbol_ids=("bereavement_exception",),
+            ),
+        ),
+        embedder=DeterministicHashEmbedder(dimensions=64),
+        k=2,
+        minimum_recall_at_k=1.0,
+        minimum_mrr=0.5,
+    )
+    print(report.model_dump_json(indent=2))
+    if not report.passed:
+        raise SystemExit(1)
 
 
 def certification_demo() -> None:
@@ -518,6 +569,10 @@ def main() -> None:
     subparsers.add_parser(
         "certification-demo", help="Replay repeated translations through semantic certification"
     )
+    subparsers.add_parser(
+        "retrieval-certification-demo",
+        help="Run the content-addressed symbol-retrieval certification gate",
+    )
     database = subparsers.add_parser(
         "init-db", help="Create or migrate a SQLite/PostgreSQL PolicyProof database"
     )
@@ -680,6 +735,8 @@ def main() -> None:
         document_demo()
     elif args.command == "certification-demo":
         certification_demo()
+    elif args.command == "retrieval-certification-demo":
+        retrieval_certification_demo()
     elif args.command == "init-db":
         init_db(args.path)
     elif args.command == "bootstrap-tenant":

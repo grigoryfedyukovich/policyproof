@@ -3,25 +3,38 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_DB: policyproof
-      POSTGRES_USER: policyproof
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_USER: policyproof_admin
+      POSTGRES_PASSWORD: ${POLICYPROOF_POSTGRES_ADMIN_PASSWORD:?set admin password}
+      POLICYPROOF_POSTGRES_APP_PASSWORD: ${POLICYPROOF_POSTGRES_APP_PASSWORD:?set app password}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U policyproof -d policyproof"]
+      test: ["CMD-SHELL", "pg_isready -U policyproof_admin -d policyproof"]
       interval: 5s
       timeout: 3s
       retries: 20
     volumes:
       - policyproof_pgdata:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
 
   api:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
     environment:
-      POLICYPROOF_DATABASE_URL: postgresql://policyproof:${POSTGRES_PASSWORD}@postgres:5432/policyproof
+      POLICYPROOF_DATABASE_URL: postgresql://policyproof_app:${POLICYPROOF_POSTGRES_APP_PASSWORD}@postgres:5432/policyproof
       POLICYPROOF_AUTH_REQUIRED: "true"
-      POLICYPROOF_AUTH_SECRET: ${POLICYPROOF_AUTH_SECRET:?set a 32+ byte secret}
+      POLICYPROOF_AUTH_MODE: ${POLICYPROOF_AUTH_MODE:-hmac}
+      POLICYPROOF_AUTH_SECRET: ${POLICYPROOF_AUTH_SECRET:-}
       POLICYPROOF_AUTH_ISSUER: ${POLICYPROOF_AUTH_ISSUER:-policyproof}
+      POLICYPROOF_OIDC_ISSUER: ${POLICYPROOF_OIDC_ISSUER:-}
+      POLICYPROOF_OIDC_AUDIENCE: ${POLICYPROOF_OIDC_AUDIENCE:-}
+      POLICYPROOF_OIDC_JWKS_URL: ${POLICYPROOF_OIDC_JWKS_URL:-}
+      POLICYPROOF_OIDC_TENANT_CLAIM: ${POLICYPROOF_OIDC_TENANT_CLAIM:-tenant_id}
+      POLICYPROOF_OIDC_ROLES_CLAIM: ${POLICYPROOF_OIDC_ROLES_CLAIM:-roles}
+      POLICYPROOF_OIDC_ROLE_PREFIX: ${POLICYPROOF_OIDC_ROLE_PREFIX:-}
+      POLICYPROOF_EMBEDDING_ENDPOINT: ${POLICYPROOF_EMBEDDING_ENDPOINT:-}
+      POLICYPROOF_EMBEDDING_API_KEY: ${POLICYPROOF_EMBEDDING_API_KEY:-}
+      POLICYPROOF_EMBEDDING_MODEL: ${POLICYPROOF_EMBEDDING_MODEL:-}
+      POLICYPROOF_EMBEDDING_DIMENSIONS: ${POLICYPROOF_EMBEDDING_DIMENSIONS:-}
     depends_on:
       postgres:
         condition: service_healthy

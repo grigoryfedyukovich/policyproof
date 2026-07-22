@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +87,9 @@ class PostgresRepository(SQLiteRepository):
         self._audit_chain_cache = None
         if auto_migrate:
             self._init_schema()
+        # Direct repository operations are privileged maintenance operations.
+        # Request handling overrides this transaction-locally with a tenant ID.
+        self._connection.execute("SELECT set_config('policyproof.bypass_rls', 'on', false)")
 
     def _init_schema(self) -> None:
         migration_root = Path(__file__).parent / "migrations" / "postgres"
@@ -98,6 +103,34 @@ class PostgresRepository(SQLiteRepository):
     def _ensure_column_unlocked(self, table: str, column: str, definition: str) -> None:
         # PostgreSQL migrations are additive and idempotent; runtime ALTERs are not used.
         return None
+
+    @contextmanager
+    def request_scope(
+        self,
+        tenant_id: str | None,
+        *,
+        bypass_rls: bool = False,
+    ) -> Iterator[None]:
+        """Serialize one request on the single compatibility connection.
+
+        ``set_config(..., true)`` is transaction-local, so nested repository
+        savepoints inherit the tenant while the connection returns to privileged
+        maintenance mode after commit/rollback. A future pooled adapter can retain
+        this contract while assigning one connection per request.
+        """
+
+        if tenant_id is not None and not tenant_id.strip():
+            raise ValueError("tenant_id cannot be blank")
+        with self._lock, self._connection:
+            self._connection.execute(
+                "SELECT set_config('policyproof.tenant_id', ?, true)",
+                (tenant_id or "",),
+            )
+            self._connection.execute(
+                "SELECT set_config('policyproof.bypass_rls', ?, true)",
+                ("on" if bypass_rls else "off",),
+            )
+            yield
 
     def _append_audit_unlocked(
         self,

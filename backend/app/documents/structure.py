@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import re
+from collections.abc import Mapping
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -27,6 +29,7 @@ class StructureParser(StrEnum):
     PLAIN_TEXT = "PLAIN_TEXT"
     MARKDOWN = "MARKDOWN"
     PDF_TEXT = "PDF_TEXT"
+    PDF_HYBRID = "PDF_HYBRID"
 
 
 class ReferenceKind(StrEnum):
@@ -40,6 +43,8 @@ class GapKind(StrEnum):
     PDF_EXTRACTION_WARNING = "PDF_EXTRACTION_WARNING"
     UNRESOLVED_REFERENCE = "UNRESOLVED_REFERENCE"
     MALFORMED_TABLE = "MALFORMED_TABLE"
+    OCR_UNAVAILABLE = "OCR_UNAVAILABLE"
+    OCR_LOW_CONFIDENCE = "OCR_LOW_CONFIDENCE"
 
 
 class SectionNode(FrozenModel):
@@ -94,6 +99,55 @@ class ExtractionGap(FrozenModel):
     source_span_id: str | None = None
 
 
+class BoundingBox(FrozenModel):
+    x: float
+    y: float
+    width: float = Field(ge=0)
+    height: float = Field(ge=0)
+    coordinate_system: str = "PDF_POINTS_BOTTOM_LEFT"
+
+
+class VisualTextFragment(FrozenModel):
+    fragment_id: str
+    page_number: int = Field(ge=1)
+    text: str
+    box: BoundingBox
+    source: str
+    confidence: float | None = Field(default=None, ge=0, le=1)
+
+
+class OCRPageResult(FrozenModel):
+    page_number: int = Field(ge=1)
+    text: str
+    confidence: float = Field(ge=0, le=1)
+    fragments: tuple[VisualTextFragment, ...] = ()
+    provider: str
+    model: str | None = None
+
+
+class OCRProvider(Protocol):
+    @property
+    def provider_name(self) -> str: ...
+
+    def recognize_pdf_page(self, content: bytes, page_number: int) -> OCRPageResult: ...
+
+
+class FixtureOCRProvider:
+    def __init__(self, pages: Mapping[int, OCRPageResult]) -> None:
+        self.pages = dict(pages)
+
+    @property
+    def provider_name(self) -> str:
+        return "fixture-ocr"
+
+    def recognize_pdf_page(self, content: bytes, page_number: int) -> OCRPageResult:
+        del content
+        try:
+            return self.pages[page_number]
+        except KeyError as error:
+            raise ValueError(f"fixture OCR has no page {page_number}") from error
+
+
 class StructuredDocument(FrozenModel):
     document: NormalizedDocument
     parser: StructureParser
@@ -103,6 +157,7 @@ class StructuredDocument(FrozenModel):
     cross_references: tuple[CrossReference, ...] = ()
     gaps: tuple[ExtractionGap, ...] = ()
     page_ranges: tuple[tuple[int, int, int], ...] = ()
+    visual_fragments: tuple[VisualTextFragment, ...] = ()
 
     @model_validator(mode="after")
     def references_are_source_bound(self) -> StructuredDocument:
@@ -393,6 +448,7 @@ def structure_document(
     parser: StructureParser | None = None,
     page_ranges: tuple[tuple[int, int, int], ...] = (),
     initial_gaps: tuple[ExtractionGap, ...] = (),
+    visual_fragments: tuple[VisualTextFragment, ...] = (),
 ) -> StructuredDocument:
     resolved_parser = parser or (
         StructureParser.MARKDOWN
@@ -411,6 +467,7 @@ def structure_document(
         cross_references=references,
         gaps=(*initial_gaps, *table_gaps, *reference_gaps),
         page_ranges=page_ranges,
+        visual_fragments=visual_fragments,
     )
 
 
@@ -440,9 +497,14 @@ def parse_pdf_bytes(
     metadata: dict[str, Any] | None = None,
     max_pages: int = 500,
     max_bytes: int = 25_000_000,
+    ocr_provider: OCRProvider | None = None,
+    min_ocr_confidence: float = 0.75,
+    extract_visual_layout: bool = True,
 ) -> StructuredDocument:
     if len(content) > max_bytes:
         raise ValueError(f"PDF exceeds {max_bytes} byte limit")
+    if min_ocr_confidence < 0 or min_ocr_confidence > 1:
+        raise ValueError("min_ocr_confidence must be between 0 and 1")
     try:
         from pypdf import PdfReader
     except ImportError as error:  # pragma: no cover - dependency is required in packaged build
@@ -461,10 +523,52 @@ def parse_pdf_bytes(
     parts: list[str] = []
     gaps: list[ExtractionGap] = []
     page_ranges: list[tuple[int, int, int]] = []
+    visual_fragments: list[VisualTextFragment] = []
     cursor = 0
+    ocr_page_count = 0
     for page_number, page in enumerate(reader.pages, start=1):
+        page_fragments: list[VisualTextFragment] = []
+
+        def visitor(
+            text: str,
+            _cm: Any,
+            text_matrix: Any,
+            _font: Any,
+            font_size: float,
+            _page_number: int = page_number,
+            _page_fragments: list[VisualTextFragment] = page_fragments,
+        ) -> None:
+            cleaned = text.strip()
+            if not cleaned or not extract_visual_layout:
+                return
+            try:
+                x = float(text_matrix[4])
+                y = float(text_matrix[5])
+                size = max(float(font_size), 1.0)
+            except (IndexError, TypeError, ValueError):
+                return
+            material = f"{source_name}:{_page_number}:{x:.3f}:{y:.3f}:{cleaned}"
+            _page_fragments.append(
+                VisualTextFragment(
+                    fragment_id=f"vfrag_{sha256_text(material)[:20]}",
+                    page_number=_page_number,
+                    text=cleaned,
+                    box=BoundingBox(
+                        x=x,
+                        y=y,
+                        width=max(size * 0.45 * len(cleaned), 1.0),
+                        height=size,
+                    ),
+                    source="PDF_TEXT",
+                    confidence=1.0,
+                )
+            )
+
         try:
-            extracted = page.extract_text() or ""
+            if extract_visual_layout:
+                extracted = page.extract_text(visitor_text=visitor) or ""
+            else:
+                extracted = page.extract_text() or ""
         except Exception as error:
             extracted = ""
             gaps.append(
@@ -477,17 +581,51 @@ def parse_pdf_bytes(
                 )
             )
         extracted = extracted.strip()
+        if not extracted and ocr_provider is not None:
+            try:
+                ocr = ocr_provider.recognize_pdf_page(content, page_number)
+            except Exception as error:
+                gaps.append(
+                    ExtractionGap(
+                        gap_id=f"gap_{sha256_text(f'{source_name}:{page_number}:ocr-error')[:20]}",
+                        kind=GapKind.OCR_UNAVAILABLE,
+                        message=f"OCR failed on page {page_number}: {type(error).__name__}",
+                        blocking=True,
+                        page_number=page_number,
+                    )
+                )
+            else:
+                if ocr.page_number != page_number:
+                    raise ValueError("OCR provider returned the wrong page number")
+                if ocr.confidence < min_ocr_confidence:
+                    gaps.append(
+                        ExtractionGap(
+                            gap_id=f"gap_{sha256_text(f'{source_name}:{page_number}:ocr-confidence')[:20]}",
+                            kind=GapKind.OCR_LOW_CONFIDENCE,
+                            message=(
+                                f"OCR confidence {ocr.confidence:.3f} is below the "
+                                f"required {min_ocr_confidence:.3f}."
+                            ),
+                            blocking=True,
+                            page_number=page_number,
+                        )
+                    )
+                elif ocr.text.strip():
+                    extracted = ocr.text.strip()
+                    ocr_page_count += 1
+                    page_fragments.extend(ocr.fragments)
         if not extracted:
             gaps.append(
                 ExtractionGap(
                     gap_id=f"gap_{sha256_text(f'{source_name}:{page_number}:empty')[:20]}",
                     kind=GapKind.EMPTY_PDF_PAGE,
                     message=f"Page {page_number} produced no extractable text.",
-                    blocking=False,
+                    blocking=ocr_provider is None,
                     page_number=page_number,
                 )
             )
             continue
+        visual_fragments.extend(page_fragments)
         if parts:
             cursor += 2
         start = cursor
@@ -499,8 +637,10 @@ def parse_pdf_bytes(
     resolved_metadata.update(
         {
             "pdf_page_count": len(reader.pages),
-            "pdf_text_page_count": len(page_ranges),
-            "source_bytes_sha256": sha256_text(content.hex()),
+            "pdf_text_page_count": len(page_ranges) - ocr_page_count,
+            "pdf_ocr_page_count": ocr_page_count,
+            "pdf_visual_fragment_count": len(visual_fragments),
+            "source_bytes_sha256": hashlib.sha256(content).hexdigest(),
         }
     )
     document = normalize_document(
@@ -512,13 +652,18 @@ def parse_pdf_bytes(
     )
     return structure_document(
         document,
-        parser=StructureParser.PDF_TEXT,
+        parser=StructureParser.PDF_HYBRID if ocr_page_count else StructureParser.PDF_TEXT,
         page_ranges=tuple(page_ranges),
         initial_gaps=tuple(gaps),
+        visual_fragments=tuple(visual_fragments),
     )
 
 
-def parse_source_payload(payload: SourcePayload) -> StructuredDocument:
+def parse_source_payload(
+    payload: SourcePayload,
+    *,
+    ocr_provider: OCRProvider | None = None,
+) -> StructuredDocument:
     if payload.text is not None:
         return parse_text_source(
             payload.text,
@@ -539,4 +684,5 @@ def parse_source_payload(payload: SourcePayload) -> StructuredDocument:
         source_name=payload.source_name,
         document_id=payload.document_id,
         metadata=payload.metadata,
+        ocr_provider=ocr_provider,
     )

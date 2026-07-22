@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.9.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.10.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.9.0
+## Implemented through 0.10.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -64,7 +64,12 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Baseline/candidate certification drift analysis with case-level regression reasons and new false-positive `VALID` blocking.
 - Environment-keyed release attestations binding benchmark, certification, provider, model, prompt, operator, and claims.
 - Dedicated `/annotate` browser workspace plus annotation and release-governance CLI commands.
-- 97 automated tests plus Ruff and mypy quality gates.
+- Asymmetric OIDC JWT validation with HTTPS/static JWKS, nested claim mapping, and membership-bounded roles.
+- Transaction-local PostgreSQL tenant request scopes and forced row-level-security policies.
+- Hybrid PDF/OCR ingestion with page ranges, visual bounding boxes, confidence gates, and explicit extraction gaps.
+- Strict learned-embedding adapter with batching, normalized vectors, environment-based selection, and fallback warnings.
+- Content-addressed retrieval certification with top-1 accuracy, recall@k, MRR, case rankings, and release thresholds.
+- 107 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
@@ -76,6 +81,7 @@ policyproof assurance-demo
 policyproof refinement-demo
 policyproof document-demo
 policyproof certification-demo
+policyproof retrieval-certification-demo
 policyproof verify-corpus evals/corpus/v0.1
 policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
 policyproof run-pilot-benchmark evals/corpus/v0.1 evals/pilot/v0.1/manifest.json
@@ -115,7 +121,7 @@ policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
   --secret "$POLICYPROOF_AUTH_SECRET"
 ```
 
-Operational details are in `docs/checkpoint_0.6_operations.md`; benchmark governance is specified in `docs/spec_0.8.0.md`; blind human evaluation and release attestation are specified in `docs/spec_0.9.0.md`.
+Enterprise identity, RLS, OCR, and embedding operations are in `docs/checkpoint_0.10_operations.md`; benchmark governance is specified in `docs/spec_0.8.0.md`; blind human evaluation and release attestation are specified in `docs/spec_0.9.0.md`.
 
 ## Local synthetic corpus
 
@@ -285,4 +291,4 @@ GET  /api/audit-events/verify
 
 ## Current boundary
 
-PolicyProof still requires human review before publication. Authentication and tenant isolation are enforced at the application repository boundary; PostgreSQL row-level security is not yet enabled. The built-in HMAC token service supports persisted JTI revocation and is suitable for controlled self-hosted deployments, while enterprise identity lifecycle should be supplied by an OIDC gateway. The deterministic hash embedder is an offline fallback and does not establish live semantic-retrieval quality. Scanned-document OCR, visual PDF coordinates, independent human benchmark adjudication, learned-embedding certification, external OIDC, PostgreSQL row-level security, and actual live-model certification remain subsequent work.
+PolicyProof still requires human review before publication. OIDC, PostgreSQL RLS, OCR, and learned embeddings now have explicit adapters and trust contracts, but the included evidence uses local fixtures rather than live services. The deterministic hash embedder remains the default offline fallback. Real OCR accuracy, target-domain retrieval quality, production database isolation, independent human benchmark adjudication, and actual live-model certification must be established in the deployment environment.

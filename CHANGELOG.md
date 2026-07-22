@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.0
+
+- Added asymmetric OIDC JWT verification with static or cached HTTPS JWKS providers, exact issuer/audience validation, nested claims, and role-prefix mapping.
+- Added repository request scopes and transaction-local PostgreSQL tenant settings.
+- Added migration 0003 with forced row-level security for tenant resources, dependent records, annotation data, and audit events.
+- Added visual PDF text fragments and injected OCR fallback with confidence gates and blocking extraction gaps.
+- Added a strict OpenAI-compatible learned-embedding adapter with batching, response validation, normalization, and environment selection.
+- Added content-addressed retrieval certification with top-1, recall@k, MRR, thresholds, and case-level rankings.
+- Expanded the automated suite from 97 to 107 tests and mypy coverage from 72 to 75 source files.
+
+## 0.9.0
+
+- Added persisted tenant-scoped blind annotation projects with balanced independent assignment, lifecycle controls, consensus, disagreement queues, and adjudication.
+- Added content-addressed human-evaluation exports, baseline/candidate certification drift analysis, and new false-positive `VALID` blocking.
+- Added HMAC-signed release attestations bound to benchmark, certification, provider, model, prompt, operator, and claims.
+- Added PostgreSQL annotation migrations, `/annotate` workspace, and annotation/release-governance CLI and API workflows.
+- Expanded the automated suite from 91 to 97 tests and mypy coverage from 71 to 72 source files.
+
 ## 0.8.0
 
 - Added content-addressed benchmark-governance packages with explicit development, validation, and test splits.

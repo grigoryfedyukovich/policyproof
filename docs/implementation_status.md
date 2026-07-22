@@ -1,31 +1,32 @@
-# Implementation status — checkpoint 0.9.0
+# Implementation status — checkpoint 0.10.0
 
-## Human evaluation operations
+## Enterprise identity and isolation
 
-- Tenant-scoped annotation projects persist source and benchmark hash bindings.
-- Blind assignments enforce distinct reviewers and balanced coverage.
-- Annotation submissions are bound to authenticated identities and open assignments.
-- Consensus, disagreement queues, and adjudication are implemented.
-- Frozen or sealed projects export content-addressed benchmark packages.
-- A dedicated annotation workspace is available at `/annotate`.
+- Self-hosted HMAC and asymmetric OIDC bearer verification are implemented.
+- OIDC supports static and cached HTTPS JWKS providers, nested claim paths, and role prefixes.
+- Persisted membership remains authoritative after token validation.
+- PostgreSQL request scopes establish transaction-local tenant settings.
+- Forced PostgreSQL RLS policies cover tenant resources, dependent records, annotations, and audit events.
 
-## Model release governance
+## Document and retrieval providers
 
-- Certification runs can be compared case by case against a baseline.
-- New false-positive `VALID` results are explicit release blockers.
-- Operator attestations bind benchmark, certification, provider, model, prompt, and claims.
-- Attestation secrets are read from the environment rather than API payloads.
+- PDF extraction can retain page-level visual text fragments.
+- Empty pages can use an injected OCR provider with confidence gates and box provenance.
+- Learned HTTPS embedding providers are supported through a strict OpenAI-compatible adapter.
+- Deterministic hash embeddings remain the explicit offline fallback.
+- Retrieval certification reports top-1 accuracy, recall@k, MRR, thresholds, rankings, and a content hash.
 
 ## Quality gates
 
-- 97 tests pass.
+- 107 tests pass.
 - Ruff and formatting pass.
-- mypy passes across 72 source files.
+- mypy passes across 75 source files.
 - Full corpus integrity passes.
 - A 600-case stratified regression passes.
 
 ## Explicit limitations
 
-- The repository enables human annotation but ships no independently human-annotated benchmark.
-- The included provider evidence remains deterministic replay data.
-- Live-model and real-domain claims require external annotators and repeated provider runs on a hidden held-out split.
+- OIDC, PostgreSQL RLS, OCR, and learned embeddings were exercised with local contracts and fixtures, not live services.
+- Production PostgreSQL should use a connection pool with one connection per request.
+- OCR and learned-retrieval quality require target-domain evaluation.
+- Independent human benchmark collection and repeated live-model certification remain deployment activities.

@@ -222,7 +222,7 @@ def health() -> dict[str, str]:
         "status": "ok",
         "dsl_version": "0.1",
         "application_version": __version__,
-        "checkpoint_version": "0.9.0",
+        "checkpoint_version": "0.10.0",
     }
 
 
@@ -380,7 +380,10 @@ def ingest_structured_document(
     request: Request,
 ) -> StructuredDocument:
     try:
-        structured = parse_source_payload(body)
+        structured = parse_source_payload(
+            body,
+            ocr_provider=getattr(request.app.state, "ocr_provider", None),
+        )
         return _repo(request).save_structured_document(structured, actor=_actor(request))
     except StorageConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -1651,16 +1654,24 @@ def set_tenant_membership(
     response_model=list[SymbolSearchHit],
     dependencies=[Depends(require_permission(Permission.READ))],
 )
-def symbol_search(body: SymbolSearchRequest, response: Response) -> list[SymbolSearchHit]:
-    response.headers["Warning"] = (
-        '299 PolicyProof "deterministic hash embeddings are an offline fallback, not a semantic model"'
-    )
+def symbol_search(
+    body: SymbolSearchRequest,
+    request: Request,
+    response: Response,
+) -> list[SymbolSearchHit]:
+    embedder = request.app.state.embedding_backend
+    if isinstance(embedder, DeterministicHashEmbedder):
+        response.headers["Warning"] = (
+            '299 PolicyProof "deterministic hash embeddings are an offline fallback, not a semantic model"'
+        )
+    response.headers["X-PolicyProof-Embedding-Model"] = embedder.model_id
     return list(
         search_symbols(
             body.policy_model,
             body.query,
             limit=body.limit,
             semantic_weight=body.semantic_weight,
+            embedder=embedder,
         )
     )
 
@@ -1691,7 +1702,7 @@ def persist_symbol_index(version_id: str, request: Request) -> dict[str, Any]:
         version = repository.get_policy_version(version_id)
     except StorageNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    embedder = DeterministicHashEmbedder()
+    embedder = request.app.state.embedding_backend
     records = build_symbol_embedding_records(version.module, embedder=embedder)
     count = repository.save_symbol_embeddings(
         model_id=version.model_id,
@@ -1706,6 +1717,8 @@ def persist_symbol_index(version_id: str, request: Request) -> dict[str, Any]:
         "warning": (
             "Deterministic hash embeddings are an offline fallback and must not be "
             "reported as production semantic embeddings."
+            if isinstance(embedder, DeterministicHashEmbedder)
+            else None
         ),
     }
 

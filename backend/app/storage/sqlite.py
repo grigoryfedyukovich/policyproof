@@ -5,6 +5,8 @@ import json
 import sqlite3
 import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -139,6 +141,23 @@ class SQLiteRepository:
     def close(self) -> None:
         with self._lock:
             self._connection.close()
+
+    @contextmanager
+    def request_scope(
+        self,
+        tenant_id: str | None,
+        *,
+        bypass_rls: bool = False,
+    ) -> Iterator[None]:
+        """Repository request boundary.
+
+        SQLite tenant isolation is enforced by ``TenantScopedRepository``. The
+        PostgreSQL adapter overrides this hook to establish a transaction-local
+        tenant for row-level-security policies.
+        """
+
+        del tenant_id, bypass_rls
+        yield
 
     def _init_schema(self) -> None:
         schema = """

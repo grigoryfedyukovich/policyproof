@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,18 +12,23 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 
 from app import __version__
 from app.api.routes import router
+from app.documents.structure import OCRProvider
 from app.observability.telemetry import metric_registry
+from app.policy_builder.embedding_provider import create_embedding_backend_from_env
+from app.policy_builder.retrieval import EmbeddingBackend
 from app.security.auth import (
     AuthSettings,
     Permission,
     Role,
     TokenService,
+    TokenVerifier,
 )
 from app.security.dependencies import require_permission
 from app.security.middleware import (
     install_authentication_middleware,
     install_observability_middleware,
 )
+from app.security.oidc import OIDCSettings, OIDCTokenVerifier
 from app.storage.factory import create_repository
 
 logger = logging.getLogger(__name__)
@@ -34,6 +40,10 @@ def create_app(
     database_url: str | None = None,
     auth_required: bool | None = None,
     auth_secret: str | None = None,
+    token_verifier: TokenVerifier | None = None,
+    oidc_settings: OIDCSettings | None = None,
+    embedding_backend: EmbeddingBackend | None = None,
+    ocr_provider: OCRProvider | None = None,
 ) -> FastAPI:
     settings = AuthSettings.from_env()
     if auth_required is not None or auth_secret is not None:
@@ -43,7 +53,16 @@ def create_app(
                 "secret": settings.secret if auth_secret is None else auth_secret,
             }
         )
-    token_service = TokenService(settings)
+    auth_mode = os.getenv("POLICYPROOF_AUTH_MODE", "hmac").casefold()
+    token_service: TokenService | None = None
+    if token_verifier is not None:
+        verifier = token_verifier
+    elif settings.required and (oidc_settings is not None or auth_mode == "oidc"):
+        verifier = OIDCTokenVerifier(oidc_settings or OIDCSettings.from_env())
+    else:
+        token_service = TokenService(settings)
+        verifier = token_service
+    resolved_embedding_backend = embedding_backend or create_embedding_backend_from_env()
     resolved_location = database_url or db_path
     initial_repository = create_repository(resolved_location)
     if not settings.required:
@@ -66,6 +85,9 @@ def create_app(
         application.state.repository = initial_repository
         application.state.auth_settings = settings
         application.state.token_service = token_service
+        application.state.token_verifier = verifier
+        application.state.embedding_backend = resolved_embedding_backend
+        application.state.ocr_provider = ocr_provider
         try:
             yield
         finally:
@@ -82,11 +104,14 @@ def create_app(
     application.state.repository = initial_repository
     application.state.auth_settings = settings
     application.state.token_service = token_service
+    application.state.token_verifier = verifier
+    application.state.embedding_backend = resolved_embedding_backend
+    application.state.ocr_provider = ocr_provider
 
     install_authentication_middleware(
         application,
         settings=settings,
-        token_service=token_service,
+        token_service=verifier,
     )
     # Registered last so request IDs and metrics wrap authentication rejections.
     install_observability_middleware(application)
