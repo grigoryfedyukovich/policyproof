@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Added optional cvc5 replay for accepted `VALID` findings in high-assurance mode.
+- Added typed secondary-solver evidence and disagreement/unknown failure policy.
+- Added a bounded solver-grounded answer-refinement loop with complete retranslation and reverification.
+- Added closed answer-revision structured outputs, unsupported-fact rejection, no-progress detection, and deterministic replay mocks.
+- Added persisted refinement histories and audit events.
+- Added first-class `AliasDecl` vocabulary declarations.
+- Added deterministic source-coverage accounting and policy semantic diffs with regression-claim transitions.
+- Added Wilson 95% confidence intervals and conservative evaluation release gates.
+- Expanded the API, CLI, specification, documentation, and test suite from 50 to 62 tests.
+
 ## 0.3.1
 
 - Extended the specification with a normative synthetic query/output corpus contract.

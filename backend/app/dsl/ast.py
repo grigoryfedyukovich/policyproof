@@ -129,7 +129,24 @@ class SymbolDecl(FrozenModel):
     status: DeclarationStatus = DeclarationStatus.DRAFT
 
 
-Declaration = EnumDecl | SymbolDecl
+class AliasDecl(FrozenModel):
+    """A reviewed vocabulary alias that resolves to one canonical symbol.
+
+    Alias declarations never create solver variables. Expressions continue to
+    reference the stable ``target_symbol_id``; the alias is used only by
+    natural-language retrieval, review, and audit surfaces.
+    """
+
+    kind: Literal["alias"] = "alias"
+    alias_id: str
+    name: str
+    target_symbol_id: str
+    description: str = ""
+    provenance: tuple[SourceRef, ...] = ()
+    status: DeclarationStatus = DeclarationStatus.DRAFT
+
+
+Declaration = EnumDecl | SymbolDecl | AliasDecl
 
 
 class ExprOp(StrEnum):

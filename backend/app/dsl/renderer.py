@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from app.dsl.ast import Expr, ExprOp, PolicyModule, Rule, SymbolDecl
+from app.dsl.ast import AliasDecl, Expr, ExprOp, PolicyModule, Rule, SymbolDecl
 
 PRECEDENCE = {
     ExprOp.IMPLIES: 1,
@@ -110,10 +110,15 @@ def render_module(module: PolicyModule) -> str:
     for item in module.declarations:
         if item.kind == "enum":
             declarations.append(f"ENUM {item.enum_id} = {{" + ", ".join(item.members) + "}")
-        else:
+        elif isinstance(item, SymbolDecl):
             sort = item.sort.kind.value + (f"({item.sort.enum_id})" if item.sort.enum_id else "")
             declarations.append(
                 f"SYMBOL {item.symbol_id}: {sort}  # {item.name}: {item.description}"
+            )
+        elif isinstance(item, AliasDecl):
+            suffix = f"  # {item.description}" if item.description else ""
+            declarations.append(
+                f'ALIAS {item.alias_id} "{item.name}" -> {item.target_symbol_id}{suffix}'
             )
     rules = "\n\n".join(render_rule(rule, name_map) for rule in module.rules)
     return (

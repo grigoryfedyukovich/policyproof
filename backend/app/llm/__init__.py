@@ -6,8 +6,12 @@ from app.llm.provider import (
     ProviderResult,
     StructuredOutputProvider,
 )
-from app.llm.schemas import PolicyUnitEnvelope, TranslationEnvelope
-from app.llm.services import ClaimTranslationService, PolicyUnitFormalizationService
+from app.llm.schemas import AnswerRevisionEnvelope, PolicyUnitEnvelope, TranslationEnvelope
+from app.llm.services import (
+    AnswerRevisionService,
+    ClaimTranslationService,
+    PolicyUnitFormalizationService,
+)
 
 __all__ = [
     "AcceptedTranslation",
@@ -20,6 +24,8 @@ __all__ = [
     "StructuredOutputProvider",
     "PolicyUnitEnvelope",
     "TranslationEnvelope",
+    "AnswerRevisionEnvelope",
+    "AnswerRevisionService",
     "ClaimTranslationService",
     "PolicyUnitFormalizationService",
 ]

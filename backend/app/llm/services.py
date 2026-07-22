@@ -3,10 +3,10 @@ from __future__ import annotations
 from typing import Any
 
 from app.documents.models import NormalizedDocument
-from app.dsl.ast import EnumDecl, PolicyModule, SymbolDecl
+from app.dsl.ast import AliasDecl, EnumDecl, PolicyModule, SymbolDecl
 from app.dsl.hashes import module_semantic_hash
 from app.llm.provider import ProviderResult, StructuredOutputProvider
-from app.llm.schemas import PolicyUnitEnvelope, TranslationEnvelope
+from app.llm.schemas import AnswerRevisionEnvelope, PolicyUnitEnvelope, TranslationEnvelope
 
 CLAIM_TRANSLATOR_PROMPT = """You translate natural-language statements into PolicyProof Claim objects.
 Use only symbol IDs and enum members supplied in the payload.
@@ -22,10 +22,18 @@ Reuse exact symbol IDs from the base vocabulary when meanings match.
 Report unresolved interpretations as blocking ambiguities and unrepresentable text as unsupported fragments.
 Return only the structured response required by the schema."""
 
+ANSWER_REVISION_PROMPT = """You revise an answer using only solver-grounded feedback and supplied policy excerpts.
+Do not invent facts, assumptions, exceptions, eligibility conditions, dates, amounts, or policy rules.
+Preserve correct content and change only unsupported or contradicted claims.
+When the evidence is insufficient, state the missing condition explicitly instead of guessing.
+List any potentially new factual assertion in unsupported_additions.
+Return only the structured response required by the schema."""
+
 
 def policy_vocabulary(module: PolicyModule) -> dict[str, Any]:
     enums = []
     symbols = []
+    aliases = []
     for declaration in module.declarations:
         if isinstance(declaration, EnumDecl):
             enums.append(
@@ -45,7 +53,16 @@ def policy_vocabulary(module: PolicyModule) -> dict[str, Any]:
                     "aliases": list(declaration.aliases),
                 }
             )
-    return {"enums": enums, "symbols": symbols}
+        elif isinstance(declaration, AliasDecl):
+            aliases.append(
+                {
+                    "alias_id": declaration.alias_id,
+                    "name": declaration.name,
+                    "target_symbol_id": declaration.target_symbol_id,
+                    "description": declaration.description,
+                }
+            )
+    return {"enums": enums, "symbols": symbols, "aliases": aliases}
 
 
 class ClaimTranslationService:
@@ -128,4 +145,47 @@ class PolicyUnitFormalizationService:
             system_prompt=POLICY_UNIT_PROMPT,
             payload=payload,
             max_output_tokens=4_000,
+        )
+
+
+class AnswerRevisionService:
+    def __init__(
+        self, provider: StructuredOutputProvider, *, prompt_version: str = "answer-revision-v0.4"
+    ) -> None:
+        self.provider = provider
+        self.prompt_version = prompt_version
+
+    def revise(
+        self,
+        *,
+        question: str,
+        original_answer: str,
+        current_answer: str,
+        module: PolicyModule,
+        feedback: dict[str, Any],
+        iteration: int,
+        reviser_id: str,
+    ) -> ProviderResult[AnswerRevisionEnvelope]:
+        payload = {
+            "prompt_version": self.prompt_version,
+            "revision_id": f"rev_{iteration}",
+            "reviser_id": reviser_id,
+            "policy_model_id": module.module_id,
+            "policy_semantic_hash": module_semantic_hash(module),
+            "question": question,
+            "original_answer": original_answer,
+            "current_answer": current_answer,
+            "iteration": iteration,
+            "feedback": feedback,
+            "restrictions": [
+                "Do not add facts that are absent from the question, current answer, or supplied policy excerpts.",
+                "Do not claim validity unless the feedback supports it.",
+                "Prefer conditional wording when a required condition is missing.",
+            ],
+        }
+        return self.provider.generate(
+            schema=AnswerRevisionEnvelope,
+            system_prompt=ANSWER_REVISION_PROMPT,
+            payload=payload,
+            max_output_tokens=2_000,
         )

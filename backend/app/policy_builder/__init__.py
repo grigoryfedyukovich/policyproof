@@ -1,3 +1,5 @@
+from app.policy_builder.coverage import SourceCoverageReport, compute_source_coverage
+from app.policy_builder.diffing import PolicySemanticDiff, compare_policy_models
 from app.policy_builder.intake import (
     AcceptedPolicyUnit,
     DiagnosticSeverity,
@@ -9,6 +11,10 @@ from app.policy_builder.intake import (
 from app.policy_builder.linting import LintFinding, Severity, lint_module
 
 __all__ = [
+    "SourceCoverageReport",
+    "compute_source_coverage",
+    "PolicySemanticDiff",
+    "compare_policy_models",
     "AcceptedPolicyUnit",
     "DiagnosticSeverity",
     "PolicyUnitIntakeError",

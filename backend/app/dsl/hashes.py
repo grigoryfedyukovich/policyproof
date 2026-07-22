@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.dsl.ast import EnumDecl, PolicyModule, Rule, SymbolDecl
+from app.dsl.ast import AliasDecl, EnumDecl, PolicyModule, Rule, SymbolDecl
 from app.dsl.canonicalize import canonicalize_rule, semantic_hash
 
 
-def _declaration_payload(item: EnumDecl | SymbolDecl) -> dict[str, Any]:
+def _declaration_payload(item: EnumDecl | SymbolDecl | AliasDecl) -> dict[str, Any]:
     payload = item.model_dump(
         mode="json",
         exclude_none=True,
@@ -16,7 +16,7 @@ def _declaration_payload(item: EnumDecl | SymbolDecl) -> dict[str, Any]:
         # Enum ordinals are an implementation detail; policy expressions refer to
         # member names, so declaration order and member order are non-semantic.
         payload["members"] = sorted(payload["members"])
-    else:
+    elif isinstance(item, SymbolDecl):
         payload["aliases"] = sorted(payload.get("aliases", []), key=str.casefold)
     return payload
 
@@ -24,7 +24,7 @@ def _declaration_payload(item: EnumDecl | SymbolDecl) -> dict[str, Any]:
 def _declaration_key(payload: dict[str, Any]) -> tuple[str, str]:
     return (
         str(payload["kind"]),
-        str(payload.get("enum_id") or payload.get("symbol_id")),
+        str(payload.get("enum_id") or payload.get("symbol_id") or payload.get("alias_id")),
     )
 
 

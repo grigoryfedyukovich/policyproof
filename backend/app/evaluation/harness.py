@@ -28,6 +28,13 @@ class EvaluationCaseResult(BaseModel):
     correct: bool
 
 
+class ConfidenceInterval(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    lower: float = Field(ge=0, le=1)
+    upper: float = Field(ge=0, le=1)
+    confidence: float = Field(default=0.95, ge=0, le=1)
+
+
 class EvaluationReport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     sample_count: int
@@ -36,6 +43,12 @@ class EvaluationReport(BaseModel):
     precision: float = Field(ge=0, le=1)
     recall: float = Field(ge=0, le=1)
     accuracy: float = Field(ge=0, le=1)
+    soundness_ci95: ConfidenceInterval
+    false_positive_rate_ci95: ConfidenceInterval
+    recall_ci95: ConfidenceInterval
+    accuracy_ci95: ConfidenceInterval
+    release_gate_passed: bool
+    release_gate_failures: tuple[str, ...] = ()
     true_positives: int
     false_positives: int
     true_negatives: int
@@ -43,6 +56,8 @@ class EvaluationReport(BaseModel):
     p50_latency_ms: float
     p95_latency_ms: float
     finding_counts: dict[str, int]
+    high_assurance: bool = False
+    secondary_recheck_counts: dict[str, int] = Field(default_factory=dict)
     cases: tuple[EvaluationCaseResult, ...]
 
 
@@ -54,16 +69,48 @@ def _percentile(values: list[float], percentile: float) -> float:
     return ordered[index]
 
 
+def _wilson_interval(
+    successes: int, total: int, *, z: float = 1.959963984540054
+) -> ConfidenceInterval:
+    if total <= 0:
+        return ConfidenceInterval(lower=0.0, upper=1.0)
+    proportion = successes / total
+    denominator = 1 + (z * z / total)
+    center = (proportion + z * z / (2 * total)) / denominator
+    margin = (
+        z
+        * math.sqrt((proportion * (1 - proportion) / total) + (z * z / (4 * total * total)))
+        / denominator
+    )
+    return ConfidenceInterval(
+        lower=max(0.0, center - margin),
+        upper=min(1.0, center + margin),
+    )
+
+
 def run_evaluation(
     cases: list[EvaluationCase],
     *,
     timeout_ms: int = 2_000,
+    high_assurance: bool = False,
+    secondary_timeout_ms: int | None = None,
 ) -> EvaluationReport:
     results: list[EvaluationCaseResult] = []
+    secondary_counts: Counter[str] = Counter()
     tp = fp = tn = fn = 0
     for case in cases:
         started = time.perf_counter()
-        actual = verify_claim(case.policy_model, case.claim, timeout_ms=timeout_ms).finding
+        verification = verify_claim(
+            case.policy_model,
+            case.claim,
+            timeout_ms=timeout_ms,
+            high_assurance=high_assurance,
+            secondary_timeout_ms=secondary_timeout_ms,
+        )
+        actual = verification.finding
+        secondary = verification.evidence.secondary_solver_recheck
+        if secondary is not None:
+            secondary_counts[secondary.status.value] += 1
         elapsed = (time.perf_counter() - started) * 1000
         expected_valid = case.expected_finding == Finding.VALID
         actual_valid = actual == Finding.VALID
@@ -88,14 +135,40 @@ def run_evaluation(
     negatives = fp + tn
     precision = tp / (tp + fp) if tp + fp else 1.0
     recall = tp / (tp + fn) if tp + fn else 1.0
+    soundness = 1.0 - (fp / total if total else 0.0)
+    false_positive_rate = fp / negatives if negatives else 0.0
+    accuracy = (tp + tn) / total if total else 1.0
+    soundness_ci = _wilson_interval(total - fp, total)
+    false_positive_rate_ci = _wilson_interval(fp, negatives)
+    recall_ci = _wilson_interval(tp, tp + fn)
+    accuracy_ci = _wilson_interval(tp + tn, total)
+    gate_failures: list[str] = []
+    if soundness_ci.lower < 0.99:
+        gate_failures.append(f"95% soundness lower bound {soundness_ci.lower:.4f} is below 0.9900")
+    if fp > 0:
+        gate_failures.append(f"evaluation contains {fp} false positive(s)")
+    internal_findings = {
+        Finding.INTERNAL_VALIDATION_ERROR,
+        Finding.POLICY_MODEL_INVALID,
+        Finding.SOLVER_UNKNOWN,
+    }
+    internal_count = sum(item.actual_finding in internal_findings for item in results)
+    if internal_count:
+        gate_failures.append(f"evaluation contains {internal_count} internal/unknown result(s)")
     latencies = [item.latency_ms for item in results]
     return EvaluationReport(
         sample_count=total,
-        soundness=1.0 - (fp / total if total else 0.0),
-        false_positive_rate=fp / negatives if negatives else 0.0,
+        soundness=soundness,
+        false_positive_rate=false_positive_rate,
         precision=precision,
         recall=recall,
-        accuracy=(tp + tn) / total if total else 1.0,
+        accuracy=accuracy,
+        soundness_ci95=soundness_ci,
+        false_positive_rate_ci95=false_positive_rate_ci,
+        recall_ci95=recall_ci,
+        accuracy_ci95=accuracy_ci,
+        release_gate_passed=not gate_failures,
+        release_gate_failures=tuple(gate_failures),
         true_positives=tp,
         false_positives=fp,
         true_negatives=tn,
@@ -103,5 +176,7 @@ def run_evaluation(
         p50_latency_ms=round(_percentile(latencies, 0.50), 3),
         p95_latency_ms=round(_percentile(latencies, 0.95), 3),
         finding_counts=dict(Counter(item.actual_finding.value for item in results)),
+        high_assurance=high_assurance,
+        secondary_recheck_counts=dict(secondary_counts),
         cases=tuple(results),
     )

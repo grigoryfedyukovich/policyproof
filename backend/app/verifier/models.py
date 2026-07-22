@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
+from app.solvers.cvc5_runner import SecondarySolverRecheck
+
 
 class Finding(StrEnum):
     VALID = "VALID"
@@ -28,6 +30,7 @@ class Evidence(BaseModel):
     supports_conclusion: Mapping[str, Any] | None = None
     refutes_conclusion: Mapping[str, Any] | None = None
     solver_statuses: Mapping[str, str] = Field(default_factory=dict)
+    secondary_solver_recheck: SecondarySolverRecheck | None = None
     note: str | None = None
 
     @model_validator(mode="after")

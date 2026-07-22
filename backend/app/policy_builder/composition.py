@@ -8,6 +8,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.dsl.ast import (
+    AliasDecl,
     Ambiguity,
     Declaration,
     DeclarationStatus,
@@ -243,9 +244,12 @@ def compose_policy_units(
     by_id: dict[str, Declaration] = {}
     unique_declarations: list[Declaration] = []
     for declaration in declarations:
-        identifier = (
-            declaration.enum_id if isinstance(declaration, EnumDecl) else declaration.symbol_id
-        )
+        if isinstance(declaration, EnumDecl):
+            identifier = declaration.enum_id
+        elif isinstance(declaration, SymbolDecl):
+            identifier = declaration.symbol_id
+        else:
+            identifier = declaration.alias_id
         previous = by_id.get(identifier)
         if previous is None:
             by_id[identifier] = declaration
@@ -347,6 +351,15 @@ def compose_policy_units(
     merged_declarations: list[Declaration] = [
         item for item in unique_declarations if isinstance(item, EnumDecl)
     ]
+    merged_declarations.extend(
+        item.model_copy(
+            update={
+                "target_symbol_id": symbol_map.get(item.target_symbol_id, item.target_symbol_id)
+            }
+        )
+        for item in unique_declarations
+        if isinstance(item, AliasDecl)
+    )
     for target_id, members in sorted(grouped.items()):
         target_symbol = symbols[target_id]
         aliases = {
@@ -458,4 +471,6 @@ def compose_policy_units(
 def _declaration_sort_key(declaration: Declaration) -> tuple[str, str]:
     if isinstance(declaration, EnumDecl):
         return "enum", declaration.enum_id
-    return "symbol", declaration.symbol_id
+    if isinstance(declaration, SymbolDecl):
+        return "symbol", declaration.symbol_id
+    return "alias", declaration.alias_id

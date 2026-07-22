@@ -1,53 +1,54 @@
-# Implementation status — checkpoint 0.3.1
+# Implementation status — checkpoint 0.4.0
 
-## Synthetic specification and fixture corpus
+## High-assurance verification
 
-- Added a normative local synthetic-corpus specification covering scope, non-claims, file contracts, generation determinism, integrity checks, mock-provider behavior, leakage controls, and release gates.
-- Added six synthetic domain policy models spanning `Int`, `Real`, `>=`, and `<=` reasoning.
-- Generated and stored 6,000 local natural-language queries and 18,000 translator outputs in checksummed JSONL shards.
-- Exported JSON Schemas for corpus cases, outputs, manifests, and translation envelopes.
-- Added clean single-claim, clean multi-claim, semantic-disagreement, declared-ambiguity, unsupported, adversarial, and partial-intake-failure categories.
-- Added exact policy-model ID and semantic-hash binding for every query.
+- Added optional cvc5 replay for every accepted `VALID` finding in high-assurance mode.
+- Replays the exact exported `PREMISES_AND_NOT_CONCLUSION` SMT-LIB query rather than rebuilding it through another AST compiler.
+- Distinguishes confirmed unsatisfiability, solver disagreement, unknown/timeout, unavailable bindings, and replay errors.
+- A cvc5 `SAT` disagreement becomes `INTERNAL_VALIDATION_ERROR`; required rechecks that return unknown or unavailable become `SOLVER_UNKNOWN`.
+- Secondary-solver version and status are embedded in evidence and immutable verification bundles.
 
-## Mocks and offline execution
+## Solver-grounded answer refinement
 
-- Added `CorpusReplayProvider`, implementing the same structured-output provider protocol as a live model adapter.
-- Accepted fixtures replay exactly; intentionally malformed fixtures preserve provider/intake failure behavior.
-- Added random-access `CorpusStore`, streaming JSONL readers, policy loading, and output lookup by case and translator.
-- Added deterministic corpus generation and integrity-verification CLI commands.
-- Added a stratified regression runner that checks translator intake expectations, batch alignment outcomes, and direct solver findings for typed gold claims.
+- Added a closed `AnswerRevisionEnvelope` and provider-neutral `AnswerRevisionService`.
+- Added a bounded refinement coordinator that translates and verifies every answer from scratch through the redundant translator ensemble.
+- Revision inputs are restricted to the question, current answer, finding types, proof slices, witness differences, relevant rule renderings, and optional source excerpts.
+- The loop stops on verified answers, repeated answer hashes, repeated logical translation fingerprints, unsupported additions, provider failures, manual-review findings, or the configured iteration limit.
+- `IMPOSSIBLE_PREMISES`, policy-model failures, unsupported policy vocabulary, solver unknown, and internal validation failures are never auto-revised.
+- Added deterministic replay API support, SQLite persistence, retrieval, and hash-chained audit events for refinement runs.
 
-## Corpus distribution
+## Policy model and review extensions
 
-- 6 policy models.
-- 1,000 queries per domain.
-- 3,600 clean single-claim queries.
-- 900 clean multi-claim queries.
-- 300 semantic-disagreement queries.
-- 300 declared-ambiguity queries.
-- 450 unsupported queries.
-- 450 adversarial/intake-failure queries.
-- 16,794 accepted structured outputs and 1,206 intentionally rejected outputs.
+- Added `AliasDecl` as a first-class, provenance-bearing declaration that resolves natural-language vocabulary to one canonical symbol without creating solver variables.
+- Added source-coverage accounting over formalized, ambiguous, unsupported, and unaccounted source ranges.
+- Added policy semantic diffs for declarations, rules, semantic hashes, and regression-claim finding changes.
+- Added Wilson 95% confidence intervals and conservative release-gate reporting to evaluation output.
+
+## API and CLI
+
+- Added high-assurance options to direct, ensemble, and recorded verification requests.
+- Added `POST /api/verifications/refine-replay` and `GET /api/refinements/{id}`.
+- Added `POST /api/policy-models/source-coverage`.
+- Added `POST /api/policy-models/semantic-diff`.
+- Added `policyproof assurance-demo` and `policyproof refinement-demo`.
 
 ## Quality gates
 
-- 50 automated tests pass.
+- 62 automated tests pass.
 - Ruff lint and formatting pass.
-- mypy passes across 46 source files.
-- Full corpus integrity validation passes for all 6,000 queries and 18,000 outputs.
-- A 600-case stratified end-to-end regression run passes with 1,800 outputs and 300 typed gold claims checked.
-- Python bytecode compilation and CLI smoke tests pass.
+- mypy passes across 51 source files.
+- Python bytecode compilation passes.
+- High-assurance and refinement CLI smoke tests pass.
+- The existing 6,000-query / 18,000-output local corpus remains integrity-valid and unchanged.
 
 ## Important interpretation
 
-The local corpus demonstrates deterministic engineering behavior and regression resistance. It is synthetic and does not establish live-model natural-language accuracy, soundness, or recall. Human-authored, held-out PolicyLogicBench data remains required for release certification.
+cvc5 replay increases implementation diversity for accepted validity findings, but it does not prove that the natural-language translation or policy model is correct. Answer refinement is conservative and bounded; it may defer to a human or policy-model review rather than manufacture an apparently valid answer.
 
 ## Next checkpoint
 
-1. Optional cvc5 recheck for accepted `VALID` findings.
-2. Answer-revision loop using verified proof slices and source text.
-3. Provider-driven document build workers with bounded repair attempts and lease/retry semantics.
-4. Embedding-backed symbol retrieval and richer merge impact analysis.
-5. Source-coverage accounting and required test-suite publication gates.
-6. Version-to-version semantic difference tests.
-7. Human-authored PolicyLogicBench runner with confidence intervals and release certification reports.
+1. Provider-driven build workers with lease, heartbeat, retry, and dead-letter semantics.
+2. Embedding-backed symbol retrieval with deterministic fallback and merge-impact previews.
+3. Persisted publication test suites and enforceable source-coverage/test gates.
+4. Human-authored PolicyLogicBench ingestion, adjudication metadata, repeated-run analysis, and certification reports.
+5. PostgreSQL migration, authentication/authorization, isolated solver workers, and operational telemetry.

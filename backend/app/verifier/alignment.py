@@ -202,6 +202,8 @@ def verify_aligned_translations(
     timeout_ms: int = 2_000,
     intake_errors: list[str] | None = None,
     expected_translator_ids: list[str] | None = None,
+    high_assurance: bool = False,
+    secondary_timeout_ms: int | None = None,
 ) -> BatchEnsembleResult:
     errors = intake_errors or []
     translator_ids = expected_translator_ids or [
@@ -245,6 +247,8 @@ def verify_aligned_translations(
                 representative,
                 timeout_ms=timeout_ms,
                 compiled=compiled,
+                high_assurance=high_assurance,
+                secondary_timeout_ms=secondary_timeout_ms,
             )
             group_results.append(
                 ClaimGroupVerification(

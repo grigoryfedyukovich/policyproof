@@ -9,6 +9,7 @@ from app.dsl.ast import (
     BOOL,
     INT,
     REAL,
+    AliasDecl,
     DeclarationStatus,
     EnumDecl,
     Expr,
@@ -38,36 +39,69 @@ class DSLComplexityError(DSLValidationError):
 class TypeEnvironment:
     symbols: Mapping[str, SymbolDecl]
     enums: Mapping[str, EnumDecl]
+    aliases: Mapping[str, str]
 
     @classmethod
     def from_module(cls, module: PolicyModule) -> TypeEnvironment:
         symbols: dict[str, SymbolDecl] = {}
         enums: dict[str, EnumDecl] = {}
+        alias_declarations: list[AliasDecl] = []
         declaration_ids: set[str] = set()
         names: set[str] = set()
-        aliases: dict[str, str] = {}
+
         for declaration in module.declarations:
-            identifier = (
-                declaration.enum_id if isinstance(declaration, EnumDecl) else declaration.symbol_id
-            )
+            if isinstance(declaration, EnumDecl):
+                identifier = declaration.enum_id
+            elif isinstance(declaration, SymbolDecl):
+                identifier = declaration.symbol_id
+            else:
+                identifier = declaration.alias_id
             if identifier in declaration_ids:
                 raise DSLValidationError(f"duplicate declaration id: {identifier}")
             declaration_ids.add(identifier)
-            if declaration.name in names:
+
+            normalized_name = declaration.name.casefold().strip()
+            if not normalized_name:
+                raise DSLValidationError(f"declaration {identifier} has an empty name")
+            if normalized_name in names:
                 raise DSLValidationError(f"duplicate declaration name: {declaration.name}")
-            names.add(declaration.name)
+            names.add(normalized_name)
+
             if isinstance(declaration, EnumDecl):
                 enums[declaration.enum_id] = declaration
-            else:
+            elif isinstance(declaration, SymbolDecl):
                 symbols[declaration.symbol_id] = declaration
-                for alias in declaration.aliases:
-                    normalized = alias.casefold().strip()
-                    if normalized in aliases and aliases[normalized] != declaration.symbol_id:
-                        raise DSLValidationError(f"ambiguous alias: {alias}")
-                    aliases[normalized] = declaration.symbol_id
+            else:
+                alias_declarations.append(declaration)
+
+        aliases: dict[str, str] = {}
+
+        def register_alias(alias: str, target_symbol_id: str) -> None:
+            normalized = alias.casefold().strip()
+            if not normalized:
+                raise DSLValidationError("aliases cannot be empty")
+            previous = aliases.get(normalized)
+            if previous is not None and previous != target_symbol_id:
+                raise DSLValidationError(f"ambiguous alias: {alias}")
+            aliases[normalized] = target_symbol_id
+
+        for symbol in symbols.values():
+            register_alias(symbol.name, symbol.symbol_id)
+            for alias in symbol.aliases:
+                register_alias(alias, symbol.symbol_id)
+
+        for declaration in alias_declarations:
+            if declaration.target_symbol_id not in symbols:
+                raise DSLValidationError(
+                    f"alias {declaration.alias_id} references unknown symbol "
+                    f"{declaration.target_symbol_id}"
+                )
+            register_alias(declaration.name, declaration.target_symbol_id)
+
         return cls(
             symbols=MappingProxyType(symbols),
             enums=MappingProxyType(enums),
+            aliases=MappingProxyType(aliases),
         )
 
 
@@ -262,17 +296,23 @@ def validate_module(module: PolicyModule, *, require_publishable: bool = False) 
             raise DSLValidationError("published module cannot contain blocking ambiguities")
         for declaration in module.declarations:
             if not declaration.provenance:
-                identifier = (
-                    declaration.enum_id
-                    if isinstance(declaration, EnumDecl)
-                    else declaration.symbol_id
-                )
+                if isinstance(declaration, EnumDecl):
+                    identifier = declaration.enum_id
+                elif isinstance(declaration, SymbolDecl):
+                    identifier = declaration.symbol_id
+                else:
+                    identifier = declaration.alias_id
                 raise DSLValidationError(f"published declaration {identifier} requires provenance")
             if (
-                isinstance(declaration, SymbolDecl)
+                isinstance(declaration, (SymbolDecl, AliasDecl))
                 and declaration.status == DeclarationStatus.DRAFT
             ):
-                raise DSLValidationError(f"published symbol {declaration.symbol_id} is still DRAFT")
+                identifier = (
+                    declaration.symbol_id
+                    if isinstance(declaration, SymbolDecl)
+                    else declaration.alias_id
+                )
+                raise DSLValidationError(f"published declaration {identifier} is still DRAFT")
         for rule in module.rules:
             if not rule.provenance:
                 raise DSLValidationError(f"published rule {rule.rule_id} requires provenance")

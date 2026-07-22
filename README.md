@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.3.1 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.4.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -10,12 +10,15 @@ source document -> stable spans -> resumable policy-unit jobs -> deterministic d
 
 natural-language statement -> typed claim batches from independent translators
                            -> semantic alignment -> Z3 verification
-                           -> independent evidence checking -> immutable bundle
+                           -> optional cvc5 validity replay -> immutable bundle
+
+non-valid answer -> solver-grounded feedback -> closed revision proposal
+                 -> full retranslation and reverification -> bounded outcome
 ```
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.3.1
+## Implemented through 0.4.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -31,16 +34,24 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Immutable, hash-checked verification bundles containing exact SMT queries.
 - Evaluation metrics for soundness, false-positive rate, precision, recall, accuracy, and latency.
 - Review workspace at `/review` with source highlighting and build controls.
-- 50 automated tests plus Ruff and mypy quality gates.
 - Deterministic local corpus with 6,000 user queries and 18,000 structured translator outputs across six synthetic domains.
 - Local corpus replay provider, integrity verification, JSON Schemas, adversarial output fixtures, and stratified regression runner.
+- Optional high-assurance cvc5 replay of accepted `VALID` queries with typed disagreement/unknown handling.
+- Bounded answer refinement that rejects new facts and re-verifies each revision from scratch.
+- Persisted refinement histories and audit events.
+- First-class `AliasDecl` vocabulary declarations.
+- Deterministic source-coverage reports and semantic policy-version diffs.
+- Wilson 95% metric intervals and conservative evaluation release-gate diagnostics.
+- 62 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
 ```bash
-python -m pip install -e '.[dev]'
+python -m pip install -e '.[dev,assurance]'
 pytest
 policyproof demo
+policyproof assurance-demo
+policyproof refinement-demo
 policyproof document-demo
 policyproof verify-corpus evals/corpus/v0.1
 policyproof run-corpus-regression evals/corpus/v0.1 --limit 120
@@ -114,6 +125,10 @@ POST /api/verifications
 POST /api/verifications/ensemble-batch
 POST /api/verifications/recorded
 GET  /api/verifications/{verification_id}/bundle
+POST /api/verifications/refine-replay
+GET  /api/refinements/{refinement_id}
+POST /api/policy-models/source-coverage
+POST /api/policy-models/semantic-diff
 POST /api/evaluations/run
 GET  /api/audit-events
 GET  /api/audit-events/verify
@@ -121,4 +136,4 @@ GET  /api/audit-events/verify
 
 ## Current boundary
 
-PolicyProof still requires human review before publication. Live provider workers, embedding-backed symbol retrieval, mandatory source-coverage/test gates, cvc5 rechecking, answer revision, and statistically certified benchmark runs remain subsequent checkpoints. The accepted production fragment is quantifier-free and instance-centric; strings, quantifiers, temporal logic, implicit defeasible priorities, and unrestricted first-order reasoning remain outside the supported tier.
+PolicyProof still requires human review before publication. cvc5 rechecking is optional and confirms the exported logic query, not the correctness of the natural-language translation or the policy model. The answer-revision loop is bounded and may defer to human or policy-model review. Live build workers, embedding-backed retrieval, enforceable publication coverage/test gates, PostgreSQL, access control, isolated solver workers, and human-authored benchmark certification remain subsequent checkpoints. The accepted production fragment is quantifier-free and instance-centric; strings, quantifiers, temporal logic, implicit defeasible priorities, and unrestricted first-order reasoning remain outside the supported tier.

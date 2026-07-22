@@ -1234,3 +1234,126 @@ Required properties:
 - generated data is never reported as evidence of live-model accuracy.
 
 The normative file contract, category matrix, test requirements, leakage controls, and generation commands are defined in [`synthetic_corpus_spec.md`](synthetic_corpus_spec.md).
+
+---
+
+## 18. Checkpoint 0.4 executable reliability contracts
+
+### 18.1 Alias declarations
+
+An `AliasDecl` is reviewable policy vocabulary, not a solver declaration:
+
+```json
+{
+  "kind": "alias",
+  "alias_id": "alias_funds_on_hand",
+  "name": "funds on hand",
+  "target_symbol_id": "available_budget",
+  "description": "Common customer wording for the available budget",
+  "provenance": [{"span_id": "span_42", "start": 10, "end": 23}],
+  "status": "REVIEWED"
+}
+```
+
+Requirements:
+
+- the target must be an existing `SymbolDecl`;
+- declaration IDs and normalized names remain globally unique;
+- one normalized alias may resolve to only one target symbol;
+- expressions continue to use the target `symbol_id`;
+- alias declarations create no SMT constants or constraints;
+- publication requires provenance and a non-draft status.
+
+### 18.2 High-assurance validity recheck
+
+High-assurance mode applies only after the primary engine reaches `VALID` and independently reproduces the Z3 unsat core. It exports the exact `M AND P AND NOT C` SMT-LIB query and replays it through cvc5.
+
+```text
+cvc5 UNSAT       -> VALID with secondary-solver evidence
+cvc5 SAT         -> INTERNAL_VALIDATION_ERROR
+cvc5 UNKNOWN     -> SOLVER_UNKNOWN when high assurance is required
+cvc5 unavailable -> SOLVER_UNKNOWN when high assurance is required
+parser/runtime error -> INTERNAL_VALIDATION_ERROR
+```
+
+The evidence records solver name, version, query kind, raw result, elapsed time, and typed status. Optional background rechecks may preserve a primary `VALID` result when the second solver is unavailable, but a positive disagreement may never be ignored.
+
+### 18.3 Answer revision schema
+
+```json
+{
+  "schema_version": "0.4",
+  "revision_id": "rev_1",
+  "reviser_id": "answer_reviser",
+  "revised_answer": "The answer depends on whether credits are used...",
+  "change_summary": ["Added the missing condition identified by the witnesses."],
+  "unsupported_additions": [],
+  "no_change_reason": null
+}
+```
+
+The reviser receives only:
+
+- question, original answer, and current answer;
+- finding type per aligned claim;
+- small sufficient rule IDs and deterministic rule renderings;
+- witness differences for under-specified claims;
+- source excerpts for cited rules when available;
+- explicit instructions not to invent facts.
+
+The reviser never receives authority to mark an answer valid. Every revision is translated by the full independent translator ensemble and verified from scratch.
+
+### 18.4 Refinement stopping rules
+
+Interactive refinement permits at most three revisions; research mode permits at most ten. The loop terminates when:
+
+- all aligned claims receive independently validated `VALID` findings;
+- the answer text hash repeats;
+- the normalized logical-translation fingerprint repeats;
+- the reviser declares an unsupported addition;
+- translation or provider execution fails;
+- `IMPOSSIBLE_PREMISES`, `POLICY_MODEL_INVALID`, `TOO_COMPLEX`, `SOLVER_UNKNOWN`, `INTERNAL_VALIDATION_ERROR`, or unsupported policy vocabulary requires manual review;
+- the iteration limit is reached.
+
+A non-valid result is never rewritten into an approval without a new complete verification run.
+
+### 18.5 Source coverage accounting
+
+For every normalized source span, the system tracks non-whitespace characters covered by:
+
+```text
+formalized declarations or rules
+blocking/non-blocking ambiguity records
+unsupported-fragment records
+unaccounted gaps
+```
+
+The default review gate requires:
+
+- the document ID to be bound to the policy module;
+- no unknown span IDs in provenance;
+- at least 95% of meaningful source characters to be accounted for.
+
+Coverage is a review-completeness measure, not proof that the formalization is semantically correct.
+
+### 18.6 Semantic version difference tests
+
+A policy diff reports added, removed, and semantically changed declaration and rule IDs. It may also execute a stable regression-claim suite against both versions and report any finding transition, for example:
+
+```text
+VALID -> INVALID
+VALID -> SATISFIABLE_BUT_NOT_ENTAILED
+non-VALID -> VALID
+```
+
+Any transition to `VALID` is a safety-sensitive expansion and should require explicit reviewer approval.
+
+### 18.7 Evaluation confidence and certification gate
+
+Evaluation reports include Wilson 95% confidence intervals for soundness, false-positive rate, recall, and accuracy. The default research certification gate requires:
+
+- the 95% lower bound for soundness to be at least 0.99;
+- zero observed false positives;
+- zero `INTERNAL_VALIDATION_ERROR`, `POLICY_MODEL_INVALID`, or `SOLVER_UNKNOWN` outcomes.
+
+Synthetic fixture-corpus success is reported separately and cannot satisfy the live or human-authored certification gate.

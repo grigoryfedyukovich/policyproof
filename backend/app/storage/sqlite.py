@@ -25,6 +25,7 @@ from app.policy_builder.composition import CompositionResult
 from app.policy_builder.linting import Severity, lint_module
 from app.verifier.bundles import VerificationBundle
 from app.verifier.models import VerificationResult
+from app.verifier.refinement import AnswerRefinementResult
 
 
 def _utcnow() -> str:
@@ -62,6 +63,18 @@ class StoredVerification:
     module: PolicyModule
     claim: Claim
     result: VerificationResult
+    actor: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class StoredRefinement:
+    refinement_id: str
+    model_id: str
+    policy_semantic_hash: str
+    question: str
+    initial_answer: str
+    result: AnswerRefinementResult
     actor: str
     created_at: str
 
@@ -192,6 +205,18 @@ class SQLiteRepository:
             payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS answer_refinements (
+            refinement_id TEXT PRIMARY KEY,
+            model_id TEXT NOT NULL,
+            policy_semantic_hash TEXT NOT NULL,
+            question TEXT NOT NULL,
+            initial_answer TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_answer_refinements_model
+            ON answer_refinements(model_id, created_at DESC);
         CREATE TABLE IF NOT EXISTS audit_events (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id TEXT UNIQUE NOT NULL,
@@ -808,6 +833,80 @@ class SQLiteRepository:
                 "SELECT event_hash FROM audit_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
         return None if row is None else str(row["event_hash"])
+
+    def record_refinement(
+        self,
+        *,
+        module: PolicyModule,
+        question: str,
+        initial_answer: str,
+        result: AnswerRefinementResult,
+        actor: str,
+    ) -> StoredRefinement:
+        if result.policy_model_id != module.module_id:
+            raise StorageConflictError("refinement result does not match the supplied policy model")
+        refinement_id = f"ref_{uuid.uuid4().hex}"
+        created_at = _utcnow()
+        stored_result = result.model_copy(update={"refinement_id": refinement_id})
+        policy_hash = module_semantic_hash(module)
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO answer_refinements
+                   (refinement_id, model_id, policy_semantic_hash, question, initial_answer,
+                    result_json, actor, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    refinement_id,
+                    module.module_id,
+                    policy_hash,
+                    question,
+                    initial_answer,
+                    stored_result.model_dump_json(),
+                    actor,
+                    created_at,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="ANSWER_REFINEMENT_RECORDED",
+                actor=actor,
+                aggregate_type="ANSWER_REFINEMENT",
+                aggregate_id=refinement_id,
+                payload={
+                    "model_id": module.module_id,
+                    "policy_semantic_hash": policy_hash,
+                    "status": stored_result.status.value,
+                    "iterations": len(stored_result.iterations),
+                },
+            )
+        return StoredRefinement(
+            refinement_id=refinement_id,
+            model_id=module.module_id,
+            policy_semantic_hash=policy_hash,
+            question=question,
+            initial_answer=initial_answer,
+            result=stored_result,
+            actor=actor,
+            created_at=created_at,
+        )
+
+    def get_refinement(self, refinement_id: str) -> StoredRefinement:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM answer_refinements WHERE refinement_id = ?",
+                (refinement_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(refinement_id)
+        return StoredRefinement(
+            refinement_id=row["refinement_id"],
+            model_id=row["model_id"],
+            policy_semantic_hash=row["policy_semantic_hash"],
+            question=row["question"],
+            initial_answer=row["initial_answer"],
+            result=AnswerRefinementResult.model_validate_json(row["result_json"]),
+            actor=row["actor"],
+            created_at=row["created_at"],
+        )
 
     def record_translation_run(
         self,

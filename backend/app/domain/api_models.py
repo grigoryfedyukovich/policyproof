@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.documents.models import NormalizedDocument
 from app.dsl.ast import Claim, PolicyModule, Rule
 from app.evaluation.harness import EvaluationCase
 from app.policy_builder.composition import MergeDecision
@@ -18,6 +19,8 @@ class VerificationRequest(StrictModel):
     policy_model: PolicyModule
     claim: Claim
     timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+    high_assurance: bool = False
+    secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
 
 
 class LintRequest(StrictModel):
@@ -49,6 +52,8 @@ class EnsembleRequest(StrictModel):
     raw_outputs: list[str] = Field(min_length=1, max_length=10)
     required_agreement: int | None = Field(default=None, ge=1, le=10)
     timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+    high_assurance: bool = False
+    secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
 
 
 class DocumentIngestRequest(StrictModel):
@@ -120,8 +125,40 @@ class RecordedVerificationRequest(StrictModel):
     claim: Claim
     actor: str
     timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+    high_assurance: bool = False
+    secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
 
 
 class EvaluationRunRequest(StrictModel):
     cases: list[EvaluationCase] = Field(min_length=1, max_length=2_000)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+    high_assurance: bool = False
+    secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
+
+
+class RefinementReplayRequest(StrictModel):
+    policy_model: PolicyModule
+    question: str = Field(min_length=1, max_length=20_000)
+    initial_answer: str = Field(min_length=1, max_length=20_000)
+    revision_outputs: list[str] = Field(default_factory=list, max_length=10)
+    translation_rounds: list[list[str]] = Field(min_length=1, max_length=11)
+    required_agreement: int | None = Field(default=None, ge=1, le=10)
+    max_iterations: int = Field(default=3, ge=0, le=10)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+    high_assurance: bool = False
+    secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
+    source_text_by_span: dict[str, str] = Field(default_factory=dict)
+    actor: str = "USER"
+
+
+class SourceCoverageRequest(StrictModel):
+    policy_model: PolicyModule
+    document: NormalizedDocument
+    minimum_accounted_ratio: float = Field(default=0.95, ge=0, le=1)
+
+
+class PolicySemanticDiffRequest(StrictModel):
+    before: PolicyModule
+    after: PolicyModule
+    regression_claims: tuple[Claim, ...] = ()
     timeout_ms: int = Field(default=2_000, ge=50, le=30_000)

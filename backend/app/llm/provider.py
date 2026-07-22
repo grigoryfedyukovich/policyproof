@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Generic, Protocol, TypeVar
 
@@ -51,7 +52,7 @@ class FixtureStructuredOutputProvider:
     provider_name = "fixture"
     model_name = "fixture-v1"
 
-    def __init__(self, responses: list[BaseModel | dict[str, Any] | str]) -> None:
+    def __init__(self, responses: Sequence[BaseModel | dict[str, Any] | str]) -> None:
         self._responses = deque(responses)
 
     def generate(

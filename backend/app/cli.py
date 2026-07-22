@@ -5,12 +5,17 @@ import json
 from pathlib import Path
 
 from app.documents.normalization import normalize_document
+from app.dsl.hashes import module_semantic_hash
 from app.dsl.renderer import render_module
 from app.evaluation.corpus import CorpusStore, SyntheticCorpusConfig, generate_corpus
 from app.evaluation.corpus_runner import run_corpus_regression
 from app.examples import demo_claims, park_policy
+from app.llm.provider import FixtureStructuredOutputProvider
+from app.llm.schemas import AnswerRevisionEnvelope, TranslationEnvelope
+from app.llm.services import AnswerRevisionService, ClaimTranslationService
 from app.policy_builder.linting import lint_module
 from app.storage.sqlite import SQLiteRepository
+from app.verifier.refinement import refine_answer
 from app.verifier.verification import verify_claim
 
 
@@ -24,6 +29,67 @@ def demo() -> None:
         result = verify_claim(module, claim)
         print(f"\n{name}: {result.finding}")
         print(result.model_dump_json(indent=2))
+
+
+def assurance_demo() -> None:
+    result = verify_claim(
+        park_policy(),
+        demo_claims()["valid"],
+        high_assurance=True,
+    )
+    print(result.model_dump_json(indent=2))
+    if result.finding.value != "VALID":
+        raise SystemExit(1)
+
+
+def refinement_demo() -> None:
+    module = park_policy()
+
+    def output(translator_id: str, claim_name: str) -> str:
+        claim = demo_claims()[claim_name].model_copy(
+            update={"claim_id": f"{translator_id}_{claim_name}"}
+        )
+        return TranslationEnvelope(
+            claims=[claim],
+            translator_id=translator_id,
+            policy_model_id=module.module_id,
+            policy_semantic_hash=module_semantic_hash(module),
+        ).model_dump_json()
+
+    translators = [
+        (
+            translator_id,
+            ClaimTranslationService(
+                FixtureStructuredOutputProvider(
+                    [output(translator_id, "invalid"), output(translator_id, "valid")]
+                )
+            ),
+        )
+        for translator_id in ("translator_a", "translator_b", "translator_c")
+    ]
+    revision_service = AnswerRevisionService(
+        FixtureStructuredOutputProvider(
+            [
+                AnswerRevisionEnvelope(
+                    revision_id="demo_revision",
+                    reviser_id="fixture",
+                    revised_answer="Yes. In low season, a budget of $40 is enough.",
+                    change_summary=["Corrected the affordability conclusion."],
+                )
+            ]
+        )
+    )
+    result = refine_answer(
+        module=module,
+        question="Is a budget of $40 enough during low season?",
+        initial_answer="No, a budget of $40 is not enough.",
+        revision_service=revision_service,
+        translators=translators,
+        max_iterations=1,
+    )
+    print(result.model_dump_json(indent=2))
+    if result.status.value != "VERIFIED":
+        raise SystemExit(1)
 
 
 def document_demo() -> None:
@@ -92,6 +158,12 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("demo", help="Run the solver-backed park-policy example")
     subparsers.add_parser(
+        "assurance-demo", help="Recheck a VALID finding with the optional cvc5 solver"
+    )
+    subparsers.add_parser(
+        "refinement-demo", help="Run a deterministic solver-grounded answer revision"
+    )
+    subparsers.add_parser(
         "document-demo", help="Show deterministic document normalization and spans"
     )
     database = subparsers.add_parser("init-db", help="Create the SQLite checkpoint schema")
@@ -127,6 +199,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "demo":
         demo()
+    elif args.command == "assurance-demo":
+        assurance_demo()
+    elif args.command == "refinement-demo":
+        refinement_demo()
     elif args.command == "document-demo":
         document_demo()
     elif args.command == "init-db":

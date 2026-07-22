@@ -79,6 +79,16 @@ def create_verification_bundle(
         kind.value: verification_query_to_smt2(module, claim, kind, compiled=compiled)
         for kind in VerificationQueryKind
     }
+    solver_metadata = {"primary_solver": z3_version()}
+    secondary = result.evidence.secondary_solver_recheck
+    if secondary is not None:
+        solver_metadata.update(
+            {
+                "secondary_solver": secondary.solver,
+                "secondary_solver_version": secondary.solver_version or "unknown",
+                "secondary_recheck_status": secondary.status.value,
+            }
+        )
     payload: dict[str, Any] = {
         "bundle_version": "1.0",
         "verification_id": verification_id,
@@ -89,7 +99,7 @@ def create_verification_bundle(
         "result": result.model_dump(mode="json"),
         "normalized_translations": list(normalized_translations),
         "solver_queries": queries,
-        "solver_metadata": {"primary_solver": z3_version()},
+        "solver_metadata": solver_metadata,
         "audit_event_hashes": list(audit_event_hashes),
     }
     payload["bundle_hash"] = bundle_digest(payload)

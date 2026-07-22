@@ -17,6 +17,11 @@ from app.dsl.typecheck import (
     validate_claim,
     validate_claim_expressions,
 )
+from app.solvers.cvc5_runner import (
+    CVC5Rechecker,
+    RecheckStatus,
+    ValidityRechecker,
+)
 from app.verifier.models import Evidence, Finding, VerificationResult
 
 logger = logging.getLogger(__name__)
@@ -85,6 +90,9 @@ def verify_claim(
     *,
     timeout_ms: int = 2_000,
     compiled: CompiledPolicy | None = None,
+    high_assurance: bool = False,
+    secondary_timeout_ms: int | None = None,
+    secondary_rechecker: ValidityRechecker | None = None,
 ) -> VerificationResult:
     policy_hash = module_semantic_hash(module)
     try:
@@ -211,6 +219,49 @@ def verify_claim(
                 evidence,
                 "independent recheck failed for valid conclusion",
             )
+
+        rechecker = secondary_rechecker
+        if high_assurance and rechecker is None:
+            rechecker = CVC5Rechecker()
+        if rechecker is not None:
+            recheck = rechecker.recheck_validity(
+                module,
+                claim,
+                timeout_ms=secondary_timeout_ms or timeout_ms,
+            )
+            statuses["secondary_validity"] = recheck.status.value
+            evidence = Evidence(
+                sufficient_rule_ids=tuple(q_false.core_rule_ids),
+                solver_statuses=statuses,
+                secondary_solver_recheck=recheck,
+            )
+            if recheck.status == RecheckStatus.DISAGREED_SAT:
+                return _internal_error(
+                    module,
+                    claim,
+                    policy_hash,
+                    evidence,
+                    "independent solver disagreed with the primary VALID verdict",
+                )
+            if recheck.status == RecheckStatus.ERROR:
+                return _internal_error(
+                    module,
+                    claim,
+                    policy_hash,
+                    evidence,
+                    recheck.detail or "independent solver replay failed",
+                )
+            if high_assurance and recheck.status != RecheckStatus.CONFIRMED_UNSAT:
+                return VerificationResult(
+                    finding=Finding.SOLVER_UNKNOWN,
+                    claim_id=claim.claim_id,
+                    policy_model_id=module.module_id,
+                    policy_semantic_hash=policy_hash,
+                    evidence=evidence,
+                    independently_validated=False,
+                    error=recheck.detail or "independent solver did not confirm validity",
+                )
+
         return VerificationResult(
             finding=Finding.VALID,
             claim_id=claim.claim_id,

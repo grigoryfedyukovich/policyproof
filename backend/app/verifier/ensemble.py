@@ -42,6 +42,8 @@ def verify_translation_batch_ensemble(
     *,
     required_agreement: int | None = None,
     timeout_ms: int = 2_000,
+    high_assurance: bool = False,
+    secondary_timeout_ms: int | None = None,
 ) -> BatchEnsembleResult:
     if not raw_outputs:
         return BatchEnsembleResult(
@@ -88,6 +90,8 @@ def verify_translation_batch_ensemble(
         timeout_ms=timeout_ms,
         intake_errors=errors,
         expected_translator_ids=unique_expected,
+        high_assurance=high_assurance,
+        secondary_timeout_ms=secondary_timeout_ms,
     )
 
 
@@ -97,12 +101,16 @@ def verify_translation_ensemble(
     *,
     required_agreement: int | None = None,
     timeout_ms: int = 2_000,
+    high_assurance: bool = False,
+    secondary_timeout_ms: int | None = None,
 ) -> EnsembleVerificationResult:
     batch = verify_translation_batch_ensemble(
         module,
         raw_outputs,
         required_agreement=required_agreement,
         timeout_ms=timeout_ms,
+        high_assurance=high_assurance,
+        secondary_timeout_ms=secondary_timeout_ms,
     )
     denominator = len(raw_outputs)
     if batch.status == AlignmentStatus.SOLVER_UNKNOWN:

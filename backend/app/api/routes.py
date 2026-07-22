@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -16,15 +17,18 @@ from app.domain.api_models import (
     EvaluationRunRequest,
     LintRequest,
     PolicyBuildCreateRequest,
+    PolicySemanticDiffRequest,
     PolicyTestGenerateRequest,
     PolicyTestRunRequest,
     PolicyUnitDiagnoseRequest,
     PolicyVersionCreateRequest,
     PublishPolicyVersionRequest,
     RecordedVerificationRequest,
+    RefinementReplayRequest,
     RenderRequest,
     RenderResponse,
     RuleEditRequest,
+    SourceCoverageRequest,
     SpanProposalSubmitRequest,
     TranslationValidationRequest,
     VerificationRequest,
@@ -33,8 +37,12 @@ from app.dsl.ast import PolicyModule, SymbolDecl
 from app.dsl.renderer import render_module, render_rule
 from app.evaluation.harness import EvaluationReport, run_evaluation
 from app.llm.intake import TranslationIntakeError, parse_translation_output
+from app.llm.provider import FixtureStructuredOutputProvider
 from app.llm.schemas import PolicyUnitEnvelope
+from app.llm.services import AnswerRevisionService, ClaimTranslationService
 from app.policy_builder.builds import BuildStatus, compose_build, submit_span_proposal
+from app.policy_builder.coverage import SourceCoverageReport, compute_source_coverage
+from app.policy_builder.diffing import PolicySemanticDiff, compare_policy_models
 from app.policy_builder.intake import (
     DiagnosticSeverity,
     diagnose_policy_unit,
@@ -67,6 +75,7 @@ from app.verifier.ensemble import (
     verify_translation_ensemble,
 )
 from app.verifier.models import VerificationResult
+from app.verifier.refinement import AnswerRefinementResult, refine_answer
 from app.verifier.verification import verify_claim
 
 router = APIRouter(prefix="/api")
@@ -103,7 +112,7 @@ def health() -> dict[str, str]:
     return {
         "status": "ok",
         "dsl_version": "0.1",
-        "application_version": "0.3.0",
+        "application_version": "0.4.0",
     }
 
 
@@ -113,6 +122,8 @@ def verify(request: VerificationRequest) -> VerificationResult:
         request.policy_model,
         request.claim,
         timeout_ms=request.timeout_ms,
+        high_assurance=request.high_assurance,
+        secondary_timeout_ms=request.secondary_timeout_ms,
     )
 
 
@@ -180,6 +191,8 @@ def verify_ensemble(request: EnsembleRequest) -> EnsembleVerificationResult:
             request.raw_outputs,
             required_agreement=request.required_agreement,
             timeout_ms=request.timeout_ms,
+            high_assurance=request.high_assurance,
+            secondary_timeout_ms=request.secondary_timeout_ms,
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -196,6 +209,8 @@ def verify_ensemble_batch(request: EnsembleRequest) -> BatchEnsembleResult:
             request.raw_outputs,
             required_agreement=request.required_agreement,
             timeout_ms=request.timeout_ms,
+            high_assurance=request.high_assurance,
+            secondary_timeout_ms=request.secondary_timeout_ms,
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
@@ -517,6 +532,25 @@ def edit_policy_rule(
     return _version_payload(created)
 
 
+@router.post("/policy-models/source-coverage", response_model=SourceCoverageReport)
+def source_coverage(body: SourceCoverageRequest) -> SourceCoverageReport:
+    return compute_source_coverage(
+        body.document,
+        body.policy_model,
+        minimum_accounted_ratio=body.minimum_accounted_ratio,
+    )
+
+
+@router.post("/policy-models/semantic-diff", response_model=PolicySemanticDiff)
+def semantic_diff(body: PolicySemanticDiffRequest) -> PolicySemanticDiff:
+    return compare_policy_models(
+        body.before,
+        body.after,
+        regression_claims=body.regression_claims,
+        timeout_ms=body.timeout_ms,
+    )
+
+
 @router.post("/policy-models/tests", response_model=list[PolicyTestResult])
 def run_tests(body: PolicyTestRunRequest) -> list[PolicyTestResult]:
     return list(run_policy_tests(body.policy_model, body.tests, timeout_ms=body.timeout_ms))
@@ -533,7 +567,13 @@ def record_verification(
     request: Request,
 ) -> dict[str, Any]:
     repository = _repo(request)
-    result = verify_claim(body.policy_model, body.claim, timeout_ms=body.timeout_ms)
+    result = verify_claim(
+        body.policy_model,
+        body.claim,
+        timeout_ms=body.timeout_ms,
+        high_assurance=body.high_assurance,
+        secondary_timeout_ms=body.secondary_timeout_ms,
+    )
     stored = repository.record_verification(
         module=body.policy_model,
         claim=body.claim,
@@ -571,9 +611,100 @@ def get_verification_bundle(
         ) from error
 
 
+@router.post("/verifications/refine-replay", response_model=AnswerRefinementResult)
+def refine_verification_replay(
+    body: RefinementReplayRequest,
+    request: Request,
+) -> AnswerRefinementResult:
+    if len(body.translation_rounds) < body.max_iterations + 1:
+        raise HTTPException(
+            status_code=422,
+            detail="translation_rounds must include the initial answer plus every allowed revision",
+        )
+    if len(body.revision_outputs) < body.max_iterations:
+        raise HTTPException(
+            status_code=422,
+            detail="revision_outputs must include one response per allowed revision",
+        )
+    width = len(body.translation_rounds[0])
+    if width < 1 or width > 10:
+        raise HTTPException(
+            status_code=422, detail="each translation round must contain 1-10 outputs"
+        )
+    if any(len(round_outputs) != width for round_outputs in body.translation_rounds):
+        raise HTTPException(
+            status_code=422, detail="all translation rounds must have the same width"
+        )
+
+    translator_ids: list[str] = []
+    for index, raw in enumerate(body.translation_rounds[0]):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            payload = {}
+        value = payload.get("translator_id") if isinstance(payload, dict) else None
+        translator_ids.append(
+            value if isinstance(value, str) and value else f"translator_{index + 1}"
+        )
+    if len(set(translator_ids)) != len(translator_ids):
+        raise HTTPException(
+            status_code=422, detail="translator IDs in the first round must be unique"
+        )
+
+    translators = []
+    for index, translator_id in enumerate(translator_ids):
+        responses = [round_outputs[index] for round_outputs in body.translation_rounds]
+        translators.append(
+            (
+                translator_id,
+                ClaimTranslationService(FixtureStructuredOutputProvider(responses)),
+            )
+        )
+    revision_service = AnswerRevisionService(
+        FixtureStructuredOutputProvider(list(body.revision_outputs))
+    )
+    result = refine_answer(
+        module=body.policy_model,
+        question=body.question,
+        initial_answer=body.initial_answer,
+        revision_service=revision_service,
+        translators=translators,
+        required_agreement=body.required_agreement,
+        max_iterations=body.max_iterations,
+        timeout_ms=body.timeout_ms,
+        high_assurance=body.high_assurance,
+        secondary_timeout_ms=body.secondary_timeout_ms,
+        source_text_by_span=body.source_text_by_span,
+    )
+    stored = _repo(request).record_refinement(
+        module=body.policy_model,
+        question=body.question,
+        initial_answer=body.initial_answer,
+        result=result,
+        actor=body.actor,
+    )
+    return stored.result
+
+
+@router.get("/refinements/{refinement_id}", response_model=AnswerRefinementResult)
+def get_refinement(refinement_id: str, request: Request) -> AnswerRefinementResult:
+    try:
+        return _repo(request).get_refinement(refinement_id).result
+    except StorageNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=f"refinement not found: {refinement_id}",
+        ) from error
+
+
 @router.post("/evaluations/run", response_model=EvaluationReport)
 def evaluate(body: EvaluationRunRequest) -> EvaluationReport:
-    return run_evaluation(body.cases, timeout_ms=body.timeout_ms)
+    return run_evaluation(
+        body.cases,
+        timeout_ms=body.timeout_ms,
+        high_assurance=body.high_assurance,
+        secondary_timeout_ms=body.secondary_timeout_ms,
+    )
 
 
 @router.get("/audit-events")
