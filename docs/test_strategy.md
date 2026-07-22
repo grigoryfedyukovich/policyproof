@@ -37,6 +37,7 @@ Synthetic regression success is not interchangeable with empirical reliability.
 - Solver uncertainty never becomes disagreement or validity silently.
 - Published policy versions are immutable and source-linked.
 - Cross-tenant resources are indistinguishable from missing resources.
+- Evaluation API paths cannot escape the configured storage root through traversal or symlinks.
 - Fixture labels cannot satisfy independent-human-adjudication gates.
 - Release artifacts detect tampering and bind all relevant versions.
 

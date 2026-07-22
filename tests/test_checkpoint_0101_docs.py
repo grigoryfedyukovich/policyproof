@@ -25,7 +25,7 @@ def _route_permission(route: APIRoute) -> str | None:
 
 def test_release_version_is_consistent_across_runtime_and_metadata() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert project["project"]["version"] == __version__ == "0.10.1"
+    assert project["project"]["version"] == __version__ == "0.10.2"
     app = create_app()
     health_route = next(
         route for route in app.routes if isinstance(route, APIRoute) and route.path == "/api/health"

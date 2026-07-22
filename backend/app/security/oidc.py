@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -46,12 +47,27 @@ class OIDCSettings(BaseModel):
 
     @field_validator("allowed_algorithms")
     @classmethod
-    def asymmetric_algorithms_only(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+    def signature_algorithms_only(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if not value:
             raise ValueError("at least one OIDC algorithm is required")
-        forbidden = {item for item in value if item.startswith("HS") or item.casefold() == "none"}
-        if forbidden:
-            raise ValueError("OIDC verification accepts asymmetric algorithms only")
+        supported = {
+            "RS256",
+            "RS384",
+            "RS512",
+            "PS256",
+            "PS384",
+            "PS512",
+            "ES256",
+            "ES384",
+            "ES512",
+            "EdDSA",
+        }
+        unsupported = sorted(set(value) - supported)
+        if unsupported:
+            raise ValueError(
+                "OIDC verification accepts only supported asymmetric signature algorithms: "
+                + ", ".join(unsupported)
+            )
         return tuple(dict.fromkeys(value))
 
     @classmethod
@@ -170,6 +186,36 @@ class OIDCTokenVerifier:
                 cache_seconds=settings.jwks_cache_seconds,
             )
         self.jwks_provider = jwks_provider
+        self._key_cache_lock = RLock()
+        self._key_cache_version: str | None = None
+        self._key_cache: dict[tuple[str, str], Any] = {}
+
+    def _signing_key(self, jwks: Mapping[str, Any], *, key_id: str, algorithm: str) -> Any:
+        import jwt
+
+        canonical = json.dumps(jwks, sort_keys=True, separators=(",", ":"), default=str)
+        version = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        with self._key_cache_lock:
+            if version != self._key_cache_version:
+                self._key_cache.clear()
+                self._key_cache_version = version
+            cache_key = (key_id, algorithm)
+            if cache_key in self._key_cache:
+                return self._key_cache[cache_key]
+            keys = jwks.get("keys")
+            if not isinstance(keys, list):
+                raise AuthError("OIDC JWKS does not contain a key set")
+            matching = [
+                item for item in keys if isinstance(item, dict) and item.get("kid") == key_id
+            ]
+            if len(matching) != 1:
+                raise AuthError("OIDC signing key was not found or is ambiguous")
+            try:
+                signing_key = jwt.PyJWK.from_dict(matching[0], algorithm=algorithm).key
+            except (jwt.PyJWTError, ValueError, TypeError) as error:
+                raise AuthError("OIDC signing key is invalid") from error
+            self._key_cache[cache_key] = signing_key
+            return signing_key
 
     def verify(self, token: str, *, now: int | None = None) -> Principal:
         import jwt
@@ -185,19 +231,18 @@ class OIDCTokenVerifier:
         if not isinstance(key_id, str) or not key_id:
             raise AuthError("OIDC token is missing a key id")
         jwks = self.jwks_provider.get_jwks()
-        keys = jwks.get("keys")
-        if not isinstance(keys, list):
-            raise AuthError("OIDC JWKS does not contain a key set")
-        matching = [item for item in keys if isinstance(item, dict) and item.get("kid") == key_id]
-        if len(matching) != 1:
-            raise AuthError("OIDC signing key was not found or is ambiguous")
+        signing_key = self._signing_key(jwks, key_id=key_id, algorithm=algorithm)
         try:
-            signing_key = jwt.PyJWK.from_dict(matching[0], algorithm=algorithm).key
-            options = {"require": ["exp", "iat", self.settings.subject_claim]}
+            options: dict[str, Any] = {"require": ["exp", "iat", self.settings.subject_claim]}
+            if now is not None:
+                # PyJWT validates timestamps against process wall time. Disable only
+                # those checks when a trusted explicit clock is supplied, then apply
+                # equivalent deterministic checks below.
+                options.update({"verify_exp": False, "verify_iat": False, "verify_nbf": False})
             payload = jwt.decode(
                 token,
                 key=signing_key,
-                algorithms=list(self.settings.allowed_algorithms),
+                algorithms=[algorithm],
                 audience=self.settings.audience,
                 issuer=self.settings.issuer,
                 leeway=self.settings.clock_skew_seconds,
@@ -216,6 +261,9 @@ class OIDCTokenVerifier:
                 raise AuthError("OIDC token was issued in the future")
             if expires_at < now - self.settings.clock_skew_seconds:
                 raise AuthError("OIDC token has expired")
+            not_before = payload.get("nbf")
+            if not_before is not None and int(not_before) > now + self.settings.clock_skew_seconds:
+                raise AuthError("OIDC token is not active yet")
         try:
             subject = str(_claim_at(payload, self.settings.subject_claim))
             tenant_id = str(_claim_at(payload, self.settings.tenant_claim))

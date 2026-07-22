@@ -21,7 +21,7 @@ from app.verifier.verification import verify_claim
 class AlignmentStatus(StrEnum):
     ALIGNED = "ALIGNED"
     PARTIAL = "PARTIAL"
-    DEGRADED = "DEGRADED"
+    DEGRADED = "DEGRADED"  # Legacy wire value; new results use PARTIAL with reasons.
     AMBIGUOUS = "AMBIGUOUS"
     NO_TRANSLATION = "NO_TRANSLATION"
     SOLVER_UNKNOWN = "SOLVER_UNKNOWN"
@@ -289,9 +289,9 @@ def verify_aligned_translations(
         status = AlignmentStatus.AMBIGUOUS
     elif errors or any(item.group.missing_translator_ids for item in group_results):
         # A permissive k-of-n configuration may still be accepted with one failed
-        # translator. Preserve that fact as PARTIAL instead of silently converting
-        # an accepted quorum into ambiguity.
-        status = AlignmentStatus.DEGRADED
+        # translator. PARTIAL is the single partially-accepted status; callers use
+        # degradation_reasons to distinguish intake failures from solver unknowns.
+        status = AlignmentStatus.PARTIAL
     elif not group_results:
         status = AlignmentStatus.NO_TRANSLATION
     else:

@@ -211,6 +211,57 @@ def _canonical_manifest_payload(manifest: BenchmarkPackageManifest) -> dict[str,
     return manifest.model_dump(mode="json", exclude={"content_sha256"})
 
 
+def create_benchmark_manifest(
+    *,
+    seed: int,
+    source_corpus_manifest_sha256: str,
+    case_count: int,
+    annotation_count: int,
+    adjudication_count: int,
+    required_annotations_per_case: int,
+    counts_by_split: dict[str, int],
+    counts_by_domain: dict[str, int],
+    counts_by_expected_finding: dict[str, int],
+    fixture_annotation_count: int,
+    independently_human_adjudicated: bool,
+    files: tuple[BenchmarkFile, ...],
+    package_version: str = BENCHMARK_PACKAGE_VERSION,
+    generator_version: str = BENCHMARK_GENERATOR_VERSION,
+) -> BenchmarkPackageManifest:
+    payload: dict[str, Any] = {
+        "package_version": package_version,
+        "generator_version": generator_version,
+        "seed": seed,
+        "source_corpus_manifest_sha256": source_corpus_manifest_sha256,
+        "case_count": case_count,
+        "annotation_count": annotation_count,
+        "adjudication_count": adjudication_count,
+        "required_annotations_per_case": required_annotations_per_case,
+        "counts_by_split": counts_by_split,
+        "counts_by_domain": counts_by_domain,
+        "counts_by_expected_finding": counts_by_expected_finding,
+        "fixture_annotation_count": fixture_annotation_count,
+        "independently_human_adjudicated": independently_human_adjudicated,
+        "files": files,
+    }
+    hash_payload = dict(payload)
+    hash_payload["files"] = [item.model_dump(mode="json") for item in files]
+    return BenchmarkPackageManifest(
+        **payload,
+        content_sha256=_sha256_json(hash_payload),
+    )
+
+
+def _write_jsonl(path: Path, records: Iterable[BaseModel]) -> int:
+    count = 0
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        for record in records:
+            handle.write(record.model_dump_json())
+            handle.write("\n")
+            count += 1
+    return count
+
+
 def _query_sha256(text: str) -> str:
     normalized = " ".join(_TOKEN_RE.findall(text.casefold()))
     return _sha256_bytes(normalized.encode("utf-8"))
@@ -463,10 +514,8 @@ def generate_fixture_benchmark_package(
             )
     case_path = output / "cases.jsonl"
     annotation_path = output / "annotations.jsonl"
-    case_path.write_text("".join(item.model_dump_json() + "\n" for item in cases), encoding="utf-8")
-    annotation_path.write_text(
-        "".join(item.model_dump_json() + "\n" for item in annotations), encoding="utf-8"
-    )
+    _write_jsonl(case_path, cases)
+    _write_jsonl(annotation_path, annotations)
     files = (
         BenchmarkFile(
             relative_path=case_path.name,
@@ -486,22 +535,20 @@ def generate_fixture_benchmark_package(
     finding_counts = Counter(
         finding.value for item in selected for finding in item.expected_findings
     )
-    draft = BenchmarkPackageManifest(
+    manifest = create_benchmark_manifest(
         seed=seed,
         source_corpus_manifest_sha256=_sha256_file(Path(corpus_root) / "manifest.json"),
         case_count=len(cases),
         annotation_count=len(annotations),
         adjudication_count=0,
+        required_annotations_per_case=2,
         counts_by_split=dict(Counter(item.split.value for item in cases)),
         counts_by_domain=dict(Counter(item.domain_id for item in cases)),
         counts_by_expected_finding=dict(finding_counts),
         fixture_annotation_count=len(annotations),
         independently_human_adjudicated=False,
         files=files,
-        content_sha256="0" * 64,
     )
-    content_hash = _sha256_json(_canonical_manifest_payload(draft))
-    manifest = draft.model_copy(update={"content_sha256": content_hash})
     (output / "manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
     (output / "manifest.sha256").write_text(
         f"{_sha256_file(output / 'manifest.json')}  manifest.json\n", encoding="utf-8"

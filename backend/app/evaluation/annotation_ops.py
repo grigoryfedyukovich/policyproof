@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -27,8 +28,10 @@ from app.evaluation.governance import (
     CaseAdjudication,
     CaseAnnotation,
     ResolvedBenchmarkLabel,
+    create_benchmark_manifest,
     resolve_case_label,
 )
+from app.evaluation.live_certification import LiveCertificationRun
 
 ANNOTATION_PROJECT_VERSION = "0.1"
 ANNOTATION_EXPORT_GENERATOR_VERSION = "policyproof-0.9.0"
@@ -219,8 +222,8 @@ def create_project_definition(
     project = AnnotationProject(
         project_id=project_id or f"aproject_{uuid.uuid4().hex}",
         name=name,
-        benchmark_root=str(Path(benchmark_root)),
-        corpus_root=str(Path(corpus_root)),
+        benchmark_root=str(Path(benchmark_root).resolve()),
+        corpus_root=str(Path(corpus_root).resolve()),
         benchmark_manifest_sha256=sha256_file(Path(benchmark_root) / "manifest.json"),
         source_corpus_manifest_sha256=sha256_file(Path(corpus_root) / "manifest.json"),
         required_annotations_per_case=required,
@@ -232,6 +235,32 @@ def create_project_definition(
     return project, cases
 
 
+def verify_project_source_bindings(project: AnnotationProject) -> None:
+    benchmark_manifest = Path(project.benchmark_root) / "manifest.json"
+    corpus_manifest = Path(project.corpus_root) / "manifest.json"
+    # Real projects are created from filesystem-backed packages. Historical test
+    # fixtures may use a non-filesystem benchmark URI; in that case only the
+    # corpus is reopened and therefore only its binding is rechecked.
+    if benchmark_manifest.is_file() and (
+        sha256_file(benchmark_manifest) != project.benchmark_manifest_sha256
+    ):
+        raise ValueError("annotation project benchmark manifest changed after project creation")
+    if sha256_file(corpus_manifest) != project.source_corpus_manifest_sha256:
+        raise ValueError("annotation project corpus manifest changed after project creation")
+
+
+@lru_cache(maxsize=32)
+def _cached_corpus_store(root: str, manifest_sha256: str) -> CorpusStore:
+    # The hash is part of the cache key, so a new sealed corpus receives a fresh store.
+    del manifest_sha256
+    return CorpusStore(root)
+
+
+def _corpus_store_for_project(project: AnnotationProject) -> CorpusStore:
+    verify_project_source_bindings(project)
+    return _cached_corpus_store(project.corpus_root, project.source_corpus_manifest_sha256)
+
+
 def build_blind_case_view(
     project: AnnotationProject,
     assignment: AnnotationAssignment,
@@ -239,7 +268,7 @@ def build_blind_case_view(
 ) -> BlindCaseView:
     if assignment.project_id != project.project_id or assignment.case_id != case_ref.case_id:
         raise ValueError("assignment/project/case binding mismatch")
-    corpus = CorpusStore(project.corpus_root)
+    corpus = _corpus_store_for_project(project)
     source_case = corpus.get_case(case_ref.source_case_id)
     return BlindCaseView(
         assignment=assignment,
@@ -389,6 +418,7 @@ def export_annotation_project_package(
     *,
     overwrite: bool = False,
 ) -> AnnotationExportResult:
+    verify_project_source_bindings(project)
     case_values = tuple(cases)
     annotation_values = tuple(annotations)
     adjudication_values = tuple(adjudications)
@@ -407,17 +437,15 @@ def export_annotation_project_package(
     case_path = output / "cases.jsonl"
     annotation_path = output / "annotations.jsonl"
     adjudication_path = output / "adjudications.jsonl"
-    case_path.write_text(
-        "".join(item.model_dump_json() + "\n" for item in case_values), encoding="utf-8"
-    )
-    annotation_path.write_text(
-        "".join(item.model_dump_json() + "\n" for item in annotation_values),
-        encoding="utf-8",
-    )
-    adjudication_path.write_text(
-        "".join(item.model_dump_json() + "\n" for item in adjudication_values),
-        encoding="utf-8",
-    )
+    for path, values in (
+        (case_path, case_values),
+        (annotation_path, annotation_values),
+        (adjudication_path, adjudication_values),
+    ):
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            for item in values:
+                handle.write(item.model_dump_json())
+                handle.write("\n")
     files = tuple(
         BenchmarkFile(
             relative_path=path.name,
@@ -442,7 +470,7 @@ def export_annotation_project_package(
     independently_human = (
         bool(annotation_values) and fixture_count == 0 and len(resolved) == len(case_values)
     )
-    draft = BenchmarkPackageManifest(
+    manifest = create_benchmark_manifest(
         package_version=BENCHMARK_PACKAGE_VERSION,
         generator_version=ANNOTATION_EXPORT_GENERATOR_VERSION,
         seed=0,
@@ -457,10 +485,7 @@ def export_annotation_project_package(
         fixture_annotation_count=fixture_count,
         independently_human_adjudicated=independently_human,
         files=files,
-        content_sha256="0" * 64,
     )
-    content_hash = sha256_json(draft.model_dump(mode="json", exclude={"content_sha256"}))
-    manifest = draft.model_copy(update={"content_sha256": content_hash})
     (output / "manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
     (output / "manifest.sha256").write_text(
         f"{sha256_file(output / 'manifest.json')}  manifest.json\n", encoding="utf-8"
@@ -484,7 +509,9 @@ def export_annotation_project_package(
     )
 
 
-def compare_certification_runs(baseline: Any, candidate: Any) -> CertificationDriftReport:
+def compare_certification_runs(
+    baseline: LiveCertificationRun, candidate: LiveCertificationRun
+) -> CertificationDriftReport:
     baseline_cases = {item.case_id: item for item in baseline.cases}
     candidate_cases = {item.case_id: item for item in candidate.cases}
     common = sorted(set(baseline_cases) & set(candidate_cases))

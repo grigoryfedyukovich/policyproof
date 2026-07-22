@@ -25,7 +25,6 @@ from app.evaluation.annotation_ops import (
     AnnotationProjectProgress,
     AnnotationProjectStatus,
     build_adjudication_queue,
-    compute_project_progress,
 )
 from app.evaluation.governance import BenchmarkCaseRef, CaseAdjudication, CaseAnnotation
 from app.policy_builder.builds import (
@@ -121,6 +120,13 @@ class PublicationError(ValueError):
     pass
 
 
+def _is_unique_constraint_error(error: Exception) -> bool:
+    if isinstance(error, sqlite3.IntegrityError):
+        return "UNIQUE" in str(error).upper() or "PRIMARY KEY" in str(error).upper()
+    sqlstate = getattr(error, "sqlstate", None) or getattr(error, "pgcode", None)
+    return sqlstate == "23505" or error.__class__.__name__ == "UniqueViolation"
+
+
 class SQLiteRepository:
     """Small deterministic persistence layer for the research vertical slice.
 
@@ -135,6 +141,8 @@ class SQLiteRepository:
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._audit_chain_cache: bool | None = None
+        self._audit_verified_sequence = 0
+        self._audit_verified_hash: str | None = None
         self._lint_cache: dict[str, tuple[LintFinding, ...]] = {}
         self._init_schema()
 
@@ -406,6 +414,8 @@ class SQLiteRepository:
                 ON DELETE CASCADE,
             case_id TEXT NOT NULL,
             annotator_id TEXT NOT NULL,
+            disposition TEXT NULL,
+            label_fingerprint TEXT NULL,
             payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL,
             UNIQUE(project_id, case_id, annotator_id)
@@ -417,6 +427,7 @@ class SQLiteRepository:
             project_id TEXT NOT NULL REFERENCES annotation_projects(project_id) ON DELETE CASCADE,
             case_id TEXT NOT NULL,
             adjudicator_id TEXT NOT NULL,
+            disposition TEXT NULL,
             payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL,
             UNIQUE(project_id, case_id)
@@ -447,6 +458,12 @@ class SQLiteRepository:
             self._ensure_column_unlocked("policy_build_span_jobs", "lease_owner", "TEXT NULL")
             self._ensure_column_unlocked("policy_build_span_jobs", "lease_expires_at", "TEXT NULL")
             self._ensure_column_unlocked("policy_build_span_jobs", "last_error", "TEXT NULL")
+            self._ensure_column_unlocked("benchmark_case_annotations", "disposition", "TEXT NULL")
+            self._ensure_column_unlocked(
+                "benchmark_case_annotations", "label_fingerprint", "TEXT NULL"
+            )
+            self._ensure_column_unlocked("benchmark_case_adjudications", "disposition", "TEXT NULL")
+            self._backfill_annotation_label_columns_unlocked()
 
     def _ensure_column_unlocked(self, table: str, column: str, definition: str) -> None:
         columns = {
@@ -455,6 +472,35 @@ class SQLiteRepository:
         }
         if column not in columns:
             self._connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    def _backfill_annotation_label_columns_unlocked(self) -> None:
+        annotation_rows = self._connection.execute(
+            """SELECT annotation_id, payload_json FROM benchmark_case_annotations
+               WHERE disposition IS NULL"""
+        ).fetchall()
+        for row in annotation_rows:
+            annotation = CaseAnnotation.model_validate_json(row["payload_json"])
+            self._connection.execute(
+                """UPDATE benchmark_case_annotations
+                   SET disposition = ?, label_fingerprint = ?
+                   WHERE annotation_id = ?""",
+                (
+                    annotation.disposition.value,
+                    annotation.label_fingerprint(),
+                    row["annotation_id"],
+                ),
+            )
+        adjudication_rows = self._connection.execute(
+            """SELECT adjudication_id, payload_json FROM benchmark_case_adjudications
+               WHERE disposition IS NULL"""
+        ).fetchall()
+        for row in adjudication_rows:
+            adjudication = CaseAdjudication.model_validate_json(row["payload_json"])
+            self._connection.execute(
+                """UPDATE benchmark_case_adjudications SET disposition = ?
+                   WHERE adjudication_id = ?""",
+                (adjudication.disposition.value, row["adjudication_id"]),
+            )
 
     def _append_audit_unlocked(
         self,
@@ -1933,18 +1979,38 @@ class SQLiteRepository:
             rows = self._connection.execute(query, params).fetchall()
         return [self._audit_event_from_row(row) for row in rows]
 
-    def verify_audit_chain(self, *, force: bool = False) -> bool:
+    def verify_audit_chain(self, *, force: bool = False, full: bool = False) -> bool:
+        """Verify the append-only hash chain.
+
+        Normal checks use the cached verified watermark and inspect only newly
+        appended rows. ``force=True`` bypasses the Boolean result cache but still
+        verifies incrementally. ``full=True`` performs an explicit genesis-to-head
+        audit and should be reserved for offline or scheduled integrity jobs.
+        """
+
         with self._lock:
-            if self._audit_chain_cache is not None and not force:
+            if self._audit_chain_cache is not None and not force and not full:
                 return self._audit_chain_cache
-            rows = self._connection.execute(
-                "SELECT * FROM audit_events ORDER BY sequence"
-            ).fetchall()
-        previous_hash: str | None = None
+            if full or self._audit_verified_sequence == 0:
+                rows = self._connection.execute(
+                    "SELECT * FROM audit_events ORDER BY sequence"
+                ).fetchall()
+                previous_hash: str | None = None
+                last_sequence = 0
+            else:
+                rows = self._connection.execute(
+                    "SELECT * FROM audit_events WHERE sequence > ? ORDER BY sequence",
+                    (self._audit_verified_sequence,),
+                ).fetchall()
+                previous_hash = self._audit_verified_hash
+                last_sequence = self._audit_verified_sequence
         for row in rows:
             if row["previous_hash"] != previous_hash:
                 with self._lock:
                     self._audit_chain_cache = False
+                    if full:
+                        self._audit_verified_sequence = 0
+                        self._audit_verified_hash = None
                 return False
             payload = json.loads(row["payload_json"])
             material = _canonical_json(
@@ -1963,9 +2029,15 @@ class SQLiteRepository:
             if expected != row["event_hash"]:
                 with self._lock:
                     self._audit_chain_cache = False
+                    if full:
+                        self._audit_verified_sequence = 0
+                        self._audit_verified_hash = None
                 return False
-            previous_hash = row["event_hash"]
+            previous_hash = str(row["event_hash"])
+            last_sequence = int(row["sequence"])
         with self._lock:
+            self._audit_verified_sequence = last_sequence
+            self._audit_verified_hash = previous_hash
             self._audit_chain_cache = True
         return True
 
@@ -2434,6 +2506,24 @@ class SQLiteRepository:
             raise StorageNotFoundError(f"{project_id}:{case_id}")
         return BenchmarkCaseRef.model_validate_json(row["payload_json"])
 
+    def get_annotation_case_context(
+        self, project_id: str, case_id: str
+    ) -> tuple[AnnotationProject, BenchmarkCaseRef]:
+        with self._lock:
+            row = self._connection.execute(
+                """SELECT p.*, c.payload_json AS case_payload_json
+                   FROM annotation_projects p
+                   JOIN annotation_project_cases c ON c.project_id = p.project_id
+                   WHERE p.project_id = ? AND c.case_id = ?""",
+                (project_id, case_id),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(f"{project_id}:{case_id}")
+        return (
+            self._annotation_project_from_row(row),
+            BenchmarkCaseRef.model_validate_json(row["case_payload_json"]),
+        )
+
     def set_annotation_project_status(
         self,
         project_id: str,
@@ -2525,6 +2615,7 @@ class SQLiteRepository:
             if split is not None:
                 split_clause = " AND c.split = ?"
                 parameters.append(split)
+            parameters.append(AnnotationAssignmentStatus.RELEASED.value)
             row = self._connection.execute(
                 f"""SELECT c.*
                     FROM annotation_project_cases c
@@ -2542,7 +2633,7 @@ class SQLiteRepository:
                        WHERE ba.project_id = c.project_id AND ba.case_id = c.case_id),
                       (SELECT COUNT(*) FROM annotation_assignments aa
                        WHERE aa.project_id = c.project_id AND aa.case_id = c.case_id
-                         AND aa.status != '{AnnotationAssignmentStatus.RELEASED.value}'),
+                         AND aa.status != ?),
                       c.case_id
                     LIMIT 1""",
                 tuple(parameters),
@@ -2615,7 +2706,7 @@ class SQLiteRepository:
         if assignment.status != AnnotationAssignmentStatus.ASSIGNED:
             raise StorageConflictError("only assigned work may be released")
         with self._lock, self._connection:
-            self._connection.execute(
+            result = self._connection.execute(
                 """UPDATE annotation_assignments SET status = ?
                    WHERE assignment_id = ? AND status = ?""",
                 (
@@ -2624,6 +2715,10 @@ class SQLiteRepository:
                     AnnotationAssignmentStatus.ASSIGNED.value,
                 ),
             )
+            if result.rowcount != 1:
+                raise StorageConflictError(
+                    "annotation assignment already released or changed concurrently"
+                )
             self._append_audit_unlocked(
                 event_type="ANNOTATION_ASSIGNMENT_RELEASED",
                 actor=actor,
@@ -2654,21 +2749,30 @@ class SQLiteRepository:
             raise ValueError("human annotation workflow cannot submit fixture annotations")
         completed_at = _utcnow()
         with self._lock, self._connection:
-            self._connection.execute(
-                """INSERT INTO benchmark_case_annotations
-                   (annotation_id, project_id, assignment_id, case_id, annotator_id,
-                    payload_json, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    annotation.annotation_id,
-                    assignment.project_id,
-                    assignment_id,
-                    annotation.case_id,
-                    annotation.annotator_id,
-                    annotation.model_dump_json(),
-                    annotation.created_at,
-                ),
-            )
+            try:
+                self._connection.execute(
+                    """INSERT INTO benchmark_case_annotations
+                       (annotation_id, project_id, assignment_id, case_id, annotator_id,
+                        disposition, label_fingerprint, payload_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        annotation.annotation_id,
+                        assignment.project_id,
+                        assignment_id,
+                        annotation.case_id,
+                        annotation.annotator_id,
+                        annotation.disposition.value,
+                        annotation.label_fingerprint(),
+                        annotation.model_dump_json(),
+                        annotation.created_at,
+                    ),
+                )
+            except Exception as error:
+                if _is_unique_constraint_error(error):
+                    raise StorageConflictError(
+                        "annotation already submitted for this project case"
+                    ) from error
+                raise
             result = self._connection.execute(
                 """UPDATE annotation_assignments
                    SET status = ?, completed_at = ?
@@ -2734,19 +2838,28 @@ class SQLiteRepository:
         if not set(adjudication.resolved_annotation_ids).issubset(known_ids):
             raise ValueError("adjudication references unknown project annotations")
         with self._lock, self._connection:
-            self._connection.execute(
-                """INSERT INTO benchmark_case_adjudications
-                   (adjudication_id, project_id, case_id, adjudicator_id, payload_json, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (
-                    adjudication.adjudication_id,
-                    project_id,
-                    adjudication.case_id,
-                    adjudication.adjudicator_id,
-                    adjudication.model_dump_json(),
-                    adjudication.created_at,
-                ),
-            )
+            try:
+                self._connection.execute(
+                    """INSERT INTO benchmark_case_adjudications
+                       (adjudication_id, project_id, case_id, adjudicator_id, disposition,
+                        payload_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        adjudication.adjudication_id,
+                        project_id,
+                        adjudication.case_id,
+                        adjudication.adjudicator_id,
+                        adjudication.disposition.value,
+                        adjudication.model_dump_json(),
+                        adjudication.created_at,
+                    ),
+                )
+            except Exception as error:
+                if _is_unique_constraint_error(error):
+                    raise StorageConflictError(
+                        "adjudication already submitted for this project case"
+                    ) from error
+                raise
             self._append_audit_unlocked(
                 event_type="BENCHMARK_CASE_ADJUDICATED",
                 actor=actor,
@@ -2771,12 +2884,97 @@ class SQLiteRepository:
 
     def get_annotation_project_progress(self, project_id: str) -> AnnotationProjectProgress:
         project = self.get_annotation_project(project_id)
-        return compute_project_progress(
-            project,
-            self.list_annotation_project_cases(project_id),
-            self.list_annotation_assignments(project_id),
-            self.list_case_annotations(project_id),
-            self.list_case_adjudications(project_id),
+        with self._lock:
+            rows = self._connection.execute(
+                """WITH annotation_summary AS (
+                       SELECT case_id, COUNT(DISTINCT annotator_id) AS annotator_count,
+                              COUNT(DISTINCT disposition) AS disposition_count,
+                              COUNT(DISTINCT label_fingerprint) AS fingerprint_count,
+                              MIN(disposition) AS disposition
+                       FROM benchmark_case_annotations
+                       WHERE project_id = ?
+                       GROUP BY case_id
+                   ), adjudication_summary AS (
+                       SELECT case_id, MIN(disposition) AS disposition
+                       FROM benchmark_case_adjudications
+                       WHERE project_id = ?
+                       GROUP BY case_id
+                   )
+                   SELECT c.case_id, c.split, c.domain_id,
+                          COALESCE(a.annotator_count, 0) AS annotator_count,
+                          COALESCE(a.disposition_count, 0) AS disposition_count,
+                          COALESCE(a.fingerprint_count, 0) AS fingerprint_count,
+                          a.disposition AS annotation_disposition,
+                          d.case_id IS NOT NULL AS adjudicated,
+                          d.disposition AS adjudication_disposition,
+                          (SELECT COUNT(*) FROM annotation_assignments
+                           WHERE project_id = ? AND status = ?) AS assigned_count,
+                          (SELECT COUNT(*) FROM annotation_assignments
+                           WHERE project_id = ? AND status = ?) AS completed_assignment_count,
+                          (SELECT COUNT(*) FROM benchmark_case_annotations
+                           WHERE project_id = ?) AS annotation_count
+                   FROM annotation_project_cases c
+                   LEFT JOIN annotation_summary a ON a.case_id = c.case_id
+                   LEFT JOIN adjudication_summary d ON d.case_id = c.case_id
+                   WHERE c.project_id = ?
+                   ORDER BY c.case_id""",
+                (
+                    project_id,
+                    project_id,
+                    project_id,
+                    AnnotationAssignmentStatus.ASSIGNED.value,
+                    project_id,
+                    AnnotationAssignmentStatus.COMPLETED.value,
+                    project_id,
+                    project_id,
+                ),
+            ).fetchall()
+        if not rows:
+            raise StorageNotFoundError(project_id)
+        consensus_count = 0
+        adjudicated_count = 0
+        unresolved_count = 0
+        excluded_count = 0
+        counts_by_split: dict[str, int] = {}
+        counts_by_domain: dict[str, int] = {}
+        for row in rows:
+            split = str(row["split"])
+            domain = str(row["domain_id"])
+            counts_by_split[split] = counts_by_split.get(split, 0) + 1
+            counts_by_domain[domain] = counts_by_domain.get(domain, 0) + 1
+            if bool(row["adjudicated"]):
+                resolved = True
+                adjudicated_count += 1
+                disposition = row["adjudication_disposition"]
+            else:
+                enough = int(row["annotator_count"]) >= project.required_annotations_per_case
+                same_disposition = int(row["disposition_count"]) == 1
+                disposition = row["annotation_disposition"]
+                same_label = disposition != "ACCEPT" or int(row["fingerprint_count"]) == 1
+                resolved = enough and same_disposition and same_label
+                if resolved:
+                    consensus_count += 1
+            if not resolved:
+                unresolved_count += 1
+            elif disposition == "EXCLUDE":
+                excluded_count += 1
+        annotation_count = int(rows[0]["annotation_count"])
+        target = len(rows) * project.required_annotations_per_case
+        return AnnotationProjectProgress(
+            project_id=project.project_id,
+            status=project.status,
+            case_count=len(rows),
+            required_annotations_per_case=project.required_annotations_per_case,
+            assigned_count=int(rows[0]["assigned_count"]),
+            completed_assignment_count=int(rows[0]["completed_assignment_count"]),
+            annotation_count=annotation_count,
+            consensus_count=consensus_count,
+            adjudicated_count=adjudicated_count,
+            unresolved_count=unresolved_count,
+            excluded_count=excluded_count,
+            completion_ratio=min(1.0, annotation_count / target) if target else 0.0,
+            counts_by_split=counts_by_split,
+            counts_by_domain=counts_by_domain,
         )
 
     def get_adjudication_queue(self, project_id: str) -> tuple[Any, ...]:

@@ -85,8 +85,12 @@ class PostgresRepository(SQLiteRepository):
         raw = psycopg.connect(dsn, row_factory=dict_row)
         self._connection = _PsycopgCompatConnection(raw)  # type: ignore[assignment]
         self._audit_chain_cache = None
+        self._audit_verified_sequence = 0
+        self._audit_verified_hash = None
         if auto_migrate:
             self._init_schema()
+            with self._lock, self._connection:
+                self._backfill_annotation_label_columns_unlocked()
         # Direct repository operations are privileged maintenance operations.
         # Request handling overrides this transaction-locally with a tenant ID.
         self._connection.execute("SELECT set_config('policyproof.bypass_rls', 'on', false)")

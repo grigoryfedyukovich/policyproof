@@ -48,6 +48,14 @@ Supply an `OCRProvider` to `create_app(ocr_provider=...)`. The provider receives
 
 The application does not rasterize PDFs. The adapter is responsible for rendering and OCR in an isolated worker or external service. Low-confidence output is never imported.
 
+## Evaluation storage sandbox
+
+```bash
+export POLICYPROOF_EVAL_ROOT='/var/lib/policyproof/evals'
+```
+
+All filesystem-backed evaluation API paths are resolved below this root. Absolute paths are accepted only when they resolve inside the root. Traversal, symlink escape, and using the root itself as an overwrite target are rejected. Production deployments should mount this directory as a dedicated volume or replace the filesystem adapter with content-addressed object storage.
+
 ## Required integration tests
 
 Before a production release:

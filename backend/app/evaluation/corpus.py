@@ -1146,47 +1146,32 @@ def _write_jsonl_shards(
     directory = root / record_type
     directory.mkdir(parents=True, exist_ok=True)
     shards: list[CorpusShard] = []
-    handle = None
-    path: Path | None = None
-    count = 0
-    shard_index = -1
-    try:
-        for record in records:
-            if count % shard_size == 0:
-                if handle is not None and path is not None:
-                    handle.close()
-                    shard_count = shard_size
-                    shards.append(
-                        CorpusShard(
-                            record_type=record_type,
-                            relative_path=str(path.relative_to(root)),
-                            record_count=shard_count,
-                            byte_count=path.stat().st_size,
-                            sha256=_sha256_file(path),
-                        )
-                    )
-                shard_index += 1
-                path = directory / f"part-{shard_index:05d}.jsonl"
-                handle = path.open("w", encoding="utf-8", newline="\n")
-            assert handle is not None
-            handle.write(record.model_dump_json())
-            handle.write("\n")
-            count += 1
-    finally:
-        if handle is not None and path is not None:
-            handle.close()
-            remainder = count % shard_size
-            final_count = remainder if remainder else (shard_size if count else 0)
-            if final_count:
-                shards.append(
-                    CorpusShard(
-                        record_type=record_type,
-                        relative_path=str(path.relative_to(root)),
-                        record_count=final_count,
-                        byte_count=path.stat().st_size,
-                        sha256=_sha256_file(path),
-                    )
-                )
+    iterator = iter(records)
+    shard_index = 0
+    while True:
+        batch: list[BaseModel] = []
+        for _ in range(shard_size):
+            try:
+                batch.append(next(iterator))
+            except StopIteration:
+                break
+        if not batch:
+            break
+        path = directory / f"part-{shard_index:05d}.jsonl"
+        with path.open("w", encoding="utf-8", newline="\n") as handle:
+            for record in batch:
+                handle.write(record.model_dump_json())
+                handle.write("\n")
+        shards.append(
+            CorpusShard(
+                record_type=record_type,
+                relative_path=str(path.relative_to(root)),
+                record_count=len(batch),
+                byte_count=path.stat().st_size,
+                sha256=_sha256_file(path),
+            )
+        )
+        shard_index += 1
     return tuple(shards)
 
 

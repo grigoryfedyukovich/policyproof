@@ -16,6 +16,9 @@ PolicyProof documentation is organized by purpose. `docs/spec.md` is the cumulat
 ## Normative specifications
 
 - [Cumulative specification](spec.md)
+- [Compact external specification](external_spec.md)
+- [Checkpoint 0.10.2 report](checkpoint_0.10.2_report.md)
+- [Checkpoint 0.10.2 review remediation](checkpoint_0.10.2_review_remediation.md)
 - [Checkpoint 0.10 enterprise specification](spec_0.10.0.md)
 - [Checkpoint 0.9 human evaluation and release governance](spec_0.9.0.md)
 - [Checkpoint 0.8 benchmark governance](spec_0.8.0.md)

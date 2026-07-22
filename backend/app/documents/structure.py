@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.documents.models import NormalizedDocument, SourceSpan, SpanKind
-from app.documents.normalization import normalize_document, sha256_text
+from app.documents.normalization import normalize_document, normalize_text, sha256_text
 
 _HEADING_TEXT = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*$")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)*)\s*[.):-]?\s+(.+)$")
@@ -522,9 +522,8 @@ def parse_pdf_bytes(
 
     parts: list[str] = []
     gaps: list[ExtractionGap] = []
-    page_ranges: list[tuple[int, int, int]] = []
+    page_numbers: list[int] = []
     visual_fragments: list[VisualTextFragment] = []
-    cursor = 0
     ocr_page_count = 0
     for page_number, page in enumerate(reader.pages, start=1):
         page_fragments: list[VisualTextFragment] = []
@@ -626,13 +625,20 @@ def parse_pdf_bytes(
             )
             continue
         visual_fragments.extend(page_fragments)
-        if parts:
+        normalized_page = normalize_text(extracted)
+        if not normalized_page:
+            continue
+        parts.append(normalized_page)
+        page_numbers.append(page_number)
+    text = "\n\n".join(parts)
+    page_ranges: list[tuple[int, int, int]] = []
+    cursor = 0
+    for index, (page_number, normalized_page) in enumerate(zip(page_numbers, parts, strict=True)):
+        if index:
             cursor += 2
         start = cursor
-        parts.append(extracted)
-        cursor += len(extracted)
+        cursor += len(normalized_page)
         page_ranges.append((page_number, start, cursor))
-    text = "\n\n".join(parts)
     resolved_metadata = dict(metadata or {})
     resolved_metadata.update(
         {

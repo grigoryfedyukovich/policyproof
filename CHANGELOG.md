@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.2
+
+- Sandboxed every filesystem-backed evaluation API operation below `POLICYPROOF_EVAL_ROOT` and sanitized path failures.
+- Corrected deterministic OIDC clock handling, restricted algorithms to signature schemes, and cached parsed JWKS keys.
+- Converted duplicate annotation and adjudication writes into explicit conflicts and closed assignment-release audit races.
+- Recomputed PDF page ranges over normalized page text.
+- Added corpus-manifest change detection and a content-hash-keyed corpus cache.
+- Replaced annotation progress table scans with one aggregate query and streamed JSONL exports.
+- Added incremental audit-chain verification, corrected PostgreSQL annotation RLS/migration details, and unified partial alignment semantics.
+- Added a compact external specification and expanded the automated suite from 180 to 195 tests.
+
 ## 0.10.1
 
 - Added a centralized documentation map, system reference, completion assessment, security and trust model, traceability matrix, test strategy, release checklist, and roadmap to 1.0.

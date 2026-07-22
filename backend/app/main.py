@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from app import __version__
 from app.api.routes import router
 from app.documents.structure import OCRProvider
+from app.evaluation.paths import EvaluationPathSandbox
 from app.observability.telemetry import metric_registry
 from app.policy_builder.embedding_provider import create_embedding_backend_from_env
 from app.policy_builder.retrieval import EmbeddingBackend
@@ -44,6 +45,7 @@ def create_app(
     oidc_settings: OIDCSettings | None = None,
     embedding_backend: EmbeddingBackend | None = None,
     ocr_provider: OCRProvider | None = None,
+    evaluation_root: str | Path | None = None,
 ) -> FastAPI:
     settings = AuthSettings.from_env()
     if auth_required is not None or auth_secret is not None:
@@ -63,6 +65,11 @@ def create_app(
         token_service = TokenService(settings)
         verifier = token_service
     resolved_embedding_backend = embedding_backend or create_embedding_backend_from_env()
+    evaluation_paths = (
+        EvaluationPathSandbox(Path(evaluation_root))
+        if evaluation_root is not None
+        else EvaluationPathSandbox.from_env()
+    )
     resolved_location = database_url or db_path
     initial_repository = create_repository(resolved_location)
     if not settings.required:
@@ -88,6 +95,7 @@ def create_app(
         application.state.token_verifier = verifier
         application.state.embedding_backend = resolved_embedding_backend
         application.state.ocr_provider = ocr_provider
+        application.state.evaluation_paths = evaluation_paths
         try:
             yield
         finally:
@@ -107,6 +115,7 @@ def create_app(
     application.state.token_verifier = verifier
     application.state.embedding_backend = resolved_embedding_backend
     application.state.ocr_provider = ocr_provider
+    application.state.evaluation_paths = evaluation_paths
 
     install_authentication_middleware(
         application,

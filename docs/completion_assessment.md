@@ -1,4 +1,4 @@
-# Completion assessment — checkpoint 0.10.1
+# Completion assessment — checkpoint 0.10.2
 
 ## Executive assessment
 
@@ -26,7 +26,7 @@ The main remaining risk is no longer the existence of core features. It is wheth
 - Conservative verdicts that abstain on ambiguity, complexity, and solver uncertainty.
 - Source-bound policy construction, human review, test suites, publication gates, and immutable versions.
 - Redundant translation, semantic alignment, answer refinement, evidence bundles, and audit chains.
-- Multi-tenant authentication, RBAC, token revocation, PostgreSQL RLS design, and process isolation.
+- Multi-tenant authentication, RBAC, token revocation, PostgreSQL RLS design, process isolation, and sandboxed evaluation storage.
 - Synthetic corpus, benchmark governance, annotation workflow, certification drift, and signed release attestations.
 
 ## What blocks a 1.0 production claim

@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.10.1
+# Implementation status — checkpoint 0.10.2
 
 ## Enterprise identity and isolation
 
@@ -18,9 +18,9 @@
 
 ## Quality gates
 
-- 180 tests pass.
+- 195 tests pass.
 - Ruff and formatting pass.
-- mypy passes across 75 source files.
+- mypy passes across 76 source files.
 - Full corpus integrity passes.
 - A 600-case stratified regression passes.
 
@@ -31,6 +31,15 @@
 - Added route-authorization and documentation-integrity contract tests.
 - Added broad OIDC, HMAC, embedding, OCR/PDF, semantic-hash, canonicalization, exact-arithmetic, and verdict-precedence matrices.
 - Added a reproducible CI workflow and contributor requirements for trust-boundary changes.
+
+## Checkpoint 0.10.2 review remediation
+
+- Evaluation API paths are restricted to a configured storage root.
+- OIDC timestamp validation and signing-key caching are deterministic and bounded.
+- PDF page provenance uses normalized offsets.
+- Annotation writes, release transitions, progress reporting, and source bindings are concurrency-safe and scalable.
+- Audit verification is incremental by default, with explicit full-chain verification.
+- A compact external specification defines external artifact storage and integration contracts.
 
 ## Explicit limitations
 

@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.10.1 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.10.2 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.10.1
+## Implemented through 0.10.2
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -69,7 +69,9 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Hybrid PDF/OCR ingestion with page ranges, visual bounding boxes, confidence gates, and explicit extraction gaps.
 - Strict learned-embedding adapter with batching, normalized vectors, environment-based selection, and fallback warnings.
 - Content-addressed retrieval certification with top-1 accuracy, recall@k, MRR, case rankings, and release thresholds.
-- 180 automated tests plus Ruff and mypy quality gates.
+- Sandboxed evaluation artifact paths under `POLICYPROOF_EVAL_ROOT`, with traversal and symlink escape prevention.
+- Deterministic OIDC clocks, parsed JWKS key caching, normalized PDF page ranges, conflict-safe annotation writes, incremental audit verification, and aggregate annotation progress.
+- 195 automated tests plus Ruff and mypy quality gates.
 
 ## Documentation
 

@@ -285,8 +285,8 @@ class TenantScopedRepository:
             return self.repository.list_audit_events(aggregate_id=aggregate_id, limit=limit)
         return self.repository.list_audit_events_for_tenant(tenant_id=self.tenant_id, limit=limit)
 
-    def verify_audit_chain(self, *, force: bool = False) -> bool:
-        return self.repository.verify_audit_chain(force=force)
+    def verify_audit_chain(self, *, force: bool = False, full: bool = False) -> bool:
+        return self.repository.verify_audit_chain(force=force, full=full)
 
     def audit_chain_head(self) -> str | None:
         return self.repository.audit_chain_head()
@@ -313,6 +313,10 @@ class TenantScopedRepository:
     def get_annotation_project_case(self, project_id: str, case_id: str) -> Any:
         self._assert("ANNOTATION_PROJECT", project_id)
         return self.repository.get_annotation_project_case(project_id, case_id)
+
+    def get_annotation_case_context(self, project_id: str, case_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.get_annotation_case_context(project_id, case_id)
 
     def set_annotation_project_status(self, project_id: str, status: Any, *, actor: str) -> Any:
         self._assert("ANNOTATION_PROJECT", project_id)

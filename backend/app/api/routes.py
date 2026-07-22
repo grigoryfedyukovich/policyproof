@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, cast
+from typing import Any, NoReturn, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
@@ -98,6 +98,7 @@ from app.evaluation.live_certification import (
     LiveCertificationRun,
     run_corpus_live_certification_replay,
 )
+from app.evaluation.paths import EvaluationPathError, EvaluationPathSandbox
 from app.evaluation.pilot import PilotBenchmarkReport, run_pilot_benchmark
 from app.llm.intake import TranslationIntakeError, parse_translation_output
 from app.llm.provider import FixtureStructuredOutputProvider
@@ -174,6 +175,21 @@ def _repo(request: Request) -> TenantScopedRepository:
     return cast(TenantScopedRepository, repository)
 
 
+def _evaluation_paths(request: Request) -> EvaluationPathSandbox:
+    sandbox = getattr(request.app.state, "evaluation_paths", None)
+    if sandbox is None:
+        raise HTTPException(status_code=503, detail="evaluation storage is not configured")
+    return cast(EvaluationPathSandbox, sandbox)
+
+
+def _raise_evaluation_error(error: Exception, *, status_code: int = 422) -> NoReturn:
+    if isinstance(error, (EvaluationPathError, FileNotFoundError, FileExistsError)):
+        detail = "evaluation path is invalid or unavailable"
+    else:
+        detail = str(error)
+    raise HTTPException(status_code=status_code, detail=detail) from error
+
+
 def _principal(request: Request) -> Principal:
     principal = getattr(request.state, "principal", None)
     if principal is None:
@@ -222,7 +238,7 @@ def health() -> dict[str, str]:
         "status": "ok",
         "dsl_version": "0.1",
         "application_version": __version__,
-        "checkpoint_version": "0.10.1",
+        "checkpoint_version": "0.10.2",
     }
 
 
@@ -1178,17 +1194,18 @@ def evaluate(body: EvaluationRunRequest) -> EvaluationReport:
     response_model=PilotBenchmarkReport,
     dependencies=[Depends(require_permission(Permission.VERIFY))],
 )
-def run_pilot_evaluation(body: PilotBenchmarkRunRequest) -> PilotBenchmarkReport:
+def run_pilot_evaluation(body: PilotBenchmarkRunRequest, request: Request) -> PilotBenchmarkReport:
     try:
+        paths = _evaluation_paths(request)
         return run_pilot_benchmark(
-            body.corpus_root,
-            body.manifest_path,
+            paths.input_directory(body.corpus_root),
+            paths.input_file(body.manifest_path),
             limit=body.limit,
             timeout_ms=body.timeout_ms,
             high_assurance=body.high_assurance,
         )
-    except (FileNotFoundError, ValueError) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (EvaluationPathError, FileNotFoundError, ValueError) as error:
+        _raise_evaluation_error(error, status_code=422)
 
 
 @router.post(
@@ -1197,18 +1214,19 @@ def run_pilot_evaluation(body: PilotBenchmarkRunRequest) -> PilotBenchmarkReport
     dependencies=[Depends(require_permission(Permission.MANAGE_TENANT))],
 )
 def generate_benchmark_fixture(
-    body: BenchmarkFixtureGenerateRequest,
+    body: BenchmarkFixtureGenerateRequest, request: Request
 ) -> BenchmarkPackageManifest:
     try:
+        paths = _evaluation_paths(request)
         return generate_fixture_benchmark_package(
-            body.corpus_root,
-            body.output_root,
+            paths.input_directory(body.corpus_root),
+            paths.output_directory(body.output_root),
             case_count=body.case_count,
             seed=body.seed,
             overwrite=body.overwrite,
         )
-    except (FileNotFoundError, FileExistsError, ValueError) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (EvaluationPathError, FileNotFoundError, FileExistsError, ValueError) as error:
+        _raise_evaluation_error(error, status_code=422)
 
 
 @router.post(
@@ -1217,15 +1235,17 @@ def generate_benchmark_fixture(
     dependencies=[Depends(require_permission(Permission.VERIFY))],
 )
 def validate_benchmark_package(
-    body: BenchmarkPackageValidateRequest,
+    body: BenchmarkPackageValidateRequest, request: Request
 ) -> BenchmarkValidationReport:
     try:
-        return BenchmarkPackageStore(body.benchmark_root).verify_integrity(
-            source_corpus_root=body.corpus_root,
+        paths = _evaluation_paths(request)
+        corpus_root = None if body.corpus_root is None else paths.input_directory(body.corpus_root)
+        return BenchmarkPackageStore(paths.input_directory(body.benchmark_root)).verify_integrity(
+            source_corpus_root=corpus_root,
             leakage_threshold=body.leakage_threshold,
         )
-    except (FileNotFoundError, ValueError) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (EvaluationPathError, FileNotFoundError, ValueError) as error:
+        _raise_evaluation_error(error, status_code=422)
 
 
 @router.post(
@@ -1234,20 +1254,21 @@ def validate_benchmark_package(
     dependencies=[Depends(require_permission(Permission.VERIFY))],
 )
 def live_certification_replay(
-    body: LiveCertificationReplayRequest,
+    body: LiveCertificationReplayRequest, request: Request
 ) -> LiveCertificationRun:
     try:
+        paths = _evaluation_paths(request)
         return run_corpus_live_certification_replay(
-            body.corpus_root,
-            body.benchmark_root,
+            str(paths.input_directory(body.corpus_root)),
+            str(paths.input_directory(body.benchmark_root)),
             run_id=body.run_id,
             split=body.split,
             limit=body.limit,
             repetitions=body.repetitions,
             timeout_ms=body.timeout_ms,
         )
-    except (FileNotFoundError, ValueError) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (EvaluationPathError, FileNotFoundError, ValueError) as error:
+        _raise_evaluation_error(error, status_code=422)
 
 
 @router.post(
@@ -1260,16 +1281,17 @@ def create_annotation_project(
     body: AnnotationProjectCreateRequest,
 ) -> AnnotationProject:
     try:
+        paths = _evaluation_paths(request)
         project, cases = create_project_definition(
             name=body.name,
-            benchmark_root=body.benchmark_root,
-            corpus_root=body.corpus_root,
+            benchmark_root=paths.input_directory(body.benchmark_root),
+            corpus_root=paths.input_directory(body.corpus_root),
             created_by=_actor(request),
             required_annotations_per_case=body.required_annotations_per_case,
         )
         return _repo(request).create_annotation_project(project, cases, actor=_actor(request))
-    except (FileNotFoundError, ValueError, StorageConflictError) as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+    except (EvaluationPathError, FileNotFoundError, ValueError, StorageConflictError) as error:
+        _raise_evaluation_error(error, status_code=422)
 
 
 @router.get(
@@ -1338,8 +1360,9 @@ def claim_annotation_case(
         )
         if assignment is None:
             return None
-        project = _repo(request).get_annotation_project(project_id)
-        case_ref = _repo(request).get_annotation_project_case(project_id, assignment.case_id)
+        project, case_ref = _repo(request).get_annotation_case_context(
+            project_id, assignment.case_id
+        )
         return build_blind_case_view(project, assignment, case_ref)
     except StorageNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -1357,8 +1380,7 @@ def get_annotation_case(request: Request, assignment_id: str) -> BlindCaseView:
         assignment = _repo(request).get_annotation_assignment(assignment_id)
         if assignment.annotator_id != _actor(request):
             raise HTTPException(status_code=404, detail="assignment not found")
-        project = _repo(request).get_annotation_project(assignment.project_id)
-        case_ref = _repo(request).get_annotation_project_case(
+        project, case_ref = _repo(request).get_annotation_case_context(
             assignment.project_id, assignment.case_id
         )
         return build_blind_case_view(project, assignment, case_ref)
@@ -1483,13 +1505,13 @@ def export_annotation_project(
             _repo(request).list_annotation_project_cases(project_id),
             _repo(request).list_case_annotations(project_id),
             _repo(request).list_case_adjudications(project_id),
-            body.output_root,
+            _evaluation_paths(request).output_directory(body.output_root),
             overwrite=body.overwrite,
         )
     except StorageNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    except (StorageConflictError, FileExistsError, ValueError) as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (StorageConflictError, EvaluationPathError, FileExistsError, ValueError) as error:
+        _raise_evaluation_error(error, status_code=409)
 
 
 @router.post(
@@ -1555,8 +1577,8 @@ def audit_events(
 @router.get(
     "/audit-events/verify", dependencies=[Depends(require_permission(Permission.VIEW_AUDIT))]
 )
-def verify_audit_events(request: Request) -> dict[str, bool]:
-    return {"chain_valid": _repo(request).verify_audit_chain(force=True)}
+def verify_audit_events(request: Request, full: bool = Query(default=False)) -> dict[str, bool]:
+    return {"chain_valid": _repo(request).verify_audit_chain(force=True, full=full)}
 
 
 @router.get("/session", dependencies=[Depends(require_permission(Permission.READ))])
