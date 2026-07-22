@@ -34,12 +34,22 @@
     .wide { grid-column:1 / -1; }
     mark { background:#fef0c7; border-radius:3px; padding:0 1px; }
     .job { display:flex; justify-content:space-between; gap:12px; border-bottom:1px solid #e4e7ec; padding:8px 0; }
+    .review-grid { display:grid; gap:10px; margin-top:12px; }
+    .review-target { border:1px solid #e4e7ec; border-radius:10px; padding:12px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:start; }
+    .review-target h3 { margin:0 0 5px; }
+    .review-actions { display:flex; gap:6px; flex-wrap:wrap; }
+    .review-actions button { margin:0; padding:7px 10px; }
+    .review-actions .reject { background:#b42318; }
+    .badge { display:inline-block; border-radius:999px; padding:3px 8px; background:#eef4ff; font-size:12px; }
+    .metric-row { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:12px; }
+    .metric { border:1px solid #e4e7ec; border-radius:10px; padding:10px; }
+    .metric strong { display:block; font-size:18px; }
     @media (max-width: 850px) { main { grid-template-columns:1fr; } .row { grid-template-columns:1fr; } }
   </style>
   <header>
     <div>
       <h1>PolicyProof Review Workspace</h1>
-      <div style="font-size:13px;color:#d0d5dd;margin-top:3px">Source-bound policy-unit intake and deterministic diagnostics</div>
+      <div style="font-size:13px;color:#d0d5dd;margin-top:3px">Structured ingestion, source-bound rule review, test gates, and publication evidence</div>
     </div>
     <a href="/docs">API docs</a>
   </header>
@@ -81,15 +91,36 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         <button type="button" id="createBuildButton" disabled>Create resumable build</button>
         <button type="button" id="submitSpanButton" class="secondary" disabled>Submit proposal to first pending span</button>
       </div>
-      <button type="button" id="composeButton" disabled>Compose accepted units</button>
+      <div class="row">
+        <button type="button" id="composeButton" disabled>Compose accepted units</button>
+        <button type="button" id="createVersionButton" class="secondary" disabled>Create draft policy version</button>
+      </div>
       <div id="buildStatus" class="status" aria-live="polite">Ingest a document first.</div>
       <div id="jobs"></div>
       <h3>Composition evidence</h3>
       <pre id="compositionEvidence" class="status" style="overflow:auto">No composition yet.</pre>
     </section>
+
+    <section class="wide">
+      <h2>4. Review and publish a policy version</h2>
+      <p class="muted">Load a draft version to inspect source-linked rules, record accountable decisions, run publication readiness checks, and publish only after configured gates pass.</p>
+      <div class="row">
+        <label>Policy version ID<input id="versionId" placeholder="pv_..."></label>
+        <label>Reviewer<input id="reviewerId" value="reviewer@example.com"></label>
+      </div>
+      <label>Review rationale<input id="reviewRationale" value="Verified against the cited source text and policy intent."></label>
+      <div class="row">
+        <button type="button" id="loadVersionButton">Load review workspace</button>
+        <button type="button" id="readinessButton" class="secondary">Evaluate strict publication readiness</button>
+      </div>
+      <div id="reviewStatus" class="status" aria-live="polite">No policy version loaded.</div>
+      <div id="readinessMetrics" class="metric-row"></div>
+      <div id="reviewTargets" class="review-grid"></div>
+      <button type="button" id="publishButton" disabled>Publish with review and test gates</button>
+    </section>
   </main>
   <script>
-    const state = { document: null, build: null };
+    const state = { document: null, build: null, version: null, review: null };
     const byId = (id) => document.getElementById(id);
 
     function setStatus(element, message, kind = "") {
@@ -123,6 +154,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         build.status === "COMPOSED" ? "success" : build.status === "REVIEW_REQUIRED" ? "error" : "");
       byId("submitSpanButton").disabled = !build.jobs.some(job => job.status !== "ACCEPTED");
       byId("composeButton").disabled = build.status !== "READY_TO_COMPOSE";
+      byId("createVersionButton").disabled = !build.composition || build.status === "REVIEW_REQUIRED";
       if (build.composition) {
         byId("compositionEvidence").textContent = JSON.stringify({
           applied_merges: build.composition.applied_merges,
@@ -190,13 +222,14 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
     byId("ingestButton").addEventListener("click", async () => {
       setStatus(byId("ingestStatus"), "Normalizing and storing document…");
       try {
-        const response = await fetch("/api/documents", {
+        const response = await fetch("/api/documents/structured", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({
             source_name: byId("sourceName").value,
             text: byId("sourceText").value,
-            actor: byId("actor").value
+            actor: byId("actor").value,
+            media_type: byId("sourceName").value.endsWith(".md") ? "text/markdown" : "text/plain"
           })
         });
         const body = await response.json();
@@ -290,6 +323,125 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         if (!response.ok) throw new Error(JSON.stringify(body));
         renderBuild(body);
       } catch (error) { setStatus(byId("buildStatus"), String(error), "error"); }
+    });
+
+
+    byId("createVersionButton").addEventListener("click", async () => {
+      if (!state.build || !state.build.composition) return;
+      try {
+        const response = await fetch(`/api/builds/${state.build.build_id}/versions`, {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({actor: byId("buildActor").value, note: "Created from reviewed document build"})
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        byId("versionId").value = body.version_id;
+        setStatus(byId("reviewStatus"), `Draft ${body.version_id} created. Load it to review.`, "success");
+      } catch (error) { setStatus(byId("reviewStatus"), String(error), "error"); }
+    });
+
+    async function fetchReviewSummary() {
+      const versionId = byId("versionId").value.trim();
+      if (!versionId) return null;
+      const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(JSON.stringify(body));
+      state.review = body;
+      return body;
+    }
+
+    function renderReviewTargets(summary) {
+      const container = byId("reviewTargets");
+      container.innerHTML = "";
+      for (const target of summary.targets) {
+        const item = document.createElement("article");
+        item.className = "review-target";
+        const details = document.createElement("div");
+        details.innerHTML = `<h3>${target.target_kind}: <code>${target.target_id}</code></h3><span class="badge">${target.latest_decision || "PENDING"}</span><p class="muted"></p>`;
+        details.querySelector("p").textContent = target.rationale || "No persisted review decision.";
+        const actions = document.createElement("div");
+        actions.className = "review-actions";
+        for (const decision of ["APPROVE", "REQUEST_CHANGES", "REJECT"]) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = decision.replace("_", " ");
+          if (decision === "REJECT") button.className = "reject";
+          button.addEventListener("click", () => recordDecision(target, decision));
+          actions.appendChild(button);
+        }
+        item.append(details, actions);
+        container.appendChild(item);
+      }
+    }
+
+    async function recordDecision(target, decision) {
+      const versionId = byId("versionId").value.trim();
+      try {
+        const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`, {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({
+            target_kind: target.target_kind,
+            target_id: target.target_id,
+            decision,
+            reviewer: byId("reviewerId").value,
+            rationale: byId("reviewRationale").value
+          })
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        const summary = await fetchReviewSummary();
+        renderReviewTargets(summary);
+        setStatus(byId("reviewStatus"), `${summary.approved_count} approved · ${summary.pending_count} pending · ${summary.changes_requested_count} changes requested`, summary.publishable ? "success" : "");
+      } catch (error) { setStatus(byId("reviewStatus"), String(error), "error"); }
+    }
+
+    byId("loadVersionButton").addEventListener("click", async () => {
+      try {
+        const versionId = byId("versionId").value.trim();
+        const [reviewResponse, workspaceResponse] = await Promise.all([
+          fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`),
+          fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/review`)
+        ]);
+        const review = await reviewResponse.json();
+        const workspace = await workspaceResponse.json();
+        if (!reviewResponse.ok) throw new Error(JSON.stringify(review));
+        if (!workspaceResponse.ok) throw new Error(JSON.stringify(workspace));
+        state.version = workspace.version;
+        state.review = review;
+        renderReviewTargets(review);
+        setStatus(byId("reviewStatus"), `${workspace.rules.length} rules loaded · ${review.approved_count} approved · ${review.pending_count} pending`, review.publishable ? "success" : "");
+      } catch (error) { setStatus(byId("reviewStatus"), String(error), "error"); }
+    });
+
+    byId("readinessButton").addEventListener("click", async () => {
+      const versionId = byId("versionId").value.trim();
+      try {
+        const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/readiness?require_review_decisions=true&require_tests=true&minimum_source_coverage=0.95`);
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        const metrics = byId("readinessMetrics");
+        metrics.innerHTML = `
+          <div class="metric"><span>Ready</span><strong>${body.publishable ? "YES" : "NO"}</strong></div>
+          <div class="metric"><span>Review approvals</span><strong>${body.review_summary.approved_count}</strong></div>
+          <div class="metric"><span>Mandatory tests</span><strong>${body.passing_mandatory_suite_count}/${body.mandatory_suite_count}</strong></div>
+          <div class="metric"><span>Blocking issues</span><strong>${body.blocking_reasons.length}</strong></div>`;
+        setStatus(byId("reviewStatus"), body.publishable ? "All strict publication gates pass." : body.blocking_reasons.join("\n"), body.publishable ? "success" : "error");
+        byId("publishButton").disabled = !body.publishable;
+      } catch (error) { setStatus(byId("reviewStatus"), String(error), "error"); }
+    });
+
+    byId("publishButton").addEventListener("click", async () => {
+      const versionId = byId("versionId").value.trim();
+      try {
+        const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/publish`, {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({actor: byId("reviewerId").value, require_review_decisions: true, require_tests: true})
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        setStatus(byId("reviewStatus"), `Published immutable version ${body.version_id}.`, "success");
+        byId("publishButton").disabled = true;
+      } catch (error) { setStatus(byId("reviewStatus"), String(error), "error"); }
     });
   </script>
 </div>

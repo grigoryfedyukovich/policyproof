@@ -5,10 +5,13 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.documents.models import NormalizedDocument
+from app.documents.structure import SourcePayload
 from app.dsl.ast import Claim, PolicyModule, Rule
+from app.evaluation.certification import CertificationReplayCase
 from app.evaluation.harness import EvaluationCase
 from app.policy_builder.composition import MergeDecision
-from app.policy_builder.testing import PolicyTestCase
+from app.policy_builder.review import ReviewDecisionKind, ReviewTargetKind
+from app.policy_builder.testing import PolicyTestCase, PolicyTestSuiteStatus
 
 
 class StrictModel(BaseModel):
@@ -80,6 +83,8 @@ class PolicyVersionCreateRequest(StrictModel):
 
 class PublishPolicyVersionRequest(StrictModel):
     actor: str
+    require_review_decisions: bool = False
+    require_tests: bool = False
 
 
 class PolicyBuildCreateRequest(StrictModel):
@@ -162,3 +167,58 @@ class PolicySemanticDiffRequest(StrictModel):
     after: PolicyModule
     regression_claims: tuple[Claim, ...] = ()
     timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+
+
+class StructuredDocumentIngestRequest(SourcePayload):
+    actor: str = "USER"
+
+
+class ReviewDecisionRequest(StrictModel):
+    target_kind: ReviewTargetKind
+    target_id: str
+    decision: ReviewDecisionKind
+    reviewer: str = Field(min_length=1)
+    rationale: str = Field(min_length=1, max_length=10_000)
+
+
+class PolicyTestSuiteCreateRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=500)
+    cases: tuple[PolicyTestCase, ...] = Field(min_length=1, max_length=2_000)
+    created_by: str = Field(min_length=1)
+    mandatory: bool = True
+    activate: bool = False
+
+
+class PolicyTestSuiteStatusRequest(StrictModel):
+    status: PolicyTestSuiteStatus
+    actor: str = Field(min_length=1)
+
+
+class PolicyTestSuiteExecuteRequest(StrictModel):
+    runner: str = Field(min_length=1)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+
+
+class SpanJobLeaseRequest(StrictModel):
+    worker_id: str = Field(min_length=1)
+    lease_seconds: int = Field(default=60, ge=5, le=3_600)
+    build_id: str | None = None
+
+
+class SpanJobHeartbeatRequest(StrictModel):
+    worker_id: str = Field(min_length=1)
+    lease_seconds: int = Field(default=60, ge=5, le=3_600)
+
+
+class SpanJobFailRequest(StrictModel):
+    worker_id: str = Field(min_length=1)
+    error: str = Field(min_length=1, max_length=10_000)
+    actor: str = Field(min_length=1)
+
+
+class TranslationCertificationReplayRequest(StrictModel):
+    policy_model: PolicyModule
+    cases: tuple[CertificationReplayCase, ...] = Field(min_length=1, max_length=2_000)
+    minimum_parse_rate: float = Field(default=1.0, ge=0, le=1)
+    minimum_semantic_match_rate: float = Field(default=0.99, ge=0, le=1)
+    minimum_stable_case_rate: float = Field(default=0.99, ge=0, le=1)

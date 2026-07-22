@@ -4,9 +4,13 @@ import argparse
 import json
 from pathlib import Path
 
-from app.documents.normalization import normalize_document
+from app.documents.structure import parse_text_source
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.renderer import render_module
+from app.evaluation.certification import (
+    CertificationReplayCase,
+    run_translation_certification_replay,
+)
 from app.evaluation.corpus import CorpusStore, SyntheticCorpusConfig, generate_corpus
 from app.evaluation.corpus_runner import run_corpus_regression
 from app.examples import demo_claims, park_policy
@@ -93,13 +97,51 @@ def refinement_demo() -> None:
 
 
 def document_demo() -> None:
-    text = """# Admission policy
+    text = """# 1 Admission policy
 
-General admission is $50.
+See Section 2 for discounts.
+
+| Season | Fee |
+| --- | --- |
+| Regular | 50 |
+
+## 2 Discounts
 
 Seniors older than 65 receive a 40% discount."""
-    document = normalize_document(text, source_name="admission-policy.md")
-    print(document.model_dump_json(indent=2))
+    structured = parse_text_source(
+        text,
+        source_name="admission-policy.md",
+        media_type="text/markdown",
+    )
+    print(structured.model_dump_json(indent=2))
+
+
+def certification_demo() -> None:
+    module = park_policy()
+    claim = demo_claims()["valid"]
+    outputs = tuple(
+        TranslationEnvelope(
+            claims=[claim.model_copy(update={"claim_id": f"cert_{index}"})],
+            translator_id=f"cert_translator_{index}",
+            policy_model_id=module.module_id,
+            policy_semantic_hash=module_semantic_hash(module),
+        ).model_dump_json()
+        for index in range(1, 4)
+    )
+    report = run_translation_certification_replay(
+        module,
+        (
+            CertificationReplayCase(
+                case_id="park-valid-repetition",
+                text=claim.source_text,
+                expected_claims=(claim,),
+                raw_outputs=outputs,
+            ),
+        ),
+    )
+    print(report.model_dump_json(indent=2))
+    if not report.passed:
+        raise SystemExit(1)
 
 
 def init_db(path: str) -> None:
@@ -164,7 +206,10 @@ def main() -> None:
         "refinement-demo", help="Run a deterministic solver-grounded answer revision"
     )
     subparsers.add_parser(
-        "document-demo", help="Show deterministic document normalization and spans"
+        "document-demo", help="Show structured Markdown ingestion, tables, and references"
+    )
+    subparsers.add_parser(
+        "certification-demo", help="Replay repeated translations through semantic certification"
     )
     database = subparsers.add_parser("init-db", help="Create the SQLite checkpoint schema")
     database.add_argument("path")
@@ -205,6 +250,8 @@ def main() -> None:
         refinement_demo()
     elif args.command == "document-demo":
         document_demo()
+    elif args.command == "certification-demo":
+        certification_demo()
     elif args.command == "init-db":
         init_db(args.path)
     elif args.command == "generate-corpus":

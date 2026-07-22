@@ -22,8 +22,11 @@ class BuildStatus(StrEnum):
 
 class SpanJobStatus(StrEnum):
     PENDING = "PENDING"
+    LEASED = "LEASED"
+    RETRY_PENDING = "RETRY_PENDING"
     ACCEPTED = "ACCEPTED"
     REPAIR_REQUIRED = "REPAIR_REQUIRED"
+    DEAD_LETTER = "DEAD_LETTER"
     FAILED = "FAILED"
 
 
@@ -37,6 +40,11 @@ class SpanBuildJob(BaseModel):
     raw_output: str | None = None
     proposal: dict[str, Any] | None = None
     diagnostics: tuple[dict[str, Any], ...] = ()
+    attempts: int = 0
+    max_attempts: int = 3
+    lease_owner: str | None = None
+    lease_expires_at: str | None = None
+    last_error: str | None = None
     updated_at: str
 
 

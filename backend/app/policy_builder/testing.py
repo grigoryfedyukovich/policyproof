@@ -183,3 +183,32 @@ def generate_policy_tests(
             item.entailment_result.finding == Finding.VALID for item in generated
         ),
     )
+
+
+class PolicyTestSuiteStatus(StrEnum):
+    DRAFT = "DRAFT"
+    ACTIVE = "ACTIVE"
+    ARCHIVED = "ARCHIVED"
+
+
+class PolicyTestSuite(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    suite_id: str
+    version_id: str
+    name: str
+    mandatory: bool = True
+    status: PolicyTestSuiteStatus = PolicyTestSuiteStatus.DRAFT
+    cases: tuple[PolicyTestCase, ...]
+    created_by: str
+    created_at: str
+
+
+class PolicyTestSuiteRun(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    run_id: str
+    suite_id: str
+    version_id: str
+    results: tuple[PolicyTestResult, ...]
+    passed: bool
+    runner: str
+    created_at: str

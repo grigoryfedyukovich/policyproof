@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- Added structured Markdown, plain-text, and text-native PDF ingestion with stable section, table-cell, cross-reference, page-range, and extraction-gap artifacts.
+- Added persisted structured-document retrieval and document listing.
+- Added atomic policy-build job leases, heartbeats, retry scheduling, maximum-attempt dead letters, and a provider-driven worker coordinator.
+- Added persisted target-level review decisions with accountable reviewer identity and rationale.
+- Added persisted policy-test suites and runs, mandatory-suite enforcement, and strict publication readiness reports.
+- Added repeated-run semantic translation certification and replay API/CLI support.
+- Expanded the browser reviewer workflow through strict readiness and publication.
+- Expanded the automated suite from 62 to 72 tests while retaining the 6,000-query / 18,000-output corpus.
+
 ## 0.4.0
 
 - Added optional cvc5 replay for accepted `VALID` findings in high-assurance mode.

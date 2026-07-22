@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from app.compiler.smtlib_compiler import policy_to_smt2
 from app.documents.models import NormalizedDocument
 from app.documents.normalization import normalize_document
+from app.documents.structure import StructuredDocument, parse_source_payload
 from app.domain.api_models import (
     AgreementRequest,
     ComposeBuildRequest,
@@ -20,6 +21,9 @@ from app.domain.api_models import (
     PolicySemanticDiffRequest,
     PolicyTestGenerateRequest,
     PolicyTestRunRequest,
+    PolicyTestSuiteCreateRequest,
+    PolicyTestSuiteExecuteRequest,
+    PolicyTestSuiteStatusRequest,
     PolicyUnitDiagnoseRequest,
     PolicyVersionCreateRequest,
     PublishPolicyVersionRequest,
@@ -27,14 +31,24 @@ from app.domain.api_models import (
     RefinementReplayRequest,
     RenderRequest,
     RenderResponse,
+    ReviewDecisionRequest,
     RuleEditRequest,
     SourceCoverageRequest,
+    SpanJobFailRequest,
+    SpanJobHeartbeatRequest,
+    SpanJobLeaseRequest,
     SpanProposalSubmitRequest,
+    StructuredDocumentIngestRequest,
+    TranslationCertificationReplayRequest,
     TranslationValidationRequest,
     VerificationRequest,
 )
 from app.dsl.ast import PolicyModule, SymbolDecl
 from app.dsl.renderer import render_module, render_rule
+from app.evaluation.certification import (
+    TranslationCertificationReport,
+    run_translation_certification_replay,
+)
 from app.evaluation.harness import EvaluationReport, run_evaluation
 from app.llm.intake import TranslationIntakeError, parse_translation_output
 from app.llm.provider import FixtureStructuredOutputProvider
@@ -49,9 +63,13 @@ from app.policy_builder.intake import (
     parse_policy_unit_output,
 )
 from app.policy_builder.linting import LintFinding, lint_module
+from app.policy_builder.publication import PublicationReadiness
+from app.policy_builder.review import ReviewDecision, ReviewSummary
 from app.policy_builder.testing import (
     GeneratedPolicyTestSuite,
     PolicyTestResult,
+    PolicyTestSuite,
+    PolicyTestSuiteRun,
     generate_policy_tests,
     run_policy_tests,
 )
@@ -112,7 +130,7 @@ def health() -> dict[str, str]:
     return {
         "status": "ok",
         "dsl_version": "0.1",
-        "application_version": "0.4.0",
+        "application_version": "0.5.0",
     }
 
 
@@ -235,6 +253,39 @@ def ingest_document(
     return document
 
 
+@router.post("/documents/structured", status_code=201, response_model=StructuredDocument)
+def ingest_structured_document(
+    body: StructuredDocumentIngestRequest,
+    request: Request,
+) -> StructuredDocument:
+    try:
+        structured = parse_source_payload(body)
+        return _repo(request).save_structured_document(structured, actor=body.actor)
+    except StorageConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (ValueError, RuntimeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get("/documents")
+def list_documents(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict[str, Any]:
+    return {"documents": _repo(request).list_documents(limit=limit)}
+
+
+@router.get("/documents/{document_id}/structure", response_model=StructuredDocument)
+def get_document_structure(document_id: str, request: Request) -> StructuredDocument:
+    try:
+        return _repo(request).get_structured_document(document_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=f"structured document not found: {document_id}",
+        ) from error
+
+
 @router.get("/documents/{document_id}", response_model=NormalizedDocument)
 def get_document(document_id: str, request: Request) -> NormalizedDocument:
     try:
@@ -339,6 +390,28 @@ def list_policy_versions(
     }
 
 
+@router.get(
+    "/policy-models/versions/{version_id}/readiness",
+    response_model=PublicationReadiness,
+)
+def publication_readiness(
+    version_id: str,
+    request: Request,
+    require_review_decisions: bool = Query(default=True),
+    require_tests: bool = Query(default=True),
+    minimum_source_coverage: float = Query(default=0.95, ge=0, le=1),
+) -> PublicationReadiness:
+    try:
+        return _repo(request).assess_publication_readiness(
+            version_id,
+            require_review_decisions=require_review_decisions,
+            require_tests=require_tests,
+            minimum_source_coverage=minimum_source_coverage,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
 @router.post("/policy-models/versions/{version_id}/publish")
 def publish_policy_version(
     version_id: str,
@@ -349,6 +422,8 @@ def publish_policy_version(
         version = _repo(request).publish_policy_version(
             version_id,
             actor=body.actor,
+            require_review_decisions=body.require_review_decisions,
+            require_tests=body.require_tests,
         )
     except StorageNotFoundError as error:
         raise HTTPException(
@@ -378,6 +453,55 @@ def create_policy_build(
     except StorageConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return build.model_dump(mode="json")
+
+
+@router.post("/build-jobs/lease")
+def lease_build_job(body: SpanJobLeaseRequest, request: Request) -> dict[str, Any]:
+    job = _repo(request).lease_next_span_job(
+        worker_id=body.worker_id,
+        lease_seconds=body.lease_seconds,
+        build_id=body.build_id,
+    )
+    return {"job": None if job is None else job.model_dump(mode="json")}
+
+
+@router.post("/build-jobs/{job_id}/heartbeat")
+def heartbeat_build_job(
+    job_id: str,
+    body: SpanJobHeartbeatRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        job = _repo(request).heartbeat_span_job(
+            job_id=job_id,
+            worker_id=body.worker_id,
+            lease_seconds=body.lease_seconds,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except StorageConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return job.model_dump(mode="json")
+
+
+@router.post("/build-jobs/{job_id}/fail")
+def fail_build_job(
+    job_id: str,
+    body: SpanJobFailRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        job = _repo(request).fail_span_job(
+            job_id=job_id,
+            worker_id=body.worker_id,
+            error=body.error,
+            actor=body.actor,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except StorageConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return job.model_dump(mode="json")
 
 
 @router.get("/builds/{build_id}")
@@ -530,6 +654,117 @@ def edit_policy_rule(
     except StorageNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     return _version_payload(created)
+
+
+@router.post(
+    "/policy-models/versions/{version_id}/reviews",
+    status_code=201,
+    response_model=ReviewDecision,
+)
+def record_review_decision(
+    version_id: str,
+    body: ReviewDecisionRequest,
+    request: Request,
+) -> ReviewDecision:
+    try:
+        return _repo(request).record_review_decision(
+            version_id=version_id,
+            target_kind=body.target_kind,
+            target_id=body.target_id,
+            decision=body.decision,
+            reviewer=body.reviewer,
+            rationale=body.rationale,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (StorageConflictError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get(
+    "/policy-models/versions/{version_id}/reviews",
+    response_model=ReviewSummary,
+)
+def get_review_summary(version_id: str, request: Request) -> ReviewSummary:
+    try:
+        return _repo(request).get_review_summary(version_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post(
+    "/policy-models/versions/{version_id}/test-suites",
+    status_code=201,
+    response_model=PolicyTestSuite,
+)
+def create_policy_test_suite(
+    version_id: str,
+    body: PolicyTestSuiteCreateRequest,
+    request: Request,
+) -> PolicyTestSuite:
+    try:
+        return _repo(request).create_policy_test_suite(
+            version_id=version_id,
+            name=body.name,
+            cases=body.cases,
+            created_by=body.created_by,
+            mandatory=body.mandatory,
+            activate=body.activate,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get(
+    "/policy-models/versions/{version_id}/test-suites",
+    response_model=list[PolicyTestSuite],
+)
+def list_policy_test_suites(version_id: str, request: Request) -> list[PolicyTestSuite]:
+    try:
+        return _repo(request).list_policy_test_suites(version_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post(
+    "/policy-models/test-suites/{suite_id}/status",
+    response_model=PolicyTestSuite,
+)
+def update_policy_test_suite_status(
+    suite_id: str,
+    body: PolicyTestSuiteStatusRequest,
+    request: Request,
+) -> PolicyTestSuite:
+    try:
+        return _repo(request).set_policy_test_suite_status(
+            suite_id=suite_id,
+            status=body.status,
+            actor=body.actor,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post(
+    "/policy-models/test-suites/{suite_id}/runs",
+    status_code=201,
+    response_model=PolicyTestSuiteRun,
+)
+def execute_policy_test_suite(
+    suite_id: str,
+    body: PolicyTestSuiteExecuteRequest,
+    request: Request,
+) -> PolicyTestSuiteRun:
+    try:
+        return _repo(request).run_policy_test_suite(
+            suite_id=suite_id,
+            runner=body.runner,
+            timeout_ms=body.timeout_ms,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
 
 
 @router.post("/policy-models/source-coverage", response_model=SourceCoverageReport)
@@ -695,6 +930,22 @@ def get_refinement(refinement_id: str, request: Request) -> AnswerRefinementResu
             status_code=404,
             detail=f"refinement not found: {refinement_id}",
         ) from error
+
+
+@router.post(
+    "/evaluations/translation-certification-replay",
+    response_model=TranslationCertificationReport,
+)
+def certify_translation_replay(
+    body: TranslationCertificationReplayRequest,
+) -> TranslationCertificationReport:
+    return run_translation_certification_replay(
+        body.policy_model,
+        body.cases,
+        minimum_parse_rate=body.minimum_parse_rate,
+        minimum_semantic_match_rate=body.minimum_semantic_match_rate,
+        minimum_stable_case_rate=body.minimum_stable_case_rate,
+    )
 
 
 @router.post("/evaluations/run", response_model=EvaluationReport)

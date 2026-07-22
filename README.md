@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.4.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.5.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.4.0
+## Implemented through 0.5.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -42,7 +42,14 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - First-class `AliasDecl` vocabulary declarations.
 - Deterministic source-coverage reports and semantic policy-version diffs.
 - Wilson 95% metric intervals and conservative evaluation release-gate diagnostics.
-- 62 automated tests plus Ruff and mypy quality gates.
+- Structured Markdown, text, and text-native PDF ingestion with section trees, table cells, cross-references, page ranges, and explicit extraction gaps.
+- Provider-driven policy-build workers with atomic leases, heartbeats, bounded retries, and dead-letter handling.
+- Persisted per-rule and per-declaration review decisions with latest-decision semantics and accountable rationale.
+- Persisted mandatory policy-test suites, immutable run evidence, and optional strict publication gates.
+- Publication-readiness reports combining typechecking, lint, source coverage, human review, and test status.
+- Repeated-run translation certification based on normalized claim semantics rather than raw JSON.
+- Expanded browser review workspace for draft creation, target-level review, readiness evidence, and gated publication.
+- 72 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
@@ -53,6 +60,7 @@ policyproof demo
 policyproof assurance-demo
 policyproof refinement-demo
 policyproof document-demo
+policyproof certification-demo
 policyproof verify-corpus evals/corpus/v0.1
 policyproof run-corpus-regression evals/corpus/v0.1 --limit 120
 uvicorn app.main:app --app-dir backend --reload
@@ -111,13 +119,26 @@ Use `--limit 0` for the complete corpus.
 
 ```text
 POST /api/documents
+POST /api/documents/structured
+GET  /api/documents
 GET  /api/documents/{document_id}
+GET  /api/documents/{document_id}/structure
 POST /api/policy-models/{model_id}/builds
 GET  /api/builds/{build_id}
+POST /api/build-jobs/lease
+POST /api/build-jobs/{job_id}/heartbeat
+POST /api/build-jobs/{job_id}/fail
 POST /api/builds/{build_id}/spans/{span_id}
 POST /api/builds/{build_id}/compose
 POST /api/builds/{build_id}/versions
 GET  /api/policy-models/versions/{version_id}/review
+GET  /api/policy-models/versions/{version_id}/readiness
+POST /api/policy-models/versions/{version_id}/reviews
+GET  /api/policy-models/versions/{version_id}/reviews
+POST /api/policy-models/versions/{version_id}/test-suites
+GET  /api/policy-models/versions/{version_id}/test-suites
+POST /api/policy-models/test-suites/{suite_id}/status
+POST /api/policy-models/test-suites/{suite_id}/runs
 POST /api/policy-models/versions/{version_id}/rules/{rule_id}
 POST /api/policy-models/tests
 POST /api/policy-models/tests/generate
@@ -130,10 +151,11 @@ GET  /api/refinements/{refinement_id}
 POST /api/policy-models/source-coverage
 POST /api/policy-models/semantic-diff
 POST /api/evaluations/run
+POST /api/evaluations/translation-certification-replay
 GET  /api/audit-events
 GET  /api/audit-events/verify
 ```
 
 ## Current boundary
 
-PolicyProof still requires human review before publication. cvc5 rechecking is optional and confirms the exported logic query, not the correctness of the natural-language translation or the policy model. The answer-revision loop is bounded and may defer to human or policy-model review. Live build workers, embedding-backed retrieval, enforceable publication coverage/test gates, PostgreSQL, access control, isolated solver workers, and human-authored benchmark certification remain subsequent checkpoints. The accepted production fragment is quantifier-free and instance-centric; strings, quantifiers, temporal logic, implicit defeasible priorities, and unrestricted first-order reasoning remain outside the supported tier.
+PolicyProof still requires human review before publication. cvc5 rechecking is optional and confirms the exported logic query, not the correctness of the natural-language translation or the policy model. The answer-revision loop is bounded and may defer to human or policy-model review. The checkpoint now includes local lease-based build workers and enforceable review/test publication gates. Embedding-backed retrieval, PostgreSQL, access control, isolated solver processes, scanned-document OCR, and human-authored benchmark certification remain subsequent checkpoints. The accepted production fragment is quantifier-free and instance-centric; strings, quantifiers, temporal logic, implicit defeasible priorities, and unrestricted first-order reasoning remain outside the supported tier.

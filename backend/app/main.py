@@ -31,8 +31,8 @@ def create_app(*, db_path: str | None = None) -> FastAPI:
 
     application = FastAPI(
         title="PolicyProof",
-        version="0.4.0",
-        description=("Typed DSL, source-bound policy building, and solver-backed verification."),
+        version="0.5.0",
+        description=("Typed DSL, structured document review, and solver-backed verification."),
         lifespan=lifespan,
     )
     application.include_router(router)

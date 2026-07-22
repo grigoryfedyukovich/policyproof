@@ -1,54 +1,56 @@
-# Implementation status — checkpoint 0.4.0
+# Implementation status - checkpoint 0.5.0
 
-## High-assurance verification
+## Structured ingestion
 
-- Added optional cvc5 replay for every accepted `VALID` finding in high-assurance mode.
-- Replays the exact exported `PREMISES_AND_NOT_CONCLUSION` SMT-LIB query rather than rebuilding it through another AST compiler.
-- Distinguishes confirmed unsatisfiability, solver disagreement, unknown/timeout, unavailable bindings, and replay errors.
-- A cvc5 `SAT` disagreement becomes `INTERNAL_VALIDATION_ERROR`; required rechecks that return unknown or unavailable become `SOLVER_UNKNOWN`.
-- Secondary-solver version and status are embedded in evidence and immutable verification bundles.
+- Plain text and Markdown produce stable normalized spans plus section hierarchy.
+- Markdown tables produce source-bound rows and cells.
+- Section and anchor references are resolved when possible; unresolved references are explicit gaps.
+- Text-native PDFs are extracted with bounded `pypdf` processing and page-range evidence.
+- Empty or failed PDF pages are recorded rather than silently omitted.
+- Structured documents are persisted and retrievable independently of raw normalized documents.
 
-## Solver-grounded answer refinement
+## Build execution
 
-- Added a closed `AnswerRevisionEnvelope` and provider-neutral `AnswerRevisionService`.
-- Added a bounded refinement coordinator that translates and verifies every answer from scratch through the redundant translator ensemble.
-- Revision inputs are restricted to the question, current answer, finding types, proof slices, witness differences, relevant rule renderings, and optional source excerpts.
-- The loop stops on verified answers, repeated answer hashes, repeated logical translation fingerprints, unsupported additions, provider failures, manual-review findings, or the configured iteration limit.
-- `IMPOSSIBLE_PREMISES`, policy-model failures, unsupported policy vocabulary, solver unknown, and internal validation failures are never auto-revised.
-- Added deterministic replay API support, SQLite persistence, retrieval, and hash-chained audit events for refinement runs.
+- Span jobs support atomic lease ownership, heartbeat extension, retries, and dead letters.
+- Attempts and terminal errors are persisted and audit chained.
+- `PolicyBuildWorker` invokes a provider through the existing formalization service and then reuses deterministic policy-unit intake.
 
-## Policy model and review extensions
+## Review and policy tests
 
-- Added `AliasDecl` as a first-class, provenance-bearing declaration that resolves natural-language vocabulary to one canonical symbol without creating solver variables.
-- Added source-coverage accounting over formalized, ambiguous, unsupported, and unaccounted source ranges.
-- Added policy semantic diffs for declarations, rules, semantic hashes, and regression-claim finding changes.
-- Added Wilson 95% confidence intervals and conservative release-gate reporting to evaluation output.
+- Rule, symbol, enum, and alias decisions are append-only with reviewer and rationale.
+- Latest decisions determine the review summary.
+- Policy test suites and complete solver-backed runs are persisted per policy version.
+- Optional strict publication gates require complete persisted approvals and passing latest mandatory runs.
 
-## API and CLI
+## Publication evidence
 
-- Added high-assurance options to direct, ensemble, and recorded verification requests.
-- Added `POST /api/verifications/refine-replay` and `GET /api/refinements/{id}`.
-- Added `POST /api/policy-models/source-coverage`.
-- Added `POST /api/policy-models/semantic-diff`.
-- Added `policyproof assurance-demo` and `policyproof refinement-demo`.
+- Readiness reports combine typechecking, linting, review decisions, source coverage, and test results.
+- Publication repeats gate checks transactionally and records gate evidence in the audit chain.
+
+## Certification
+
+- Repeated structured outputs are graded by canonical premise/conclusion semantics.
+- Reports include parse success, semantic match, and stability rates.
+- The existing 6,000-query / 18,000-output local corpus is preserved for broad regression.
+
+## Interfaces
+
+- Added structured document, build lease, review, test-suite, readiness, and certification endpoints.
+- Expanded `/review` through draft creation, target review, readiness, and gated publication.
+- Added `policyproof certification-demo` and enriched `document-demo`.
 
 ## Quality gates
 
-- 62 automated tests pass.
-- Ruff lint and formatting pass.
-- mypy passes across 51 source files.
-- Python bytecode compilation passes.
-- High-assurance and refinement CLI smoke tests pass.
-- The existing 6,000-query / 18,000-output local corpus remains integrity-valid and unchanged.
-
-## Important interpretation
-
-cvc5 replay increases implementation diversity for accepted validity findings, but it does not prove that the natural-language translation or policy model is correct. Answer refinement is conservative and bounded; it may defer to a human or policy-model review rather than manufacture an apparently valid answer.
+- 72 tests pass.
+- Ruff and mypy pass.
+- Bytecode compilation and reviewer JavaScript syntax checks pass.
+- Structured ingestion and certification CLI demos pass.
 
 ## Next checkpoint
 
-1. Provider-driven build workers with lease, heartbeat, retry, and dead-letter semantics.
-2. Embedding-backed symbol retrieval with deterministic fallback and merge-impact previews.
-3. Persisted publication test suites and enforceable source-coverage/test gates.
-4. Human-authored PolicyLogicBench ingestion, adjudication metadata, repeated-run analysis, and certification reports.
-5. PostgreSQL migration, authentication/authorization, isolated solver workers, and operational telemetry.
+1. Embedding-backed symbol retrieval with deterministic fallback and merge-impact previews.
+2. PostgreSQL repository and transactional queue adapter.
+3. Authentication, RBAC, tenant isolation, and reviewer-role enforcement.
+4. Isolated solver and provider worker processes with telemetry and cancellation.
+5. Human-authored PolicyLogicBench ingestion, adjudication, repeated live runs, and certification reports.
+6. OCR and visual source-coordinate review for scanned policies.

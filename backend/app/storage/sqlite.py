@@ -6,12 +6,13 @@ import sqlite3
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from app.documents.models import NormalizedDocument
+from app.documents.structure import StructuredDocument
 from app.dsl.ast import Claim, PolicyModule
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import DSLValidationError, validate_module
@@ -22,7 +23,24 @@ from app.policy_builder.builds import (
     SpanJobStatus,
 )
 from app.policy_builder.composition import CompositionResult
+from app.policy_builder.coverage import compute_source_coverage
 from app.policy_builder.linting import Severity, lint_module
+from app.policy_builder.publication import PublicationReadiness
+from app.policy_builder.review import (
+    ReviewDecision,
+    ReviewDecisionKind,
+    ReviewSummary,
+    ReviewTargetKind,
+    module_review_targets,
+    summarize_reviews,
+)
+from app.policy_builder.testing import (
+    PolicyTestCase,
+    PolicyTestSuite,
+    PolicyTestSuiteRun,
+    PolicyTestSuiteStatus,
+    run_policy_tests,
+)
 from app.verifier.bundles import VerificationBundle
 from app.verifier.models import VerificationResult
 from app.verifier.refinement import AnswerRefinementResult
@@ -130,6 +148,12 @@ class SQLiteRepository:
             payload_json TEXT NOT NULL,
             UNIQUE(document_id, ordinal)
         );
+        CREATE TABLE IF NOT EXISTS document_structures (
+            document_id TEXT PRIMARY KEY REFERENCES documents(document_id) ON DELETE CASCADE,
+            parser_version TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS policy_models (
             model_id TEXT PRIMARY KEY,
             created_at TEXT NOT NULL
@@ -182,6 +206,11 @@ class SQLiteRepository:
             raw_output TEXT NULL,
             proposal_json TEXT NULL,
             diagnostics_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 3,
+            lease_owner TEXT NULL,
+            lease_expires_at TEXT NULL,
+            last_error TEXT NULL,
             updated_at TEXT NOT NULL,
             UNIQUE(build_id, span_id)
         );
@@ -217,6 +246,39 @@ class SQLiteRepository:
         );
         CREATE INDEX IF NOT EXISTS idx_answer_refinements_model
             ON answer_refinements(model_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS policy_review_decisions (
+            decision_id TEXT PRIMARY KEY,
+            version_id TEXT NOT NULL REFERENCES policy_versions(version_id) ON DELETE CASCADE,
+            target_kind TEXT NOT NULL,
+            target_id TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            reviewer TEXT NOT NULL,
+            rationale TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_review_decisions_version_target
+            ON policy_review_decisions(version_id, target_kind, target_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS policy_test_suites (
+            suite_id TEXT PRIMARY KEY,
+            version_id TEXT NOT NULL REFERENCES policy_versions(version_id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            mandatory INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            cases_json TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS policy_test_suite_runs (
+            run_id TEXT PRIMARY KEY,
+            suite_id TEXT NOT NULL REFERENCES policy_test_suites(suite_id) ON DELETE CASCADE,
+            version_id TEXT NOT NULL REFERENCES policy_versions(version_id) ON DELETE CASCADE,
+            results_json TEXT NOT NULL,
+            passed INTEGER NOT NULL,
+            runner TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_test_runs_suite_created
+            ON policy_test_suite_runs(suite_id, created_at DESC);
         CREATE TABLE IF NOT EXISTS audit_events (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id TEXT UNIQUE NOT NULL,
@@ -232,6 +294,23 @@ class SQLiteRepository:
         """
         with self._lock, self._connection:
             self._connection.executescript(schema)
+            self._ensure_column_unlocked(
+                "policy_build_span_jobs", "attempts", "INTEGER NOT NULL DEFAULT 0"
+            )
+            self._ensure_column_unlocked(
+                "policy_build_span_jobs", "max_attempts", "INTEGER NOT NULL DEFAULT 3"
+            )
+            self._ensure_column_unlocked("policy_build_span_jobs", "lease_owner", "TEXT NULL")
+            self._ensure_column_unlocked("policy_build_span_jobs", "lease_expires_at", "TEXT NULL")
+            self._ensure_column_unlocked("policy_build_span_jobs", "last_error", "TEXT NULL")
+
+    def _ensure_column_unlocked(self, table: str, column: str, definition: str) -> None:
+        columns = {
+            row["name"]
+            for row in self._connection.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        if column not in columns:
+            self._connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def _append_audit_unlocked(
         self,
@@ -341,6 +420,70 @@ class SQLiteRepository:
                     },
                 )
         return document
+
+    def save_structured_document(
+        self,
+        structured: StructuredDocument,
+        *,
+        actor: str = "SYSTEM",
+    ) -> StructuredDocument:
+        self.save_document(structured.document, actor=actor)
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO document_structures
+                   (document_id, parser_version, payload_json, created_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(document_id) DO UPDATE SET
+                     parser_version = excluded.parser_version,
+                     payload_json = excluded.payload_json""",
+                (
+                    structured.document.document_id,
+                    structured.parser_version,
+                    structured.model_dump_json(),
+                    _utcnow(),
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="DOCUMENT_STRUCTURE_EXTRACTED",
+                actor=actor,
+                aggregate_type="DOCUMENT",
+                aggregate_id=structured.document.document_id,
+                payload={
+                    "parser": structured.parser.value,
+                    "parser_version": structured.parser_version,
+                    "section_count": len(structured.sections),
+                    "table_count": len(structured.tables),
+                    "reference_count": len(structured.cross_references),
+                    "gap_count": len(structured.gaps),
+                },
+            )
+        return structured
+
+    def get_structured_document(self, document_id: str) -> StructuredDocument:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT payload_json FROM document_structures WHERE document_id = ?",
+                (document_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(document_id)
+        return StructuredDocument.model_validate_json(row["payload_json"])
+
+    def list_documents(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT d.document_id, d.source_name, d.media_type, d.normalized_sha256,
+                          d.created_at, COUNT(s.span_id) AS span_count,
+                          ds.parser_version
+                   FROM documents d
+                   LEFT JOIN source_spans s ON s.document_id = d.document_id
+                   LEFT JOIN document_structures ds ON ds.document_id = d.document_id
+                   GROUP BY d.document_id
+                   ORDER BY d.created_at DESC
+                   LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def get_document(self, document_id: str) -> NormalizedDocument:
         with self._lock:
@@ -461,7 +604,356 @@ class SQLiteRepository:
             ).fetchall()
         return [self._stored_policy_version_from_row(row) for row in rows]
 
-    def publish_policy_version(self, version_id: str, *, actor: str) -> StoredPolicyVersion:
+    def record_review_decision(
+        self,
+        *,
+        version_id: str,
+        target_kind: ReviewTargetKind,
+        target_id: str,
+        decision: ReviewDecisionKind,
+        reviewer: str,
+        rationale: str,
+    ) -> ReviewDecision:
+        version = self.get_policy_version(version_id)
+        valid_targets = set(module_review_targets(version.module))
+        if (
+            target_kind != ReviewTargetKind.POLICY_VERSION
+            and (target_kind, target_id) not in valid_targets
+        ):
+            raise StorageNotFoundError(f"review target {target_kind}:{target_id}")
+        if target_kind == ReviewTargetKind.POLICY_VERSION and target_id != version_id:
+            raise StorageConflictError("policy-version review target must equal version_id")
+        if not reviewer.strip() or reviewer.strip().upper() in {"UNKNOWN", "SYSTEM"}:
+            raise ValueError("reviewer must identify a human or accountable service principal")
+        if not rationale.strip():
+            raise ValueError("review rationale is required")
+        record = ReviewDecision(
+            decision_id=f"review_{uuid.uuid4().hex}",
+            version_id=version_id,
+            target_kind=target_kind,
+            target_id=target_id,
+            decision=decision,
+            reviewer=reviewer.strip(),
+            rationale=rationale.strip(),
+            created_at=_utcnow(),
+        )
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO policy_review_decisions
+                   (decision_id, version_id, target_kind, target_id, decision,
+                    reviewer, rationale, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    record.decision_id,
+                    record.version_id,
+                    record.target_kind.value,
+                    record.target_id,
+                    record.decision.value,
+                    record.reviewer,
+                    record.rationale,
+                    record.created_at,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="POLICY_REVIEW_DECIDED",
+                actor=record.reviewer,
+                aggregate_type="POLICY_VERSION",
+                aggregate_id=version_id,
+                payload=record.model_dump(mode="json"),
+            )
+        return record
+
+    def list_review_decisions(self, version_id: str) -> list[ReviewDecision]:
+        self.get_policy_version(version_id)
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT * FROM policy_review_decisions
+                   WHERE version_id = ? ORDER BY created_at, decision_id""",
+                (version_id,),
+            ).fetchall()
+        return [
+            ReviewDecision(
+                decision_id=row["decision_id"],
+                version_id=row["version_id"],
+                target_kind=ReviewTargetKind(row["target_kind"]),
+                target_id=row["target_id"],
+                decision=ReviewDecisionKind(row["decision"]),
+                reviewer=row["reviewer"],
+                rationale=row["rationale"],
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    def get_review_summary(self, version_id: str) -> ReviewSummary:
+        version = self.get_policy_version(version_id)
+        return summarize_reviews(
+            version_id=version_id,
+            module=version.module,
+            decisions=self.list_review_decisions(version_id),
+        )
+
+    def create_policy_test_suite(
+        self,
+        *,
+        version_id: str,
+        name: str,
+        cases: tuple[PolicyTestCase, ...],
+        created_by: str,
+        mandatory: bool = True,
+        activate: bool = False,
+    ) -> PolicyTestSuite:
+        self.get_policy_version(version_id)
+        if not name.strip():
+            raise ValueError("test suite name is required")
+        if not cases:
+            raise ValueError("test suite requires at least one case")
+        test_ids = [case.test_id for case in cases]
+        if len(test_ids) != len(set(test_ids)):
+            raise ValueError("test IDs must be unique within a suite")
+        suite = PolicyTestSuite(
+            suite_id=f"suite_{uuid.uuid4().hex}",
+            version_id=version_id,
+            name=name.strip(),
+            mandatory=mandatory,
+            status=(PolicyTestSuiteStatus.ACTIVE if activate else PolicyTestSuiteStatus.DRAFT),
+            cases=cases,
+            created_by=created_by,
+            created_at=_utcnow(),
+        )
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO policy_test_suites
+                   (suite_id, version_id, name, mandatory, status, cases_json,
+                    created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    suite.suite_id,
+                    suite.version_id,
+                    suite.name,
+                    int(suite.mandatory),
+                    suite.status.value,
+                    _canonical_json([case.model_dump(mode="json") for case in suite.cases]),
+                    suite.created_by,
+                    suite.created_at,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="POLICY_TEST_SUITE_CREATED",
+                actor=created_by,
+                aggregate_type="POLICY_VERSION",
+                aggregate_id=version_id,
+                payload={
+                    "suite_id": suite.suite_id,
+                    "mandatory": mandatory,
+                    "status": suite.status.value,
+                    "case_count": len(cases),
+                },
+            )
+        return suite
+
+    @staticmethod
+    def _policy_test_suite_from_row(row: sqlite3.Row) -> PolicyTestSuite:
+        return PolicyTestSuite(
+            suite_id=row["suite_id"],
+            version_id=row["version_id"],
+            name=row["name"],
+            mandatory=bool(row["mandatory"]),
+            status=PolicyTestSuiteStatus(row["status"]),
+            cases=tuple(
+                PolicyTestCase.model_validate(item) for item in json.loads(row["cases_json"])
+            ),
+            created_by=row["created_by"],
+            created_at=row["created_at"],
+        )
+
+    def list_policy_test_suites(self, version_id: str) -> list[PolicyTestSuite]:
+        self.get_policy_version(version_id)
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM policy_test_suites WHERE version_id = ? ORDER BY created_at",
+                (version_id,),
+            ).fetchall()
+        return [self._policy_test_suite_from_row(row) for row in rows]
+
+    def set_policy_test_suite_status(
+        self,
+        *,
+        suite_id: str,
+        status: PolicyTestSuiteStatus,
+        actor: str,
+    ) -> PolicyTestSuite:
+        with self._lock, self._connection:
+            result = self._connection.execute(
+                "UPDATE policy_test_suites SET status = ? WHERE suite_id = ?",
+                (status.value, suite_id),
+            )
+            if result.rowcount != 1:
+                raise StorageNotFoundError(suite_id)
+            row = self._connection.execute(
+                "SELECT * FROM policy_test_suites WHERE suite_id = ?",
+                (suite_id,),
+            ).fetchone()
+            assert row is not None
+            self._append_audit_unlocked(
+                event_type="POLICY_TEST_SUITE_STATUS_CHANGED",
+                actor=actor,
+                aggregate_type="POLICY_VERSION",
+                aggregate_id=row["version_id"],
+                payload={"suite_id": suite_id, "status": status.value},
+            )
+        return self._policy_test_suite_from_row(row)
+
+    def run_policy_test_suite(
+        self,
+        *,
+        suite_id: str,
+        runner: str,
+        timeout_ms: int = 2_000,
+    ) -> PolicyTestSuiteRun:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM policy_test_suites WHERE suite_id = ?",
+                (suite_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(suite_id)
+        suite = self._policy_test_suite_from_row(row)
+        version = self.get_policy_version(suite.version_id)
+        results = run_policy_tests(version.module, list(suite.cases), timeout_ms=timeout_ms)
+        run = PolicyTestSuiteRun(
+            run_id=f"testrun_{uuid.uuid4().hex}",
+            suite_id=suite_id,
+            version_id=suite.version_id,
+            results=results,
+            passed=all(result.passed for result in results),
+            runner=runner,
+            created_at=_utcnow(),
+        )
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO policy_test_suite_runs
+                   (run_id, suite_id, version_id, results_json, passed, runner, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    run.run_id,
+                    run.suite_id,
+                    run.version_id,
+                    _canonical_json([item.model_dump(mode="json") for item in run.results]),
+                    int(run.passed),
+                    run.runner,
+                    run.created_at,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="POLICY_TEST_SUITE_RUN",
+                actor=runner,
+                aggregate_type="POLICY_VERSION",
+                aggregate_id=suite.version_id,
+                payload={
+                    "suite_id": suite_id,
+                    "run_id": run.run_id,
+                    "passed": run.passed,
+                    "case_count": len(run.results),
+                },
+            )
+        return run
+
+    def get_latest_policy_test_run(self, suite_id: str) -> PolicyTestSuiteRun | None:
+        with self._lock:
+            row = self._connection.execute(
+                """SELECT * FROM policy_test_suite_runs
+                   WHERE suite_id = ? ORDER BY created_at DESC, run_id DESC LIMIT 1""",
+                (suite_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        from app.policy_builder.testing import PolicyTestResult
+
+        return PolicyTestSuiteRun(
+            run_id=row["run_id"],
+            suite_id=row["suite_id"],
+            version_id=row["version_id"],
+            results=tuple(
+                PolicyTestResult.model_validate(item) for item in json.loads(row["results_json"])
+            ),
+            passed=bool(row["passed"]),
+            runner=row["runner"],
+            created_at=row["created_at"],
+        )
+
+    def assess_publication_readiness(
+        self,
+        version_id: str,
+        *,
+        require_review_decisions: bool = True,
+        require_tests: bool = True,
+        minimum_source_coverage: float = 0.95,
+    ) -> PublicationReadiness:
+        version = self.get_policy_version(version_id)
+        lint_findings = tuple(lint_module(version.module))
+        blocking = [item.message for item in lint_findings if item.severity == Severity.ERROR]
+        warnings = [item.message for item in lint_findings if item.severity != Severity.ERROR]
+        try:
+            validate_module(version.module, require_publishable=True)
+        except DSLValidationError as error:
+            blocking.append(str(error))
+        review_summary = self.get_review_summary(version_id)
+        if require_review_decisions and not review_summary.publishable:
+            blocking.append("Persisted review approvals are incomplete.")
+
+        coverage_reports = []
+        for document_id in version.module.source_document_ids:
+            try:
+                document = self.get_document(document_id)
+            except StorageNotFoundError:
+                blocking.append(f"Source document {document_id} is not stored.")
+                continue
+            report = compute_source_coverage(
+                document,
+                version.module,
+                minimum_accounted_ratio=minimum_source_coverage,
+            )
+            coverage_reports.append(report)
+            if not report.default_publication_gate_passed:
+                blocking.append(
+                    f"Source coverage for {document_id} is {report.accounted_ratio:.3f}, below {minimum_source_coverage:.3f}."
+                )
+
+        mandatory_suites = [
+            suite
+            for suite in self.list_policy_test_suites(version_id)
+            if suite.mandatory and suite.status == PolicyTestSuiteStatus.ACTIVE
+        ]
+        passing = 0
+        for suite in mandatory_suites:
+            latest = self.get_latest_policy_test_run(suite.suite_id)
+            if latest is not None and latest.passed:
+                passing += 1
+            else:
+                blocking.append(f"Mandatory suite {suite.suite_id} lacks a passing latest run.")
+        if require_tests and not mandatory_suites:
+            blocking.append("No active mandatory policy test suite exists.")
+        return PublicationReadiness(
+            version_id=version_id,
+            publishable=not blocking,
+            blocking_reasons=tuple(dict.fromkeys(blocking)),
+            warnings=tuple(dict.fromkeys(warnings)),
+            lint_findings=lint_findings,
+            review_summary=review_summary,
+            source_coverage=tuple(coverage_reports),
+            mandatory_suite_count=len(mandatory_suites),
+            passing_mandatory_suite_count=passing,
+        )
+
+    def publish_policy_version(
+        self,
+        version_id: str,
+        *,
+        actor: str,
+        require_review_decisions: bool = False,
+        require_tests: bool = False,
+    ) -> StoredPolicyVersion:
         version = self.get_policy_version(version_id)
         try:
             validate_module(version.module, require_publishable=True)
@@ -473,6 +965,26 @@ class SQLiteRepository:
                 "policy version cannot be published: "
                 + "; ".join(item.message for item in blocking)
             )
+        review_summary = self.get_review_summary(version_id)
+        if require_review_decisions and not review_summary.publishable:
+            raise PublicationError(
+                "policy version cannot be published: persisted review approvals are incomplete"
+            )
+        mandatory_suites = [
+            suite
+            for suite in self.list_policy_test_suites(version_id)
+            if suite.mandatory and suite.status == PolicyTestSuiteStatus.ACTIVE
+        ]
+        if require_tests and not mandatory_suites:
+            raise PublicationError(
+                "policy version cannot be published: no active mandatory policy test suite"
+            )
+        for suite in mandatory_suites:
+            latest_run = self.get_latest_policy_test_run(suite.suite_id)
+            if latest_run is None or not latest_run.passed:
+                raise PublicationError(
+                    f"policy version cannot be published: mandatory suite {suite.suite_id} has no passing latest run"
+                )
         published_at = _utcnow()
         with self._lock, self._connection:
             current = self._connection.execute(
@@ -512,6 +1024,10 @@ class SQLiteRepository:
                     "version_id": version_id,
                     "version_number": version.version_number,
                     "semantic_hash": version.semantic_hash,
+                    "persisted_review_gate": require_review_decisions,
+                    "review_approved_count": review_summary.approved_count,
+                    "mandatory_suite_count": len(mandatory_suites),
+                    "test_gate": require_tests,
                 },
             )
         return self.get_policy_version(version_id)
@@ -551,8 +1067,9 @@ class SQLiteRepository:
             self._connection.executemany(
                 """INSERT INTO policy_build_span_jobs
                    (job_id, build_id, span_id, ordinal, status, raw_output,
-                    proposal_json, diagnostics_json, updated_at)
-                   VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)""",
+                    proposal_json, diagnostics_json, attempts, max_attempts,
+                    lease_owner, lease_expires_at, last_error, updated_at)
+                   VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, 0, 3, NULL, NULL, NULL, ?)""",
                 [
                     (
                         f"bsj_{uuid.uuid4().hex}",
@@ -604,6 +1121,11 @@ class SQLiteRepository:
                     None if item["proposal_json"] is None else json.loads(item["proposal_json"])
                 ),
                 diagnostics=tuple(json.loads(item["diagnostics_json"])),
+                attempts=item["attempts"],
+                max_attempts=item["max_attempts"],
+                lease_owner=item["lease_owner"],
+                lease_expires_at=item["lease_expires_at"],
+                last_error=item["last_error"],
                 updated_at=item["updated_at"],
             )
             for item in job_rows
@@ -625,6 +1147,205 @@ class SQLiteRepository:
             updated_at=row["updated_at"],
         )
 
+    @staticmethod
+    def _span_job_from_row(row: sqlite3.Row) -> SpanBuildJob:
+        return SpanBuildJob(
+            job_id=row["job_id"],
+            build_id=row["build_id"],
+            span_id=row["span_id"],
+            ordinal=row["ordinal"],
+            status=SpanJobStatus(row["status"]),
+            raw_output=row["raw_output"],
+            proposal=None if row["proposal_json"] is None else json.loads(row["proposal_json"]),
+            diagnostics=tuple(json.loads(row["diagnostics_json"])),
+            attempts=row["attempts"],
+            max_attempts=row["max_attempts"],
+            lease_owner=row["lease_owner"],
+            lease_expires_at=row["lease_expires_at"],
+            last_error=row["last_error"],
+            updated_at=row["updated_at"],
+        )
+
+    def get_span_job(self, job_id: str) -> SpanBuildJob:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM policy_build_span_jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(job_id)
+        return self._span_job_from_row(row)
+
+    def lease_next_span_job(
+        self,
+        *,
+        worker_id: str,
+        lease_seconds: int = 60,
+        build_id: str | None = None,
+    ) -> SpanBuildJob | None:
+        if not worker_id.strip():
+            raise ValueError("worker_id is required")
+        if lease_seconds < 5 or lease_seconds > 3_600:
+            raise ValueError("lease_seconds must be between 5 and 3600")
+        now = _utcnow()
+        expires = (datetime.now(UTC) + timedelta(seconds=lease_seconds)).isoformat()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """UPDATE policy_build_span_jobs
+                   SET status = ?, lease_owner = NULL, lease_expires_at = NULL,
+                       last_error = COALESCE(last_error, 'lease expired'), updated_at = ?
+                   WHERE status = ? AND lease_expires_at <= ? AND attempts < max_attempts""",
+                (
+                    SpanJobStatus.RETRY_PENDING.value,
+                    now,
+                    SpanJobStatus.LEASED.value,
+                    now,
+                ),
+            )
+            self._connection.execute(
+                """UPDATE policy_build_span_jobs
+                   SET status = ?, lease_owner = NULL, lease_expires_at = NULL,
+                       last_error = COALESCE(last_error, 'maximum attempts exceeded'), updated_at = ?
+                   WHERE status = ? AND lease_expires_at <= ? AND attempts >= max_attempts""",
+                (
+                    SpanJobStatus.DEAD_LETTER.value,
+                    now,
+                    SpanJobStatus.LEASED.value,
+                    now,
+                ),
+            )
+            parameters: list[Any] = [
+                SpanJobStatus.PENDING.value,
+                SpanJobStatus.RETRY_PENDING.value,
+            ]
+            where_build = ""
+            if build_id is not None:
+                where_build = " AND build_id = ?"
+                parameters.append(build_id)
+            row = self._connection.execute(
+                f"""SELECT * FROM policy_build_span_jobs
+                    WHERE status IN (?, ?) {where_build}
+                      AND attempts < max_attempts
+                    ORDER BY build_id, ordinal
+                    LIMIT 1""",
+                tuple(parameters),
+            ).fetchone()
+            if row is None:
+                return None
+            result = self._connection.execute(
+                """UPDATE policy_build_span_jobs
+                   SET status = ?, attempts = attempts + 1, lease_owner = ?,
+                       lease_expires_at = ?, updated_at = ?
+                   WHERE job_id = ? AND status IN (?, ?)""",
+                (
+                    SpanJobStatus.LEASED.value,
+                    worker_id,
+                    expires,
+                    now,
+                    row["job_id"],
+                    SpanJobStatus.PENDING.value,
+                    SpanJobStatus.RETRY_PENDING.value,
+                ),
+            )
+            if result.rowcount != 1:
+                return None
+            self._connection.execute(
+                "UPDATE policy_builds SET status = ?, updated_at = ? WHERE build_id = ?",
+                (BuildStatus.IN_PROGRESS.value, now, row["build_id"]),
+            )
+            self._append_audit_unlocked(
+                event_type="POLICY_BUILD_SPAN_LEASED",
+                actor=worker_id,
+                aggregate_type="POLICY_BUILD",
+                aggregate_id=row["build_id"],
+                payload={
+                    "job_id": row["job_id"],
+                    "span_id": row["span_id"],
+                    "lease_expires_at": expires,
+                },
+            )
+        return self.get_span_job(row["job_id"])
+
+    def heartbeat_span_job(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        lease_seconds: int = 60,
+    ) -> SpanBuildJob:
+        if lease_seconds < 5 or lease_seconds > 3_600:
+            raise ValueError("lease_seconds must be between 5 and 3600")
+        now = _utcnow()
+        expires = (datetime.now(UTC) + timedelta(seconds=lease_seconds)).isoformat()
+        with self._lock, self._connection:
+            result = self._connection.execute(
+                """UPDATE policy_build_span_jobs
+                   SET lease_expires_at = ?, updated_at = ?
+                   WHERE job_id = ? AND status = ? AND lease_owner = ? AND lease_expires_at > ?""",
+                (
+                    expires,
+                    now,
+                    job_id,
+                    SpanJobStatus.LEASED.value,
+                    worker_id,
+                    now,
+                ),
+            )
+            if result.rowcount != 1:
+                raise StorageConflictError(
+                    "span job lease is missing, expired, or owned by another worker"
+                )
+        return self.get_span_job(job_id)
+
+    def fail_span_job(
+        self,
+        *,
+        job_id: str,
+        worker_id: str,
+        error: str,
+        actor: str,
+    ) -> SpanBuildJob:
+        now = _utcnow()
+        with self._lock, self._connection:
+            row = self._connection.execute(
+                "SELECT * FROM policy_build_span_jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+            if row is None:
+                raise StorageNotFoundError(job_id)
+            if row["status"] != SpanJobStatus.LEASED.value or row["lease_owner"] != worker_id:
+                raise StorageConflictError("span job is not leased by this worker")
+            next_status = (
+                SpanJobStatus.DEAD_LETTER
+                if row["attempts"] >= row["max_attempts"]
+                else SpanJobStatus.RETRY_PENDING
+            )
+            self._connection.execute(
+                """UPDATE policy_build_span_jobs
+                   SET status = ?, lease_owner = NULL, lease_expires_at = NULL,
+                       last_error = ?, updated_at = ? WHERE job_id = ?""",
+                (next_status.value, error[:10_000], now, job_id),
+            )
+            if next_status == SpanJobStatus.DEAD_LETTER:
+                self._connection.execute(
+                    "UPDATE policy_builds SET status = ?, updated_at = ? WHERE build_id = ?",
+                    (BuildStatus.FAILED.value, now, row["build_id"]),
+                )
+            self._append_audit_unlocked(
+                event_type="POLICY_BUILD_SPAN_FAILED",
+                actor=actor,
+                aggregate_type="POLICY_BUILD",
+                aggregate_id=row["build_id"],
+                payload={
+                    "job_id": job_id,
+                    "span_id": row["span_id"],
+                    "status": next_status.value,
+                    "attempts": row["attempts"],
+                    "error": error[:1_000],
+                },
+            )
+        return self.get_span_job(job_id)
+
     def update_policy_build_span(
         self,
         *,
@@ -641,6 +1362,7 @@ class SQLiteRepository:
             result = self._connection.execute(
                 """UPDATE policy_build_span_jobs
                    SET status = ?, raw_output = ?, proposal_json = ?, diagnostics_json = ?,
+                       lease_owner = NULL, lease_expires_at = NULL, last_error = NULL,
                        updated_at = ?
                    WHERE build_id = ? AND span_id = ?""",
                 (
@@ -664,6 +1386,8 @@ class SQLiteRepository:
             ]
             if statuses and all(item == SpanJobStatus.ACCEPTED for item in statuses):
                 build_status = BuildStatus.READY_TO_COMPOSE
+            elif any(item == SpanJobStatus.DEAD_LETTER for item in statuses):
+                build_status = BuildStatus.FAILED
             elif any(
                 item in {SpanJobStatus.REPAIR_REQUIRED, SpanJobStatus.FAILED} for item in statuses
             ):
