@@ -1357,3 +1357,94 @@ Evaluation reports include Wilson 95% confidence intervals for soundness, false-
 - zero `INTERNAL_VALIDATION_ERROR`, `POLICY_MODEL_INVALID`, or `SOLVER_UNKNOWN` outcomes.
 
 Synthetic fixture-corpus success is reported separately and cannot satisfy the live or human-authored certification gate.
+
+## 19 Operational deployment, tenancy, and isolation (checkpoint 0.6)
+
+### 19.1 Authentication and membership
+
+Every required-mode API request must present a signed bearer token containing `iss`, `sub`, `tenant_id`, `roles`, `iat`, `exp`, and `jti`. Signature verification uses HMAC-SHA256 with constant-time comparison. Required-mode secrets contain at least 32 bytes, token lifetime is bounded to 24 hours, and issuer and timestamps are checked with a bounded clock-skew allowance.
+
+A valid token is necessary but not sufficient. The server loads the active persisted membership for `sub` and `tenant_id`. The token's roles must be a subset of the membership roles. Disabled users, absent memberships, invalid persisted roles, expired tokens, and role escalation are rejected before routing.
+
+The built-in token service is replaceable by an OIDC gateway as long as the same normalized principal contract reaches PolicyProof.
+
+### 19.2 RBAC
+
+Permissions are closed enums and roles are explicit permission sets:
+
+```text
+VIEWER     -> READ
+VERIFIER   -> READ, VERIFY
+EDITOR     -> READ, VERIFY, EDIT_POLICY
+REVIEWER   -> READ, VERIFY, EDIT_POLICY, REVIEW_POLICY
+PUBLISHER  -> READ, VERIFY, EDIT_POLICY, REVIEW_POLICY,
+              PUBLISH_POLICY, VIEW_AUDIT
+WORKER     -> READ, RUN_WORKER
+ADMIN      -> all permissions for its own tenant
+```
+
+Publication, review, worker leasing, tenant administration, and verification are separately authorized. Request-body `actor`, `reviewer`, `runner`, and `created_by` fields are compatibility inputs only; the persisted actor is the authenticated principal.
+
+### 19.3 Tenant isolation
+
+Each persisted root resource has one immutable `(resource_type, resource_id) -> tenant_id` binding. The tenant-scoped repository verifies bindings before reads and mutations and applies bindings immediately after successful root-resource creation. Covered resources include documents, policy models and versions, builds and jobs, test suites, verifications and bundles, refinements, translation runs, and symbol indexes.
+
+Cross-tenant access returns not-found semantics. Tenant administrators can manage users and memberships only for their own tenant. New-tenant provisioning is a control-plane/bootstrap operation rather than an ordinary tenant API operation.
+
+### 19.4 Repository selection and PostgreSQL
+
+`create_repository()` selects SQLite for local paths/URLs and PostgreSQL for `postgres://` or `postgresql://` URLs. PostgreSQL supplies the complete repository contract through a DB-API compatibility layer and packaged idempotent migrations.
+
+PostgreSQL-specific concurrency rules:
+
+- build-job leases use `FOR UPDATE SKIP LOCKED`;
+- the global audit hash chain uses a transaction-scoped advisory lock;
+- policy-version number allocation uses a per-model transaction-scoped advisory lock;
+- nested repository transactions use savepoints and never close the shared connection;
+- migration application is transactional and recorded in `schema_migrations`.
+
+SQLite remains the deterministic single-process development backend.
+
+### 19.5 Isolated solver and provider execution
+
+High-risk or potentially unbounded work can execute in spawned child processes. The supervisor enforces:
+
+- a wall-clock deadline;
+- a CPU-time limit;
+- a writable-heap limit on supported POSIX systems;
+- forced terminate, join, and final kill if required;
+- typed timeout, crash, and provider/solver failure outcomes;
+- no public child traceback exposure;
+- outcome and duration metrics.
+
+Serialized Pydantic inputs cross the solver boundary. Structured-provider outputs are parsed against the requested schema inside the child before returning to the parent.
+
+### 19.6 Embedding-backed symbol retrieval
+
+Embedding backends expose a stable model ID, fixed dimensions, and batch embedding operation. The deterministic offline backend uses signed feature hashing over normalized token unigrams and adjacent token pairs. Production semantic models may replace it without changing the index contract.
+
+Stored vectors are keyed by policy model ID, policy semantic hash, symbol ID, and embedding model. Search combines cosine similarity and lexical overlap. Candidate ordering is deterministic for equal scores. Merge preview is read-only and reports sort compatibility, all affected rules and aliases, overlapping names, and warnings before a merge decision is committed.
+
+### 19.7 Telemetry and privacy
+
+Every request receives an `X-Request-ID`. Metrics use a bounded label vocabulary and expose Prometheus text at `/metrics`. Operation events include operation, status, duration, request/trace IDs, and non-content metadata.
+
+The following are forbidden as metric labels: policy text, source excerpts, questions, answers, claims, tokens, provider outputs, arbitrary user-generated strings, and unbounded resource IDs.
+
+### 19.8 Deployment baseline
+
+The reference container runs as a non-root user, uses a read-only root filesystem, drops Linux capabilities, enables `no-new-privileges`, and uses PostgreSQL health checks. Secrets are supplied through the deployment secret manager or environment injection and are never committed to the repository.
+
+### 19.9 Acceptance criteria
+
+- tampered and expired tokens are rejected;
+- insufficient permissions and role escalation are rejected;
+- one tenant cannot enumerate or read another tenant's resources;
+- resource ownership cannot be rebound;
+- authenticated identity controls audit attribution;
+- PostgreSQL SQL translation and conflict behavior are deterministic;
+- concurrent PostgreSQL leases use row locking and skip already leased rows;
+- symbol embeddings round-trip and search deterministically;
+- merge previews enumerate impacted rules;
+- isolated solver and provider results remain schema-valid;
+- all previous checkpoint tests and local corpus regression remain green.

@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.5.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.6.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.5.0
+## Implemented through 0.6.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -49,12 +49,17 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Publication-readiness reports combining typechecking, lint, source coverage, human review, and test status.
 - Repeated-run translation certification based on normalized claim semantics rather than raw JSON.
 - Expanded browser review workspace for draft creation, target-level review, readiness evidence, and gated publication.
-- 72 automated tests plus Ruff and mypy quality gates.
+- PostgreSQL repository support with packaged migrations and `FOR UPDATE SKIP LOCKED` worker leasing.
+- Signed bearer authentication, persisted tenant memberships, RBAC, and tenant-scoped resource ownership.
+- Spawned, killable solver/provider processes with CPU, writable-heap, and wall-clock limits.
+- Hybrid embedding/lexical symbol retrieval, persistent versioned vectors, and merge-impact previews.
+- Request IDs, structured telemetry, Prometheus metrics, and hardened container deployment.
+- 79 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
 ```bash
-python -m pip install -e '.[dev,assurance]'
+python -m pip install -e '.[dev,operations]'
 pytest
 policyproof demo
 policyproof assurance-demo
@@ -78,6 +83,23 @@ export POLICYPROOF_DB_PATH=./policyproof.db
 policyproof init-db ./policyproof.db
 uvicorn app.main:app --app-dir backend --reload
 ```
+
+For PostgreSQL and required authentication:
+
+```bash
+export POLICYPROOF_DATABASE_URL='postgresql://policyproof:password@localhost/policyproof'
+export POLICYPROOF_AUTH_REQUIRED=true
+export POLICYPROOF_AUTH_SECRET='replace-with-at-least-32-random-bytes'
+policyproof init-db "$POLICYPROOF_DATABASE_URL"
+policyproof bootstrap-tenant "$POLICYPROOF_DATABASE_URL" \
+  --tenant-id acme --tenant-name 'Acme Compliance' \
+  --user-id admin@acme.example --roles ADMIN
+policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
+  --tenant-id acme --user-id admin@acme.example \
+  --secret "$POLICYPROOF_AUTH_SECRET"
+```
+
+Operational details are in `docs/checkpoint_0.6_operations.md`.
 
 ## Local synthetic corpus
 
@@ -152,10 +174,19 @@ POST /api/policy-models/source-coverage
 POST /api/policy-models/semantic-diff
 POST /api/evaluations/run
 POST /api/evaluations/translation-certification-replay
+GET  /api/session
+POST /api/tenants
+POST /api/tenants/{tenant_id}/users
+PUT  /api/tenants/{tenant_id}/users/{user_id}/membership
+POST /api/symbols/search
+POST /api/symbols/merge-preview
+POST /api/policy-models/versions/{version_id}/symbol-index
+POST /api/verifications/isolated
+GET  /metrics
 GET  /api/audit-events
 GET  /api/audit-events/verify
 ```
 
 ## Current boundary
 
-PolicyProof still requires human review before publication. cvc5 rechecking is optional and confirms the exported logic query, not the correctness of the natural-language translation or the policy model. The answer-revision loop is bounded and may defer to human or policy-model review. The checkpoint now includes local lease-based build workers and enforceable review/test publication gates. Embedding-backed retrieval, PostgreSQL, access control, isolated solver processes, scanned-document OCR, and human-authored benchmark certification remain subsequent checkpoints. The accepted production fragment is quantifier-free and instance-centric; strings, quantifiers, temporal logic, implicit defeasible priorities, and unrestricted first-order reasoning remain outside the supported tier.
+PolicyProof still requires human review before publication. Authentication and tenant isolation are enforced at the application repository boundary; PostgreSQL row-level security is not yet enabled. The built-in HMAC token service is suitable for controlled self-hosted deployments, while enterprise identity lifecycle and revocation should be supplied by an OIDC gateway. The deterministic hash embedder is an offline fallback and does not establish live semantic-retrieval quality. Scanned-document OCR, visual PDF coordinates, human-authored benchmark adjudication, and live-model certification remain subsequent work.

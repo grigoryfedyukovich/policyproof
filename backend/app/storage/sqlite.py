@@ -279,6 +279,47 @@ class SQLiteRepository:
         );
         CREATE INDEX IF NOT EXISTS idx_test_runs_suite_created
             ON policy_test_suite_runs(suite_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS tenants (
+            tenant_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS users (
+            user_id TEXT PRIMARY KEY,
+            email TEXT NULL,
+            display_name TEXT NULL,
+            disabled INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS tenant_memberships (
+            tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            roles_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS resource_tenants (
+            resource_type TEXT NOT NULL,
+            resource_id TEXT NOT NULL,
+            tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (resource_type, resource_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_resource_tenants_tenant
+            ON resource_tenants(tenant_id, resource_type, resource_id);
+        CREATE TABLE IF NOT EXISTS symbol_embeddings (
+            model_id TEXT NOT NULL,
+            policy_semantic_hash TEXT NOT NULL,
+            symbol_id TEXT NOT NULL,
+            embedding_model TEXT NOT NULL,
+            dimensions INTEGER NOT NULL,
+            vector_json TEXT NOT NULL,
+            text_sha256 TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (model_id, policy_semantic_hash, symbol_id, embedding_model)
+        );
         CREATE TABLE IF NOT EXISTS audit_events (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id TEXT UNIQUE NOT NULL,
@@ -1743,3 +1784,283 @@ class SQLiteRepository:
         with self._lock:
             self._audit_chain_cache = True
         return True
+
+    def create_tenant(self, tenant_id: str, *, name: str, actor: str = "system") -> dict[str, str]:
+        tenant_id = tenant_id.strip()
+        name = name.strip()
+        if not tenant_id or not name:
+            raise ValueError("tenant_id and name are required")
+        created_at = _utcnow()
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT name, created_at FROM tenants WHERE tenant_id = ?", (tenant_id,)
+            ).fetchone()
+            if existing is not None:
+                if existing["name"] != name:
+                    raise StorageConflictError("tenant already exists with a different name")
+                return {
+                    "tenant_id": tenant_id,
+                    "name": existing["name"],
+                    "created_at": existing["created_at"],
+                }
+            self._connection.execute(
+                "INSERT INTO tenants (tenant_id, name, created_at) VALUES (?, ?, ?)",
+                (tenant_id, name, created_at),
+            )
+            self._append_audit_unlocked(
+                event_type="TENANT_CREATED",
+                actor=actor,
+                aggregate_type="TENANT",
+                aggregate_id=tenant_id,
+                payload={"name": name},
+            )
+        return {"tenant_id": tenant_id, "name": name, "created_at": created_at}
+
+    def upsert_user(
+        self,
+        user_id: str,
+        *,
+        email: str | None = None,
+        display_name: str | None = None,
+        disabled: bool = False,
+        actor: str = "system",
+    ) -> dict[str, Any]:
+        user_id = user_id.strip()
+        if not user_id:
+            raise ValueError("user_id is required")
+        now = _utcnow()
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT created_at FROM users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            created_at = now if existing is None else existing["created_at"]
+            if existing is None:
+                self._connection.execute(
+                    """INSERT INTO users
+                       (user_id, email, display_name, disabled, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (user_id, email, display_name, int(disabled), created_at, now),
+                )
+            else:
+                self._connection.execute(
+                    """UPDATE users SET email = ?, display_name = ?, disabled = ?, updated_at = ?
+                       WHERE user_id = ?""",
+                    (email, display_name, int(disabled), now, user_id),
+                )
+            self._append_audit_unlocked(
+                event_type="USER_UPSERTED",
+                actor=actor,
+                aggregate_type="USER",
+                aggregate_id=user_id,
+                payload={"email": email, "display_name": display_name, "disabled": disabled},
+            )
+        return {
+            "user_id": user_id,
+            "email": email,
+            "display_name": display_name,
+            "disabled": disabled,
+            "created_at": created_at,
+            "updated_at": now,
+        }
+
+    def set_tenant_membership(
+        self,
+        *,
+        tenant_id: str,
+        user_id: str,
+        roles: tuple[str, ...],
+        actor: str,
+    ) -> dict[str, Any]:
+        if not roles:
+            raise ValueError("at least one role is required")
+        now = _utcnow()
+        normalized_roles = tuple(sorted(dict.fromkeys(role.strip().upper() for role in roles)))
+        with self._lock, self._connection:
+            tenant = self._connection.execute(
+                "SELECT tenant_id FROM tenants WHERE tenant_id = ?", (tenant_id,)
+            ).fetchone()
+            user = self._connection.execute(
+                "SELECT user_id FROM users WHERE user_id = ?", (user_id,)
+            ).fetchone()
+            if tenant is None:
+                raise StorageNotFoundError(f"tenant not found: {tenant_id}")
+            if user is None:
+                raise StorageNotFoundError(f"user not found: {user_id}")
+            existing = self._connection.execute(
+                """SELECT created_at FROM tenant_memberships
+                   WHERE tenant_id = ? AND user_id = ?""",
+                (tenant_id, user_id),
+            ).fetchone()
+            created_at = now if existing is None else existing["created_at"]
+            roles_json = _canonical_json(list(normalized_roles))
+            if existing is None:
+                self._connection.execute(
+                    """INSERT INTO tenant_memberships
+                       (tenant_id, user_id, roles_json, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (tenant_id, user_id, roles_json, created_at, now),
+                )
+            else:
+                self._connection.execute(
+                    """UPDATE tenant_memberships SET roles_json = ?, updated_at = ?
+                       WHERE tenant_id = ? AND user_id = ?""",
+                    (roles_json, now, tenant_id, user_id),
+                )
+            self._append_audit_unlocked(
+                event_type="TENANT_MEMBERSHIP_SET",
+                actor=actor,
+                aggregate_type="TENANT",
+                aggregate_id=tenant_id,
+                payload={"user_id": user_id, "roles": list(normalized_roles)},
+            )
+        return {
+            "tenant_id": tenant_id,
+            "user_id": user_id,
+            "roles": normalized_roles,
+            "created_at": created_at,
+            "updated_at": now,
+        }
+
+    def get_tenant_membership(self, *, tenant_id: str, user_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._connection.execute(
+                """SELECT m.*, u.email, u.display_name, u.disabled
+                   FROM tenant_memberships m JOIN users u ON u.user_id = m.user_id
+                   WHERE m.tenant_id = ? AND m.user_id = ?""",
+                (tenant_id, user_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "tenant_id": row["tenant_id"],
+            "user_id": row["user_id"],
+            "roles": tuple(json.loads(row["roles_json"])),
+            "email": row["email"],
+            "display_name": row["display_name"],
+            "disabled": bool(row["disabled"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def bind_resource_tenant(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+        tenant_id: str,
+    ) -> None:
+        normalized_type = resource_type.strip().upper()
+        if not normalized_type or not resource_id.strip() or not tenant_id.strip():
+            raise ValueError("resource_type, resource_id, and tenant_id are required")
+        with self._lock, self._connection:
+            tenant = self._connection.execute(
+                "SELECT tenant_id FROM tenants WHERE tenant_id = ?", (tenant_id,)
+            ).fetchone()
+            if tenant is None:
+                raise StorageNotFoundError(f"tenant not found: {tenant_id}")
+            existing = self._connection.execute(
+                """SELECT tenant_id FROM resource_tenants
+                   WHERE resource_type = ? AND resource_id = ?""",
+                (normalized_type, resource_id),
+            ).fetchone()
+            if existing is not None and existing["tenant_id"] != tenant_id:
+                raise StorageConflictError("resource is already owned by another tenant")
+            if existing is None:
+                self._connection.execute(
+                    """INSERT INTO resource_tenants
+                       (resource_type, resource_id, tenant_id, created_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (normalized_type, resource_id, tenant_id, _utcnow()),
+                )
+
+    def resource_tenant(self, *, resource_type: str, resource_id: str) -> str | None:
+        with self._lock:
+            row = self._connection.execute(
+                """SELECT tenant_id FROM resource_tenants
+                   WHERE resource_type = ? AND resource_id = ?""",
+                (resource_type.strip().upper(), resource_id),
+            ).fetchone()
+        return None if row is None else str(row["tenant_id"])
+
+    def assert_resource_tenant(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+        tenant_id: str,
+    ) -> None:
+        owner = self.resource_tenant(resource_type=resource_type, resource_id=resource_id)
+        if owner is None:
+            raise StorageNotFoundError(f"resource not found: {resource_type}/{resource_id}")
+        if owner != tenant_id:
+            # Deliberately use not-found semantics to avoid cross-tenant enumeration.
+            raise StorageNotFoundError(f"resource not found: {resource_type}/{resource_id}")
+
+    def list_tenant_resource_ids(self, *, tenant_id: str, resource_type: str) -> tuple[str, ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT resource_id FROM resource_tenants
+                   WHERE tenant_id = ? AND resource_type = ? ORDER BY resource_id""",
+                (tenant_id, resource_type.strip().upper()),
+            ).fetchall()
+        return tuple(str(row["resource_id"]) for row in rows)
+
+    def save_symbol_embeddings(
+        self,
+        *,
+        model_id: str,
+        policy_semantic_hash: str,
+        records: tuple[Any, ...],
+    ) -> int:
+        now = _utcnow()
+        with self._lock, self._connection:
+            for record in records:
+                vector = tuple(float(value) for value in record.vector)
+                text_hash = hashlib.sha256(record.text.encode("utf-8")).hexdigest()
+                self._connection.execute(
+                    """DELETE FROM symbol_embeddings
+                       WHERE model_id = ? AND policy_semantic_hash = ?
+                         AND symbol_id = ? AND embedding_model = ?""",
+                    (model_id, policy_semantic_hash, record.symbol_id, record.embedding_model),
+                )
+                self._connection.execute(
+                    """INSERT INTO symbol_embeddings
+                       (model_id, policy_semantic_hash, symbol_id, embedding_model,
+                        dimensions, vector_json, text_sha256, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        model_id,
+                        policy_semantic_hash,
+                        record.symbol_id,
+                        record.embedding_model,
+                        len(vector),
+                        _canonical_json(list(vector)),
+                        text_hash,
+                        now,
+                    ),
+                )
+        return len(records)
+
+    def load_symbol_embeddings(
+        self,
+        *,
+        model_id: str,
+        policy_semantic_hash: str,
+        embedding_model: str,
+    ) -> tuple[dict[str, Any], ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT symbol_id, embedding_model, vector_json
+                   FROM symbol_embeddings
+                   WHERE model_id = ? AND policy_semantic_hash = ? AND embedding_model = ?
+                   ORDER BY symbol_id""",
+                (model_id, policy_semantic_hash, embedding_model),
+            ).fetchall()
+        return tuple(
+            {
+                "symbol_id": row["symbol_id"],
+                "embedding_model": row["embedding_model"],
+                "vector": tuple(float(value) for value in json.loads(row["vector_json"])),
+            }
+            for row in rows
+        )

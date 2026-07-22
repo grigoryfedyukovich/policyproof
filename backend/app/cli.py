@@ -18,7 +18,8 @@ from app.llm.provider import FixtureStructuredOutputProvider
 from app.llm.schemas import AnswerRevisionEnvelope, TranslationEnvelope
 from app.llm.services import AnswerRevisionService, ClaimTranslationService
 from app.policy_builder.linting import lint_module
-from app.storage.sqlite import SQLiteRepository
+from app.security.auth import AuthSettings, Role, TokenService
+from app.storage.factory import create_repository
 from app.verifier.refinement import refine_answer
 from app.verifier.verification import verify_claim
 
@@ -145,11 +146,72 @@ def certification_demo() -> None:
 
 
 def init_db(path: str) -> None:
-    destination = Path(path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    repository = SQLiteRepository(destination)
+    if not path.startswith(("postgres://", "postgresql://")):
+        destination = Path(path.removeprefix("sqlite:///"))
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    repository = create_repository(path)
     repository.close()
-    print(f"Initialized PolicyProof database at {destination}")
+    print(f"Initialized PolicyProof database at {path}")
+
+
+def bootstrap_tenant(
+    database: str,
+    *,
+    tenant_id: str,
+    tenant_name: str,
+    user_id: str,
+    email: str | None,
+    roles: tuple[Role, ...],
+) -> None:
+    repository = create_repository(database)
+    try:
+        repository.create_tenant(tenant_id, name=tenant_name, actor="bootstrap-cli")
+        repository.upsert_user(
+            user_id,
+            email=email,
+            display_name=user_id,
+            actor="bootstrap-cli",
+        )
+        membership = repository.set_tenant_membership(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            roles=tuple(role.value for role in roles),
+            actor="bootstrap-cli",
+        )
+        print(json.dumps(membership, indent=2))
+    finally:
+        repository.close()
+
+
+def issue_token(
+    database: str,
+    *,
+    tenant_id: str,
+    user_id: str,
+    secret: str,
+    issuer: str,
+    ttl_seconds: int,
+) -> None:
+    repository = create_repository(database)
+    try:
+        membership = repository.get_tenant_membership(tenant_id=tenant_id, user_id=user_id)
+        if membership is None or membership["disabled"]:
+            raise SystemExit("active tenant membership not found")
+        roles = tuple(Role(item) for item in membership["roles"])
+        service = TokenService(
+            AuthSettings(required=True, secret=secret, issuer=issuer, token_ttl_seconds=ttl_seconds)
+        )
+        print(
+            service.issue(
+                user_id=user_id,
+                tenant_id=tenant_id,
+                roles=roles,
+                email=membership["email"],
+                ttl_seconds=ttl_seconds,
+            )
+        )
+    finally:
+        repository.close()
 
 
 def generate_local_corpus(
@@ -211,8 +273,32 @@ def main() -> None:
     subparsers.add_parser(
         "certification-demo", help="Replay repeated translations through semantic certification"
     )
-    database = subparsers.add_parser("init-db", help="Create the SQLite checkpoint schema")
+    database = subparsers.add_parser(
+        "init-db", help="Create or migrate a SQLite/PostgreSQL PolicyProof database"
+    )
     database.add_argument("path")
+    bootstrap = subparsers.add_parser(
+        "bootstrap-tenant", help="Create a tenant, user, and initial membership"
+    )
+    bootstrap.add_argument("database")
+    bootstrap.add_argument("--tenant-id", required=True)
+    bootstrap.add_argument("--tenant-name", required=True)
+    bootstrap.add_argument("--user-id", required=True)
+    bootstrap.add_argument("--email")
+    bootstrap.add_argument(
+        "--roles",
+        default="ADMIN",
+        help="Comma-separated roles such as ADMIN or EDITOR,REVIEWER",
+    )
+    token = subparsers.add_parser(
+        "issue-token", help="Issue an HMAC bearer token for an active membership"
+    )
+    token.add_argument("database")
+    token.add_argument("--tenant-id", required=True)
+    token.add_argument("--user-id", required=True)
+    token.add_argument("--secret", required=True)
+    token.add_argument("--issuer", default="policyproof")
+    token.add_argument("--ttl-seconds", type=int, default=3600)
     corpus = subparsers.add_parser(
         "generate-corpus", help="Generate the deterministic local synthetic corpus"
     )
@@ -254,6 +340,26 @@ def main() -> None:
         certification_demo()
     elif args.command == "init-db":
         init_db(args.path)
+    elif args.command == "bootstrap-tenant":
+        bootstrap_tenant(
+            args.database,
+            tenant_id=args.tenant_id,
+            tenant_name=args.tenant_name,
+            user_id=args.user_id,
+            email=args.email,
+            roles=tuple(
+                Role(item.strip().upper()) for item in args.roles.split(",") if item.strip()
+            ),
+        )
+    elif args.command == "issue-token":
+        issue_token(
+            args.database,
+            tenant_id=args.tenant_id,
+            user_id=args.user_id,
+            secret=args.secret,
+            issuer=args.issuer,
+            ttl_seconds=args.ttl_seconds,
+        )
     elif args.command == "generate-corpus":
         generate_local_corpus(
             args.path,

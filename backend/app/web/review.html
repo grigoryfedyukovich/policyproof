@@ -54,6 +54,14 @@
     <a href="/docs">API docs</a>
   </header>
   <main>
+    <section class="wide">
+      <h2>Session and tenant</h2>
+      <p class="muted">Authentication-disabled local mode needs no token. In required mode, paste a short-lived bearer token issued for an active tenant membership. The token remains only in this page memory.</p>
+      <label>Bearer token<input id="accessToken" type="password" autocomplete="off" placeholder="eyJ..."></label>
+      <button type="button" id="sessionButton" class="secondary">Check session</button>
+      <div id="sessionStatus" class="status" aria-live="polite">Session not checked.</div>
+    </section>
+
     <section>
       <h2>1. Ingest source document</h2>
       <div class="row">
@@ -122,6 +130,13 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
   <script>
     const state = { document: null, build: null, version: null, review: null };
     const byId = (id) => document.getElementById(id);
+
+    function apiFetch(url, options = {}) {
+      const headers = new Headers(options.headers || {});
+      const token = byId("accessToken").value.trim();
+      if (token) headers.set("Authorization", `Bearer ${token}`);
+      return window.fetch(url, {...options, headers});
+    }
 
     function setStatus(element, message, kind = "") {
       element.className = `status ${kind}`.trim();
@@ -219,10 +234,19 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       byId("proposalText").value = JSON.stringify(template, null, 2);
     }
 
+    byId("sessionButton").addEventListener("click", async () => {
+      try {
+        const response = await apiFetch("/api/session");
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        setStatus(byId("sessionStatus"), `${body.user_id} · tenant ${body.tenant_id} · ${body.roles.join(", ")}`, "success");
+      } catch (error) { setStatus(byId("sessionStatus"), String(error), "error"); }
+    });
+
     byId("ingestButton").addEventListener("click", async () => {
       setStatus(byId("ingestStatus"), "Normalizing and storing document…");
       try {
-        const response = await fetch("/api/documents/structured", {
+        const response = await apiFetch("/api/documents/structured", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({
@@ -255,7 +279,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       diagnosticsContainer.innerHTML = "";
       setStatus(byId("diagnoseStatus"), "Running deterministic validation…");
       try {
-        const response = await fetch("/api/policy-units/diagnose", {
+        const response = await apiFetch("/api/policy-units/diagnose", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({
@@ -287,7 +311,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       if (!state.document) return;
       setStatus(byId("buildStatus"), "Creating persisted span jobs…");
       try {
-        const response = await fetch(`/api/policy-models/${encodeURIComponent(byId("modelId").value)}/builds`, {
+        const response = await apiFetch(`/api/policy-models/${encodeURIComponent(byId("modelId").value)}/builds`, {
           method: "POST", headers: {"Content-Type":"application/json"},
           body: JSON.stringify({document_id: state.document.document_id, actor: byId("buildActor").value})
         });
@@ -302,7 +326,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       const job = state.build.jobs.find(item => item.status !== "ACCEPTED");
       if (!job) return;
       try {
-        const response = await fetch(`/api/builds/${state.build.build_id}/spans/${job.span_id}`, {
+        const response = await apiFetch(`/api/builds/${state.build.build_id}/spans/${job.span_id}`, {
           method: "POST", headers: {"Content-Type":"application/json"},
           body: JSON.stringify({raw_output: byId("proposalText").value, actor: byId("buildActor").value})
         });
@@ -315,7 +339,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
     byId("composeButton").addEventListener("click", async () => {
       if (!state.build) return;
       try {
-        const response = await fetch(`/api/builds/${state.build.build_id}/compose`, {
+        const response = await apiFetch(`/api/builds/${state.build.build_id}/compose`, {
           method: "POST", headers: {"Content-Type":"application/json"},
           body: JSON.stringify({actor: byId("buildActor").value, merge_decisions: []})
         });
@@ -329,7 +353,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
     byId("createVersionButton").addEventListener("click", async () => {
       if (!state.build || !state.build.composition) return;
       try {
-        const response = await fetch(`/api/builds/${state.build.build_id}/versions`, {
+        const response = await apiFetch(`/api/builds/${state.build.build_id}/versions`, {
           method: "POST", headers: {"Content-Type":"application/json"},
           body: JSON.stringify({actor: byId("buildActor").value, note: "Created from reviewed document build"})
         });
@@ -343,7 +367,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
     async function fetchReviewSummary() {
       const versionId = byId("versionId").value.trim();
       if (!versionId) return null;
-      const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`);
+      const response = await apiFetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`);
       const body = await response.json();
       if (!response.ok) throw new Error(JSON.stringify(body));
       state.review = body;
@@ -377,7 +401,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
     async function recordDecision(target, decision) {
       const versionId = byId("versionId").value.trim();
       try {
-        const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`, {
+        const response = await apiFetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`, {
           method: "POST", headers: {"Content-Type":"application/json"},
           body: JSON.stringify({
             target_kind: target.target_kind,
@@ -399,8 +423,8 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       try {
         const versionId = byId("versionId").value.trim();
         const [reviewResponse, workspaceResponse] = await Promise.all([
-          fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`),
-          fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/review`)
+          apiFetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/reviews`),
+          apiFetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/review`)
         ]);
         const review = await reviewResponse.json();
         const workspace = await workspaceResponse.json();
@@ -416,7 +440,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
     byId("readinessButton").addEventListener("click", async () => {
       const versionId = byId("versionId").value.trim();
       try {
-        const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/readiness?require_review_decisions=true&require_tests=true&minimum_source_coverage=0.95`);
+        const response = await apiFetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/readiness?require_review_decisions=true&require_tests=true&minimum_source_coverage=0.95`);
         const body = await response.json();
         if (!response.ok) throw new Error(JSON.stringify(body));
         const metrics = byId("readinessMetrics");
@@ -433,7 +457,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
     byId("publishButton").addEventListener("click", async () => {
       const versionId = byId("versionId").value.trim();
       try {
-        const response = await fetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/publish`, {
+        const response = await apiFetch(`/api/policy-models/versions/${encodeURIComponent(versionId)}/publish`, {
           method: "POST", headers: {"Content-Type":"application/json"},
           body: JSON.stringify({actor: byId("reviewerId").value, require_review_decisions: true, require_tests: true})
         });

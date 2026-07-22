@@ -16,6 +16,7 @@ from app.domain.api_models import (
     DocumentIngestRequest,
     EnsembleRequest,
     EvaluationRunRequest,
+    IsolatedVerificationRequest,
     LintRequest,
     PolicyBuildCreateRequest,
     PolicySemanticDiffRequest,
@@ -39,6 +40,11 @@ from app.domain.api_models import (
     SpanJobLeaseRequest,
     SpanProposalSubmitRequest,
     StructuredDocumentIngestRequest,
+    SymbolMergePreviewRequest,
+    SymbolSearchRequest,
+    TenantCreateRequest,
+    TenantMembershipRequest,
+    TenantUserUpsertRequest,
     TranslationCertificationReplayRequest,
     TranslationValidationRequest,
     VerificationRequest,
@@ -64,6 +70,14 @@ from app.policy_builder.intake import (
 )
 from app.policy_builder.linting import LintFinding, lint_module
 from app.policy_builder.publication import PublicationReadiness
+from app.policy_builder.retrieval import (
+    DeterministicHashEmbedder,
+    MergeImpactPreview,
+    SymbolSearchHit,
+    build_symbol_embedding_records,
+    preview_symbol_merge,
+    search_symbols,
+)
 from app.policy_builder.review import ReviewDecision, ReviewSummary
 from app.policy_builder.testing import (
     GeneratedPolicyTestSuite,
@@ -73,13 +87,20 @@ from app.policy_builder.testing import (
     generate_policy_tests,
     run_policy_tests,
 )
+from app.runtime.isolation import (
+    IsolatedExecutionError,
+    IsolatedExecutionTimeout,
+    IsolatedTaskRunner,
+    IsolationLimits,
+)
+from app.security.auth import Principal, Role
 from app.storage.sqlite import (
     PublicationError,
-    SQLiteRepository,
     StorageConflictError,
     StorageNotFoundError,
     StoredPolicyVersion,
 )
+from app.storage.tenant import TenantScopedRepository
 from app.verifier.agreement import (
     AgreementResult,
     AgreementSolverUnknown,
@@ -99,14 +120,30 @@ from app.verifier.verification import verify_claim
 router = APIRouter(prefix="/api")
 
 
-def _repo(request: Request) -> SQLiteRepository:
-    repository = getattr(request.app.state, "repository", None)
+def _repo(request: Request) -> TenantScopedRepository:
+    repository = getattr(request.state, "tenant_repository", None)
     if repository is None:
         raise HTTPException(
             status_code=503,
-            detail="repository is not initialized",
+            detail="tenant repository is not initialized",
         )
-    return cast(SQLiteRepository, repository)
+    return cast(TenantScopedRepository, repository)
+
+
+def _principal(request: Request) -> Principal:
+    principal = getattr(request.state, "principal", None)
+    if principal is None:
+        raise HTTPException(status_code=401, detail="authentication context is unavailable")
+    return cast(Principal, principal)
+
+
+def _actor(request: Request) -> str:
+    return _principal(request).user_id
+
+
+def _require_current_tenant(request: Request, tenant_id: str) -> None:
+    if _principal(request).tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail=f"tenant not found: {tenant_id}")
 
 
 def _version_payload(version: StoredPolicyVersion) -> dict[str, Any]:
@@ -131,6 +168,7 @@ def health() -> dict[str, str]:
         "status": "ok",
         "dsl_version": "0.1",
         "application_version": "0.5.0",
+        "checkpoint_version": "0.6.0",
     }
 
 
@@ -247,7 +285,7 @@ def ingest_document(
         metadata=body.metadata,
     )
     try:
-        _repo(request).save_document(document, actor=body.actor)
+        _repo(request).save_document(document, actor=_actor(request))
     except StorageConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return document
@@ -260,7 +298,7 @@ def ingest_structured_document(
 ) -> StructuredDocument:
     try:
         structured = parse_source_payload(body)
-        return _repo(request).save_structured_document(structured, actor=body.actor)
+        return _repo(request).save_structured_document(structured, actor=_actor(request))
     except StorageConflictError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except (ValueError, RuntimeError) as error:
@@ -365,7 +403,7 @@ def create_policy_version(
     try:
         version = _repo(request).create_policy_version(
             body.policy_model,
-            actor=body.actor,
+            actor=_actor(request),
             note=body.note,
             parent_version_id=body.parent_version_id,
         )
@@ -421,7 +459,7 @@ def publish_policy_version(
     try:
         version = _repo(request).publish_policy_version(
             version_id,
-            actor=body.actor,
+            actor=_actor(request),
             require_review_decisions=body.require_review_decisions,
             require_tests=body.require_tests,
         )
@@ -445,7 +483,7 @@ def create_policy_build(
         build = _repo(request).create_policy_build(
             model_id=model_id,
             document_id=body.document_id,
-            actor=body.actor,
+            actor=_actor(request),
             base_version_id=body.base_version_id,
         )
     except StorageNotFoundError as error:
@@ -495,7 +533,7 @@ def fail_build_job(
             job_id=job_id,
             worker_id=body.worker_id,
             error=body.error,
-            actor=body.actor,
+            actor=_actor(request),
         )
     except StorageNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -525,7 +563,7 @@ def submit_build_span(
             build_id=build_id,
             span_id=span_id,
             raw_output=body.raw_output,
-            actor=body.actor,
+            actor=_actor(request),
         )
     except StorageNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -542,7 +580,7 @@ def compose_policy_build(
         build = compose_build(
             _repo(request),
             build_id=build_id,
-            actor=body.actor,
+            actor=_actor(request),
             merge_decisions=body.merge_decisions,
         )
     except StorageNotFoundError as error:
@@ -568,7 +606,7 @@ def create_version_from_build(
             )
         version = repository.create_policy_version(
             build.composition.module,
-            actor=body.actor,
+            actor=_actor(request),
             note=body.note,
             parent_version_id=build.base_version_id,
         )
@@ -647,7 +685,7 @@ def edit_policy_rule(
         )
         created = repository.create_policy_version(
             revised,
-            actor=body.actor,
+            actor=_actor(request),
             note=body.note or f"Edit rule {rule_id}",
             parent_version_id=version_id,
         )
@@ -672,7 +710,7 @@ def record_review_decision(
             target_kind=body.target_kind,
             target_id=body.target_id,
             decision=body.decision,
-            reviewer=body.reviewer,
+            reviewer=_actor(request),
             rationale=body.rationale,
         )
     except StorageNotFoundError as error:
@@ -707,7 +745,7 @@ def create_policy_test_suite(
             version_id=version_id,
             name=body.name,
             cases=body.cases,
-            created_by=body.created_by,
+            created_by=_actor(request),
             mandatory=body.mandatory,
             activate=body.activate,
         )
@@ -741,7 +779,7 @@ def update_policy_test_suite_status(
         return _repo(request).set_policy_test_suite_status(
             suite_id=suite_id,
             status=body.status,
-            actor=body.actor,
+            actor=_actor(request),
         )
     except StorageNotFoundError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -760,7 +798,7 @@ def execute_policy_test_suite(
     try:
         return _repo(request).run_policy_test_suite(
             suite_id=suite_id,
-            runner=body.runner,
+            runner=_actor(request),
             timeout_ms=body.timeout_ms,
         )
     except StorageNotFoundError as error:
@@ -813,7 +851,7 @@ def record_verification(
         module=body.policy_model,
         claim=body.claim,
         result=result,
-        actor=body.actor,
+        actor=_actor(request),
     )
     head = repository.audit_chain_head()
     bundle = create_verification_bundle(
@@ -824,7 +862,7 @@ def record_verification(
         audit_event_hashes=() if head is None else (head,),
         created_at=stored.created_at,
     )
-    repository.save_verification_bundle(bundle, actor=body.actor)
+    repository.save_verification_bundle(bundle, actor=_actor(request))
     return {
         "verification_id": stored.verification_id,
         "result": result.model_dump(mode="json"),
@@ -916,7 +954,7 @@ def refine_verification_replay(
         question=body.question,
         initial_answer=body.initial_answer,
         result=result,
-        actor=body.actor,
+        actor=_actor(request),
     )
     return stored.result
 
@@ -977,3 +1015,134 @@ def audit_events(
 @router.get("/audit-events/verify")
 def verify_audit_events(request: Request) -> dict[str, bool]:
     return {"chain_valid": _repo(request).verify_audit_chain(force=True)}
+
+
+@router.get("/session")
+def session(request: Request) -> dict[str, Any]:
+    principal = _principal(request)
+    return {
+        "user_id": principal.user_id,
+        "tenant_id": principal.tenant_id,
+        "roles": [role.value for role in principal.roles],
+        "permissions": sorted(permission.value for permission in principal.permissions),
+        "email": principal.email,
+        "token_id": principal.token_id,
+        "expires_at": principal.expires_at,
+    }
+
+
+@router.post("/tenants", status_code=201)
+def create_tenant(body: TenantCreateRequest, request: Request) -> dict[str, str]:
+    _require_current_tenant(request, body.tenant_id)
+    repository = request.app.state.repository
+    return repository.create_tenant(
+        body.tenant_id,
+        name=body.name,
+        actor=_actor(request),
+    )
+
+
+@router.post("/tenants/{tenant_id}/users", status_code=201)
+def upsert_tenant_user(
+    tenant_id: str,
+    body: TenantUserUpsertRequest,
+    request: Request,
+) -> dict[str, Any]:
+    _require_current_tenant(request, tenant_id)
+    repository = request.app.state.repository
+    return repository.upsert_user(
+        body.user_id,
+        email=body.email,
+        display_name=body.display_name,
+        disabled=body.disabled,
+        actor=_actor(request),
+    )
+
+
+@router.put("/tenants/{tenant_id}/users/{user_id}/membership")
+def set_tenant_membership(
+    tenant_id: str,
+    user_id: str,
+    body: TenantMembershipRequest,
+    request: Request,
+) -> dict[str, Any]:
+    _require_current_tenant(request, tenant_id)
+    try:
+        roles = tuple(Role(item).value for item in body.roles)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=f"unknown role: {error}") from error
+    return request.app.state.repository.set_tenant_membership(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        roles=roles,
+        actor=_actor(request),
+    )
+
+
+@router.post("/symbols/search", response_model=list[SymbolSearchHit])
+def symbol_search(body: SymbolSearchRequest) -> list[SymbolSearchHit]:
+    return list(
+        search_symbols(
+            body.policy_model,
+            body.query,
+            limit=body.limit,
+            semantic_weight=body.semantic_weight,
+        )
+    )
+
+
+@router.post("/symbols/merge-preview", response_model=MergeImpactPreview)
+def symbol_merge_preview(body: SymbolMergePreviewRequest) -> MergeImpactPreview:
+    try:
+        return preview_symbol_merge(
+            body.policy_model,
+            source_symbol_id=body.source_symbol_id,
+            target_symbol_id=body.target_symbol_id,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post("/policy-models/versions/{version_id}/symbol-index")
+def persist_symbol_index(version_id: str, request: Request) -> dict[str, Any]:
+    repository = _repo(request)
+    try:
+        version = repository.get_policy_version(version_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    embedder = DeterministicHashEmbedder()
+    records = build_symbol_embedding_records(version.module, embedder=embedder)
+    count = repository.save_symbol_embeddings(
+        model_id=version.model_id,
+        policy_semantic_hash=version.semantic_hash,
+        records=records,
+    )
+    return {
+        "version_id": version_id,
+        "embedding_model": embedder.model_id,
+        "dimensions": embedder.dimensions,
+        "record_count": count,
+    }
+
+
+@router.post("/verifications/isolated", response_model=VerificationResult)
+def isolated_verification(body: IsolatedVerificationRequest) -> VerificationResult:
+    runner = IsolatedTaskRunner(
+        limits=IsolationLimits(
+            wall_timeout_seconds=body.wall_timeout_seconds,
+            memory_limit_mb=body.memory_limit_mb,
+            cpu_limit_seconds=body.cpu_limit_seconds,
+        )
+    )
+    try:
+        return runner.verify_claim(
+            body.policy_model,
+            body.claim,
+            timeout_ms=body.timeout_ms,
+            high_assurance=body.high_assurance,
+            secondary_timeout_ms=body.secondary_timeout_ms or body.timeout_ms,
+        )
+    except IsolatedExecutionTimeout as error:
+        raise HTTPException(status_code=504, detail=str(error)) from error
+    except IsolatedExecutionError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error

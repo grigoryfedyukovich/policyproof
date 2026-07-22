@@ -222,3 +222,38 @@ class TranslationCertificationReplayRequest(StrictModel):
     minimum_parse_rate: float = Field(default=1.0, ge=0, le=1)
     minimum_semantic_match_rate: float = Field(default=0.99, ge=0, le=1)
     minimum_stable_case_rate: float = Field(default=0.99, ge=0, le=1)
+
+
+class TenantCreateRequest(StrictModel):
+    tenant_id: str = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=500)
+
+
+class TenantUserUpsertRequest(StrictModel):
+    user_id: str = Field(min_length=1, max_length=200)
+    email: str | None = Field(default=None, max_length=500)
+    display_name: str | None = Field(default=None, max_length=500)
+    disabled: bool = False
+
+
+class TenantMembershipRequest(StrictModel):
+    roles: tuple[str, ...] = Field(min_length=1, max_length=20)
+
+
+class SymbolSearchRequest(StrictModel):
+    policy_model: PolicyModule
+    query: str = Field(min_length=1, max_length=2_000)
+    limit: int = Field(default=5, ge=1, le=50)
+    semantic_weight: float = Field(default=0.75, ge=0, le=1)
+
+
+class SymbolMergePreviewRequest(StrictModel):
+    policy_model: PolicyModule
+    source_symbol_id: str = Field(min_length=1)
+    target_symbol_id: str = Field(min_length=1)
+
+
+class IsolatedVerificationRequest(VerificationRequest):
+    wall_timeout_seconds: float = Field(default=10.0, gt=0, le=300)
+    memory_limit_mb: int = Field(default=512, ge=64, le=16_384)
+    cpu_limit_seconds: int = Field(default=8, ge=1, le=300)

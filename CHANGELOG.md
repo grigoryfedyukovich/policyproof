@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- Added a full-contract PostgreSQL adapter, packaged schema migration, transaction-safe audit appends, serialized policy-version allocation, and `FOR UPDATE SKIP LOCKED` build-job leasing.
+- Added signed bearer tokens, persisted tenants/users/memberships, RBAC, authenticated audit attribution, and immutable tenant resource bindings.
+- Added tenant-scoped repository enforcement with not-found semantics for cross-tenant access.
+- Added spawned child-process solver and structured-provider execution with wall-clock, CPU, writable-heap, termination, and telemetry controls.
+- Added provider-neutral embedding retrieval, deterministic offline vectors, persisted symbol indexes, hybrid search, and merge-impact previews.
+- Added request IDs, structured operation logs, bounded-label metrics, Prometheus exposition, and hardened Docker/PostgreSQL deployment assets.
+- Added tenant bootstrap and token issuance CLI workflows, bearer-token support in the reviewer UI, and operational documentation.
+- Expanded the automated suite from 72 to 79 tests while preserving the 6,000-query / 18,000-output corpus regression.
+
 ## 0.5.0
 
 - Added structured Markdown, plain-text, and text-native PDF ingestion with stable section, table-cell, cross-reference, page-range, and extraction-gap artifacts.

@@ -1,56 +1,49 @@
-# Implementation status - checkpoint 0.5.0
+# Implementation status - checkpoint 0.6.0
 
-## Structured ingestion
+## Production persistence
 
-- Plain text and Markdown produce stable normalized spans plus section hierarchy.
-- Markdown tables produce source-bound rows and cells.
-- Section and anchor references are resolved when possible; unresolved references are explicit gaps.
-- Text-native PDFs are extracted with bounded `pypdf` processing and page-range evidence.
-- Empty or failed PDF pages are recorded rather than silently omitted.
-- Structured documents are persisted and retrievable independently of raw normalized documents.
+- Added a full-contract PostgreSQL repository adapter selected by database URL.
+- Added packaged, idempotent PostgreSQL schema migration.
+- PostgreSQL build-job leasing uses `FOR UPDATE SKIP LOCKED`.
+- SQLite remains the zero-infrastructure local and test backend.
 
-## Build execution
+## Authentication and tenancy
 
-- Span jobs support atomic lease ownership, heartbeat extension, retries, and dead letters.
-- Attempts and terminal errors are persisted and audit chained.
-- `PolicyBuildWorker` invokes a provider through the existing formalization service and then reuses deterministic policy-unit intake.
+- Added signed bearer tokens with issuer, expiry, tenant, role, and token-ID claims.
+- Added persisted tenants, users, active memberships, and immutable resource ownership bindings.
+- Added role-based permission enforcement for read, verification, editing, review, publication, worker, audit, and tenant administration operations.
+- API audit attribution uses the authenticated principal rather than caller-supplied actor strings.
+- Cross-tenant access returns not-found semantics.
 
-## Review and policy tests
+## Worker isolation
 
-- Rule, symbol, enum, and alias decisions are append-only with reviewer and rationale.
-- Latest decisions determine the review summary.
-- Policy test suites and complete solver-backed runs are persisted per policy version.
-- Optional strict publication gates require complete persisted approvals and passing latest mandatory runs.
+- Added killable child-process execution for solver and structured-provider operations.
+- Added wall-clock, CPU, and writable-heap limits with typed timeout/crash handling.
+- Added an isolated verification API endpoint.
 
-## Publication evidence
+## Symbol retrieval
 
-- Readiness reports combine typechecking, linting, review decisions, source coverage, and test results.
-- Publication repeats gate checks transactionally and records gate evidence in the audit chain.
+- Added provider-neutral embedding interfaces and deterministic offline embeddings.
+- Added hybrid semantic/lexical symbol search.
+- Added persisted symbol embedding records keyed by policy semantic hash.
+- Added merge-impact previews for rules, aliases, sort compatibility, and collisions.
 
-## Certification
+## Observability and deployment
 
-- Repeated structured outputs are graded by canonical premise/conclusion semantics.
-- Reports include parse success, semantic match, and stability rates.
-- The existing 6,000-query / 18,000-output local corpus is preserved for broad regression.
-
-## Interfaces
-
-- Added structured document, build lease, review, test-suite, readiness, and certification endpoints.
-- Expanded `/review` through draft creation, target review, readiness, and gated publication.
-- Added `policyproof certification-demo` and enriched `document-demo`.
+- Added request IDs, structured operation events, counters, histograms, and Prometheus exposition.
+- Added a non-root Docker image and PostgreSQL Compose deployment.
+- Added tenant bootstrap and token issuance CLI commands.
 
 ## Quality gates
 
-- 72 tests pass.
-- Ruff and mypy pass.
-- Bytecode compilation and reviewer JavaScript syntax checks pass.
-- Structured ingestion and certification CLI demos pass.
+- 79 automated tests pass.
+- Ruff lint and formatting pass.
+- mypy passes across 66 source files.
+- Bytecode compilation, CLI demos, and clean-archive tests pass.
+- Existing 6,000-query / 18,000-output corpus assets remain intact.
 
-## Next checkpoint
+## Explicit limitations
 
-1. Embedding-backed symbol retrieval with deterministic fallback and merge-impact previews.
-2. PostgreSQL repository and transactional queue adapter.
-3. Authentication, RBAC, tenant isolation, and reviewer-role enforcement.
-4. Isolated solver and provider worker processes with telemetry and cancellation.
-5. Human-authored PolicyLogicBench ingestion, adjudication, repeated live runs, and certification reports.
-6. OCR and visual source-coordinate review for scanned policies.
+- PostgreSQL RLS is not yet enabled; isolation is enforced at the application repository boundary.
+- Live embedding-provider certification and live-model corpus runs require deployment credentials and are not claimed by this checkpoint.
+- OCR, visual PDF coordinates, external OIDC administration, and the human-authored PolicyLogicBench remain future work.

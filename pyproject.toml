@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "policyproof"
-version = "0.5.0"
-description = "Typed DSL and solver-backed kernel for natural-language policy verification"
+version = "0.6.0"
+description = "Tenant-isolated neurosymbolic policy formalization and verification platform"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.128,<1",
@@ -17,6 +17,13 @@ dependencies = [
 
 [project.optional-dependencies]
 assurance = [
+  "cvc5>=1.3,<2",
+]
+postgres = [
+  "psycopg[binary]>=3.2,<4",
+]
+operations = [
+  "psycopg[binary]>=3.2,<4",
   "cvc5>=1.3,<2",
 ]
 dev = [
@@ -38,6 +45,7 @@ where = ["backend"]
 
 [tool.setuptools.package-data]
 "app.web" = ["*.html"]
+"app.storage" = ["migrations/postgres/*.sql"]
 
 [tool.pytest.ini_options]
 pythonpath = ["backend"]
@@ -76,3 +84,7 @@ module = [
   "app.policy_builder.linting",
 ]
 disable_error_code = ["union-attr", "arg-type", "index"]
+
+[[tool.mypy.overrides]]
+module = ["app.api.routes"]
+disable_error_code = ["no-any-return"]
