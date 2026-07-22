@@ -110,11 +110,11 @@ def diagnose_policy_unit(
     document: NormalizedDocument,
     *,
     base_module: PolicyModule | None = None,
-) -> tuple[PolicyUnitEnvelope | None, list[RepairDiagnostic]]:
+) -> tuple[PolicyUnitEnvelope | None, list[RepairDiagnostic], PolicyModule | None]:
     try:
         envelope = PolicyUnitEnvelope.model_validate_json(raw_output)
     except ValidationError as error:
-        return None, _validation_diagnostics(error)
+        return None, _validation_diagnostics(error), None
 
     diagnostics: list[RepairDiagnostic] = []
     span_map = document.span_map()
@@ -299,7 +299,7 @@ def diagnose_policy_unit(
         else:
             existing_semantics[digest] = rule.rule_id
 
-    return envelope, diagnostics
+    return envelope, diagnostics, provisional
 
 
 def parse_policy_unit_output(
@@ -308,47 +308,16 @@ def parse_policy_unit_output(
     *,
     base_module: PolicyModule | None = None,
 ) -> AcceptedPolicyUnit:
-    envelope, diagnostics = diagnose_policy_unit(raw_output, document, base_module=base_module)
+    envelope, diagnostics, provisional = diagnose_policy_unit(
+        raw_output,
+        document,
+        base_module=base_module,
+    )
     errors = [item for item in diagnostics if item.severity == DiagnosticSeverity.ERROR]
-    if envelope is None or errors:
+    if envelope is None or provisional is None or errors:
         raise PolicyUnitIntakeError(diagnostics)
 
     canonical_rules = tuple(canonicalize_rule(rule) for rule in envelope.rules)
-    if base_module is None:
-        provisional = PolicyModule(
-            module_id=f"draft_{document.document_id}",
-            source_document_ids=(document.document_id,),
-            declarations=tuple(envelope.declarations),
-            rules=canonical_rules,
-            ambiguities=tuple(envelope.ambiguities),
-            unsupported_fragments=tuple(envelope.unsupported_fragments),
-            build_metadata=freeze_build_metadata(
-                {
-                    "proposal_id": envelope.proposal_id,
-                    "proposer_id": envelope.proposer_id,
-                }
-            ),
-        )
-    else:
-        provisional = PolicyModule(
-            module_id=base_module.module_id,
-            source_document_ids=tuple(
-                dict.fromkeys((*base_module.source_document_ids, document.document_id))
-            ),
-            declarations=tuple((*base_module.declarations, *envelope.declarations)),
-            rules=tuple((*base_module.rules, *canonical_rules)),
-            ambiguities=tuple((*base_module.ambiguities, *envelope.ambiguities)),
-            unsupported_fragments=tuple(
-                (*base_module.unsupported_fragments, *envelope.unsupported_fragments)
-            ),
-            build_metadata=freeze_build_metadata(
-                {
-                    **dict(base_module.build_metadata),
-                    "proposal_id": envelope.proposal_id,
-                    "proposer_id": envelope.proposer_id,
-                }
-            ),
-        )
 
     return AcceptedPolicyUnit(
         envelope=envelope,

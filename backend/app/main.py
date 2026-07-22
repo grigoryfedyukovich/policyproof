@@ -31,7 +31,7 @@ def create_app(*, db_path: str | None = None) -> FastAPI:
 
     application = FastAPI(
         title="PolicyProof",
-        version="0.2.1",
+        version="0.3.0",
         description=("Typed DSL, source-bound policy building, and solver-backed verification."),
         lifespan=lifespan,
     )

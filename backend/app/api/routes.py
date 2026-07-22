@@ -4,30 +4,49 @@ from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from app.compiler.smtlib_compiler import policy_to_smt2
 from app.documents.models import NormalizedDocument
 from app.documents.normalization import normalize_document
 from app.domain.api_models import (
     AgreementRequest,
+    ComposeBuildRequest,
+    CreateVersionFromBuildRequest,
     DocumentIngestRequest,
     EnsembleRequest,
+    EvaluationRunRequest,
     LintRequest,
+    PolicyBuildCreateRequest,
+    PolicyTestGenerateRequest,
+    PolicyTestRunRequest,
     PolicyUnitDiagnoseRequest,
     PolicyVersionCreateRequest,
     PublishPolicyVersionRequest,
+    RecordedVerificationRequest,
     RenderRequest,
     RenderResponse,
+    RuleEditRequest,
+    SpanProposalSubmitRequest,
     TranslationValidationRequest,
     VerificationRequest,
 )
-from app.dsl.renderer import render_module
+from app.dsl.ast import PolicyModule, SymbolDecl
+from app.dsl.renderer import render_module, render_rule
+from app.evaluation.harness import EvaluationReport, run_evaluation
 from app.llm.intake import TranslationIntakeError, parse_translation_output
 from app.llm.schemas import PolicyUnitEnvelope
+from app.policy_builder.builds import BuildStatus, compose_build, submit_span_proposal
 from app.policy_builder.intake import (
     DiagnosticSeverity,
     diagnose_policy_unit,
     parse_policy_unit_output,
 )
 from app.policy_builder.linting import LintFinding, lint_module
+from app.policy_builder.testing import (
+    GeneratedPolicyTestSuite,
+    PolicyTestResult,
+    generate_policy_tests,
+    run_policy_tests,
+)
 from app.storage.sqlite import (
     PublicationError,
     SQLiteRepository,
@@ -41,6 +60,7 @@ from app.verifier.agreement import (
     cluster_claims,
 )
 from app.verifier.alignment import BatchEnsembleResult
+from app.verifier.bundles import VerificationBundle, create_verification_bundle
 from app.verifier.ensemble import (
     EnsembleVerificationResult,
     verify_translation_batch_ensemble,
@@ -83,7 +103,7 @@ def health() -> dict[str, str]:
     return {
         "status": "ok",
         "dsl_version": "0.1",
-        "application_version": "0.2.1",
+        "application_version": "0.3.0",
     }
 
 
@@ -109,6 +129,11 @@ def lint(request: LintRequest) -> dict[str, list[LintFinding]]:
 @router.post("/policy-models/render", response_model=RenderResponse)
 def render(request: RenderRequest) -> RenderResponse:
     return RenderResponse(text=render_module(request.policy_model))
+
+
+@router.post("/policy-models/smtlib", response_model=RenderResponse)
+def render_smtlib(request: RenderRequest) -> RenderResponse:
+    return RenderResponse(text=policy_to_smt2(request.policy_model))
 
 
 @router.post("/translations/cluster")
@@ -223,7 +248,7 @@ def diagnose_unit(
             status_code=404,
             detail=f"document not found: {body.document_id}",
         ) from error
-    envelope, diagnostics = diagnose_policy_unit(
+    envelope, diagnostics, _ = diagnose_policy_unit(
         body.raw_output,
         document,
         base_module=body.base_policy_model,
@@ -320,6 +345,237 @@ def publish_policy_version(
     return _version_payload(version)
 
 
+@router.post("/policy-models/{model_id}/builds", status_code=201)
+def create_policy_build(
+    model_id: str,
+    body: PolicyBuildCreateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        build = _repo(request).create_policy_build(
+            model_id=model_id,
+            document_id=body.document_id,
+            actor=body.actor,
+            base_version_id=body.base_version_id,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except StorageConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return build.model_dump(mode="json")
+
+
+@router.get("/builds/{build_id}")
+def get_policy_build(build_id: str, request: Request) -> dict[str, Any]:
+    try:
+        return _repo(request).get_policy_build(build_id).model_dump(mode="json")
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=f"build not found: {build_id}") from error
+
+
+@router.post("/builds/{build_id}/spans/{span_id}")
+def submit_build_span(
+    build_id: str,
+    span_id: str,
+    body: SpanProposalSubmitRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        build = submit_span_proposal(
+            _repo(request),
+            build_id=build_id,
+            span_id=span_id,
+            raw_output=body.raw_output,
+            actor=body.actor,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return build.model_dump(mode="json")
+
+
+@router.post("/builds/{build_id}/compose")
+def compose_policy_build(
+    build_id: str,
+    body: ComposeBuildRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        build = compose_build(
+            _repo(request),
+            build_id=build_id,
+            actor=body.actor,
+            merge_decisions=body.merge_decisions,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return build.model_dump(mode="json")
+
+
+@router.post("/builds/{build_id}/versions", status_code=201)
+def create_version_from_build(
+    build_id: str,
+    body: CreateVersionFromBuildRequest,
+    request: Request,
+) -> dict[str, Any]:
+    repository = _repo(request)
+    try:
+        build = repository.get_policy_build(build_id)
+        if build.status != BuildStatus.COMPOSED or build.composition is None:
+            raise HTTPException(
+                status_code=422,
+                detail="build must be composed with no blocking review items",
+            )
+        version = repository.create_policy_version(
+            build.composition.module,
+            actor=body.actor,
+            note=body.note,
+            parent_version_id=build.base_version_id,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return _version_payload(version)
+
+
+@router.get("/policy-models/versions/{version_id}/review")
+def review_policy_version(version_id: str, request: Request) -> dict[str, Any]:
+    repository = _repo(request)
+    try:
+        version = repository.get_policy_version(version_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=f"version not found: {version_id}") from error
+    span_map: dict[str, Any] = {}
+    for document_id in version.module.source_document_ids:
+        try:
+            span_map.update(repository.get_document(document_id).span_map())
+        except StorageNotFoundError:
+            continue
+    name_map = {
+        item.symbol_id: item.name
+        for item in version.module.declarations
+        if isinstance(item, SymbolDecl)
+    }
+    rules = []
+    for rule in version.module.rules:
+        excerpts = []
+        for ref in rule.provenance:
+            span = span_map.get(ref.span_id)
+            excerpts.append(
+                {
+                    "span_id": ref.span_id,
+                    "start": ref.start,
+                    "end": ref.end,
+                    "text": None if span is None else span.text[ref.start : ref.end],
+                }
+            )
+        rules.append(
+            {
+                "rule_id": rule.rule_id,
+                "structured_english": render_rule(rule, name_map),
+                "canonical_ast": rule.model_dump(mode="json"),
+                "source_excerpts": excerpts,
+            }
+        )
+    return {"version": _version_payload(version), "rules": rules}
+
+
+@router.post("/policy-models/versions/{version_id}/rules/{rule_id}", status_code=201)
+def edit_policy_rule(
+    version_id: str,
+    rule_id: str,
+    body: RuleEditRequest,
+    request: Request,
+) -> dict[str, Any]:
+    if body.replacement.rule_id != rule_id:
+        raise HTTPException(status_code=422, detail="replacement rule_id must match the path")
+    repository = _repo(request)
+    try:
+        version = repository.get_policy_version(version_id)
+        found = False
+        rules = []
+        for rule in version.module.rules:
+            if rule.rule_id == rule_id:
+                rules.append(body.replacement)
+                found = True
+            else:
+                rules.append(rule)
+        if not found:
+            raise HTTPException(status_code=404, detail=f"rule not found: {rule_id}")
+        revised = PolicyModule(
+            **version.module.model_dump(mode="python", exclude={"rules"}),
+            rules=tuple(rules),
+        )
+        created = repository.create_policy_version(
+            revised,
+            actor=body.actor,
+            note=body.note or f"Edit rule {rule_id}",
+            parent_version_id=version_id,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return _version_payload(created)
+
+
+@router.post("/policy-models/tests", response_model=list[PolicyTestResult])
+def run_tests(body: PolicyTestRunRequest) -> list[PolicyTestResult]:
+    return list(run_policy_tests(body.policy_model, body.tests, timeout_ms=body.timeout_ms))
+
+
+@router.post("/policy-models/tests/generate", response_model=GeneratedPolicyTestSuite)
+def generate_tests(body: PolicyTestGenerateRequest) -> GeneratedPolicyTestSuite:
+    return generate_policy_tests(body.policy_model, timeout_ms=body.timeout_ms)
+
+
+@router.post("/verifications/recorded", status_code=201)
+def record_verification(
+    body: RecordedVerificationRequest,
+    request: Request,
+) -> dict[str, Any]:
+    repository = _repo(request)
+    result = verify_claim(body.policy_model, body.claim, timeout_ms=body.timeout_ms)
+    stored = repository.record_verification(
+        module=body.policy_model,
+        claim=body.claim,
+        result=result,
+        actor=body.actor,
+    )
+    head = repository.audit_chain_head()
+    bundle = create_verification_bundle(
+        verification_id=stored.verification_id,
+        module=stored.module,
+        claim=stored.claim,
+        result=stored.result,
+        audit_event_hashes=() if head is None else (head,),
+        created_at=stored.created_at,
+    )
+    repository.save_verification_bundle(bundle, actor=body.actor)
+    return {
+        "verification_id": stored.verification_id,
+        "result": result.model_dump(mode="json"),
+        "bundle_hash": bundle.bundle_hash,
+    }
+
+
+@router.get("/verifications/{verification_id}/bundle", response_model=VerificationBundle)
+def get_verification_bundle(
+    verification_id: str,
+    request: Request,
+) -> VerificationBundle:
+    try:
+        return _repo(request).get_verification_bundle(verification_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=f"verification bundle not found: {verification_id}",
+        ) from error
+
+
+@router.post("/evaluations/run", response_model=EvaluationReport)
+def evaluate(body: EvaluationRunRequest) -> EvaluationReport:
+    return run_evaluation(body.cases, timeout_ms=body.timeout_ms)
+
+
 @router.get("/audit-events")
 def audit_events(
     request: Request,
@@ -334,3 +590,8 @@ def audit_events(
             limit=limit,
         ),
     }
+
+
+@router.get("/audit-events/verify")
+def verify_audit_events(request: Request) -> dict[str, bool]:
+    return {"chain_valid": _repo(request).verify_audit_chain(force=True)}

@@ -6,10 +6,10 @@ from enum import StrEnum
 import z3
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.compiler.z3_compiler import compile_policy
+from app.compiler.z3_compiler import compile_expr, compile_policy
 from app.dsl.ast import EnumDecl, Expr, ExprOp, PolicyModule, SortKind, SymbolDecl
 from app.dsl.canonicalize import canonicalize_rule, semantic_hash
-from app.dsl.typecheck import DSLValidationError, validate_module
+from app.dsl.typecheck import DSLValidationError, expression_complexity, validate_module
 
 
 class Severity(StrEnum):
@@ -93,6 +93,31 @@ def lint_module(
             )
         else:
             seen_rules[digest] = rule.rule_id
+        if not rule.provenance:
+            findings.append(
+                LintFinding(
+                    code="MISSING_PROVENANCE",
+                    severity=Severity.WARNING,
+                    message=f"Rule {rule.rule_id} has no source provenance.",
+                    related_ids=[rule.rule_id],
+                )
+            )
+        rule_degree = max(
+            expression_complexity(expression, env).arithmetic_degree
+            for expression in (rule.guard, *rule.exceptions, rule.assertion)
+        )
+        if rule_degree > 1:
+            findings.append(
+                LintFinding(
+                    code="NONLINEAR_ESCALATION",
+                    severity=Severity.WARNING,
+                    message=(
+                        f"Rule {rule.rule_id} uses arithmetic degree {rule_degree}; "
+                        "review solver performance and semantics."
+                    ),
+                    related_ids=[rule.rule_id],
+                )
+            )
 
     enum_ids_used_by_symbols = {
         declaration.sort.enum_id
@@ -158,6 +183,115 @@ def lint_module(
                 code="MODEL_CHECK_UNKNOWN",
                 severity=Severity.WARNING,
                 message="Consistency check timed out or returned unknown.",
+            )
+        )
+
+    rule_symbol_sets: dict[str, set[str]] = {}
+    for rule in module.rules:
+        guard_usage = _usage(rule.guard)
+        assertion_usage = _usage(rule.assertion)
+        exception_usage = _Usage()
+        for exception in rule.exceptions:
+            exception_usage.merge(_usage(exception))
+        rule_symbol_sets[rule.rule_id] = (
+            guard_usage.symbols | assertion_usage.symbols | exception_usage.symbols
+        )
+
+        effective_guard = compile_expr(rule.guard, compiled.context)
+        if rule.exceptions:
+            effective_guard = z3.And(
+                effective_guard,
+                z3.Not(z3.Or([compile_expr(item, compiled.context) for item in rule.exceptions])),
+            )
+        active_others = [
+            activation
+            for rule_id, activation in compiled.activations.items()
+            if rule_id != rule.rule_id
+        ]
+
+        individual = z3.Solver()
+        individual.set(timeout=timeout_ms)
+        individual.add(compiled.base_constraints)
+        individual.add(compiled.rule_constraints)
+        individual_status = individual.check(compiled.activations[rule.rule_id])
+        if individual_status == z3.unsat:
+            findings.append(
+                LintFinding(
+                    code="UNSATISFIABLE_RULE",
+                    severity=Severity.ERROR,
+                    message=f"Rule {rule.rule_id} is unsatisfiable even in isolation.",
+                    related_ids=[rule.rule_id],
+                )
+            )
+        elif individual_status == z3.unknown:
+            findings.append(
+                LintFinding(
+                    code="RULE_CHECK_UNKNOWN",
+                    severity=Severity.WARNING,
+                    message=f"Solver could not check rule {rule.rule_id} in isolation.",
+                    related_ids=[rule.rule_id],
+                )
+            )
+
+        vacuity = z3.Solver()
+        vacuity.set(timeout=timeout_ms)
+        vacuity.add(compiled.base_constraints)
+        vacuity.add(compiled.rule_constraints)
+        vacuity.add(effective_guard)
+        vacuity_status = vacuity.check(*compiled.activations.values())
+        if vacuity_status == z3.unsat:
+            findings.append(
+                LintFinding(
+                    code="VACUOUS_IMPLICATION",
+                    severity=Severity.WARNING,
+                    message=f"Rule {rule.rule_id} can never activate under the complete model.",
+                    related_ids=[rule.rule_id],
+                )
+            )
+
+        implication = z3.Implies(effective_guard, compile_expr(rule.assertion, compiled.context))
+        redundancy = z3.Solver()
+        redundancy.set(timeout=timeout_ms)
+        redundancy.add(compiled.base_constraints)
+        redundancy.add(compiled.rule_constraints)
+        redundancy.add(z3.Not(implication))
+        redundancy_status = redundancy.check(*active_others)
+        if redundancy_status == z3.unsat:
+            findings.append(
+                LintFinding(
+                    code="TAUTOLOGICAL_OR_REDUNDANT_RULE",
+                    severity=Severity.INFO,
+                    message=(
+                        f"Rule {rule.rule_id} is already entailed without activating that rule."
+                    ),
+                    related_ids=[rule.rule_id],
+                )
+            )
+
+    components: list[set[str]] = []
+    unvisited = set(rule_symbol_sets)
+    while unvisited:
+        seed = unvisited.pop()
+        component = {seed}
+        frontier = [seed]
+        while frontier:
+            current = frontier.pop()
+            connected = {
+                candidate
+                for candidate in unvisited
+                if rule_symbol_sets[current] & rule_symbol_sets[candidate]
+            }
+            unvisited -= connected
+            component |= connected
+            frontier.extend(connected)
+        components.append(component)
+    if len(components) > 1:
+        findings.append(
+            LintFinding(
+                code="DISCONNECTED_RULE_COMPONENTS",
+                severity=Severity.INFO,
+                message=f"Policy contains {len(components)} disconnected rule components.",
+                related_ids=sorted(item for component in components for item in component),
             )
         )
     if any(item.blocking for item in module.ambiguities):

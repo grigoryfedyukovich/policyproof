@@ -11,7 +11,12 @@ from app.compiler.z3_compiler import CompiledPolicy, compile_expr, compile_polic
 from app.dsl.ast import Claim, Expr, PolicyModule
 from app.dsl.canonicalize import canonicalize_expr
 from app.dsl.hashes import module_semantic_hash
-from app.dsl.typecheck import DSLValidationError, validate_claim
+from app.dsl.typecheck import (
+    DSLComplexityError,
+    DSLValidationError,
+    validate_claim,
+    validate_claim_expressions,
+)
 from app.verifier.models import Evidence, Finding, VerificationResult
 
 logger = logging.getLogger(__name__)
@@ -79,13 +84,36 @@ def verify_claim(
     claim: Claim,
     *,
     timeout_ms: int = 2_000,
+    compiled: CompiledPolicy | None = None,
 ) -> VerificationResult:
     policy_hash = module_semantic_hash(module)
     try:
-        env = validate_claim(module, claim.premise, claim.conclusion)
+        if compiled is None:
+            env = validate_claim(module, claim.premise, claim.conclusion)
+            compiled_policy = compile_policy(module, env=env)
+        else:
+            if module_semantic_hash(compiled.module) != policy_hash:
+                raise DSLValidationError(
+                    "compiled policy does not match the supplied policy module"
+                )
+            validate_claim_expressions(
+                claim.premise,
+                claim.conclusion,
+                compiled.env,
+            )
+            compiled_policy = compiled
         premise = canonicalize_expr(claim.premise)
         conclusion = canonicalize_expr(claim.conclusion)
-        compiled = compile_policy(module, env=env)
+    except DSLComplexityError as error:
+        return VerificationResult(
+            finding=Finding.TOO_COMPLEX,
+            claim_id=claim.claim_id,
+            policy_model_id=module.module_id,
+            policy_semantic_hash=policy_hash,
+            evidence=Evidence(note="Policy or claim exceeded configured complexity limits."),
+            independently_validated=False,
+            error=str(error),
+        )
     except (DSLValidationError, ValueError) as error:
         return VerificationResult(
             finding=Finding.POLICY_MODEL_INVALID,
@@ -97,19 +125,19 @@ def verify_claim(
             error=str(error),
         )
 
-    p = compile_expr(premise, compiled.context)
-    c = compile_expr(conclusion, compiled.context)
-    q_p = _query(compiled, [p], timeout_ms)
+    p = compile_expr(premise, compiled_policy.context)
+    c = compile_expr(conclusion, compiled_policy.context)
+    q_p = _query(compiled_policy, [p], timeout_ms)
     statuses = {"premises": str(q_p.status)}
     if q_p.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
     if q_p.status == z3.unsat:
         evidence = Evidence(
-            sufficient_rule_ids=q_p.core_rule_ids,
+            sufficient_rule_ids=tuple(q_p.core_rule_ids),
             solver_statuses=statuses,
         )
         if not _recheck_unsat_core(
-            compiled,
+            compiled_policy,
             [p],
             q_p.core_rule_ids,
             timeout_ms,
@@ -130,17 +158,17 @@ def verify_claim(
             independently_validated=True,
         )
 
-    q_true = _query(compiled, [p, c], timeout_ms)
+    q_true = _query(compiled_policy, [p, c], timeout_ms)
     statuses["premises_and_conclusion"] = str(q_true.status)
     if q_true.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
     if q_true.status == z3.unsat:
         evidence = Evidence(
-            sufficient_rule_ids=q_true.core_rule_ids,
+            sufficient_rule_ids=tuple(q_true.core_rule_ids),
             solver_statuses=statuses,
         )
         if not _recheck_unsat_core(
-            compiled,
+            compiled_policy,
             [p, c],
             q_true.core_rule_ids,
             timeout_ms,
@@ -161,17 +189,17 @@ def verify_claim(
             independently_validated=True,
         )
 
-    q_false = _query(compiled, [p, z3.Not(c)], timeout_ms)
+    q_false = _query(compiled_policy, [p, z3.Not(c)], timeout_ms)
     statuses["premises_and_not_conclusion"] = str(q_false.status)
     if q_false.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
     if q_false.status == z3.unsat:
         evidence = Evidence(
-            sufficient_rule_ids=q_false.core_rule_ids,
+            sufficient_rule_ids=tuple(q_false.core_rule_ids),
             solver_statuses=statuses,
         )
         if not _recheck_unsat_core(
-            compiled,
+            compiled_policy,
             [p, z3.Not(c)],
             q_false.core_rule_ids,
             timeout_ms,
@@ -201,8 +229,8 @@ def verify_claim(
             "solver reported SAT without returning both witness models",
         )
 
-    true_assignment = decode_model(compiled, q_true.model)
-    false_assignment = decode_model(compiled, q_false.model)
+    true_assignment = decode_model(compiled_policy, q_true.model)
+    false_assignment = decode_model(compiled_policy, q_false.model)
     valid_true, true_error = _validate_witness(
         module,
         premise,

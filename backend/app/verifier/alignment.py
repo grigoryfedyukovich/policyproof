@@ -5,12 +5,11 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.compiler.z3_compiler import compile_policy
+from app.compiler.z3_compiler import CompiledPolicy, compile_policy
 from app.dsl.ast import Claim, PolicyModule
 from app.dsl.canonicalize import canonicalize_expr, semantic_hash
 from app.llm.intake import AcceptedTranslation
 from app.verifier.agreement import (
-    AgreementSolverUnknown,
     ClaimComparison,
     EquivalenceStatus,
     compare_claims,
@@ -43,6 +42,7 @@ class AlignedClaimGroup(BaseModel):
     confidence_denominator: int
     accepted: bool
     ambiguous: bool = False
+    solver_unknown: bool = False
     comparison_notes: list[ClaimComparison] = Field(default_factory=list)
 
 
@@ -95,6 +95,7 @@ def align_translations(
     required_agreement: int,
     timeout_ms: int = 2_000,
     expected_translator_ids: list[str] | None = None,
+    compiled: CompiledPolicy | None = None,
 ) -> list[tuple[AlignedClaimGroup, Claim]]:
     accepted_translator_ids = [item.envelope.translator_id for item in translations]
     if len(set(accepted_translator_ids)) != len(accepted_translator_ids):
@@ -108,25 +109,26 @@ def align_translations(
         raise ValueError("required_agreement must be between 1 and the ensemble size")
 
     # Compile the immutable policy once for all O(n²) semantic comparisons.
-    compiled = compile_policy(module)
+    compiled_policy = compiled or compile_policy(module)
     groups: list[_MutableGroup] = []
     for translation in translations:
         translator_id = translation.envelope.translator_id
         for claim in translation.canonical_claims:
             equivalents: list[tuple[_MutableGroup, ClaimComparison]] = []
+            unknown_comparisons: list[tuple[_MutableGroup, ClaimComparison]] = []
             for group in groups:
                 comparison = compare_claims(
                     module,
                     group.representative,
                     claim,
                     timeout_ms=timeout_ms,
-                    compiled=compiled,
+                    compiled=compiled_policy,
                 )
                 if comparison.status == EquivalenceStatus.UNKNOWN:
-                    raise AgreementSolverUnknown(
-                        "semantic alignment solver returned unknown for "
-                        f"{group.representative.claim_id} and {claim.claim_id}"
-                    )
+                    group.ambiguous = True
+                    group.notes.append(comparison)
+                    unknown_comparisons.append((group, comparison))
+                    continue
                 if comparison.status == EquivalenceStatus.EQUIVALENT:
                     equivalents.append((group, comparison))
 
@@ -134,11 +136,16 @@ def align_translations(
                 group, comparison = equivalents[0]
                 group.members[translator_id] = claim
                 group.notes.append(comparison)
+                if unknown_comparisons:
+                    group.ambiguous = True
+                    group.notes.extend(item for _, item in unknown_comparisons)
             elif len(equivalents) == 0:
                 groups.append(
                     _MutableGroup(
                         representative=claim,
                         members={translator_id: claim},
+                        ambiguous=bool(unknown_comparisons),
+                        notes=[item for _, item in unknown_comparisons],
                     )
                 )
             else:
@@ -164,7 +171,8 @@ def align_translations(
             for tid, claim in sorted(group.members.items())
         ]
         missing = sorted(set(translator_ids) - set(group.members))
-        accepted = len(support) >= required_agreement and not group.ambiguous
+        solver_unknown = any(note.status == EquivalenceStatus.UNKNOWN for note in group.notes)
+        accepted = len(support) >= required_agreement and not group.ambiguous and not solver_unknown
         result.append(
             (
                 AlignedClaimGroup(
@@ -176,6 +184,7 @@ def align_translations(
                     confidence_denominator=total,
                     accepted=accepted,
                     ambiguous=group.ambiguous,
+                    solver_unknown=solver_unknown,
                     comparison_notes=group.notes,
                 ),
                 group.representative,
@@ -207,22 +216,15 @@ def verify_aligned_translations(
             intake_errors=errors,
         )
 
-    try:
-        aligned = align_translations(
-            module,
-            translations,
-            required_agreement=required_agreement,
-            timeout_ms=timeout_ms,
-            expected_translator_ids=translator_ids,
-        )
-    except AgreementSolverUnknown as error:
-        return BatchEnsembleResult(
-            status=AlignmentStatus.SOLVER_UNKNOWN,
-            translator_ids=translator_ids,
-            required_agreement=required_agreement,
-            groups=[],
-            intake_errors=[*errors, str(error)],
-        )
+    compiled = compile_policy(module)
+    aligned = align_translations(
+        module,
+        translations,
+        required_agreement=required_agreement,
+        timeout_ms=timeout_ms,
+        expected_translator_ids=translator_ids,
+        compiled=compiled,
+    )
 
     group_results: list[ClaimGroupVerification] = []
     for group, representative in aligned:
@@ -230,7 +232,11 @@ def verify_aligned_translations(
             group_results.append(
                 ClaimGroupVerification(
                     group=group,
-                    finding=Finding.TRANSLATION_AMBIGUOUS,
+                    finding=(
+                        Finding.SOLVER_UNKNOWN
+                        if group.solver_unknown
+                        else Finding.TRANSLATION_AMBIGUOUS
+                    ),
                 )
             )
         else:
@@ -238,6 +244,7 @@ def verify_aligned_translations(
                 module,
                 representative,
                 timeout_ms=timeout_ms,
+                compiled=compiled,
             )
             group_results.append(
                 ClaimGroupVerification(
@@ -261,7 +268,13 @@ def verify_aligned_translations(
         for item in translations
         if item.envelope.unsupported_fragments
     }
-    if (
+    unknown_groups = [item for item in group_results if item.group.solver_unknown]
+    accepted_groups = [item for item in group_results if item.group.accepted]
+    if unknown_groups and not accepted_groups:
+        status = AlignmentStatus.SOLVER_UNKNOWN
+    elif unknown_groups:
+        status = AlignmentStatus.PARTIAL
+    elif (
         declared_ambiguities
         or unsupported
         or any(not item.group.accepted for item in group_results)

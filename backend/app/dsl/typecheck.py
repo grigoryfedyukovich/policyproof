@@ -30,6 +30,10 @@ class DSLValidationError(ValueError):
     pass
 
 
+class DSLComplexityError(DSLValidationError):
+    pass
+
+
 @dataclass(frozen=True)
 class TypeEnvironment:
     symbols: Mapping[str, SymbolDecl]
@@ -135,11 +139,11 @@ def validate_expression_complexity(
 ) -> ExpressionComplexity:
     metrics = expression_complexity(expr, env)
     if metrics.node_count > max_nodes:
-        raise DSLValidationError(
+        raise DSLComplexityError(
             f"expression exceeds max node count {max_nodes}: {metrics.node_count}"
         )
     if metrics.arithmetic_degree > max_arithmetic_degree:
-        raise DSLValidationError(
+        raise DSLComplexityError(
             "expression exceeds supported arithmetic degree "
             f"{max_arithmetic_degree}: {metrics.arithmetic_degree}"
         )
@@ -154,7 +158,7 @@ def infer_sort(
     max_depth: int = MAX_EXPRESSION_DEPTH,
 ) -> Sort:
     if depth > max_depth:
-        raise DSLValidationError(f"expression exceeds max depth {max_depth}")
+        raise DSLComplexityError(f"expression exceeds max depth {max_depth}")
 
     def recurse(item: Expr) -> Sort:
         return infer_sort(item, env, depth=depth + 1, max_depth=max_depth)
@@ -274,6 +278,10 @@ def validate_module(module: PolicyModule, *, require_publishable: bool = False) 
                 raise DSLValidationError(f"published rule {rule.rule_id} requires provenance")
             if rule.review_status == ReviewStatus.DRAFT:
                 raise DSLValidationError(f"published rule {rule.rule_id} is still DRAFT")
+            if not rule.author.strip() or rule.author.strip().upper() == "UNKNOWN":
+                raise DSLValidationError(
+                    f"published rule {rule.rule_id} requires an identified reviewer or author"
+                )
     return env
 
 

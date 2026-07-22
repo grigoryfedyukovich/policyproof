@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
 from fractions import Fraction
+from types import MappingProxyType
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
 
 
 class Finding(StrEnum):
@@ -21,15 +23,34 @@ class Finding(StrEnum):
 
 
 class Evidence(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    sufficient_rule_ids: list[str] = Field(default_factory=list)
-    supports_conclusion: dict[str, Any] | None = None
-    refutes_conclusion: dict[str, Any] | None = None
-    solver_statuses: dict[str, str] = Field(default_factory=dict)
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    sufficient_rule_ids: tuple[str, ...] = ()
+    supports_conclusion: Mapping[str, Any] | None = None
+    refutes_conclusion: Mapping[str, Any] | None = None
+    solver_statuses: Mapping[str, str] = Field(default_factory=dict)
     note: str | None = None
 
+    @model_validator(mode="after")
+    def freeze_mappings(self) -> Evidence:
+        object.__setattr__(
+            self,
+            "supports_conclusion",
+            None
+            if self.supports_conclusion is None
+            else MappingProxyType(dict(self.supports_conclusion)),
+        )
+        object.__setattr__(
+            self,
+            "refutes_conclusion",
+            None
+            if self.refutes_conclusion is None
+            else MappingProxyType(dict(self.refutes_conclusion)),
+        )
+        object.__setattr__(self, "solver_statuses", MappingProxyType(dict(self.solver_statuses)))
+        return self
+
     @field_serializer("supports_conclusion", "refutes_conclusion")
-    def serialize_assignment(self, value: dict[str, Any] | None) -> dict[str, Any] | None:
+    def serialize_assignment(self, value: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if value is None:
             return None
         return {
@@ -37,9 +58,13 @@ class Evidence(BaseModel):
             for key, item in value.items()
         }
 
+    @field_serializer("solver_statuses")
+    def serialize_statuses(self, value: Mapping[str, str]) -> dict[str, str]:
+        return dict(value)
+
 
 class VerificationResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
     finding: Finding
     claim_id: str
     policy_model_id: str

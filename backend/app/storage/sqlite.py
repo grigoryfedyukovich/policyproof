@@ -12,10 +12,19 @@ from pathlib import Path
 from typing import Any
 
 from app.documents.models import NormalizedDocument
-from app.dsl.ast import PolicyModule
+from app.dsl.ast import Claim, PolicyModule
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import DSLValidationError, validate_module
+from app.policy_builder.builds import (
+    BuildStatus,
+    PolicyBuild,
+    SpanBuildJob,
+    SpanJobStatus,
+)
+from app.policy_builder.composition import CompositionResult
 from app.policy_builder.linting import Severity, lint_module
+from app.verifier.bundles import VerificationBundle
+from app.verifier.models import VerificationResult
 
 
 def _utcnow() -> str:
@@ -47,6 +56,16 @@ class StoredPolicyVersion:
     published_at: str | None
 
 
+@dataclass(frozen=True)
+class StoredVerification:
+    verification_id: str
+    module: PolicyModule
+    claim: Claim
+    result: VerificationResult
+    actor: str
+    created_at: str
+
+
 class StorageConflictError(ValueError):
     pass
 
@@ -72,6 +91,7 @@ class SQLiteRepository:
         self._connection = sqlite3.connect(self.path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
+        self._audit_chain_cache: bool | None = None
         self._init_schema()
 
     def close(self) -> None:
@@ -129,6 +149,49 @@ class SQLiteRepository:
             status TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS policy_builds (
+            build_id TEXT PRIMARY KEY,
+            model_id TEXT NOT NULL,
+            document_id TEXT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+            base_version_id TEXT NULL REFERENCES policy_versions(version_id),
+            status TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            composition_json TEXT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS policy_build_span_jobs (
+            job_id TEXT PRIMARY KEY,
+            build_id TEXT NOT NULL REFERENCES policy_builds(build_id) ON DELETE CASCADE,
+            span_id TEXT NOT NULL REFERENCES source_spans(span_id) ON DELETE CASCADE,
+            ordinal INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            raw_output TEXT NULL,
+            proposal_json TEXT NULL,
+            diagnostics_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(build_id, span_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_build_span_jobs_build
+            ON policy_build_span_jobs(build_id, ordinal);
+        CREATE TABLE IF NOT EXISTS verifications (
+            verification_id TEXT PRIMARY KEY,
+            model_id TEXT NOT NULL,
+            policy_semantic_hash TEXT NOT NULL,
+            module_json TEXT NOT NULL,
+            claim_json TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS verification_bundles (
+            bundle_id TEXT PRIMARY KEY,
+            verification_id TEXT UNIQUE NOT NULL REFERENCES verifications(verification_id)
+                ON DELETE CASCADE,
+            bundle_hash TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS audit_events (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id TEXT UNIQUE NOT NULL,
@@ -145,7 +208,7 @@ class SQLiteRepository:
         with self._lock, self._connection:
             self._connection.executescript(schema)
 
-    def _append_audit(
+    def _append_audit_unlocked(
         self,
         *,
         event_type: str,
@@ -154,6 +217,7 @@ class SQLiteRepository:
         aggregate_id: str,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
+        """Append one audit event while the repository lock and transaction are held."""
         previous = self._connection.execute(
             "SELECT event_hash FROM audit_events ORDER BY sequence DESC LIMIT 1"
         ).fetchone()
@@ -191,6 +255,7 @@ class SQLiteRepository:
                 event_hash,
             ),
         )
+        self._audit_chain_cache = None
         return {
             "event_id": event_id,
             "occurred_at": occurred_at,
@@ -223,7 +288,7 @@ class SQLiteRepository:
                         document.raw_sha256,
                         document.normalized_sha256,
                         document.normalized_text,
-                        _canonical_json(document.metadata),
+                        _canonical_json(dict(document.metadata)),
                         _utcnow(),
                     ),
                 )
@@ -239,7 +304,7 @@ class SQLiteRepository:
                         for span in document.spans
                     ],
                 )
-                self._append_audit(
+                self._append_audit_unlocked(
                     event_type="DOCUMENT_INGESTED",
                     actor=actor,
                     aggregate_type="DOCUMENT",
@@ -324,7 +389,7 @@ class SQLiteRepository:
                     created_at,
                 ),
             )
-            self._append_audit(
+            self._append_audit_unlocked(
                 event_type="POLICY_VERSION_CREATED",
                 actor=actor,
                 aggregate_type="POLICY_MODEL",
@@ -345,6 +410,10 @@ class SQLiteRepository:
             ).fetchone()
         if row is None:
             raise StorageNotFoundError(version_id)
+        return self._stored_policy_version_from_row(row)
+
+    @staticmethod
+    def _stored_policy_version_from_row(row: sqlite3.Row) -> StoredPolicyVersion:
         return StoredPolicyVersion(
             version_id=row["version_id"],
             model_id=row["model_id"],
@@ -362,10 +431,10 @@ class SQLiteRepository:
     def list_policy_versions(self, model_id: str) -> list[StoredPolicyVersion]:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT version_id FROM policy_versions WHERE model_id = ? ORDER BY version_number DESC",
+                "SELECT * FROM policy_versions WHERE model_id = ? ORDER BY version_number DESC",
                 (model_id,),
             ).fetchall()
-        return [self.get_policy_version(row["version_id"]) for row in rows]
+        return [self._stored_policy_version_from_row(row) for row in rows]
 
     def publish_policy_version(self, version_id: str, *, actor: str) -> StoredPolicyVersion:
         version = self.get_policy_version(version_id)
@@ -381,6 +450,14 @@ class SQLiteRepository:
             )
         published_at = _utcnow()
         with self._lock, self._connection:
+            current = self._connection.execute(
+                "SELECT status, model_id FROM policy_versions WHERE version_id = ?",
+                (version_id,),
+            ).fetchone()
+            if current is None:
+                raise StorageNotFoundError(version_id)
+            if current["status"] != PolicyVersionStatus.DRAFT.value:
+                raise PublicationError("policy version is no longer a publishable draft")
             self._connection.execute(
                 "UPDATE policy_versions SET status = ? WHERE model_id = ? AND status = ?",
                 (
@@ -389,11 +466,19 @@ class SQLiteRepository:
                     PolicyVersionStatus.PUBLISHED.value,
                 ),
             )
-            self._connection.execute(
-                "UPDATE policy_versions SET status = ?, published_at = ? WHERE version_id = ?",
-                (PolicyVersionStatus.PUBLISHED.value, published_at, version_id),
+            result = self._connection.execute(
+                "UPDATE policy_versions SET status = ?, published_at = ? "
+                "WHERE version_id = ? AND status = ?",
+                (
+                    PolicyVersionStatus.PUBLISHED.value,
+                    published_at,
+                    version_id,
+                    PolicyVersionStatus.DRAFT.value,
+                ),
             )
-            self._append_audit(
+            if result.rowcount != 1:
+                raise PublicationError("policy version changed during publication")
+            self._append_audit_unlocked(
                 event_type="POLICY_VERSION_PUBLISHED",
                 actor=actor,
                 aggregate_type="POLICY_MODEL",
@@ -405,6 +490,324 @@ class SQLiteRepository:
                 },
             )
         return self.get_policy_version(version_id)
+
+    def create_policy_build(
+        self,
+        *,
+        model_id: str,
+        document_id: str,
+        actor: str,
+        base_version_id: str | None = None,
+    ) -> PolicyBuild:
+        document = self.get_document(document_id)
+        if base_version_id is not None:
+            base = self.get_policy_version(base_version_id)
+            if base.model_id != model_id:
+                raise StorageConflictError("base version belongs to a different policy model")
+        build_id = f"build_{uuid.uuid4().hex}"
+        created_at = _utcnow()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO policy_builds
+                   (build_id, model_id, document_id, base_version_id, status, actor,
+                    composition_json, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)""",
+                (
+                    build_id,
+                    model_id,
+                    document_id,
+                    base_version_id,
+                    BuildStatus.PENDING.value,
+                    actor,
+                    created_at,
+                    created_at,
+                ),
+            )
+            self._connection.executemany(
+                """INSERT INTO policy_build_span_jobs
+                   (job_id, build_id, span_id, ordinal, status, raw_output,
+                    proposal_json, diagnostics_json, updated_at)
+                   VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)""",
+                [
+                    (
+                        f"bsj_{uuid.uuid4().hex}",
+                        build_id,
+                        span.span_id,
+                        span.ordinal,
+                        SpanJobStatus.PENDING.value,
+                        "[]",
+                        created_at,
+                    )
+                    for span in document.spans
+                ],
+            )
+            self._append_audit_unlocked(
+                event_type="POLICY_BUILD_CREATED",
+                actor=actor,
+                aggregate_type="POLICY_BUILD",
+                aggregate_id=build_id,
+                payload={
+                    "model_id": model_id,
+                    "document_id": document_id,
+                    "base_version_id": base_version_id,
+                    "span_job_count": len(document.spans),
+                },
+            )
+        return self.get_policy_build(build_id)
+
+    def get_policy_build(self, build_id: str) -> PolicyBuild:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM policy_builds WHERE build_id = ?",
+                (build_id,),
+            ).fetchone()
+            if row is None:
+                raise StorageNotFoundError(build_id)
+            job_rows = self._connection.execute(
+                "SELECT * FROM policy_build_span_jobs WHERE build_id = ? ORDER BY ordinal",
+                (build_id,),
+            ).fetchall()
+        jobs = tuple(
+            SpanBuildJob(
+                job_id=item["job_id"],
+                build_id=item["build_id"],
+                span_id=item["span_id"],
+                ordinal=item["ordinal"],
+                status=SpanJobStatus(item["status"]),
+                raw_output=item["raw_output"],
+                proposal=(
+                    None if item["proposal_json"] is None else json.loads(item["proposal_json"])
+                ),
+                diagnostics=tuple(json.loads(item["diagnostics_json"])),
+                updated_at=item["updated_at"],
+            )
+            for item in job_rows
+        )
+        return PolicyBuild(
+            build_id=row["build_id"],
+            model_id=row["model_id"],
+            document_id=row["document_id"],
+            base_version_id=row["base_version_id"],
+            status=BuildStatus(row["status"]),
+            actor=row["actor"],
+            jobs=jobs,
+            composition=(
+                None
+                if row["composition_json"] is None
+                else CompositionResult.model_validate_json(row["composition_json"])
+            ),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    def update_policy_build_span(
+        self,
+        *,
+        build_id: str,
+        span_id: str,
+        status: SpanJobStatus,
+        raw_output: str,
+        proposal: dict[str, Any] | None,
+        diagnostics: list[dict[str, Any]],
+        actor: str,
+    ) -> PolicyBuild:
+        updated_at = _utcnow()
+        with self._lock, self._connection:
+            result = self._connection.execute(
+                """UPDATE policy_build_span_jobs
+                   SET status = ?, raw_output = ?, proposal_json = ?, diagnostics_json = ?,
+                       updated_at = ?
+                   WHERE build_id = ? AND span_id = ?""",
+                (
+                    status.value,
+                    raw_output,
+                    None if proposal is None else _canonical_json(proposal),
+                    _canonical_json(diagnostics),
+                    updated_at,
+                    build_id,
+                    span_id,
+                ),
+            )
+            if result.rowcount != 1:
+                raise StorageNotFoundError(f"{build_id}:{span_id}")
+            statuses = [
+                SpanJobStatus(item["status"])
+                for item in self._connection.execute(
+                    "SELECT status FROM policy_build_span_jobs WHERE build_id = ?",
+                    (build_id,),
+                ).fetchall()
+            ]
+            if statuses and all(item == SpanJobStatus.ACCEPTED for item in statuses):
+                build_status = BuildStatus.READY_TO_COMPOSE
+            elif any(
+                item in {SpanJobStatus.REPAIR_REQUIRED, SpanJobStatus.FAILED} for item in statuses
+            ):
+                build_status = BuildStatus.REVIEW_REQUIRED
+            else:
+                build_status = BuildStatus.IN_PROGRESS
+            self._connection.execute(
+                "UPDATE policy_builds SET status = ?, updated_at = ? WHERE build_id = ?",
+                (build_status.value, updated_at, build_id),
+            )
+            self._append_audit_unlocked(
+                event_type="POLICY_BUILD_SPAN_UPDATED",
+                actor=actor,
+                aggregate_type="POLICY_BUILD",
+                aggregate_id=build_id,
+                payload={
+                    "span_id": span_id,
+                    "status": status.value,
+                    "diagnostic_count": len(diagnostics),
+                },
+            )
+        return self.get_policy_build(build_id)
+
+    def save_policy_build_composition(
+        self,
+        *,
+        build_id: str,
+        composition: CompositionResult,
+        status: BuildStatus,
+        actor: str,
+    ) -> PolicyBuild:
+        updated_at = _utcnow()
+        with self._lock, self._connection:
+            result = self._connection.execute(
+                """UPDATE policy_builds
+                   SET status = ?, composition_json = ?, updated_at = ?
+                   WHERE build_id = ?""",
+                (status.value, composition.model_dump_json(), updated_at, build_id),
+            )
+            if result.rowcount != 1:
+                raise StorageNotFoundError(build_id)
+            self._append_audit_unlocked(
+                event_type="POLICY_BUILD_COMPOSED",
+                actor=actor,
+                aggregate_type="POLICY_BUILD",
+                aggregate_id=build_id,
+                payload={
+                    "status": status.value,
+                    "policy_semantic_hash": module_semantic_hash(composition.module),
+                    "conflict_count": len(composition.conflicts),
+                    "merge_count": len(composition.applied_merges),
+                },
+            )
+        return self.get_policy_build(build_id)
+
+    def record_verification(
+        self,
+        *,
+        module: PolicyModule,
+        claim: Claim,
+        result: VerificationResult,
+        actor: str,
+    ) -> StoredVerification:
+        verification_id = f"ver_{uuid.uuid4().hex}"
+        created_at = _utcnow()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO verifications
+                   (verification_id, model_id, policy_semantic_hash, module_json,
+                    claim_json, result_json, actor, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    verification_id,
+                    module.module_id,
+                    module_semantic_hash(module),
+                    module.model_dump_json(),
+                    claim.model_dump_json(),
+                    result.model_dump_json(),
+                    actor,
+                    created_at,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="VERIFICATION_RECORDED",
+                actor=actor,
+                aggregate_type="VERIFICATION",
+                aggregate_id=verification_id,
+                payload={
+                    "model_id": module.module_id,
+                    "claim_id": claim.claim_id,
+                    "finding": result.finding.value,
+                },
+            )
+        return self.get_verification(verification_id)
+
+    def get_verification(self, verification_id: str) -> StoredVerification:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM verifications WHERE verification_id = ?",
+                (verification_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(verification_id)
+        return StoredVerification(
+            verification_id=row["verification_id"],
+            module=PolicyModule.model_validate_json(row["module_json"]),
+            claim=Claim.model_validate_json(row["claim_json"]),
+            result=VerificationResult.model_validate_json(row["result_json"]),
+            actor=row["actor"],
+            created_at=row["created_at"],
+        )
+
+    def save_verification_bundle(
+        self,
+        bundle: VerificationBundle,
+        *,
+        actor: str,
+    ) -> VerificationBundle:
+        bundle_id = f"vb_{bundle.bundle_hash[:24]}"
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT payload_json FROM verification_bundles WHERE verification_id = ?",
+                (bundle.verification_id,),
+            ).fetchone()
+            if existing is None:
+                self._connection.execute(
+                    """INSERT INTO verification_bundles
+                       (bundle_id, verification_id, bundle_hash, payload_json, created_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (
+                        bundle_id,
+                        bundle.verification_id,
+                        bundle.bundle_hash,
+                        bundle.model_dump_json(),
+                        bundle.created_at,
+                    ),
+                )
+                self._append_audit_unlocked(
+                    event_type="VERIFICATION_BUNDLE_CREATED",
+                    actor=actor,
+                    aggregate_type="VERIFICATION",
+                    aggregate_id=bundle.verification_id,
+                    payload={"bundle_id": bundle_id, "bundle_hash": bundle.bundle_hash},
+                )
+            else:
+                stored = VerificationBundle.model_validate_json(existing["payload_json"])
+                if stored.bundle_hash != bundle.bundle_hash:
+                    raise StorageConflictError(
+                        "verification already has a different immutable bundle"
+                    )
+                return stored
+        return bundle
+
+    def get_verification_bundle(self, verification_id: str) -> VerificationBundle:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT payload_json FROM verification_bundles WHERE verification_id = ?",
+                (verification_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(verification_id)
+        return VerificationBundle.model_validate_json(row["payload_json"])
+
+    def audit_chain_head(self) -> str | None:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT event_hash FROM audit_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+        return None if row is None else str(row["event_hash"])
 
     def record_translation_run(
         self,
@@ -439,7 +842,7 @@ class SQLiteRepository:
                     _utcnow(),
                 ),
             )
-            self._append_audit(
+            self._append_audit_unlocked(
                 event_type="TRANSLATION_RUN_RECORDED",
                 actor=actor,
                 aggregate_type="TRANSLATION_RUN",
@@ -482,14 +885,18 @@ class SQLiteRepository:
             for row in rows
         ]
 
-    def verify_audit_chain(self) -> bool:
+    def verify_audit_chain(self, *, force: bool = False) -> bool:
         with self._lock:
+            if self._audit_chain_cache is not None and not force:
+                return self._audit_chain_cache
             rows = self._connection.execute(
                 "SELECT * FROM audit_events ORDER BY sequence"
             ).fetchall()
         previous_hash: str | None = None
         for row in rows:
             if row["previous_hash"] != previous_hash:
+                with self._lock:
+                    self._audit_chain_cache = False
                 return False
             payload = json.loads(row["payload_json"])
             material = _canonical_json(
@@ -506,6 +913,10 @@ class SQLiteRepository:
             )
             expected = hashlib.sha256(material.encode("utf-8")).hexdigest()
             if expected != row["event_hash"]:
+                with self._lock:
+                    self._audit_chain_cache = False
                 return False
             previous_hash = row["event_hash"]
+        with self._lock:
+            self._audit_chain_cache = True
         return True

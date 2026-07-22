@@ -31,6 +31,9 @@
     .diagnostic.INFO { border-color:#1570ef; background:#eff8ff; }
     .diagnostic code { font-size:12px; }
     .muted { color:#667085; font-size:13px; }
+    .wide { grid-column:1 / -1; }
+    mark { background:#fef0c7; border-radius:3px; padding:0 1px; }
+    .job { display:flex; justify-content:space-between; gap:12px; border-bottom:1px solid #e4e7ec; padding:8px 0; }
     @media (max-width: 850px) { main { grid-template-columns:1fr; } .row { grid-template-columns:1fr; } }
   </style>
   <header>
@@ -66,9 +69,27 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       <div id="diagnoseStatus" class="status" aria-live="polite">Ingest a document first.</div>
       <div id="diagnostics"></div>
     </section>
+
+    <section class="wide">
+      <h2>3. Resumable document build and composition</h2>
+      <p class="muted">Create one persisted job per source span, submit reviewed policy units, then compose them with deterministic symbol linking and conflict diagnostics.</p>
+      <div class="row">
+        <label>Policy model ID<input id="modelId" value="demo_policy"></label>
+        <label>Build actor<input id="buildActor" value="reviewer@example.com"></label>
+      </div>
+      <div class="row">
+        <button type="button" id="createBuildButton" disabled>Create resumable build</button>
+        <button type="button" id="submitSpanButton" class="secondary" disabled>Submit proposal to first pending span</button>
+      </div>
+      <button type="button" id="composeButton" disabled>Compose accepted units</button>
+      <div id="buildStatus" class="status" aria-live="polite">Ingest a document first.</div>
+      <div id="jobs"></div>
+      <h3>Composition evidence</h3>
+      <pre id="compositionEvidence" class="status" style="overflow:auto">No composition yet.</pre>
+    </section>
   </main>
   <script>
-    const state = { document: null };
+    const state = { document: null, build: null };
     const byId = (id) => document.getElementById(id);
 
     function setStatus(element, message, kind = "") {
@@ -85,6 +106,60 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         item.innerHTML = `<div class="span-top"><code>${span.span_id}</code><span>${span.kind} · line ${span.start_position.line}</span></div><pre></pre>`;
         item.querySelector("pre").textContent = span.text;
         container.appendChild(item);
+      }
+    }
+
+    function renderBuild(build) {
+      state.build = build;
+      const jobs = byId("jobs");
+      jobs.innerHTML = "";
+      for (const job of build.jobs) {
+        const item = document.createElement("div");
+        item.className = "job";
+        item.innerHTML = `<code>${job.span_id}</code><strong>${job.status}</strong>`;
+        jobs.appendChild(item);
+      }
+      setStatus(byId("buildStatus"), `${build.build_id}\nStatus: ${build.status}`,
+        build.status === "COMPOSED" ? "success" : build.status === "REVIEW_REQUIRED" ? "error" : "");
+      byId("submitSpanButton").disabled = !build.jobs.some(job => job.status !== "ACCEPTED");
+      byId("composeButton").disabled = build.status !== "READY_TO_COMPOSE";
+      if (build.composition) {
+        byId("compositionEvidence").textContent = JSON.stringify({
+          applied_merges: build.composition.applied_merges,
+          symbol_candidates: build.composition.symbol_candidates,
+          conflicts: build.composition.conflicts,
+          dropped_duplicate_rule_ids: build.composition.dropped_duplicate_rule_ids
+        }, null, 2);
+      }
+    }
+
+    function highlightProposal(raw) {
+      if (!state.document) return;
+      let proposal;
+      try { proposal = JSON.parse(raw); } catch { return; }
+      const refs = [...(proposal.declarations || []), ...(proposal.rules || [])]
+        .flatMap(item => item.provenance || []);
+      const bySpan = new Map();
+      for (const ref of refs) {
+        if (!bySpan.has(ref.span_id)) bySpan.set(ref.span_id, []);
+        bySpan.get(ref.span_id).push(ref);
+      }
+      for (const article of byId("spans").querySelectorAll(".span")) {
+        const id = article.querySelector("code").textContent;
+        const span = state.document.spans.find(item => item.span_id === id);
+        const pre = article.querySelector("pre");
+        pre.textContent = "";
+        if (!span || !bySpan.has(id)) { pre.textContent = span ? span.text : ""; continue; }
+        const ranges = bySpan.get(id).sort((a,b) => a.start - b.start);
+        let cursor = 0;
+        for (const range of ranges) {
+          pre.append(document.createTextNode(span.text.slice(cursor, range.start)));
+          const mark = document.createElement("mark");
+          mark.textContent = span.text.slice(range.start, range.end);
+          pre.append(mark);
+          cursor = Math.max(cursor, range.end);
+        }
+        pre.append(document.createTextNode(span.text.slice(cursor)));
       }
     }
 
@@ -131,6 +206,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         setStatus(byId("ingestStatus"), `${body.document_id}\n${body.spans.length} stable spans · SHA-256 ${body.normalized_sha256}`, "success");
         byId("templateButton").disabled = false;
         byId("diagnoseButton").disabled = false;
+        byId("createBuildButton").disabled = false;
         makeTemplate();
         setStatus(byId("diagnoseStatus"), "Proposal template is ready.");
       } catch (error) {
@@ -161,6 +237,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         if (!body.diagnostics.length) {
           diagnosticsContainer.innerHTML = '<p class="muted">No diagnostics.</p>';
         }
+        if (body.proposal) highlightProposal(byId("proposalText").value);
         for (const diagnostic of body.diagnostics) {
           const item = document.createElement("div");
           item.className = `diagnostic ${diagnostic.severity}`;
@@ -171,6 +248,48 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       } catch (error) {
         setStatus(byId("diagnoseStatus"), String(error), "error");
       }
+    });
+
+    byId("createBuildButton").addEventListener("click", async () => {
+      if (!state.document) return;
+      setStatus(byId("buildStatus"), "Creating persisted span jobs…");
+      try {
+        const response = await fetch(`/api/policy-models/${encodeURIComponent(byId("modelId").value)}/builds`, {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({document_id: state.document.document_id, actor: byId("buildActor").value})
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        renderBuild(body);
+      } catch (error) { setStatus(byId("buildStatus"), String(error), "error"); }
+    });
+
+    byId("submitSpanButton").addEventListener("click", async () => {
+      if (!state.build) return;
+      const job = state.build.jobs.find(item => item.status !== "ACCEPTED");
+      if (!job) return;
+      try {
+        const response = await fetch(`/api/builds/${state.build.build_id}/spans/${job.span_id}`, {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({raw_output: byId("proposalText").value, actor: byId("buildActor").value})
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        renderBuild(body);
+      } catch (error) { setStatus(byId("buildStatus"), String(error), "error"); }
+    });
+
+    byId("composeButton").addEventListener("click", async () => {
+      if (!state.build) return;
+      try {
+        const response = await fetch(`/api/builds/${state.build.build_id}/compose`, {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({actor: byId("buildActor").value, merge_decisions: []})
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        renderBuild(body);
+      } catch (error) { setStatus(byId("buildStatus"), String(error), "error"); }
     });
   </script>
 </div>

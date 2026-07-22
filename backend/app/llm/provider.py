@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
+logger = logging.getLogger(__name__)
 
 
 class ProviderCallError(RuntimeError):
@@ -49,7 +52,7 @@ class FixtureStructuredOutputProvider:
     model_name = "fixture-v1"
 
     def __init__(self, responses: list[BaseModel | dict[str, Any] | str]) -> None:
-        self._responses = list(responses)
+        self._responses = deque(responses)
 
     def generate(
         self,
@@ -62,7 +65,7 @@ class FixtureStructuredOutputProvider:
         del system_prompt, payload, max_output_tokens
         if not self._responses:
             raise ProviderCallError("fixture provider has no remaining responses")
-        value = self._responses.pop(0)
+        value = self._responses.popleft()
         try:
             if isinstance(value, schema):
                 parsed = value
@@ -72,7 +75,7 @@ class FixtureStructuredOutputProvider:
                 parsed = schema.model_validate_json(value)
             else:
                 parsed = schema.model_validate(value)
-        except Exception as error:
+        except (TypeError, ValueError) as error:
             raise ProviderCallError(
                 f"fixture response did not match {schema.__name__}: {error}"
             ) from error
@@ -124,7 +127,16 @@ class OpenAIResponsesStructuredProvider:
                 text_format=schema,
                 max_output_tokens=max_output_tokens,
             )
+        except (MemoryError, RecursionError):
+            raise
+        except (OSError, TimeoutError) as error:
+            raise ProviderCallError(
+                f"structured-output provider transport failed: {error}"
+            ) from error
         except Exception as error:
+            # The adapter is intentionally SDK-neutral, so provider-specific API
+            # exception classes are not imported here. Preserve the original
+            # exception as the cause while keeping the public boundary typed.
             raise ProviderCallError(f"structured-output provider call failed: {error}") from error
         parsed = getattr(response, "output_parsed", None)
         if parsed is None:
@@ -134,6 +146,17 @@ class OpenAIResponsesStructuredProvider:
         usage = getattr(response, "usage", None)
         if isinstance(usage, BaseModel):
             usage = usage.model_dump(mode="json")
+        elif usage is not None and not isinstance(usage, dict):
+            if hasattr(usage, "_asdict"):
+                usage = dict(usage._asdict())
+            elif hasattr(usage, "__dict__"):
+                usage = dict(vars(usage))
+            else:
+                logger.warning(
+                    "dropping unrecognised provider usage object type=%s",
+                    type(usage).__name__,
+                )
+                usage = None
         return ProviderResult(
             parsed=parsed,
             provider=self.provider_name,

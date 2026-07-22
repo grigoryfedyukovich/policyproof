@@ -83,7 +83,7 @@ def test_policy_unit_diagnostics_are_actionable() -> None:
         }
     )
 
-    _, diagnostics = diagnose_policy_unit(broken.model_dump_json(), document)
+    _, diagnostics, _ = diagnose_policy_unit(broken.model_dump_json(), document)
     codes = {item.code for item in diagnostics}
     assert "UNKNOWN_SYMBOL" in codes
     assert "PROVENANCE_RANGE" in codes

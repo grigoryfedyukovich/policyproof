@@ -105,7 +105,7 @@ def _segment_blocks(text: str) -> list[_Block]:
                 blocks.append(
                     _Block(
                         block_start,
-                        line_start - 1 if line_start > block_start else line_start,
+                        block_start + len(block_text),
                         block_text,
                         _classify_block(block_text),
                     )
@@ -121,9 +121,13 @@ def _segment_blocks(text: str) -> list[_Block]:
         if is_single_line_block:
             if block_start is not None:
                 block_text = "\n".join(block_lines)
-                prior_end = line_start - 1 if line_start > block_start else line_start
                 blocks.append(
-                    _Block(block_start, prior_end, block_text, _classify_block(block_text))
+                    _Block(
+                        block_start,
+                        block_start + len(block_text),
+                        block_text,
+                        _classify_block(block_text),
+                    )
                 )
                 block_start = None
                 block_lines = []
@@ -138,23 +142,13 @@ def _segment_blocks(text: str) -> list[_Block]:
         block_text = "\n".join(block_lines)
         blocks.append(
             _Block(
-                block_start, len(text), block_text, _classify_block(block_text, inside_code=in_code)
+                block_start,
+                block_start + len(block_text),
+                block_text,
+                _classify_block(block_text, inside_code=in_code),
             )
         )
-
-    # Defensive reconstruction check. Offsets must always select exactly the text.
-    clean: list[_Block] = []
-    for block in blocks:
-        selected = text[block.start : block.end]
-        if selected != block.text:
-            # The only expected difference is a separator newline trimmed at block end.
-            end = block.start + len(block.text)
-            selected = text[block.start : end]
-            if selected != block.text:
-                raise AssertionError("deterministic segmentation produced inconsistent offsets")
-            block = _Block(block.start, end, block.text, block.kind)
-        clean.append(block)
-    return clean
+    return blocks
 
 
 def normalize_document(

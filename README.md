@@ -1,35 +1,37 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.2.1 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.3.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
 ```text
-source document -> stable spans -> typed policy-unit proposal -> deterministic diagnostics
-                -> versioned policy model -> human publication
+source document -> stable spans -> resumable policy-unit jobs -> deterministic diagnostics
+                -> controlled symbol composition -> versioned model -> human publication
 
 natural-language statement -> typed claim batches from independent translators
                            -> semantic alignment -> Z3 verification
-                           -> independent evidence checking
+                           -> independent evidence checking -> immutable bundle
 ```
 
-The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass the solver-backed verification path.
+The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.2.1
+## Implemented through 0.3.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
-- Exact rational normalization, typechecking, canonicalization, semantic hashes, rendering, and Z3 compilation.
-- Review-remediation hardening: order-independent policy hashes, exact Real division, sort-correct bounds and multiplication, non-ambiguous solver-unknown propagation, deep immutability, complexity limits, sanitised API failures, and explicit independent-check failure verdicts.
-- Conservative `VALID`, `INVALID`, `SATISFIABLE_BUT_NOT_ENTAILED`, `IMPOSSIBLE_PREMISES`, and `SOLVER_UNKNOWN` verdicts.
+- Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
+- Conservative verdicts including `TOO_COMPLEX`, `SOLVER_UNKNOWN`, and `INTERNAL_VALIDATION_ERROR`.
 - Unsat-core evidence and independently checked witness assignments.
-- Unicode/document normalization with deterministic source-span IDs and normalized offsets.
-- Source-bound `PolicyUnitEnvelope` intake with actionable repair diagnostics.
-- Multi-claim alignment across redundant translator outputs, with claim-level abstention.
-- SQLite model/version/document persistence and hash-chained audit events.
-- Draft and publication lifecycle for policy-model versions.
-- Provider-neutral structured-output adapters, including a deterministic fixture provider and an optional injected Responses-style client adapter.
-- A review workspace at `/review` for document ingestion, stable-span inspection, and policy-unit diagnostics.
-- FastAPI endpoints and 29 automated tests.
+- Stable source normalization and source-bound policy-unit intake.
+- Persisted document-wide builds with resumable span jobs.
+- Deterministic symbol-link candidates, reversible merge decisions, conflict reports, canonical composition, and rule deduplication.
+- Version review with source excerpts and edit-to-child-version semantics.
+- Manual and solver-generated policy tests.
+- Multi-claim alignment across redundant translators with group-local solver timeout handling.
+- SQLite policy/document/build/verification persistence and hash-chained audit events.
+- Immutable, hash-checked verification bundles containing exact SMT queries.
+- Evaluation metrics for soundness, false-positive rate, precision, recall, accuracy, and latency.
+- Review workspace at `/review` with source highlighting and build controls.
+- 39 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
@@ -43,8 +45,8 @@ uvicorn app.main:app --app-dir backend --reload
 
 Open:
 
-- `http://127.0.0.1:8000/review` for the review workspace;
-- `http://127.0.0.1:8000/docs` for API documentation.
+- `http://127.0.0.1:8000/review` for source review and resumable build controls;
+- `http://127.0.0.1:8000/docs` for the API.
 
 For file-backed persistence:
 
@@ -59,25 +61,24 @@ uvicorn app.main:app --app-dir backend --reload
 ```text
 POST /api/documents
 GET  /api/documents/{document_id}
-POST /api/policy-units/diagnose
-POST /api/policy-units/validate
-POST /api/policy-models/versions
-POST /api/policy-models/versions/{version_id}/publish
-GET  /api/policy-models/{model_id}/versions
-GET  /api/audit-events
+POST /api/policy-models/{model_id}/builds
+GET  /api/builds/{build_id}
+POST /api/builds/{build_id}/spans/{span_id}
+POST /api/builds/{build_id}/compose
+POST /api/builds/{build_id}/versions
+GET  /api/policy-models/versions/{version_id}/review
+POST /api/policy-models/versions/{version_id}/rules/{rule_id}
+POST /api/policy-models/tests
+POST /api/policy-models/tests/generate
 POST /api/verifications
-POST /api/verifications/ensemble
 POST /api/verifications/ensemble-batch
+POST /api/verifications/recorded
+GET  /api/verifications/{verification_id}/bundle
+POST /api/evaluations/run
+GET  /api/audit-events
+GET  /api/audit-events/verify
 ```
-
-## Examples
-
-- `examples/source_policy.md`: sample natural-language source.
-- `examples/normalized_document.json`: deterministic document and span artifact.
-- `examples/policy_unit_proposal.json`: source-bound policy-unit proposal.
-- `examples/park_policy.json`: executable policy model.
-- `examples/claims.json`: verification claims.
 
 ## Current boundary
 
-PolicyProof still requires human review before publication. It does not yet perform autonomous document-wide autoformalization, symbol clustering and merge review, symbolic test-case generation, policy-model repair, answer revision, or benchmark certification. The default accepted logic fragment remains quantifier-free and instance-centric; strings, quantifiers, temporal logic, implicit defeasible priorities, and unrestricted first-order reasoning are outside the production tier.
+PolicyProof still requires human review before publication. Live provider workers, embedding-backed symbol retrieval, mandatory source-coverage/test gates, cvc5 rechecking, answer revision, and statistically certified benchmark runs remain subsequent checkpoints. The accepted production fragment is quantifier-free and instance-centric; strings, quantifiers, temporal logic, implicit defeasible priorities, and unrestricted first-order reasoning remain outside the supported tier.

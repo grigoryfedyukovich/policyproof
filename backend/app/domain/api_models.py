@@ -4,7 +4,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.dsl.ast import Claim, PolicyModule
+from app.dsl.ast import Claim, PolicyModule, Rule
+from app.evaluation.harness import EvaluationCase
+from app.policy_builder.composition import MergeDecision
+from app.policy_builder.testing import PolicyTestCase
 
 
 class StrictModel(BaseModel):
@@ -72,3 +75,53 @@ class PolicyVersionCreateRequest(StrictModel):
 
 class PublishPolicyVersionRequest(StrictModel):
     actor: str
+
+
+class PolicyBuildCreateRequest(StrictModel):
+    document_id: str
+    actor: str
+    base_version_id: str | None = None
+
+
+class SpanProposalSubmitRequest(StrictModel):
+    raw_output: str
+    actor: str
+
+
+class ComposeBuildRequest(StrictModel):
+    actor: str
+    merge_decisions: tuple[MergeDecision, ...] = ()
+
+
+class CreateVersionFromBuildRequest(StrictModel):
+    actor: str
+    note: str | None = None
+
+
+class RuleEditRequest(StrictModel):
+    replacement: Rule
+    actor: str
+    note: str | None = None
+
+
+class PolicyTestRunRequest(StrictModel):
+    policy_model: PolicyModule
+    tests: list[PolicyTestCase] = Field(min_length=1, max_length=500)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+
+
+class PolicyTestGenerateRequest(StrictModel):
+    policy_model: PolicyModule
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+
+
+class RecordedVerificationRequest(StrictModel):
+    policy_model: PolicyModule
+    claim: Claim
+    actor: str
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+
+
+class EvaluationRunRequest(StrictModel):
+    cases: list[EvaluationCase] = Field(min_length=1, max_length=2_000)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)

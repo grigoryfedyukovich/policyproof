@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- Fixed all checkpoint-2 review defects and hardening findings.
+- Added persisted, resumable document-wide policy builds with span-level repair states.
+- Added deterministic symbol candidate retrieval, reversible merge decisions, composition diagnostics, canonical rewriting, and semantic rule deduplication.
+- Added source-backed policy review and child-version rule editing.
+- Added manual and solver-generated policy tests with non-vacuity and rule-necessity witnesses.
+- Added `TOO_COMPLEX`, expanded linting, and SMT-LIB query export.
+- Added persisted verification records and immutable, hash-checked evidence bundles.
+- Added a guardrail evaluation harness with reliability and latency metrics.
+- Expanded the review workspace and API.
+
 ## 0.2.1
 
 - Fixed all seven correctness bugs identified in the checkpoint-1 review.
