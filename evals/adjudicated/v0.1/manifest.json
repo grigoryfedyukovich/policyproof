@@ -1,0 +1,48 @@
+{
+  "package_version": "0.1",
+  "generator_version": "policyproof-0.8.0",
+  "seed": 20260719,
+  "source_corpus_manifest_sha256": "0f71c6b78ffc428ebc04ec2d72c3c9dec3e587f55f3e149feace944a78c42f60",
+  "case_count": 1200,
+  "annotation_count": 2400,
+  "adjudication_count": 0,
+  "required_annotations_per_case": 2,
+  "counts_by_split": {
+    "TEST": 703,
+    "DEVELOPMENT": 266,
+    "VALIDATION": 231
+  },
+  "counts_by_domain": {
+    "airline_refunds": 200,
+    "employee_leave": 200,
+    "insurance_coverage": 200,
+    "park_admission": 200,
+    "product_returns": 200,
+    "student_aid": 200
+  },
+  "counts_by_expected_finding": {
+    "IMPOSSIBLE_PREMISES": 240,
+    "INVALID": 480,
+    "VALID": 480,
+    "SATISFIABLE_BUT_NOT_ENTAILED": 240
+  },
+  "fixture_annotation_count": 2400,
+  "independently_human_adjudicated": false,
+  "files": [
+    {
+      "relative_path": "cases.jsonl",
+      "record_type": "cases",
+      "record_count": 1200,
+      "byte_count": 663528,
+      "sha256": "e6eb0107a9ccd1f693a1f97ff0679d9523863157cd7187ea86e4d4b617663c56"
+    },
+    {
+      "relative_path": "annotations.jsonl",
+      "record_type": "annotations",
+      "record_count": 2400,
+      "byte_count": 1340640,
+      "sha256": "9c48639a522a0f8e789f0dc5ad9133b4a7d65f2172bce7e6e22c7a168a3fec28"
+    }
+  ],
+  "content_sha256": "45fd428dcb6d23aab17f03d45c861e215f54a48d4d1fd46ad36f519d621e38e8"
+}

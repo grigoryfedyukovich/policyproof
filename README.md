@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.7.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.8.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.7.0
+## Implemented through 0.8.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -56,7 +56,10 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Request IDs, structured telemetry, Prometheus metrics, and hardened container deployment.
 - Route-level RBAC, persistent token revocation, complete tenant audit filtering, and split authentication/observability middleware.
 - PolicyLogicBench pilot manifests and replayable release reports with exact per-finding metrics.
-- 87 automated tests plus Ruff and mypy quality gates.
+- Content-addressed benchmark-governance packages with double-annotation consensus, adjudication records, stable split assignment, source-manifest binding, and leakage diagnostics.
+- A 1,200-case / 2,400-annotation adjudication fixture for exercising the governance workflow without claiming human review.
+- Repeated three-translator live-certification protocol with provider metadata, latency and usage accounting, semantic stability, exact alignment/finding checks, false-positive gates, and hash-verified run artifacts.
+- 91 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
@@ -71,6 +74,8 @@ policyproof certification-demo
 policyproof verify-corpus evals/corpus/v0.1
 policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
 policyproof run-pilot-benchmark evals/corpus/v0.1 evals/pilot/v0.1/manifest.json
+policyproof verify-benchmark-package evals/adjudicated/v0.1 --corpus-root evals/corpus/v0.1
+policyproof run-live-certification-replay evals/corpus/v0.1 evals/adjudicated/v0.1 --limit 120
 uvicorn app.main:app --app-dir backend --reload
 ```
 
@@ -102,7 +107,7 @@ policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
   --secret "$POLICYPROOF_AUTH_SECRET"
 ```
 
-Operational details are in `docs/checkpoint_0.6_operations.md`; the 0.7 release gate is specified in `docs/spec_0.7.0.md`.
+Operational details are in `docs/checkpoint_0.6_operations.md`; benchmark governance and repeated provider certification are specified in `docs/spec_0.8.0.md`.
 
 ## Local synthetic corpus
 
@@ -155,6 +160,24 @@ policyproof run-pilot-benchmark \
 
 The stored checkpoint run passed the local release gate with zero false positives and exact finding accuracy of 1.0. This remains a synthetic regression result, not evidence of live-model or real-domain soundness.
 
+## Adjudication fixture and live-certification protocol
+
+Checkpoint 0.8 adds `evals/adjudicated/v0.1`, a content-addressed governance fixture containing 1,200 benchmark case references and two independent fixture records per case. Exact duplicate queries are assigned to one split as a group, source cases are bound to the original corpus manifest, and validation reports unresolved labels, fixture-only labels, and near-duplicate leakage.
+
+```bash
+policyproof generate-benchmark-fixture \
+  evals/corpus/v0.1 evals/adjudicated/v0.1 \
+  --case-count 1200 --overwrite
+policyproof verify-benchmark-package \
+  evals/adjudicated/v0.1 --corpus-root evals/corpus/v0.1
+policyproof run-live-certification-replay \
+  evals/corpus/v0.1 evals/adjudicated/v0.1 \
+  --split TEST --limit 120 --repetitions 3 \
+  --output evals/adjudicated/v0.1/live_certification_replay_report.json
+```
+
+The bundled annotations are deterministic fixtures, not human judgments. The replay provider is local and deterministic, not a live LLM. The same protocol accepts a network `StructuredOutputProvider` in deployment, but model-specific claims require repeated live runs on an independently adjudicated hidden test split.
+
 ## Main API surfaces
 
 ```text
@@ -193,6 +216,9 @@ POST /api/policy-models/semantic-diff
 POST /api/evaluations/run
 POST /api/evaluations/translation-certification-replay
 POST /api/evaluations/pilot
+POST /api/evaluations/benchmark-fixture
+POST /api/evaluations/benchmark-validate
+POST /api/evaluations/live-certification-replay
 GET  /api/session
 POST /api/session/revoke
 POST /api/tenants
@@ -209,4 +235,4 @@ GET  /api/audit-events/verify
 
 ## Current boundary
 
-PolicyProof still requires human review before publication. Authentication and tenant isolation are enforced at the application repository boundary; PostgreSQL row-level security is not yet enabled. The built-in HMAC token service supports persisted JTI revocation and is suitable for controlled self-hosted deployments, while enterprise identity lifecycle should be supplied by an OIDC gateway. The deterministic hash embedder is an offline fallback and does not establish live semantic-retrieval quality. Scanned-document OCR, visual PDF coordinates, human-authored benchmark adjudication, learned-embedding certification, and live-model certification remain subsequent work.
+PolicyProof still requires human review before publication. Authentication and tenant isolation are enforced at the application repository boundary; PostgreSQL row-level security is not yet enabled. The built-in HMAC token service supports persisted JTI revocation and is suitable for controlled self-hosted deployments, while enterprise identity lifecycle should be supplied by an OIDC gateway. The deterministic hash embedder is an offline fallback and does not establish live semantic-retrieval quality. Scanned-document OCR, visual PDF coordinates, independent human benchmark adjudication, learned-embedding certification, external OIDC, PostgreSQL row-level security, and actual live-model certification remain subsequent work.

@@ -1,39 +1,32 @@
-# Implementation status - checkpoint 0.7.0
+# Implementation status - checkpoint 0.8.0
 
-## Review remediation
+## Benchmark governance
 
-- Tenant audit events are filtered server-side by resource ownership and no longer depend on a fixed global event window.
-- Isolated verification/provider pipes close on success, crash, and timeout.
-- Symbol embeddings use atomic upserts on SQLite and PostgreSQL.
-- Route-level permission dependencies replace path-string authorization inference.
-- Metrics require `VIEW_METRICS`; translation endpoints require `VERIFY`.
-- Empty policy builds, stale version reporting, unary-reference merge previews, broad worker exception handling, and nested PostgreSQL savepoints are corrected.
-- Required authentication rejects the development secret.
-- Persisted JTI revocation is enforced on every authenticated request.
+- Content-addressed benchmark packages bind source corpus, policy hashes, query hashes, split assignments, and file hashes.
+- Distinct-annotator consensus and explicit adjudication resolve labels.
+- Fixture annotations are first-class and cannot be confused with human judgments.
+- Exact duplicate queries remain within one split; near-duplicate leakage is reported.
+- The bundled governance fixture contains 1,200 cases and 2,400 annotations.
 
-## Performance and diagnostics
+## Provider certification
 
-- Linting reuses one solver and immutable lint results are cached by policy hash.
-- Latest mandatory test runs are loaded in one query.
-- Compiled policies are reused across tests, evaluation, corpus replay, and alignment.
-- Evaluation reports exact finding accuracy, per-finding accuracy, and confusion matrices.
-- `DEGRADED` alignment distinguishes missing translator support from solver-unknown partial results.
-
-## Pilot checkpoint
-
-- Added a content-addressed PolicyLogicBench pilot manifest and replay runner.
-- Added CLI and API operations for manifest generation and pilot execution.
-- The included pilot has 600 cases, 720 gold claims, 1,800 outputs, and six balanced synthetic domains.
-- The stored run passed intake, alignment, exact-finding, zero-false-positive, and Wilson soundness gates.
+- Three translator calls are run per case and repeated across configurable rounds.
+- Provider/model/request metadata, raw outputs, usage, and call latency are retained.
+- Intake, semantic matching, alignment, exact findings, false-positive `VALID` decisions, and run stability are measured.
+- Certification reports are content-addressed and self-verifying.
+- Local corpus replay exercises the complete protocol without network credentials.
 
 ## Quality gates
 
-- 87 automated tests pass.
-- Ruff lint and formatting pass.
-- mypy passes across 69 source files.
-- The complete 6,000-query / 18,000-output corpus validates.
-- The 600-case corpus regression and 600-case pilot release gate pass.
+- 91 tests pass.
+- Ruff passes.
+- mypy passes across 71 source files.
+- Full corpus integrity passes.
+- Benchmark package integrity and source binding pass.
+- The stored 120-case / 1,080-call replay passes all configured gates.
 
 ## Explicit limitations
 
-The benchmark remains synthetic. No live-model accuracy, real-policy soundness, live PostgreSQL integration, or learned-embedding quality claim is made by this checkpoint.
+- No included annotation is an independent human judgment.
+- No included provider call is a live LLM request.
+- PostgreSQL RLS, external OIDC, real embeddings, scanned-document OCR, and a naturally occurring held-out benchmark remain later work.

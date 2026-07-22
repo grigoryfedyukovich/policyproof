@@ -1448,3 +1448,7 @@ The reference container runs as a non-root user, uses a read-only root filesyste
 - merge previews enumerate impacted rules;
 - isolated solver and provider results remain schema-valid;
 - all previous checkpoint tests and local corpus regression remain green.
+
+## 20. Checkpoint 0.8 benchmark governance and provider certification
+
+The normative benchmark-package, annotation, adjudication, split-leakage, repeated-provider, and certification-artifact requirements are defined in `spec_0.8.0.md`. A local fixture package may exercise those mechanisms, but only independently adjudicated hidden-test data and actual live-provider runs can support external accuracy or soundness claims.

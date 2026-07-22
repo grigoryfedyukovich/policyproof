@@ -13,6 +13,12 @@ from app.evaluation.certification import (
 )
 from app.evaluation.corpus import CorpusStore, SyntheticCorpusConfig, generate_corpus
 from app.evaluation.corpus_runner import run_corpus_regression
+from app.evaluation.governance import (
+    BenchmarkPackageStore,
+    BenchmarkSplit,
+    generate_fixture_benchmark_package,
+)
+from app.evaluation.live_certification import run_corpus_live_certification_replay
 from app.evaluation.pilot import generate_pilot_manifest, run_pilot_benchmark
 from app.examples import demo_claims, park_policy
 from app.llm.provider import FixtureStructuredOutputProvider
@@ -296,6 +302,67 @@ def run_local_pilot(
         raise SystemExit(1)
 
 
+def generate_benchmark_fixture(
+    corpus_root: str,
+    output_root: str,
+    *,
+    case_count: int,
+    seed: int,
+    overwrite: bool,
+) -> None:
+    manifest = generate_fixture_benchmark_package(
+        corpus_root,
+        output_root,
+        case_count=case_count,
+        seed=seed,
+        overwrite=overwrite,
+    )
+    print(manifest.model_dump_json(indent=2))
+
+
+def verify_benchmark_package(
+    benchmark_root: str,
+    *,
+    corpus_root: str | None,
+    leakage_threshold: float,
+) -> None:
+    report = BenchmarkPackageStore(benchmark_root).verify_integrity(
+        source_corpus_root=corpus_root,
+        leakage_threshold=leakage_threshold,
+    )
+    print(report.model_dump_json(indent=2))
+    if not report.integrity_valid or not report.source_binding_valid or not report.leakage.passed:
+        raise SystemExit(1)
+
+
+def run_live_certification_replay(
+    corpus_root: str,
+    benchmark_root: str,
+    *,
+    run_id: str,
+    split: BenchmarkSplit,
+    limit: int,
+    repetitions: int,
+    timeout_ms: int,
+    output_path: str | None,
+) -> None:
+    report = run_corpus_live_certification_replay(
+        corpus_root,
+        benchmark_root,
+        run_id=run_id,
+        split=split,
+        limit=None if limit == 0 else limit,
+        repetitions=repetitions,
+        timeout_ms=timeout_ms,
+    )
+    payload = report.model_dump_json(indent=2)
+    if output_path is not None:
+        Path(output_path).write_text(payload + "\n", encoding="utf-8")
+    print(payload)
+    if not report.passed:
+        raise SystemExit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="policyproof")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -384,6 +451,36 @@ def main() -> None:
     pilot_run.add_argument("--limit", type=int, default=0)
     pilot_run.add_argument("--timeout-ms", type=int, default=2_000)
     pilot_run.add_argument("--high-assurance", action="store_true")
+    benchmark_generate = subparsers.add_parser(
+        "generate-benchmark-fixture",
+        help="Generate a content-addressed mock-adjudicated benchmark package",
+    )
+    benchmark_generate.add_argument("corpus_root")
+    benchmark_generate.add_argument("output_root")
+    benchmark_generate.add_argument("--case-count", type=int, default=1_200)
+    benchmark_generate.add_argument("--seed", type=int, default=20_260_719)
+    benchmark_generate.add_argument("--overwrite", action="store_true")
+    benchmark_verify = subparsers.add_parser(
+        "verify-benchmark-package",
+        help="Verify benchmark hashes, annotation consensus, source binding, and split leakage",
+    )
+    benchmark_verify.add_argument("benchmark_root")
+    benchmark_verify.add_argument("--corpus-root")
+    benchmark_verify.add_argument("--leakage-threshold", type=float, default=0.92)
+    live_replay = subparsers.add_parser(
+        "run-live-certification-replay",
+        help="Exercise the repeated live-provider certification protocol with local corpus outputs",
+    )
+    live_replay.add_argument("corpus_root")
+    live_replay.add_argument("benchmark_root")
+    live_replay.add_argument("--run-id", default="local-replay")
+    live_replay.add_argument(
+        "--split", choices=[item.value for item in BenchmarkSplit], default="TEST"
+    )
+    live_replay.add_argument("--limit", type=int, default=20)
+    live_replay.add_argument("--repetitions", type=int, default=3)
+    live_replay.add_argument("--timeout-ms", type=int, default=2_000)
+    live_replay.add_argument("--output")
     args = parser.parse_args()
     if args.command == "demo":
         demo()
@@ -447,6 +544,31 @@ def main() -> None:
             limit=args.limit,
             timeout_ms=args.timeout_ms,
             high_assurance=args.high_assurance,
+        )
+    elif args.command == "generate-benchmark-fixture":
+        generate_benchmark_fixture(
+            args.corpus_root,
+            args.output_root,
+            case_count=args.case_count,
+            seed=args.seed,
+            overwrite=args.overwrite,
+        )
+    elif args.command == "verify-benchmark-package":
+        verify_benchmark_package(
+            args.benchmark_root,
+            corpus_root=args.corpus_root,
+            leakage_threshold=args.leakage_threshold,
+        )
+    elif args.command == "run-live-certification-replay":
+        run_live_certification_replay(
+            args.corpus_root,
+            args.benchmark_root,
+            run_id=args.run_id,
+            split=BenchmarkSplit(args.split),
+            limit=args.limit,
+            repetitions=args.repetitions,
+            timeout_ms=args.timeout_ms,
+            output_path=args.output,
         )
 
 

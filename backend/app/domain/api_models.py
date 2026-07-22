@@ -8,6 +8,7 @@ from app.documents.models import NormalizedDocument
 from app.documents.structure import SourcePayload
 from app.dsl.ast import Claim, PolicyModule, Rule
 from app.evaluation.certification import CertificationReplayCase
+from app.evaluation.governance import BenchmarkSplit
 from app.evaluation.harness import EvaluationCase
 from app.policy_builder.composition import MergeDecision
 from app.policy_builder.review import ReviewDecisionKind, ReviewTargetKind
@@ -265,3 +266,27 @@ class PilotBenchmarkRunRequest(StrictModel):
     limit: int | None = Field(default=None, ge=1, le=10_000)
     timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
     high_assurance: bool = False
+
+
+class BenchmarkFixtureGenerateRequest(StrictModel):
+    corpus_root: str = Field(min_length=1, max_length=2_000)
+    output_root: str = Field(min_length=1, max_length=2_000)
+    case_count: int = Field(default=1_200, ge=1, le=6_000)
+    seed: int = 20_260_719
+    overwrite: bool = False
+
+
+class BenchmarkPackageValidateRequest(StrictModel):
+    benchmark_root: str = Field(min_length=1, max_length=2_000)
+    corpus_root: str | None = Field(default=None, max_length=2_000)
+    leakage_threshold: float = Field(default=0.92, ge=0, le=1)
+
+
+class LiveCertificationReplayRequest(StrictModel):
+    corpus_root: str = Field(min_length=1, max_length=2_000)
+    benchmark_root: str = Field(min_length=1, max_length=2_000)
+    run_id: str = Field(default="api-replay", min_length=1, max_length=500)
+    split: BenchmarkSplit = BenchmarkSplit.TEST
+    limit: int | None = Field(default=None, ge=1, le=10_000)
+    repetitions: int = Field(default=3, ge=1, le=20)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)

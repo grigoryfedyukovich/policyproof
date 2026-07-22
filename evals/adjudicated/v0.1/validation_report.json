@@ -1,0 +1,40 @@
+{
+  "package_version": "0.1",
+  "case_count": 1200,
+  "resolved_case_count": 1200,
+  "excluded_case_count": 0,
+  "unresolved_case_count": 0,
+  "fixture_only_case_count": 1200,
+  "integrity_valid": true,
+  "source_binding_valid": true,
+  "leakage": {
+    "case_count": 1200,
+    "exact_cross_split_duplicates": 0,
+    "near_cross_split_duplicates": 2,
+    "threshold": 0.92,
+    "pairs": [
+      {
+        "left_case_id": "bench_insurance_coverage__single__invalid__0061",
+        "right_case_id": "bench_insurance_coverage__single__invalid__0101",
+        "left_split": "TEST",
+        "right_split": "DEVELOPMENT",
+        "similarity": 0.92,
+        "exact": false
+      },
+      {
+        "left_case_id": "bench_student_aid__single__invalid__0011",
+        "right_case_id": "bench_student_aid__single__invalid__0051",
+        "left_split": "DEVELOPMENT",
+        "right_split": "TEST",
+        "similarity": 0.925926,
+        "exact": false
+      }
+    ],
+    "passed": true
+  },
+  "warnings": [
+    "package is not independently human-adjudicated",
+    "1200 resolved cases rely only on fixture annotations",
+    "2 near-duplicate cross-split pairs detected"
+  ]
+}

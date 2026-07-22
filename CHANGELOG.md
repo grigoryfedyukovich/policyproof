@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0
+
+- Added content-addressed benchmark-governance packages with explicit development, validation, and test splits.
+- Added double-annotation consensus, disagreement detection, adjudication records, reviewer confidence, evidence notes, source/license metadata, and fixture-vs-human provenance.
+- Added source-corpus manifest binding, exact query-hash binding, deterministic duplicate-group split assignment, cross-split leakage analysis, and tamper detection.
+- Added a 1,200-case / 2,400-annotation local adjudication fixture for regression of the governance workflow.
+- Added a repeated three-translator provider-certification protocol with raw response capture, provider/model/request IDs, latency, usage, semantic fingerprints, alignment/finding checks, stability analysis, false-positive gates, and content-addressed run artifacts.
+- Added CLI and API operations for benchmark generation, validation, and local certification replay.
+- Expanded the automated suite from 87 to 91 tests and mypy coverage from 69 to 71 source files.
+
 ## 0.7.0
 
 - Fixed the checkpoint-0.6 audit-isolation, process-descriptor, PostgreSQL upsert, generated-test compilation, RBAC, unary-reference, build-state, worker-error, version-reporting, savepoint, and metrics-access findings.

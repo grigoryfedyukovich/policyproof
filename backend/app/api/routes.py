@@ -12,6 +12,8 @@ from app.documents.normalization import normalize_document
 from app.documents.structure import StructuredDocument, parse_source_payload
 from app.domain.api_models import (
     AgreementRequest,
+    BenchmarkFixtureGenerateRequest,
+    BenchmarkPackageValidateRequest,
     ComposeBuildRequest,
     CreateVersionFromBuildRequest,
     DocumentIngestRequest,
@@ -19,6 +21,7 @@ from app.domain.api_models import (
     EvaluationRunRequest,
     IsolatedVerificationRequest,
     LintRequest,
+    LiveCertificationReplayRequest,
     PilotBenchmarkRunRequest,
     PolicyBuildCreateRequest,
     PolicySemanticDiffRequest,
@@ -57,7 +60,17 @@ from app.evaluation.certification import (
     TranslationCertificationReport,
     run_translation_certification_replay,
 )
+from app.evaluation.governance import (
+    BenchmarkPackageManifest,
+    BenchmarkPackageStore,
+    BenchmarkValidationReport,
+    generate_fixture_benchmark_package,
+)
 from app.evaluation.harness import EvaluationReport, run_evaluation
+from app.evaluation.live_certification import (
+    LiveCertificationRun,
+    run_corpus_live_certification_replay,
+)
 from app.evaluation.pilot import PilotBenchmarkReport, run_pilot_benchmark
 from app.llm.intake import TranslationIntakeError, parse_translation_output
 from app.llm.provider import FixtureStructuredOutputProvider
@@ -172,7 +185,7 @@ def health() -> dict[str, str]:
         "status": "ok",
         "dsl_version": "0.1",
         "application_version": __version__,
-        "checkpoint_version": "0.7.0",
+        "checkpoint_version": "0.8.0",
     }
 
 
@@ -1133,6 +1146,65 @@ def run_pilot_evaluation(body: PilotBenchmarkRunRequest) -> PilotBenchmarkReport
             limit=body.limit,
             timeout_ms=body.timeout_ms,
             high_assurance=body.high_assurance,
+        )
+    except (FileNotFoundError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/benchmark-fixture",
+    response_model=BenchmarkPackageManifest,
+    dependencies=[Depends(require_permission(Permission.MANAGE_TENANT))],
+)
+def generate_benchmark_fixture(
+    body: BenchmarkFixtureGenerateRequest,
+) -> BenchmarkPackageManifest:
+    try:
+        return generate_fixture_benchmark_package(
+            body.corpus_root,
+            body.output_root,
+            case_count=body.case_count,
+            seed=body.seed,
+            overwrite=body.overwrite,
+        )
+    except (FileNotFoundError, FileExistsError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/benchmark-validate",
+    response_model=BenchmarkValidationReport,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
+def validate_benchmark_package(
+    body: BenchmarkPackageValidateRequest,
+) -> BenchmarkValidationReport:
+    try:
+        return BenchmarkPackageStore(body.benchmark_root).verify_integrity(
+            source_corpus_root=body.corpus_root,
+            leakage_threshold=body.leakage_threshold,
+        )
+    except (FileNotFoundError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/live-certification-replay",
+    response_model=LiveCertificationRun,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
+def live_certification_replay(
+    body: LiveCertificationReplayRequest,
+) -> LiveCertificationRun:
+    try:
+        return run_corpus_live_certification_replay(
+            body.corpus_root,
+            body.benchmark_root,
+            run_id=body.run_id,
+            split=body.split,
+            limit=body.limit,
+            repetitions=body.repetitions,
+            timeout_ms=body.timeout_ms,
         )
     except (FileNotFoundError, ValueError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
