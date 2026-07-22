@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+
 import pytest
 from app.dsl.ast import BOOL, Expr, PolicyModule, Rule, SymbolDecl
 from app.examples import demo_claims, park_policy
@@ -68,9 +70,11 @@ def test_hmac_tokens_enforce_expiry_signature_and_permissions() -> None:
     with pytest.raises(AuthError, match="expired"):
         service.verify(token, now=1_061)
     header, payload, signature = token.split(".")
-    replacement = "A" if signature[-1] != "A" else "B"
+    raw_signature = bytearray(base64.urlsafe_b64decode(signature + "=="))
+    raw_signature[0] ^= 1
+    tampered_signature = base64.urlsafe_b64encode(raw_signature).rstrip(b"=").decode("ascii")
     with pytest.raises(AuthError, match="signature"):
-        service.verify(f"{header}.{payload}.{signature[:-1]}{replacement}", now=1_030)
+        service.verify(f"{header}.{payload}.{tampered_signature}", now=1_030)
 
 
 def test_auth_rbac_and_tenant_isolation_through_api() -> None:

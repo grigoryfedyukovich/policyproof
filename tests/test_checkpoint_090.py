@@ -351,7 +351,7 @@ def test_checkpoint_090_api_routes_are_registered(tmp_path: Path) -> None:
     with TestClient(app) as client:
         health = client.get("/api/health").json()
         assert health["checkpoint_version"] == "0.11.0"
-        paths = {getattr(route, "path", None) for route in app.routes}
+        paths = set(app.openapi()["paths"])
         assert "/api/evaluations/annotation-projects" in paths
         assert "/api/evaluations/annotation-projects/{project_id}/assignments/next" in paths
         assert "/api/evaluations/certification-drift" in paths

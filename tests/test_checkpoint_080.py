@@ -101,7 +101,7 @@ def test_fixture_benchmark_tampering_is_detected(tmp_path: Path) -> None:
 def test_checkpoint_080_api_endpoints_are_registered(tmp_path: Path) -> None:
     app = create_app(db_path=str(tmp_path / "api.db"))
     try:
-        paths = {getattr(route, "path", None) for route in app.routes}
+        paths = set(app.openapi()["paths"])
         assert "/api/evaluations/benchmark-fixture" in paths
         assert "/api/evaluations/benchmark-validate" in paths
         assert "/api/evaluations/live-certification-replay" in paths
