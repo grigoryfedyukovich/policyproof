@@ -1,0 +1,362 @@
+{
+  "dsl_version": "0.1",
+  "module_id": "synthetic_employee_leave_v1",
+  "source_document_ids": [
+    "doc_employee_leave"
+  ],
+  "declarations": [
+    {
+      "kind": "symbol",
+      "symbol_id": "is_caregiver",
+      "name": "is_caregiver",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the employee is a registered caregiver",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_employee_leave_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "tenure_months",
+      "name": "tenure_months",
+      "sort": {
+        "kind": "Int",
+        "enum_id": null
+      },
+      "description": "employment tenure",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_employee_leave_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "required_tenure_months",
+      "name": "required_tenure_months",
+      "sort": {
+        "kind": "Int",
+        "enum_id": null
+      },
+      "description": "Threshold used by the employee leave policy",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_employee_leave_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "is_leave_eligible",
+      "name": "is_leave_eligible",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "leave is available",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_employee_leave_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "employee_leave_special_threshold",
+      "name": "Employee leave special threshold",
+      "guard": {
+        "op": "ref",
+        "symbol_id": "is_caregiver",
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "required_tenure_months",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "int",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": 6,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_employee_leave_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "employee_leave_ordinary_threshold",
+      "name": "Employee leave ordinary threshold",
+      "guard": {
+        "op": "not",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": {
+          "op": "ref",
+          "symbol_id": "is_caregiver",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "required_tenure_months",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "int",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": 12,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_employee_leave_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "employee_leave_decision_definition",
+      "name": "Employee leave decision definition",
+      "guard": {
+        "op": "bool",
+        "symbol_id": null,
+        "bool_value": true,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "is_leave_eligible",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "ge",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": {
+            "op": "ref",
+            "symbol_id": "tenure_months",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "right": {
+            "op": "ref",
+            "symbol_id": "required_tenure_months",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_employee_leave_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    }
+  ],
+  "ambiguities": [],
+  "unsupported_fragments": [],
+  "build_metadata": {
+    "domain": "employee_leave",
+    "generator": "policyproof-0.3.1",
+    "synthetic": true
+  }
+}

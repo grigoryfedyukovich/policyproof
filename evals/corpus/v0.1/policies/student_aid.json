@@ -1,0 +1,368 @@
+{
+  "dsl_version": "0.1",
+  "module_id": "synthetic_student_aid_v1",
+  "source_document_ids": [
+    "doc_student_aid"
+  ],
+  "declarations": [
+    {
+      "kind": "symbol",
+      "symbol_id": "is_dependent_student",
+      "name": "is_dependent_student",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the applicant is a dependent student",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_student_aid_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "family_income",
+      "name": "family_income",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "family income",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_student_aid_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "income_cap",
+      "name": "income_cap",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "Threshold used by the student aid policy",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_student_aid_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "is_aid_eligible",
+      "name": "is_aid_eligible",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the applicant is aid-eligible",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_student_aid_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "student_aid_special_threshold",
+      "name": "Student aid special threshold",
+      "guard": {
+        "op": "ref",
+        "symbol_id": "is_dependent_student",
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "income_cap",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 75000,
+            "denominator": 1
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_student_aid_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "student_aid_ordinary_threshold",
+      "name": "Student aid ordinary threshold",
+      "guard": {
+        "op": "not",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": {
+          "op": "ref",
+          "symbol_id": "is_dependent_student",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "income_cap",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 50000,
+            "denominator": 1
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_student_aid_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "student_aid_decision_definition",
+      "name": "Student aid decision definition",
+      "guard": {
+        "op": "bool",
+        "symbol_id": null,
+        "bool_value": true,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "is_aid_eligible",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "le",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": {
+            "op": "ref",
+            "symbol_id": "family_income",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "right": {
+            "op": "ref",
+            "symbol_id": "income_cap",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_student_aid_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    }
+  ],
+  "ambiguities": [],
+  "unsupported_fragments": [],
+  "build_metadata": {
+    "domain": "student_aid",
+    "generator": "policyproof-0.3.1",
+    "synthetic": true
+  }
+}

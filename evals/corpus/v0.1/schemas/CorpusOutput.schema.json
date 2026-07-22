@@ -1,0 +1,101 @@
+{
+  "$defs": {
+    "IntakeExpectation": {
+      "enum": [
+        "ACCEPTED",
+        "REJECTED"
+      ],
+      "title": "IntakeExpectation",
+      "type": "string"
+    },
+    "OutputVariant": {
+      "enum": [
+        "CANONICAL",
+        "REORDERED_EQUIVALENT",
+        "DOUBLE_NEGATION_EQUIVALENT",
+        "OPPOSITE_CONCLUSION",
+        "DECLARED_AMBIGUITY",
+        "UNSUPPORTED",
+        "STALE_POLICY_HASH",
+        "UNKNOWN_SYMBOL",
+        "EXTRA_FIELD",
+        "MALFORMED_JSON",
+        "DUPLICATE_CLAIM_ID"
+      ],
+      "title": "OutputVariant",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "corpus_version": {
+      "default": "0.1",
+      "title": "Corpus Version",
+      "type": "string"
+    },
+    "expected_error_contains": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Error Contains"
+    },
+    "expected_intake": {
+      "$ref": "#/$defs/IntakeExpectation"
+    },
+    "output_id": {
+      "title": "Output Id",
+      "type": "string"
+    },
+    "payload": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Payload"
+    },
+    "raw_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Raw Text"
+    },
+    "translator_id": {
+      "title": "Translator Id",
+      "type": "string"
+    },
+    "variant": {
+      "$ref": "#/$defs/OutputVariant"
+    }
+  },
+  "required": [
+    "output_id",
+    "case_id",
+    "translator_id",
+    "variant",
+    "expected_intake"
+  ],
+  "title": "CorpusOutput",
+  "type": "object"
+}

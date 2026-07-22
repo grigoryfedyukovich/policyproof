@@ -1,0 +1,130 @@
+{
+  "$defs": {
+    "CorpusShard": {
+      "additionalProperties": false,
+      "properties": {
+        "byte_count": {
+          "minimum": 0,
+          "title": "Byte Count",
+          "type": "integer"
+        },
+        "record_count": {
+          "minimum": 0,
+          "title": "Record Count",
+          "type": "integer"
+        },
+        "record_type": {
+          "title": "Record Type",
+          "type": "string"
+        },
+        "relative_path": {
+          "title": "Relative Path",
+          "type": "string"
+        },
+        "sha256": {
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "record_type",
+        "relative_path",
+        "record_count",
+        "byte_count",
+        "sha256"
+      ],
+      "title": "CorpusShard",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "corpus_version": {
+      "default": "0.1",
+      "title": "Corpus Version",
+      "type": "string"
+    },
+    "counts_by_case_kind": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Counts By Case Kind",
+      "type": "object"
+    },
+    "counts_by_domain": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Counts By Domain",
+      "type": "object"
+    },
+    "counts_by_expected_finding": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Counts By Expected Finding",
+      "type": "object"
+    },
+    "counts_by_intake_expectation": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Counts By Intake Expectation",
+      "type": "object"
+    },
+    "counts_by_output_variant": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "title": "Counts By Output Variant",
+      "type": "object"
+    },
+    "generator_version": {
+      "default": "policyproof-0.3.1",
+      "title": "Generator Version",
+      "type": "string"
+    },
+    "output_count": {
+      "title": "Output Count",
+      "type": "integer"
+    },
+    "policy_count": {
+      "title": "Policy Count",
+      "type": "integer"
+    },
+    "query_count": {
+      "title": "Query Count",
+      "type": "integer"
+    },
+    "seed": {
+      "title": "Seed",
+      "type": "integer"
+    },
+    "shards": {
+      "items": {
+        "$ref": "#/$defs/CorpusShard"
+      },
+      "title": "Shards",
+      "type": "array"
+    },
+    "translator_count": {
+      "title": "Translator Count",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "seed",
+    "policy_count",
+    "query_count",
+    "output_count",
+    "translator_count",
+    "counts_by_domain",
+    "counts_by_case_kind",
+    "counts_by_expected_finding",
+    "counts_by_output_variant",
+    "counts_by_intake_expectation",
+    "shards"
+  ],
+  "title": "CorpusManifest",
+  "type": "object"
+}

@@ -1,0 +1,368 @@
+{
+  "dsl_version": "0.1",
+  "module_id": "synthetic_airline_refunds_v1",
+  "source_document_ids": [
+    "doc_airline_refunds"
+  ],
+  "declarations": [
+    {
+      "kind": "symbol",
+      "symbol_id": "flight_canceled",
+      "name": "flight_canceled",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the flight was canceled",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_airline_refunds_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "delay_hours",
+      "name": "delay_hours",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "departure delay",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_airline_refunds_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "refund_delay_threshold",
+      "name": "refund_delay_threshold",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "Threshold used by the airline refunds policy",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_airline_refunds_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "is_refund_eligible",
+      "name": "is_refund_eligible",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "a refund is available",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_airline_refunds_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "airline_refunds_special_threshold",
+      "name": "Airline refunds special threshold",
+      "guard": {
+        "op": "ref",
+        "symbol_id": "flight_canceled",
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "refund_delay_threshold",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 0,
+            "denominator": 1
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_airline_refunds_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "airline_refunds_ordinary_threshold",
+      "name": "Airline refunds ordinary threshold",
+      "guard": {
+        "op": "not",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": {
+          "op": "ref",
+          "symbol_id": "flight_canceled",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "refund_delay_threshold",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 5,
+            "denominator": 1
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_airline_refunds_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "airline_refunds_decision_definition",
+      "name": "Airline refunds decision definition",
+      "guard": {
+        "op": "bool",
+        "symbol_id": null,
+        "bool_value": true,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "is_refund_eligible",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "ge",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": {
+            "op": "ref",
+            "symbol_id": "delay_hours",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "right": {
+            "op": "ref",
+            "symbol_id": "refund_delay_threshold",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_airline_refunds_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    }
+  ],
+  "ambiguities": [],
+  "unsupported_fragments": [],
+  "build_metadata": {
+    "domain": "airline_refunds",
+    "generator": "policyproof-0.3.1",
+    "synthetic": true
+  }
+}

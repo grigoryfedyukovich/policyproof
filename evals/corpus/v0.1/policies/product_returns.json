@@ -1,0 +1,362 @@
+{
+  "dsl_version": "0.1",
+  "module_id": "synthetic_product_returns_v1",
+  "source_document_ids": [
+    "doc_product_returns"
+  ],
+  "declarations": [
+    {
+      "kind": "symbol",
+      "symbol_id": "has_receipt",
+      "name": "has_receipt",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the customer has the original receipt",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_product_returns_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "days_since_purchase",
+      "name": "days_since_purchase",
+      "sort": {
+        "kind": "Int",
+        "enum_id": null
+      },
+      "description": "days since purchase",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_product_returns_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "return_deadline_days",
+      "name": "return_deadline_days",
+      "sort": {
+        "kind": "Int",
+        "enum_id": null
+      },
+      "description": "Threshold used by the product returns policy",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_product_returns_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "is_return_eligible",
+      "name": "is_return_eligible",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the return is eligible",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_product_returns_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "product_returns_special_threshold",
+      "name": "Product returns special threshold",
+      "guard": {
+        "op": "ref",
+        "symbol_id": "has_receipt",
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "return_deadline_days",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "int",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": 30,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_product_returns_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "product_returns_ordinary_threshold",
+      "name": "Product returns ordinary threshold",
+      "guard": {
+        "op": "not",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": {
+          "op": "ref",
+          "symbol_id": "has_receipt",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "return_deadline_days",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "int",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": 14,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_product_returns_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "product_returns_decision_definition",
+      "name": "Product returns decision definition",
+      "guard": {
+        "op": "bool",
+        "symbol_id": null,
+        "bool_value": true,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "is_return_eligible",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "le",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": {
+            "op": "ref",
+            "symbol_id": "days_since_purchase",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "right": {
+            "op": "ref",
+            "symbol_id": "return_deadline_days",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_product_returns_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    }
+  ],
+  "ambiguities": [],
+  "unsupported_fragments": [],
+  "build_metadata": {
+    "domain": "product_returns",
+    "generator": "policyproof-0.3.1",
+    "synthetic": true
+  }
+}

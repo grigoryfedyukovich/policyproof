@@ -1,0 +1,288 @@
+{
+  "corpus_version": "0.1",
+  "generator_version": "policyproof-0.3.1",
+  "seed": 20260719,
+  "policy_count": 6,
+  "query_count": 6000,
+  "output_count": 18000,
+  "translator_count": 3,
+  "counts_by_domain": {
+    "airline_refunds": 1000,
+    "employee_leave": 1000,
+    "insurance_coverage": 1000,
+    "park_admission": 1000,
+    "product_returns": 1000,
+    "student_aid": 1000
+  },
+  "counts_by_case_kind": {
+    "ADVERSARIAL": 450,
+    "CLEAN_MULTI": 900,
+    "CLEAN_SINGLE": 3600,
+    "DECLARED_AMBIGUITY": 300,
+    "SEMANTIC_DISAGREEMENT": 300,
+    "UNSUPPORTED": 450
+  },
+  "counts_by_expected_finding": {
+    "IMPOSSIBLE_PREMISES": 900,
+    "INVALID": 1800,
+    "SATISFIABLE_BUT_NOT_ENTAILED": 900,
+    "VALID": 1800
+  },
+  "counts_by_output_variant": {
+    "CANONICAL": 5172,
+    "DECLARED_AMBIGUITY": 300,
+    "DOUBLE_NEGATION_EQUIVALENT": 4500,
+    "DUPLICATE_CLAIM_ID": 216,
+    "EXTRA_FIELD": 234,
+    "MALFORMED_JSON": 216,
+    "OPPOSITE_CONCLUSION": 300,
+    "REORDERED_EQUIVALENT": 5172,
+    "STALE_POLICY_HASH": 306,
+    "UNKNOWN_SYMBOL": 234,
+    "UNSUPPORTED": 1350
+  },
+  "counts_by_intake_expectation": {
+    "ACCEPTED": 16794,
+    "REJECTED": 1206
+  },
+  "shards": [
+    {
+      "record_type": "policies",
+      "relative_path": "policies/airline_refunds.json",
+      "record_count": 1,
+      "byte_count": 9031,
+      "sha256": "bcd5871b92283227523f69b87d91d919c0e1953aa7a196fe128def7b935f42f2"
+    },
+    {
+      "record_type": "policies",
+      "relative_path": "policies/employee_leave.json",
+      "record_count": 1,
+      "byte_count": 8878,
+      "sha256": "ea0edd680b3ebcd1d23d4f082e0f8d7d277569fa1d56e9e9be68d011969fae8e"
+    },
+    {
+      "record_type": "policies",
+      "relative_path": "policies/insurance_coverage.json",
+      "record_count": 1,
+      "byte_count": 9077,
+      "sha256": "89c8613d8630b9e97820a24efc67fe1ff58811b08a14f13a106b5625fd57fe9e"
+    },
+    {
+      "record_type": "policies",
+      "relative_path": "policies/park_admission.json",
+      "record_count": 1,
+      "byte_count": 8970,
+      "sha256": "013773783b392f2ab320799720445f639688576bf3c1659fff2b0b8db13b190e"
+    },
+    {
+      "record_type": "policies",
+      "relative_path": "policies/product_returns.json",
+      "record_count": 1,
+      "byte_count": 8908,
+      "sha256": "f1a146c3fe523cf94b2ef338349dedc034926dd794b847948ad2a0f255faf4c6"
+    },
+    {
+      "record_type": "policies",
+      "relative_path": "policies/student_aid.json",
+      "record_count": 1,
+      "byte_count": 8947,
+      "sha256": "013c9755f37245178cdbcf59a354b8cd4bf0a15e40e40416aebdb2b20d6b6fc4"
+    },
+    {
+      "record_type": "queries",
+      "relative_path": "queries/part-00000.jsonl",
+      "record_count": 1000,
+      "byte_count": 1903941,
+      "sha256": "40e61bab5e9b16416ca41ec4fcec957f24c607b4900216d2085151296b463e5c"
+    },
+    {
+      "record_type": "queries",
+      "relative_path": "queries/part-00001.jsonl",
+      "record_count": 1000,
+      "byte_count": 1973109,
+      "sha256": "0036589d77c6819bafdac656d02a66c236150244a7b85f550976d020a7d911b8"
+    },
+    {
+      "record_type": "queries",
+      "relative_path": "queries/part-00002.jsonl",
+      "record_count": 1000,
+      "byte_count": 1952002,
+      "sha256": "4c994f4df03f9996442df12ff4ebfcb4c601e8cb7dd5395dc917d8fe2d42706e"
+    },
+    {
+      "record_type": "queries",
+      "relative_path": "queries/part-00003.jsonl",
+      "record_count": 1000,
+      "byte_count": 1985180,
+      "sha256": "4303bdc72d1ec97facbec4328fcf7ee0671844e52a6f0fbc7fe74ba64886857c"
+    },
+    {
+      "record_type": "queries",
+      "relative_path": "queries/part-00004.jsonl",
+      "record_count": 1000,
+      "byte_count": 1988193,
+      "sha256": "e70a966e1d93f970c0fb43f7cd5ff03055c7b1cd43e40b1e98d514e37398a2b2"
+    },
+    {
+      "record_type": "queries",
+      "relative_path": "queries/part-00005.jsonl",
+      "record_count": 1000,
+      "byte_count": 1971993,
+      "sha256": "af7fa94ac85358ea85a7783845fd92f2adf11e004524937af0f61d63882724d0"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00000.jsonl",
+      "record_count": 1000,
+      "byte_count": 2205838,
+      "sha256": "cee19d71ea6661c927ad1bc0a7275ee8557384be5a01df360ffd57d0571f8759"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00001.jsonl",
+      "record_count": 1000,
+      "byte_count": 2123226,
+      "sha256": "548ad005cf2ef0e88343cd981b33d91b83792799cc98b46c42e9ee16a580b4db"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00002.jsonl",
+      "record_count": 1000,
+      "byte_count": 2152941,
+      "sha256": "6af5c5decd93f7c9f359ee06d9fae6939b571552496723235444d70ba0767b05"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00003.jsonl",
+      "record_count": 1000,
+      "byte_count": 2293931,
+      "sha256": "93bd8b97a3e59e137339094b9d931e5ebf8a1fecc134aafb4ed093b5750a6325"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00004.jsonl",
+      "record_count": 1000,
+      "byte_count": 2235056,
+      "sha256": "6c48beaedf5182cfa1d78a96c134adc6446e3331594a2e06e427f927f1cd3ddf"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00005.jsonl",
+      "record_count": 1000,
+      "byte_count": 2206124,
+      "sha256": "07a17444b32d67ef16370206666fb6efb7ee202ec88c5b7c07e1b966688c7a6a"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00006.jsonl",
+      "record_count": 1000,
+      "byte_count": 2218001,
+      "sha256": "c6bdc0fa17767682a8be0fede672f9e92930c89151f8b85e6a0737bc87451dca"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00007.jsonl",
+      "record_count": 1000,
+      "byte_count": 2205945,
+      "sha256": "d724c374b00e49d2097dfe4fe1367288911dd818a69cc64aaf5c598cc068c7f9"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00008.jsonl",
+      "record_count": 1000,
+      "byte_count": 2199889,
+      "sha256": "243ad9969caf5de74baa0dde82e71c201d520ca90108020222cb9b093c93edda"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00009.jsonl",
+      "record_count": 1000,
+      "byte_count": 2185401,
+      "sha256": "9815e81da790ae151328cd76dd42eb361bd28ddbf0fff7eade5445b4b801f14d"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00010.jsonl",
+      "record_count": 1000,
+      "byte_count": 2258389,
+      "sha256": "754d64c79e6e1962d6d91c493d825730bfe9ccd413778d442ed6113e366d9414"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00011.jsonl",
+      "record_count": 1000,
+      "byte_count": 2248427,
+      "sha256": "78e032ccfbdf4a4fbc740aefd206fc458cb362906fa79db6685e3910142317d3"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00012.jsonl",
+      "record_count": 1000,
+      "byte_count": 2293912,
+      "sha256": "d11ef7654ce5b29892ba1376333ffc0e6f11c60cfb3239010c3bb58a9735f708"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00013.jsonl",
+      "record_count": 1000,
+      "byte_count": 2283642,
+      "sha256": "84d447b9a9b35bbcba11f62fc0c94e78451f5d45ebfbf70346914c5a64137738"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00014.jsonl",
+      "record_count": 1000,
+      "byte_count": 2192949,
+      "sha256": "455c05da64f2d46fa0f6be79ff73f8a16d0bcd7e8043fe27a072acb9e69b2c6d"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00015.jsonl",
+      "record_count": 1000,
+      "byte_count": 2220816,
+      "sha256": "eb5b1031dcae3552308982c1bfc5067dc19e735221cc070b32dcb5a37233c96f"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00016.jsonl",
+      "record_count": 1000,
+      "byte_count": 2212486,
+      "sha256": "d6c548bda93807b2e16be3bf6317eb1cf0e9f248685b40fe776470b9d827b4c7"
+    },
+    {
+      "record_type": "outputs",
+      "relative_path": "outputs/part-00017.jsonl",
+      "record_count": 1000,
+      "byte_count": 2232449,
+      "sha256": "37a3b162ae97b3c9f9aed79f276ca1904afd468fe099ad52df57f621d5c503df"
+    },
+    {
+      "record_type": "schemas",
+      "relative_path": "schemas/CorpusCase.schema.json",
+      "record_count": 1,
+      "byte_count": 8481,
+      "sha256": "d06a3498d22a4e92115384a757751823c9deb6769a69b3e898aab88a472d759c"
+    },
+    {
+      "record_type": "schemas",
+      "relative_path": "schemas/CorpusOutput.schema.json",
+      "record_count": 1,
+      "byte_count": 1937,
+      "sha256": "8476c998b144f8b0812dfc214664d893bc9ba5e0b01b78a8957fdc41d45e40f4"
+    },
+    {
+      "record_type": "schemas",
+      "relative_path": "schemas/CorpusManifest.schema.json",
+      "record_count": 1,
+      "byte_count": 2865,
+      "sha256": "12c3ded741202e2d71bd51d825ab4393476494236b0cffbfeffc48e4e1f76625"
+    },
+    {
+      "record_type": "schemas",
+      "relative_path": "schemas/TranslationEnvelope.schema.json",
+      "record_count": 1,
+      "byte_count": 7898,
+      "sha256": "12737856b4f6493bf30ff355336628ec8c510ce2d7909edb0cc279a3a967bf94"
+    }
+  ]
+}

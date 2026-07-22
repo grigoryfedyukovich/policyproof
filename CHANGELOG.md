@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- Extended the specification with a normative synthetic query/output corpus contract.
+- Added deterministic generation for 6,000 queries and 18,000 stored translator outputs.
+- Added six synthetic policies, JSONL sharding, SHA-256 manifests, and exported JSON Schemas.
+- Added `CorpusStore`, `CorpusReplayProvider`, output-expectation validation, and a stratified corpus regression runner.
+- Added CLI commands to generate, verify, and execute the corpus locally.
+- Expanded the test suite from 39 to 50 tests.
+
 ## 0.3.0
 
 - Fixed all checkpoint-2 review defects and hardening findings.

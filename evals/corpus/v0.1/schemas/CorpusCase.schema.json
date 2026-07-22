@@ -1,0 +1,407 @@
+{
+  "$defs": {
+    "AlignmentStatus": {
+      "enum": [
+        "ALIGNED",
+        "PARTIAL",
+        "AMBIGUOUS",
+        "NO_TRANSLATION",
+        "SOLVER_UNKNOWN"
+      ],
+      "title": "AlignmentStatus",
+      "type": "string"
+    },
+    "Claim": {
+      "additionalProperties": false,
+      "properties": {
+        "claim_id": {
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/Expr"
+        },
+        "premise": {
+          "$ref": "#/$defs/Expr"
+        },
+        "source_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Source Spans",
+          "type": "array"
+        },
+        "source_text": {
+          "title": "Source Text",
+          "type": "string"
+        },
+        "unsupported_fragments": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/UnsupportedFragment"
+          },
+          "title": "Unsupported Fragments",
+          "type": "array"
+        }
+      },
+      "required": [
+        "claim_id",
+        "premise",
+        "conclusion",
+        "source_text"
+      ],
+      "title": "Claim",
+      "type": "object"
+    },
+    "CorpusCaseKind": {
+      "enum": [
+        "CLEAN_SINGLE",
+        "CLEAN_MULTI",
+        "SEMANTIC_DISAGREEMENT",
+        "DECLARED_AMBIGUITY",
+        "UNSUPPORTED",
+        "ADVERSARIAL"
+      ],
+      "title": "CorpusCaseKind",
+      "type": "string"
+    },
+    "Expr": {
+      "additionalProperties": false,
+      "description": "Closed expression AST.\n\nA single model is used rather than executable code or free-form solver syntax.\nThe post-validator enforces the exact fields permitted for each operation.",
+      "properties": {
+        "antecedent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "arg": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "args": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Expr"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "bool_value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bool Value"
+        },
+        "consequent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "enum_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enum Id"
+        },
+        "enum_member": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enum Member"
+        },
+        "int_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Int Value"
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "op": {
+          "$ref": "#/$defs/ExprOp"
+        },
+        "real_value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "symbol_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol Id"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "title": "Expr",
+      "type": "object"
+    },
+    "ExprOp": {
+      "enum": [
+        "ref",
+        "bool",
+        "int",
+        "real",
+        "enum",
+        "not",
+        "and",
+        "or",
+        "implies",
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "add",
+        "sub",
+        "mul",
+        "div"
+      ],
+      "title": "ExprOp",
+      "type": "string"
+    },
+    "Finding": {
+      "enum": [
+        "VALID",
+        "INVALID",
+        "SATISFIABLE_BUT_NOT_ENTAILED",
+        "IMPOSSIBLE_PREMISES",
+        "TRANSLATION_AMBIGUOUS",
+        "NO_TRANSLATION",
+        "TOO_COMPLEX",
+        "SOLVER_UNKNOWN",
+        "POLICY_MODEL_INVALID",
+        "INTERNAL_VALIDATION_ERROR"
+      ],
+      "title": "Finding",
+      "type": "string"
+    },
+    "Rational": {
+      "additionalProperties": false,
+      "properties": {
+        "denominator": {
+          "default": 1,
+          "title": "Denominator",
+          "type": "integer"
+        },
+        "numerator": {
+          "title": "Numerator",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "numerator"
+      ],
+      "title": "Rational",
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "span_id": {
+          "title": "Span Id",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "span_id",
+        "start",
+        "end"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    },
+    "UnsupportedFragment": {
+      "additionalProperties": false,
+      "properties": {
+        "provenance": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Provenance",
+          "type": "array"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "reason"
+      ],
+      "title": "UnsupportedFragment",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "corpus_version": {
+      "default": "0.1",
+      "title": "Corpus Version",
+      "type": "string"
+    },
+    "domain_id": {
+      "title": "Domain Id",
+      "type": "string"
+    },
+    "expected_alignment_status": {
+      "$ref": "#/$defs/AlignmentStatus"
+    },
+    "expected_findings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Expected Findings",
+      "type": "array"
+    },
+    "gold_claims": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Claim"
+      },
+      "title": "Gold Claims",
+      "type": "array"
+    },
+    "kind": {
+      "$ref": "#/$defs/CorpusCaseKind"
+    },
+    "policy_model_id": {
+      "title": "Policy Model Id",
+      "type": "string"
+    },
+    "policy_semantic_hash": {
+      "title": "Policy Semantic Hash",
+      "type": "string"
+    },
+    "query_text": {
+      "title": "Query Text",
+      "type": "string"
+    },
+    "required_agreement": {
+      "default": 3,
+      "maximum": 3,
+      "minimum": 1,
+      "title": "Required Agreement",
+      "type": "integer"
+    },
+    "tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    }
+  },
+  "required": [
+    "case_id",
+    "domain_id",
+    "policy_model_id",
+    "policy_semantic_hash",
+    "kind",
+    "query_text",
+    "expected_alignment_status"
+  ],
+  "title": "CorpusCase",
+  "type": "object"
+}

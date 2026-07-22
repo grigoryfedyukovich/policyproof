@@ -1,0 +1,368 @@
+{
+  "dsl_version": "0.1",
+  "module_id": "synthetic_insurance_coverage_v1",
+  "source_document_ids": [
+    "doc_insurance_coverage"
+  ],
+  "declarations": [
+    {
+      "kind": "symbol",
+      "symbol_id": "has_premium_plan",
+      "name": "has_premium_plan",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the member has the premium plan",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_insurance_coverage_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "treatment_cost",
+      "name": "treatment_cost",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "treatment cost",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_insurance_coverage_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "coverage_limit",
+      "name": "coverage_limit",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "Threshold used by the insurance coverage policy",
+      "bounds": {
+        "minimum": "0",
+        "maximum": null
+      },
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_insurance_coverage_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    },
+    {
+      "kind": "symbol",
+      "symbol_id": "is_treatment_covered",
+      "name": "is_treatment_covered",
+      "sort": {
+        "kind": "Bool",
+        "enum_id": null
+      },
+      "description": "the treatment is covered",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_insurance_coverage_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "status": "PUBLISHED"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "insurance_coverage_special_threshold",
+      "name": "Insurance coverage special threshold",
+      "guard": {
+        "op": "ref",
+        "symbol_id": "has_premium_plan",
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "coverage_limit",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 5000,
+            "denominator": 1
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_insurance_coverage_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "insurance_coverage_ordinary_threshold",
+      "name": "Insurance coverage ordinary threshold",
+      "guard": {
+        "op": "not",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": {
+          "op": "ref",
+          "symbol_id": "has_premium_plan",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "coverage_limit",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "real",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": {
+            "numerator": 1000,
+            "denominator": 1
+          },
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_insurance_coverage_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    },
+    {
+      "rule_id": "insurance_coverage_decision_definition",
+      "name": "Insurance coverage decision definition",
+      "guard": {
+        "op": "bool",
+        "symbol_id": null,
+        "bool_value": true,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "is_treatment_covered",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "le",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": {
+            "op": "ref",
+            "symbol_id": "treatment_cost",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "right": {
+            "op": "ref",
+            "symbol_id": "coverage_limit",
+            "bool_value": null,
+            "int_value": null,
+            "real_value": null,
+            "enum_id": null,
+            "enum_member": null,
+            "arg": null,
+            "args": [],
+            "left": null,
+            "right": null,
+            "antecedent": null,
+            "consequent": null
+          },
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_insurance_coverage_policy",
+          "start": 0,
+          "end": 1000
+        }
+      ],
+      "review_status": "PUBLISHED",
+      "author": "SYNTHETIC_CORPUS_GENERATOR"
+    }
+  ],
+  "ambiguities": [],
+  "unsupported_fragments": [],
+  "build_metadata": {
+    "domain": "insurance_coverage",
+    "generator": "policyproof-0.3.1",
+    "synthetic": true
+  }
+}

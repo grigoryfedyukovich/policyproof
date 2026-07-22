@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.3.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.3.1 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -15,7 +15,7 @@ natural-language statement -> typed claim batches from independent translators
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.3.0
+## Implemented through 0.3.1
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -31,7 +31,9 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Immutable, hash-checked verification bundles containing exact SMT queries.
 - Evaluation metrics for soundness, false-positive rate, precision, recall, accuracy, and latency.
 - Review workspace at `/review` with source highlighting and build controls.
-- 39 automated tests plus Ruff and mypy quality gates.
+- 50 automated tests plus Ruff and mypy quality gates.
+- Deterministic local corpus with 6,000 user queries and 18,000 structured translator outputs across six synthetic domains.
+- Local corpus replay provider, integrity verification, JSON Schemas, adversarial output fixtures, and stratified regression runner.
 
 ## Run
 
@@ -40,6 +42,8 @@ python -m pip install -e '.[dev]'
 pytest
 policyproof demo
 policyproof document-demo
+policyproof verify-corpus evals/corpus/v0.1
+policyproof run-corpus-regression evals/corpus/v0.1 --limit 120
 uvicorn app.main:app --app-dir backend --reload
 ```
 
@@ -55,6 +59,42 @@ export POLICYPROOF_DB_PATH=./policyproof.db
 policyproof init-db ./policyproof.db
 uvicorn app.main:app --app-dir backend --reload
 ```
+
+## Local synthetic corpus
+
+The repository includes a fully local, deterministic fixture corpus under
+`evals/corpus/v0.1`:
+
+- 6 synthetic policy models;
+- 6,000 natural-language verification queries;
+- 18,000 simulated structured LLM outputs;
+- clean single-claim and multi-claim translations;
+- semantic reordering and double-negation equivalence;
+- translator disagreement and declared ambiguity;
+- unsupported requests;
+- stale policy hashes, unknown symbols, malformed JSON, extra fields, duplicate claim IDs, and partial intake failures.
+
+The corpus is for engineering regression and provider mocking, not for reporting live-model accuracy. Its normative contract is in `docs/synthetic_corpus_spec.md`.
+
+Regenerate it deterministically:
+
+```bash
+policyproof generate-corpus evals/corpus/v0.1 --overwrite
+```
+
+Validate every artifact and record:
+
+```bash
+policyproof verify-corpus evals/corpus/v0.1
+```
+
+Run a stratified end-to-end sample through intake, alignment, and verification:
+
+```bash
+policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
+```
+
+Use `--limit 0` for the complete corpus.
 
 ## Main API surfaces
 

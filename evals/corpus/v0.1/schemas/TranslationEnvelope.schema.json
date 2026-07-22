@@ -1,0 +1,374 @@
+{
+  "$defs": {
+    "Ambiguity": {
+      "additionalProperties": false,
+      "properties": {
+        "ambiguity_id": {
+          "title": "Ambiguity Id",
+          "type": "string"
+        },
+        "blocking": {
+          "default": true,
+          "title": "Blocking",
+          "type": "boolean"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "provenance": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Provenance",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ambiguity_id",
+        "message"
+      ],
+      "title": "Ambiguity",
+      "type": "object"
+    },
+    "Claim": {
+      "additionalProperties": false,
+      "properties": {
+        "claim_id": {
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "conclusion": {
+          "$ref": "#/$defs/Expr"
+        },
+        "premise": {
+          "$ref": "#/$defs/Expr"
+        },
+        "source_spans": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Source Spans",
+          "type": "array"
+        },
+        "source_text": {
+          "title": "Source Text",
+          "type": "string"
+        },
+        "unsupported_fragments": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/UnsupportedFragment"
+          },
+          "title": "Unsupported Fragments",
+          "type": "array"
+        }
+      },
+      "required": [
+        "claim_id",
+        "premise",
+        "conclusion",
+        "source_text"
+      ],
+      "title": "Claim",
+      "type": "object"
+    },
+    "Expr": {
+      "additionalProperties": false,
+      "description": "Closed expression AST.\n\nA single model is used rather than executable code or free-form solver syntax.\nThe post-validator enforces the exact fields permitted for each operation.",
+      "properties": {
+        "antecedent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "arg": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "args": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Expr"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "bool_value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bool Value"
+        },
+        "consequent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "enum_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enum Id"
+        },
+        "enum_member": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enum Member"
+        },
+        "int_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Int Value"
+        },
+        "left": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "op": {
+          "$ref": "#/$defs/ExprOp"
+        },
+        "real_value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rational"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "right": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Expr"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "symbol_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol Id"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "title": "Expr",
+      "type": "object"
+    },
+    "ExprOp": {
+      "enum": [
+        "ref",
+        "bool",
+        "int",
+        "real",
+        "enum",
+        "not",
+        "and",
+        "or",
+        "implies",
+        "eq",
+        "ne",
+        "lt",
+        "le",
+        "gt",
+        "ge",
+        "add",
+        "sub",
+        "mul",
+        "div"
+      ],
+      "title": "ExprOp",
+      "type": "string"
+    },
+    "Rational": {
+      "additionalProperties": false,
+      "properties": {
+        "denominator": {
+          "default": 1,
+          "title": "Denominator",
+          "type": "integer"
+        },
+        "numerator": {
+          "title": "Numerator",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "numerator"
+      ],
+      "title": "Rational",
+      "type": "object"
+    },
+    "SourceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "minimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "span_id": {
+          "title": "Span Id",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "span_id",
+        "start",
+        "end"
+      ],
+      "title": "SourceRef",
+      "type": "object"
+    },
+    "UnsupportedFragment": {
+      "additionalProperties": false,
+      "properties": {
+        "provenance": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SourceRef"
+          },
+          "title": "Provenance",
+          "type": "array"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "reason"
+      ],
+      "title": "UnsupportedFragment",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Closed structured-output contract for a claim translator response.",
+  "properties": {
+    "ambiguities": {
+      "items": {
+        "$ref": "#/$defs/Ambiguity"
+      },
+      "title": "Ambiguities",
+      "type": "array"
+    },
+    "claims": {
+      "items": {
+        "$ref": "#/$defs/Claim"
+      },
+      "title": "Claims",
+      "type": "array"
+    },
+    "policy_model_id": {
+      "title": "Policy Model Id",
+      "type": "string"
+    },
+    "policy_semantic_hash": {
+      "title": "Policy Semantic Hash",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.2",
+      "default": "0.2",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "translator_id": {
+      "title": "Translator Id",
+      "type": "string"
+    },
+    "unsupported_fragments": {
+      "items": {
+        "$ref": "#/$defs/UnsupportedFragment"
+      },
+      "title": "Unsupported Fragments",
+      "type": "array"
+    }
+  },
+  "required": [
+    "translator_id",
+    "policy_model_id",
+    "policy_semantic_hash"
+  ],
+  "title": "TranslationEnvelope",
+  "type": "object"
+}

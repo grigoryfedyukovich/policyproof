@@ -1212,3 +1212,25 @@ The domain SME is not optional. Policy ambiguity and exception handling are core
 8. **Only then generalize to additional domains.**
 
 The first milestone should be a trusted DSL-to-solver vertical slice, not a sophisticated prompt. The most important product asset will be the versioned, vetted policy model and its test suite; the LLM translation layer can improve over time without changing the logical trust boundary.
+
+---
+
+## 14. Local synthetic query and structured-output corpus
+
+Before live-model certification, PolicyProof maintains a versioned local corpus of deterministic natural-language queries and simulated structured outputs. The baseline corpus contains 6,000 queries and 18,000 translator outputs across six invented domains.
+
+The corpus is part of the engineering trust boundary, not a benchmark claim. It covers clean single- and multi-claim translation, semantically equivalent AST variations, translator disagreement, declared ambiguity, unsupported content, stale hashes, unknown symbols, schema violations, malformed JSON, duplicate claim IDs, prompt-injection pressure, and partial translator failure.
+
+Required properties:
+
+- all records are local and usable without an API key;
+- generation is deterministic from a recorded seed and generator version;
+- every query binds to one exact policy model ID and semantic hash;
+- exactly three translator positions are preserved per query, including rejected outputs;
+- clean examples carry typed gold claims and expected logical findings;
+- abstention and rejection examples carry expected alignment/intake behavior;
+- data is sharded JSONL with SHA-256 checksums and exported JSON Schemas;
+- a replay provider exercises the same structured-output service protocol as a live model;
+- generated data is never reported as evidence of live-model accuracy.
+
+The normative file contract, category matrix, test requirements, leakage controls, and generation commands are defined in [`synthetic_corpus_spec.md`](synthetic_corpus_spec.md).
