@@ -248,8 +248,10 @@ class IsolatedTaskRunner:
             ),
             daemon=True,
         )
-        _, payload = self._wait(process, receiver, operation="verification")
-        receiver.close()
+        try:
+            _, payload = self._wait(process, receiver, operation="verification")
+        finally:
+            receiver.close()
         return VerificationResult.model_validate_json(payload)
 
     def provider_generate(
@@ -266,8 +268,10 @@ class IsolatedTaskRunner:
             args=(sender, provider, schema, system_prompt, payload, self.limits),
             daemon=True,
         )
-        _, raw = self._wait(process, receiver, operation="provider")
-        receiver.close()
+        try:
+            _, raw = self._wait(process, receiver, operation="provider")
+        finally:
+            receiver.close()
         parsed = json.loads(raw)
         return ProviderResult(
             parsed=schema.model_validate(parsed["parsed"]),

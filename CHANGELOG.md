@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0
+
+- Fixed the checkpoint-0.6 audit-isolation, process-descriptor, PostgreSQL upsert, generated-test compilation, RBAC, unary-reference, build-state, worker-error, version-reporting, savepoint, and metrics-access findings.
+- Replaced path-derived authorization with explicit route-level permission dependencies.
+- Added persistent JTI token revocation, canonical token validation, and a self-revocation API.
+- Split authentication/tenant binding from request-ID and telemetry middleware.
+- Reused compiled policies and cached immutable lint results across policy tests, readiness, evaluation, corpus replay, and alignment.
+- Added exact per-finding evaluation metrics, confusion matrices, and a distinct `DEGRADED` alignment state.
+- Added a content-addressed 600-case PolicyLogicBench pilot manifest, CLI/API runner, replayable report, and conservative release gate.
+- Expanded the automated suite from 79 to 87 tests.
+
 ## 0.6.0
 
 - Added a full-contract PostgreSQL adapter, packaged schema migration, transaction-safe audit appends, serialized policy-version allocation, and `FOR UPDATE SKIP LOCKED` build-job leasing.

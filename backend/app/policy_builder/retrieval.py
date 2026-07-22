@@ -184,6 +184,8 @@ def _expr_refs(expr: Expr) -> set[str]:
     found: set[str] = set()
     if expr.op == ExprOp.REF and expr.symbol_id is not None:
         found.add(expr.symbol_id)
+    if expr.arg is not None:
+        found.update(_expr_refs(expr.arg))
     for arg in expr.args:
         found.update(_expr_refs(arg))
     if expr.left is not None:

@@ -1,49 +1,39 @@
-# Implementation status - checkpoint 0.6.0
+# Implementation status - checkpoint 0.7.0
 
-## Production persistence
+## Review remediation
 
-- Added a full-contract PostgreSQL repository adapter selected by database URL.
-- Added packaged, idempotent PostgreSQL schema migration.
-- PostgreSQL build-job leasing uses `FOR UPDATE SKIP LOCKED`.
-- SQLite remains the zero-infrastructure local and test backend.
+- Tenant audit events are filtered server-side by resource ownership and no longer depend on a fixed global event window.
+- Isolated verification/provider pipes close on success, crash, and timeout.
+- Symbol embeddings use atomic upserts on SQLite and PostgreSQL.
+- Route-level permission dependencies replace path-string authorization inference.
+- Metrics require `VIEW_METRICS`; translation endpoints require `VERIFY`.
+- Empty policy builds, stale version reporting, unary-reference merge previews, broad worker exception handling, and nested PostgreSQL savepoints are corrected.
+- Required authentication rejects the development secret.
+- Persisted JTI revocation is enforced on every authenticated request.
 
-## Authentication and tenancy
+## Performance and diagnostics
 
-- Added signed bearer tokens with issuer, expiry, tenant, role, and token-ID claims.
-- Added persisted tenants, users, active memberships, and immutable resource ownership bindings.
-- Added role-based permission enforcement for read, verification, editing, review, publication, worker, audit, and tenant administration operations.
-- API audit attribution uses the authenticated principal rather than caller-supplied actor strings.
-- Cross-tenant access returns not-found semantics.
+- Linting reuses one solver and immutable lint results are cached by policy hash.
+- Latest mandatory test runs are loaded in one query.
+- Compiled policies are reused across tests, evaluation, corpus replay, and alignment.
+- Evaluation reports exact finding accuracy, per-finding accuracy, and confusion matrices.
+- `DEGRADED` alignment distinguishes missing translator support from solver-unknown partial results.
 
-## Worker isolation
+## Pilot checkpoint
 
-- Added killable child-process execution for solver and structured-provider operations.
-- Added wall-clock, CPU, and writable-heap limits with typed timeout/crash handling.
-- Added an isolated verification API endpoint.
-
-## Symbol retrieval
-
-- Added provider-neutral embedding interfaces and deterministic offline embeddings.
-- Added hybrid semantic/lexical symbol search.
-- Added persisted symbol embedding records keyed by policy semantic hash.
-- Added merge-impact previews for rules, aliases, sort compatibility, and collisions.
-
-## Observability and deployment
-
-- Added request IDs, structured operation events, counters, histograms, and Prometheus exposition.
-- Added a non-root Docker image and PostgreSQL Compose deployment.
-- Added tenant bootstrap and token issuance CLI commands.
+- Added a content-addressed PolicyLogicBench pilot manifest and replay runner.
+- Added CLI and API operations for manifest generation and pilot execution.
+- The included pilot has 600 cases, 720 gold claims, 1,800 outputs, and six balanced synthetic domains.
+- The stored run passed intake, alignment, exact-finding, zero-false-positive, and Wilson soundness gates.
 
 ## Quality gates
 
-- 79 automated tests pass.
+- 87 automated tests pass.
 - Ruff lint and formatting pass.
-- mypy passes across 66 source files.
-- Bytecode compilation, CLI demos, and clean-archive tests pass.
-- Existing 6,000-query / 18,000-output corpus assets remain intact.
+- mypy passes across 69 source files.
+- The complete 6,000-query / 18,000-output corpus validates.
+- The 600-case corpus regression and 600-case pilot release gate pass.
 
 ## Explicit limitations
 
-- PostgreSQL RLS is not yet enabled; isolation is enforced at the application repository boundary.
-- Live embedding-provider certification and live-model corpus runs require deployment credentials and are not claimed by this checkpoint.
-- OCR, visual PDF coordinates, external OIDC administration, and the human-authored PolicyLogicBench remain future work.
+The benchmark remains synthetic. No live-model accuracy, real-policy soundness, live PostgreSQL integration, or learned-embedding quality claim is made by this checkpoint.

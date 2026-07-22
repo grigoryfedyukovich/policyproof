@@ -7,7 +7,7 @@ import z3
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.compiler.z3_compiler import compile_expr, compile_policy
-from app.dsl.ast import EnumDecl, Expr, ExprOp, PolicyModule, SortKind, SymbolDecl
+from app.dsl.ast import AliasDecl, EnumDecl, Expr, ExprOp, PolicyModule, SortKind, SymbolDecl
 from app.dsl.canonicalize import canonicalize_rule, semantic_hash
 from app.dsl.typecheck import DSLValidationError, expression_complexity, validate_module
 
@@ -186,6 +186,15 @@ def lint_module(
             )
         )
 
+    alias_targets = {
+        item.alias_id: item.target_symbol_id
+        for item in module.declarations
+        if isinstance(item, AliasDecl)
+    }
+
+    def canonical_symbols(symbols: set[str]) -> set[str]:
+        return {alias_targets.get(symbol_id, symbol_id) for symbol_id in symbols}
+
     rule_symbol_sets: dict[str, set[str]] = {}
     for rule in module.rules:
         guard_usage = _usage(rule.guard)
@@ -193,7 +202,7 @@ def lint_module(
         exception_usage = _Usage()
         for exception in rule.exceptions:
             exception_usage.merge(_usage(exception))
-        rule_symbol_sets[rule.rule_id] = (
+        rule_symbol_sets[rule.rule_id] = canonical_symbols(
             guard_usage.symbols | assertion_usage.symbols | exception_usage.symbols
         )
 
@@ -209,11 +218,9 @@ def lint_module(
             if rule_id != rule.rule_id
         ]
 
-        individual = z3.Solver()
-        individual.set(timeout=timeout_ms)
-        individual.add(compiled.base_constraints)
-        individual.add(compiled.rule_constraints)
-        individual_status = individual.check(compiled.activations[rule.rule_id])
+        solver.push()
+        individual_status = solver.check(compiled.activations[rule.rule_id])
+        solver.pop()
         if individual_status == z3.unsat:
             findings.append(
                 LintFinding(
@@ -233,12 +240,10 @@ def lint_module(
                 )
             )
 
-        vacuity = z3.Solver()
-        vacuity.set(timeout=timeout_ms)
-        vacuity.add(compiled.base_constraints)
-        vacuity.add(compiled.rule_constraints)
-        vacuity.add(effective_guard)
-        vacuity_status = vacuity.check(*compiled.activations.values())
+        solver.push()
+        solver.add(effective_guard)
+        vacuity_status = solver.check(*compiled.activations.values())
+        solver.pop()
         if vacuity_status == z3.unsat:
             findings.append(
                 LintFinding(
@@ -250,12 +255,10 @@ def lint_module(
             )
 
         implication = z3.Implies(effective_guard, compile_expr(rule.assertion, compiled.context))
-        redundancy = z3.Solver()
-        redundancy.set(timeout=timeout_ms)
-        redundancy.add(compiled.base_constraints)
-        redundancy.add(compiled.rule_constraints)
-        redundancy.add(z3.Not(implication))
-        redundancy_status = redundancy.check(*active_others)
+        solver.push()
+        solver.add(z3.Not(implication))
+        redundancy_status = solver.check(*active_others)
+        solver.pop()
         if redundancy_status == z3.unsat:
             findings.append(
                 LintFinding(

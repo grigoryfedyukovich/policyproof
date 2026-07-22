@@ -130,9 +130,12 @@ def _b64url_encode(value: bytes) -> str:
 def _b64url_decode(value: str) -> bytes:
     padding = "=" * ((4 - len(value) % 4) % 4)
     try:
-        return base64.urlsafe_b64decode(value + padding)
+        decoded = base64.urlsafe_b64decode(value + padding)
     except Exception as error:
         raise AuthError("invalid base64url token component") from error
+    if _b64url_encode(decoded) != value:
+        raise AuthError("invalid non-canonical base64url token component")
+    return decoded
 
 
 class TokenService:
@@ -144,6 +147,10 @@ class TokenService:
     """
 
     def __init__(self, settings: AuthSettings) -> None:
+        if settings.required and settings.secret == "policyproof-development-secret-change-me":
+            raise ValueError(
+                "the development authentication secret cannot be used in required mode"
+            )
         if settings.required and len(settings.secret.encode("utf-8")) < 32:
             raise ValueError("POLICYPROOF_AUTH_SECRET must contain at least 32 bytes")
         self.settings = settings

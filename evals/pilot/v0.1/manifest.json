@@ -1,0 +1,6149 @@
+{
+  "benchmark_version": "0.1",
+  "generator_version": "policyproof-0.7.0",
+  "source_corpus_version": "0.1",
+  "source_manifest_sha256": "0f71c6b78ffc428ebc04ec2d72c3c9dec3e587f55f3e149feace944a78c42f60",
+  "case_count": 600,
+  "gold_claim_count": 720,
+  "counts_by_domain": {
+    "airline_refunds": 100,
+    "employee_leave": 100,
+    "insurance_coverage": 100,
+    "park_admission": 100,
+    "product_returns": 100,
+    "student_aid": 100
+  },
+  "counts_by_kind": {
+    "CLEAN_MULTI": 120,
+    "CLEAN_SINGLE": 480
+  },
+  "counts_by_expected_finding": {
+    "IMPOSSIBLE_PREMISES": 120,
+    "INVALID": 240,
+    "SATISFIABLE_BUT_NOT_ENTAILED": 120,
+    "VALID": 240
+  },
+  "cases": [
+    {
+      "case_id": "airline_refunds__multi__0000",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0001",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0002",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0003",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0004",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0005",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0006",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0007",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0008",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0009",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0010",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0011",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0012",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0013",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0014",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0015",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0016",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0017",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0018",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__multi__0019",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0000",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0001",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0002",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0003",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0004",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0005",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0006",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0007",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0008",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0009",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0010",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0011",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0012",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0013",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0014",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0015",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0016",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0017",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0018",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__impossible_premises__0019",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0000",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0001",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0002",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0003",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0004",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0005",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0006",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0007",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0008",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0009",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0010",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0011",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0012",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0013",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0014",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0015",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0016",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0017",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0018",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__invalid__0019",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0000",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0001",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0002",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0003",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0004",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0005",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0006",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0007",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0008",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0009",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0010",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0011",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0012",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0013",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0014",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0015",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0016",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0017",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0018",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0019",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0000",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0001",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0002",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0003",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0004",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0005",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0006",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0007",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0008",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0009",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0010",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0011",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0012",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0013",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0014",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0015",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0016",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0017",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0018",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "airline_refunds__single__valid__0019",
+      "domain_id": "airline_refunds",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0000",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0001",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0002",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0003",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0004",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0005",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0006",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0007",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0008",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0009",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0010",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0011",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0012",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0013",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0014",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0015",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0016",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0017",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0018",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__multi__0019",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0000",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0001",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0002",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0003",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0004",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0005",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0006",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0007",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0008",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0009",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0010",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0011",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0012",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0013",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0014",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0015",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0016",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0017",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0018",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__impossible_premises__0019",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0000",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0001",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0002",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0003",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0004",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0005",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0006",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0007",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0008",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0009",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0010",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0011",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0012",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0013",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0014",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0015",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0016",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0017",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0018",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__invalid__0019",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0000",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0001",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0002",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0003",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0004",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0005",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0006",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0007",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0008",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0009",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0010",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0011",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0012",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0013",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0014",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0015",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0016",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0017",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0018",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__satisfiable_but_not_entailed__0019",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0000",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0001",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0002",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0003",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0004",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0005",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0006",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0007",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0008",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0009",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0010",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0011",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0012",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0013",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0014",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0015",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0016",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0017",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0018",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "employee_leave__single__valid__0019",
+      "domain_id": "employee_leave",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0000",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0001",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0002",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0003",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0004",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0005",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0006",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0007",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0008",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0009",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0010",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0011",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0012",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0013",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0014",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0015",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0016",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0017",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0018",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__multi__0019",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0000",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0001",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0002",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0003",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0004",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0005",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0006",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0007",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0008",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0009",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0010",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0011",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0012",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0013",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0014",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0015",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0016",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0017",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0018",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__impossible_premises__0019",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0000",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0001",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0002",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0003",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0004",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0005",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0006",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0007",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0008",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0009",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0010",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0011",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0012",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0013",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0014",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0015",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0016",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0017",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0018",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__invalid__0019",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0000",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0001",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0002",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0003",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0004",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0005",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0006",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0007",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0008",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0009",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0010",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0011",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0012",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0013",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0014",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0015",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0016",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0017",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0018",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0019",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0000",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0001",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0002",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0003",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0004",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0005",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0006",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0007",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0008",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0009",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0010",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0011",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0012",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0013",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0014",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0015",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0016",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0017",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0018",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "insurance_coverage__single__valid__0019",
+      "domain_id": "insurance_coverage",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0000",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0001",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0002",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0003",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0004",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0005",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0006",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0007",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0008",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0009",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0010",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0011",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0012",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0013",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0014",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0015",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0016",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0017",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0018",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__multi__0019",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0000",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0001",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0002",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0003",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0004",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0005",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0006",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0007",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0008",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0009",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0010",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0011",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0012",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0013",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0014",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0015",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0016",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0017",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0018",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__impossible_premises__0019",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0000",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0001",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0002",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0003",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0004",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0005",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0006",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0007",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0008",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0009",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0010",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0011",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0012",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0013",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0014",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0015",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0016",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0017",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0018",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__invalid__0019",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0000",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0001",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0002",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0003",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0004",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0005",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0006",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0007",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0008",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0009",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0010",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0011",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0012",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0013",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0014",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0015",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0016",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0017",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0018",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__satisfiable_but_not_entailed__0019",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0000",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0001",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0002",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0003",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0004",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0005",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0006",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0007",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0008",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0009",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0010",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0011",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0012",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0013",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0014",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0015",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0016",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0017",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0018",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "park_admission__single__valid__0019",
+      "domain_id": "park_admission",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0000",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0001",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0002",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0003",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0004",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0005",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0006",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0007",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0008",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0009",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0010",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0011",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0012",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0013",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0014",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0015",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0016",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0017",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0018",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__multi__0019",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0000",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0001",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0002",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0003",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0004",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0005",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0006",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0007",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0008",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0009",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0010",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0011",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0012",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0013",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0014",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0015",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0016",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0017",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0018",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__impossible_premises__0019",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0000",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0001",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0002",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0003",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0004",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0005",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0006",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0007",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0008",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0009",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0010",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0011",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0012",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0013",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0014",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0015",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0016",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0017",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0018",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__invalid__0019",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0000",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0001",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0002",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0003",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0004",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0005",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0006",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0007",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0008",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0009",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0010",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0011",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0012",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0013",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0014",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0015",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0016",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0017",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0018",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__satisfiable_but_not_entailed__0019",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0000",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0001",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0002",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0003",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0004",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0005",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0006",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0007",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0008",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0009",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0010",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0011",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0012",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0013",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0014",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0015",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0016",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0017",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0018",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "product_returns__single__valid__0019",
+      "domain_id": "product_returns",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0000",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0001",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0002",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0003",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0004",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0005",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0006",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0007",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0008",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0009",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0010",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0011",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0012",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0013",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0014",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0015",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0016",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0017",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0018",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__multi__0019",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_MULTI",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 2,
+      "expected_findings": [
+        "VALID",
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0000",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0001",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0002",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0003",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0004",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0005",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0006",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0007",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0008",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0009",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0010",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0011",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0012",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0013",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0014",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0015",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0016",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0017",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0018",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__impossible_premises__0019",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "AMBIGUOUS",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "IMPOSSIBLE_PREMISES"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0000",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0001",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0002",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0003",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0004",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0005",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0006",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0007",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0008",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0009",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0010",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0011",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0012",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0013",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0014",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0015",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0016",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0017",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0018",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__invalid__0019",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "INVALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0000",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0001",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0002",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0003",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0004",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0005",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0006",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0007",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0008",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0009",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0010",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0011",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0012",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0013",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0014",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0015",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0016",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0017",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0018",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__satisfiable_but_not_entailed__0019",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "SATISFIABLE_BUT_NOT_ENTAILED"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0000",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0001",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0002",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0003",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0004",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0005",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0006",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0007",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0008",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0009",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0010",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0011",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0012",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0013",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0014",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0015",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0016",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0017",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0018",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    },
+    {
+      "case_id": "student_aid__single__valid__0019",
+      "domain_id": "student_aid",
+      "kind": "CLEAN_SINGLE",
+      "expected_alignment_status": "ALIGNED",
+      "gold_claim_count": 1,
+      "expected_findings": [
+        "VALID"
+      ]
+    }
+  ],
+  "content_sha256": "c76b1ae2db9a940c7e47128d909a7bc1d78a32b0f572fc057f4e6d73d205aa54"
+}

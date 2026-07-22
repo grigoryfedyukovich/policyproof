@@ -6,7 +6,9 @@ from collections import Counter
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.compiler.z3_compiler import CompiledPolicy, compile_policy
 from app.dsl.ast import Claim, PolicyModule
+from app.dsl.hashes import module_semantic_hash
 from app.verifier.models import Finding
 from app.verifier.verification import verify_claim
 
@@ -43,10 +45,12 @@ class EvaluationReport(BaseModel):
     precision: float = Field(ge=0, le=1)
     recall: float = Field(ge=0, le=1)
     accuracy: float = Field(ge=0, le=1)
+    exact_match_accuracy: float = Field(ge=0, le=1)
     soundness_ci95: ConfidenceInterval
     false_positive_rate_ci95: ConfidenceInterval
     recall_ci95: ConfidenceInterval
     accuracy_ci95: ConfidenceInterval
+    exact_match_ci95: ConfidenceInterval
     release_gate_passed: bool
     release_gate_failures: tuple[str, ...] = ()
     true_positives: int
@@ -56,6 +60,9 @@ class EvaluationReport(BaseModel):
     p50_latency_ms: float
     p95_latency_ms: float
     finding_counts: dict[str, int]
+    expected_finding_counts: dict[str, int] = Field(default_factory=dict)
+    per_finding_accuracy: dict[str, float] = Field(default_factory=dict)
+    finding_confusion: dict[str, dict[str, int]] = Field(default_factory=dict)
     high_assurance: bool = False
     secondary_recheck_counts: dict[str, int] = Field(default_factory=dict)
     cases: tuple[EvaluationCaseResult, ...]
@@ -98,12 +105,19 @@ def run_evaluation(
     results: list[EvaluationCaseResult] = []
     secondary_counts: Counter[str] = Counter()
     tp = fp = tn = fn = 0
+    compiled_by_hash: dict[str, CompiledPolicy] = {}
     for case in cases:
         started = time.perf_counter()
+        policy_hash = module_semantic_hash(case.policy_model)
+        compiled = compiled_by_hash.get(policy_hash)
+        if compiled is None:
+            compiled = compile_policy(case.policy_model)
+            compiled_by_hash[policy_hash] = compiled
         verification = verify_claim(
             case.policy_model,
             case.claim,
             timeout_ms=timeout_ms,
+            compiled=compiled,
             high_assurance=high_assurance,
             secondary_timeout_ms=secondary_timeout_ms,
         )
@@ -138,15 +152,20 @@ def run_evaluation(
     soundness = 1.0 - (fp / total if total else 0.0)
     false_positive_rate = fp / negatives if negatives else 0.0
     accuracy = (tp + tn) / total if total else 1.0
+    exact_matches = sum(item.correct for item in results)
+    exact_match_accuracy = exact_matches / total if total else 1.0
     soundness_ci = _wilson_interval(total - fp, total)
     false_positive_rate_ci = _wilson_interval(fp, negatives)
     recall_ci = _wilson_interval(tp, tp + fn)
     accuracy_ci = _wilson_interval(tp + tn, total)
+    exact_match_ci = _wilson_interval(exact_matches, total)
     gate_failures: list[str] = []
     if soundness_ci.lower < 0.99:
         gate_failures.append(f"95% soundness lower bound {soundness_ci.lower:.4f} is below 0.9900")
     if fp > 0:
         gate_failures.append(f"evaluation contains {fp} false positive(s)")
+    if exact_match_accuracy < 0.95:
+        gate_failures.append(f"exact finding accuracy {exact_match_accuracy:.4f} is below 0.9500")
     internal_findings = {
         Finding.INTERNAL_VALIDATION_ERROR,
         Finding.POLICY_MODEL_INVALID,
@@ -156,6 +175,19 @@ def run_evaluation(
     if internal_count:
         gate_failures.append(f"evaluation contains {internal_count} internal/unknown result(s)")
     latencies = [item.latency_ms for item in results]
+    expected_counts = Counter(item.expected_finding.value for item in results)
+    correct_counts = Counter(item.expected_finding.value for item in results if item.correct)
+    per_finding_accuracy = {
+        finding: correct_counts[finding] / count
+        for finding, count in sorted(expected_counts.items())
+    }
+    confusion: dict[str, dict[str, int]] = {}
+    for item in results:
+        expected_value = item.expected_finding.value
+        actual_value = item.actual_finding.value
+        confusion.setdefault(expected_value, {})[actual_value] = (
+            confusion.setdefault(expected_value, {}).get(actual_value, 0) + 1
+        )
     return EvaluationReport(
         sample_count=total,
         soundness=soundness,
@@ -163,10 +195,12 @@ def run_evaluation(
         precision=precision,
         recall=recall,
         accuracy=accuracy,
+        exact_match_accuracy=exact_match_accuracy,
         soundness_ci95=soundness_ci,
         false_positive_rate_ci95=false_positive_rate_ci,
         recall_ci95=recall_ci,
         accuracy_ci95=accuracy_ci,
+        exact_match_ci95=exact_match_ci,
         release_gate_passed=not gate_failures,
         release_gate_failures=tuple(gate_failures),
         true_positives=tp,
@@ -176,6 +210,9 @@ def run_evaluation(
         p50_latency_ms=round(_percentile(latencies, 0.50), 3),
         p95_latency_ms=round(_percentile(latencies, 0.95), 3),
         finding_counts=dict(Counter(item.actual_finding.value for item in results)),
+        expected_finding_counts=dict(expected_counts),
+        per_finding_accuracy=per_finding_accuracy,
+        finding_confusion=confusion,
         high_assurance=high_assurance,
         secondary_recheck_counts=dict(secondary_counts),
         cases=tuple(results),

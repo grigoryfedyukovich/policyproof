@@ -495,4 +495,13 @@ def refine_answer(
         seen_answer_hashes.add(revised_digest)
         current_answer = revised_answer
 
-    raise AssertionError("refinement loop terminated unexpectedly")
+    return AnswerRefinementResult(
+        status=RefinementStatus.EXHAUSTED,
+        policy_model_id=module.module_id,
+        question=question,
+        original_answer=initial_answer,
+        final_answer=current_answer,
+        iterations=tuple(iterations),
+        final_batch=(iterations[-1].batch_result if iterations else None),
+        error="maximum refinement iterations exhausted",
+    )

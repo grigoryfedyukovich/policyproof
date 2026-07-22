@@ -257,3 +257,11 @@ class IsolatedVerificationRequest(VerificationRequest):
     wall_timeout_seconds: float = Field(default=10.0, gt=0, le=300)
     memory_limit_mb: int = Field(default=512, ge=64, le=16_384)
     cpu_limit_seconds: int = Field(default=8, ge=1, le=300)
+
+
+class PilotBenchmarkRunRequest(StrictModel):
+    corpus_root: str = Field(min_length=1, max_length=2_000)
+    manifest_path: str = Field(min_length=1, max_length=2_000)
+    limit: int | None = Field(default=None, ge=1, le=10_000)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+    high_assurance: bool = False

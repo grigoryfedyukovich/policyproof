@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.6.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.7.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.6.0
+## Implemented through 0.7.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -54,7 +54,9 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Spawned, killable solver/provider processes with CPU, writable-heap, and wall-clock limits.
 - Hybrid embedding/lexical symbol retrieval, persistent versioned vectors, and merge-impact previews.
 - Request IDs, structured telemetry, Prometheus metrics, and hardened container deployment.
-- 79 automated tests plus Ruff and mypy quality gates.
+- Route-level RBAC, persistent token revocation, complete tenant audit filtering, and split authentication/observability middleware.
+- PolicyLogicBench pilot manifests and replayable release reports with exact per-finding metrics.
+- 87 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
@@ -67,7 +69,8 @@ policyproof refinement-demo
 policyproof document-demo
 policyproof certification-demo
 policyproof verify-corpus evals/corpus/v0.1
-policyproof run-corpus-regression evals/corpus/v0.1 --limit 120
+policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
+policyproof run-pilot-benchmark evals/corpus/v0.1 evals/pilot/v0.1/manifest.json
 uvicorn app.main:app --app-dir backend --reload
 ```
 
@@ -99,7 +102,7 @@ policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
   --secret "$POLICYPROOF_AUTH_SECRET"
 ```
 
-Operational details are in `docs/checkpoint_0.6_operations.md`.
+Operational details are in `docs/checkpoint_0.6_operations.md`; the 0.7 release gate is specified in `docs/spec_0.7.0.md`.
 
 ## Local synthetic corpus
 
@@ -136,6 +139,21 @@ policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
 ```
 
 Use `--limit 0` for the complete corpus.
+
+
+## PolicyLogicBench pilot
+
+Checkpoint 0.7 adds a content-addressed release manifest under `evals/pilot/v0.1`. It selects 600 cases, 720 gold claims, and 1,800 translator outputs from the local synthetic corpus and checks exact intake, redundant-translation alignment, and four-way solver findings.
+
+```bash
+policyproof generate-pilot-benchmark \
+  evals/corpus/v0.1 evals/pilot/v0.1/manifest.json \
+  --single-per-domain-finding 20 --multi-per-domain 20 --overwrite
+policyproof run-pilot-benchmark \
+  evals/corpus/v0.1 evals/pilot/v0.1/manifest.json
+```
+
+The stored checkpoint run passed the local release gate with zero false positives and exact finding accuracy of 1.0. This remains a synthetic regression result, not evidence of live-model or real-domain soundness.
 
 ## Main API surfaces
 
@@ -174,7 +192,9 @@ POST /api/policy-models/source-coverage
 POST /api/policy-models/semantic-diff
 POST /api/evaluations/run
 POST /api/evaluations/translation-certification-replay
+POST /api/evaluations/pilot
 GET  /api/session
+POST /api/session/revoke
 POST /api/tenants
 POST /api/tenants/{tenant_id}/users
 PUT  /api/tenants/{tenant_id}/users/{user_id}/membership
@@ -189,4 +209,4 @@ GET  /api/audit-events/verify
 
 ## Current boundary
 
-PolicyProof still requires human review before publication. Authentication and tenant isolation are enforced at the application repository boundary; PostgreSQL row-level security is not yet enabled. The built-in HMAC token service is suitable for controlled self-hosted deployments, while enterprise identity lifecycle and revocation should be supplied by an OIDC gateway. The deterministic hash embedder is an offline fallback and does not establish live semantic-retrieval quality. Scanned-document OCR, visual PDF coordinates, human-authored benchmark adjudication, and live-model certification remain subsequent work.
+PolicyProof still requires human review before publication. Authentication and tenant isolation are enforced at the application repository boundary; PostgreSQL row-level security is not yet enabled. The built-in HMAC token service supports persisted JTI revocation and is suitable for controlled self-hosted deployments, while enterprise identity lifecycle should be supplied by an OIDC gateway. The deterministic hash embedder is an offline fallback and does not establish live semantic-retrieval quality. Scanned-document OCR, visual PDF coordinates, human-authored benchmark adjudication, learned-embedding certification, and live-model certification remain subsequent work.

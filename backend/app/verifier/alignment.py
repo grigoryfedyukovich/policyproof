@@ -21,6 +21,7 @@ from app.verifier.verification import verify_claim
 class AlignmentStatus(StrEnum):
     ALIGNED = "ALIGNED"
     PARTIAL = "PARTIAL"
+    DEGRADED = "DEGRADED"
     AMBIGUOUS = "AMBIGUOUS"
     NO_TRANSLATION = "NO_TRANSLATION"
     SOLVER_UNKNOWN = "SOLVER_UNKNOWN"
@@ -62,6 +63,7 @@ class BatchEnsembleResult(BaseModel):
     intake_errors: list[str] = Field(default_factory=list)
     declared_ambiguities: dict[str, list[dict]] = Field(default_factory=dict)
     unsupported_fragments: dict[str, list[dict]] = Field(default_factory=dict)
+    degradation_reasons: tuple[str, ...] = ()
 
 
 @dataclass
@@ -204,6 +206,7 @@ def verify_aligned_translations(
     expected_translator_ids: list[str] | None = None,
     high_assurance: bool = False,
     secondary_timeout_ms: int | None = None,
+    compiled: CompiledPolicy | None = None,
 ) -> BatchEnsembleResult:
     errors = intake_errors or []
     translator_ids = expected_translator_ids or [
@@ -218,14 +221,14 @@ def verify_aligned_translations(
             intake_errors=errors,
         )
 
-    compiled = compile_policy(module)
+    compiled_policy = compiled or compile_policy(module)
     aligned = align_translations(
         module,
         translations,
         required_agreement=required_agreement,
         timeout_ms=timeout_ms,
         expected_translator_ids=translator_ids,
-        compiled=compiled,
+        compiled=compiled_policy,
     )
 
     group_results: list[ClaimGroupVerification] = []
@@ -246,7 +249,7 @@ def verify_aligned_translations(
                 module,
                 representative,
                 timeout_ms=timeout_ms,
-                compiled=compiled,
+                compiled=compiled_policy,
                 high_assurance=high_assurance,
                 secondary_timeout_ms=secondary_timeout_ms,
             )
@@ -288,11 +291,19 @@ def verify_aligned_translations(
         # A permissive k-of-n configuration may still be accepted with one failed
         # translator. Preserve that fact as PARTIAL instead of silently converting
         # an accepted quorum into ambiguity.
-        status = AlignmentStatus.PARTIAL
+        status = AlignmentStatus.DEGRADED
     elif not group_results:
         status = AlignmentStatus.NO_TRANSLATION
     else:
         status = AlignmentStatus.ALIGNED
+
+    degradation_reasons: list[str] = []
+    if unknown_groups:
+        degradation_reasons.append("one or more semantic-equivalence checks returned unknown")
+    if errors:
+        degradation_reasons.append("one or more translator outputs failed intake")
+    if any(item.group.missing_translator_ids for item in group_results):
+        degradation_reasons.append("one or more accepted groups are missing translator support")
 
     return BatchEnsembleResult(
         status=status,
@@ -302,4 +313,5 @@ def verify_aligned_translations(
         intake_errors=errors,
         declared_ambiguities=declared_ambiguities,
         unsupported_fragments=unsupported,
+        degradation_reasons=tuple(degradation_reasons),
     )

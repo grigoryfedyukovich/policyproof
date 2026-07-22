@@ -7,6 +7,7 @@ from typing import Any
 import z3
 
 from app.dsl.ast import Expr, ExprOp, PolicyModule, SortKind, SymbolDecl
+from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import TypeEnvironment, validate_module
 
 
@@ -24,6 +25,7 @@ class CompiledPolicy:
     base_constraints: list[z3.BoolRef]
     rule_constraints: list[z3.BoolRef]
     activations: dict[str, z3.BoolRef]
+    semantic_hash: str
 
     @property
     def all_constraints(self) -> list[z3.BoolRef]:
@@ -107,6 +109,7 @@ def compile_policy(
         base_constraints=base,
         rule_constraints=rules,
         activations=activations,
+        semantic_hash=module_semantic_hash(module),
     )
 
 

@@ -172,6 +172,16 @@ CREATE TABLE IF NOT EXISTS tenant_memberships (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (tenant_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    token_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    expires_at BIGINT NOT NULL,
+    revoked_at TEXT NOT NULL,
+    actor TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expiry ON revoked_tokens(expires_at);
+
 CREATE TABLE IF NOT EXISTS resource_tenants (
     resource_type TEXT NOT NULL,
     resource_id TEXT NOT NULL,

@@ -100,7 +100,7 @@ def verify_claim(
             env = validate_claim(module, claim.premise, claim.conclusion)
             compiled_policy = compile_policy(module, env=env)
         else:
-            if module_semantic_hash(compiled.module) != policy_hash:
+            if compiled.semantic_hash != policy_hash:
                 raise DSLValidationError(
                     "compiled policy does not match the supplied policy module"
                 )

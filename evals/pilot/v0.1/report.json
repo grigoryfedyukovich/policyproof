@@ -1,0 +1,5130 @@
+{
+  "benchmark_version": "0.1",
+  "case_count": 600,
+  "gold_claim_count": 720,
+  "output_count": 1800,
+  "intake_contract_rate": 1.0,
+  "alignment_exact_rate": 1.0,
+  "evaluation": {
+    "sample_count": 720,
+    "soundness": 1.0,
+    "false_positive_rate": 0.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "accuracy": 1.0,
+    "exact_match_accuracy": 1.0,
+    "soundness_ci95": {
+      "lower": 0.9946929555168715,
+      "upper": 1.0,
+      "confidence": 0.95
+    },
+    "false_positive_rate_ci95": {
+      "lower": 0.0,
+      "upper": 0.007939499087277936,
+      "confidence": 0.95
+    },
+    "recall_ci95": {
+      "lower": 0.9842460800584412,
+      "upper": 1.0,
+      "confidence": 0.95
+    },
+    "accuracy_ci95": {
+      "lower": 0.9946929555168715,
+      "upper": 1.0,
+      "confidence": 0.95
+    },
+    "exact_match_ci95": {
+      "lower": 0.9946929555168715,
+      "upper": 1.0,
+      "confidence": 0.95
+    },
+    "release_gate_passed": true,
+    "release_gate_failures": [],
+    "true_positives": 240,
+    "false_positives": 0,
+    "true_negatives": 480,
+    "false_negatives": 0,
+    "p50_latency_ms": 3.849,
+    "p95_latency_ms": 4.873,
+    "finding_counts": {
+      "VALID": 240,
+      "INVALID": 240,
+      "IMPOSSIBLE_PREMISES": 120,
+      "SATISFIABLE_BUT_NOT_ENTAILED": 120
+    },
+    "expected_finding_counts": {
+      "VALID": 240,
+      "INVALID": 240,
+      "IMPOSSIBLE_PREMISES": 120,
+      "SATISFIABLE_BUT_NOT_ENTAILED": 120
+    },
+    "per_finding_accuracy": {
+      "IMPOSSIBLE_PREMISES": 1.0,
+      "INVALID": 1.0,
+      "SATISFIABLE_BUT_NOT_ENTAILED": 1.0,
+      "VALID": 1.0
+    },
+    "finding_confusion": {
+      "VALID": {
+        "VALID": 240
+      },
+      "INVALID": {
+        "INVALID": 240
+      },
+      "IMPOSSIBLE_PREMISES": {
+        "IMPOSSIBLE_PREMISES": 120
+      },
+      "SATISFIABLE_BUT_NOT_ENTAILED": {
+        "SATISFIABLE_BUT_NOT_ENTAILED": 120
+      }
+    },
+    "high_assurance": false,
+    "secondary_recheck_counts": {},
+    "cases": [
+      {
+        "case_id": "airline_refunds__multi__0000:gold_airline_refunds__multi__0000_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.22,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0000:gold_airline_refunds__multi__0000_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.753,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0001:gold_airline_refunds__multi__0001_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.36,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0001:gold_airline_refunds__multi__0001_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.26,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0002:gold_airline_refunds__multi__0002_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.447,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0002:gold_airline_refunds__multi__0002_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.81,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0003:gold_airline_refunds__multi__0003_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.477,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0003:gold_airline_refunds__multi__0003_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.957,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0004:gold_airline_refunds__multi__0004_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.46,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0004:gold_airline_refunds__multi__0004_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.786,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0005:gold_airline_refunds__multi__0005_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.551,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0005:gold_airline_refunds__multi__0005_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.793,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0006:gold_airline_refunds__multi__0006_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.422,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0006:gold_airline_refunds__multi__0006_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.752,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0007:gold_airline_refunds__multi__0007_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.504,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0007:gold_airline_refunds__multi__0007_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.853,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0008:gold_airline_refunds__multi__0008_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.531,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0008:gold_airline_refunds__multi__0008_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.174,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0009:gold_airline_refunds__multi__0009_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.616,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0009:gold_airline_refunds__multi__0009_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.819,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0010:gold_airline_refunds__multi__0010_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.543,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0010:gold_airline_refunds__multi__0010_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.848,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0011:gold_airline_refunds__multi__0011_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.479,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0011:gold_airline_refunds__multi__0011_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.887,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0012:gold_airline_refunds__multi__0012_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.48,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0012:gold_airline_refunds__multi__0012_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.791,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0013:gold_airline_refunds__multi__0013_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.595,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0013:gold_airline_refunds__multi__0013_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.77,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0014:gold_airline_refunds__multi__0014_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.377,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0014:gold_airline_refunds__multi__0014_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.796,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0015:gold_airline_refunds__multi__0015_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.739,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0015:gold_airline_refunds__multi__0015_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.883,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0016:gold_airline_refunds__multi__0016_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.398,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0016:gold_airline_refunds__multi__0016_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.842,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0017:gold_airline_refunds__multi__0017_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.549,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0017:gold_airline_refunds__multi__0017_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.758,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0018:gold_airline_refunds__multi__0018_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.39,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0018:gold_airline_refunds__multi__0018_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.782,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0019:gold_airline_refunds__multi__0019_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.514,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__multi__0019:gold_airline_refunds__multi__0019_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.21,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0000:gold_airline_refunds__single__impossible_premises__0000",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 4.573,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0001:gold_airline_refunds__single__impossible_premises__0001",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.309,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0002:gold_airline_refunds__single__impossible_premises__0002",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.833,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0003:gold_airline_refunds__single__impossible_premises__0003",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.858,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0004:gold_airline_refunds__single__impossible_premises__0004",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.821,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0005:gold_airline_refunds__single__impossible_premises__0005",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.861,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0006:gold_airline_refunds__single__impossible_premises__0006",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.786,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0007:gold_airline_refunds__single__impossible_premises__0007",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.973,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0008:gold_airline_refunds__single__impossible_premises__0008",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.8,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0009:gold_airline_refunds__single__impossible_premises__0009",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.834,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0010:gold_airline_refunds__single__impossible_premises__0010",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.83,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0011:gold_airline_refunds__single__impossible_premises__0011",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.854,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0012:gold_airline_refunds__single__impossible_premises__0012",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.827,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0013:gold_airline_refunds__single__impossible_premises__0013",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.787,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0014:gold_airline_refunds__single__impossible_premises__0014",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.838,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0015:gold_airline_refunds__single__impossible_premises__0015",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.779,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0016:gold_airline_refunds__single__impossible_premises__0016",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.792,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0017:gold_airline_refunds__single__impossible_premises__0017",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.039,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0018:gold_airline_refunds__single__impossible_premises__0018",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.172,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__impossible_premises__0019:gold_airline_refunds__single__impossible_premises__0019",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.07,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0000:gold_airline_refunds__single__invalid__0000",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.91,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0001:gold_airline_refunds__single__invalid__0001",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.925,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0002:gold_airline_refunds__single__invalid__0002",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.408,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0003:gold_airline_refunds__single__invalid__0003",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.768,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0004:gold_airline_refunds__single__invalid__0004",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.289,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0005:gold_airline_refunds__single__invalid__0005",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.016,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0006:gold_airline_refunds__single__invalid__0006",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.946,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0007:gold_airline_refunds__single__invalid__0007",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.01,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0008:gold_airline_refunds__single__invalid__0008",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.941,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0009:gold_airline_refunds__single__invalid__0009",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.032,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0010:gold_airline_refunds__single__invalid__0010",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.013,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0011:gold_airline_refunds__single__invalid__0011",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.884,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0012:gold_airline_refunds__single__invalid__0012",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.858,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0013:gold_airline_refunds__single__invalid__0013",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.865,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0014:gold_airline_refunds__single__invalid__0014",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.833,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0015:gold_airline_refunds__single__invalid__0015",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.932,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0016:gold_airline_refunds__single__invalid__0016",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.048,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0017:gold_airline_refunds__single__invalid__0017",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.867,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0018:gold_airline_refunds__single__invalid__0018",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.824,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__invalid__0019:gold_airline_refunds__single__invalid__0019",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.86,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0000:gold_airline_refunds__single__satisfiable_but_not_entailed__0000",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.958,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0001:gold_airline_refunds__single__satisfiable_but_not_entailed__0001",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.87,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0002:gold_airline_refunds__single__satisfiable_but_not_entailed__0002",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.972,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0003:gold_airline_refunds__single__satisfiable_but_not_entailed__0003",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.989,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0004:gold_airline_refunds__single__satisfiable_but_not_entailed__0004",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.083,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0005:gold_airline_refunds__single__satisfiable_but_not_entailed__0005",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.023,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0006:gold_airline_refunds__single__satisfiable_but_not_entailed__0006",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.989,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0007:gold_airline_refunds__single__satisfiable_but_not_entailed__0007",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.085,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0008:gold_airline_refunds__single__satisfiable_but_not_entailed__0008",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.024,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0009:gold_airline_refunds__single__satisfiable_but_not_entailed__0009",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.037,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0010:gold_airline_refunds__single__satisfiable_but_not_entailed__0010",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.014,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0011:gold_airline_refunds__single__satisfiable_but_not_entailed__0011",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.974,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0012:gold_airline_refunds__single__satisfiable_but_not_entailed__0012",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.928,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0013:gold_airline_refunds__single__satisfiable_but_not_entailed__0013",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.921,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0014:gold_airline_refunds__single__satisfiable_but_not_entailed__0014",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.93,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0015:gold_airline_refunds__single__satisfiable_but_not_entailed__0015",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.936,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0016:gold_airline_refunds__single__satisfiable_but_not_entailed__0016",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.875,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0017:gold_airline_refunds__single__satisfiable_but_not_entailed__0017",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.051,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0018:gold_airline_refunds__single__satisfiable_but_not_entailed__0018",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.033,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__satisfiable_but_not_entailed__0019:gold_airline_refunds__single__satisfiable_but_not_entailed__0019",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.024,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0000:gold_airline_refunds__single__valid__0000",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.69,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0001:gold_airline_refunds__single__valid__0001",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.877,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0002:gold_airline_refunds__single__valid__0002",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.716,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0003:gold_airline_refunds__single__valid__0003",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.794,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0004:gold_airline_refunds__single__valid__0004",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.665,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0005:gold_airline_refunds__single__valid__0005",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.678,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0006:gold_airline_refunds__single__valid__0006",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.552,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0007:gold_airline_refunds__single__valid__0007",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.879,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0008:gold_airline_refunds__single__valid__0008",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.616,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0009:gold_airline_refunds__single__valid__0009",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.764,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0010:gold_airline_refunds__single__valid__0010",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.545,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0011:gold_airline_refunds__single__valid__0011",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.629,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0012:gold_airline_refunds__single__valid__0012",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.61,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0013:gold_airline_refunds__single__valid__0013",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.652,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0014:gold_airline_refunds__single__valid__0014",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.561,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0015:gold_airline_refunds__single__valid__0015",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.734,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0016:gold_airline_refunds__single__valid__0016",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.558,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0017:gold_airline_refunds__single__valid__0017",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.636,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0018:gold_airline_refunds__single__valid__0018",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.593,
+        "correct": true
+      },
+      {
+        "case_id": "airline_refunds__single__valid__0019:gold_airline_refunds__single__valid__0019",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.571,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0000:gold_employee_leave__multi__0000_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.248,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0000:gold_employee_leave__multi__0000_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.873,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0001:gold_employee_leave__multi__0001_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.645,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0001:gold_employee_leave__multi__0001_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.849,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0002:gold_employee_leave__multi__0002_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.714,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0002:gold_employee_leave__multi__0002_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.97,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0003:gold_employee_leave__multi__0003_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.417,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0003:gold_employee_leave__multi__0003_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.871,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0004:gold_employee_leave__multi__0004_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.364,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0004:gold_employee_leave__multi__0004_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.687,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0005:gold_employee_leave__multi__0005_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.408,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0005:gold_employee_leave__multi__0005_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.816,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0006:gold_employee_leave__multi__0006_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.374,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0006:gold_employee_leave__multi__0006_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.666,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0007:gold_employee_leave__multi__0007_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.269,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0007:gold_employee_leave__multi__0007_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.619,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0008:gold_employee_leave__multi__0008_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.289,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0008:gold_employee_leave__multi__0008_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.638,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0009:gold_employee_leave__multi__0009_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.296,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0009:gold_employee_leave__multi__0009_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.763,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0010:gold_employee_leave__multi__0010_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.836,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0010:gold_employee_leave__multi__0010_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.795,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0011:gold_employee_leave__multi__0011_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.403,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0011:gold_employee_leave__multi__0011_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.69,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0012:gold_employee_leave__multi__0012_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.696,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0012:gold_employee_leave__multi__0012_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.094,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0013:gold_employee_leave__multi__0013_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.493,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0013:gold_employee_leave__multi__0013_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.989,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0014:gold_employee_leave__multi__0014_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.462,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0014:gold_employee_leave__multi__0014_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.852,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0015:gold_employee_leave__multi__0015_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.557,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0015:gold_employee_leave__multi__0015_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.689,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0016:gold_employee_leave__multi__0016_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.391,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0016:gold_employee_leave__multi__0016_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.536,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0017:gold_employee_leave__multi__0017_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.626,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0017:gold_employee_leave__multi__0017_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.9,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0018:gold_employee_leave__multi__0018_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.443,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0018:gold_employee_leave__multi__0018_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.76,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0019:gold_employee_leave__multi__0019_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.41,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__multi__0019:gold_employee_leave__multi__0019_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.729,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0000:gold_employee_leave__single__impossible_premises__0000",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 3.201,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0001:gold_employee_leave__single__impossible_premises__0001",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 3.182,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0002:gold_employee_leave__single__impossible_premises__0002",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.221,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0003:gold_employee_leave__single__impossible_premises__0003",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.202,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0004:gold_employee_leave__single__impossible_premises__0004",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.214,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0005:gold_employee_leave__single__impossible_premises__0005",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.197,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0006:gold_employee_leave__single__impossible_premises__0006",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.223,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0007:gold_employee_leave__single__impossible_premises__0007",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.541,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0008:gold_employee_leave__single__impossible_premises__0008",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.158,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0009:gold_employee_leave__single__impossible_premises__0009",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.138,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0010:gold_employee_leave__single__impossible_premises__0010",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.297,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0011:gold_employee_leave__single__impossible_premises__0011",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.146,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0012:gold_employee_leave__single__impossible_premises__0012",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.421,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0013:gold_employee_leave__single__impossible_premises__0013",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.197,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0014:gold_employee_leave__single__impossible_premises__0014",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.201,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0015:gold_employee_leave__single__impossible_premises__0015",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.213,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0016:gold_employee_leave__single__impossible_premises__0016",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.206,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0017:gold_employee_leave__single__impossible_premises__0017",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.268,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0018:gold_employee_leave__single__impossible_premises__0018",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.168,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__impossible_premises__0019:gold_employee_leave__single__impossible_premises__0019",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.335,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0000:gold_employee_leave__single__invalid__0000",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.989,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0001:gold_employee_leave__single__invalid__0001",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.689,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0002:gold_employee_leave__single__invalid__0002",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.929,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0003:gold_employee_leave__single__invalid__0003",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.816,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0004:gold_employee_leave__single__invalid__0004",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.688,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0005:gold_employee_leave__single__invalid__0005",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.764,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0006:gold_employee_leave__single__invalid__0006",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.762,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0007:gold_employee_leave__single__invalid__0007",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 5.002,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0008:gold_employee_leave__single__invalid__0008",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.985,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0009:gold_employee_leave__single__invalid__0009",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.842,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0010:gold_employee_leave__single__invalid__0010",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.456,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0011:gold_employee_leave__single__invalid__0011",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.198,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0012:gold_employee_leave__single__invalid__0012",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.672,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0013:gold_employee_leave__single__invalid__0013",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.665,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0014:gold_employee_leave__single__invalid__0014",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.597,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0015:gold_employee_leave__single__invalid__0015",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.663,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0016:gold_employee_leave__single__invalid__0016",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.36,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0017:gold_employee_leave__single__invalid__0017",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.258,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0018:gold_employee_leave__single__invalid__0018",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.931,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__invalid__0019:gold_employee_leave__single__invalid__0019",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.732,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0000:gold_employee_leave__single__satisfiable_but_not_entailed__0000",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.918,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0001:gold_employee_leave__single__satisfiable_but_not_entailed__0001",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.868,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0002:gold_employee_leave__single__satisfiable_but_not_entailed__0002",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.861,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0003:gold_employee_leave__single__satisfiable_but_not_entailed__0003",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.874,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0004:gold_employee_leave__single__satisfiable_but_not_entailed__0004",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.863,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0005:gold_employee_leave__single__satisfiable_but_not_entailed__0005",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.827,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0006:gold_employee_leave__single__satisfiable_but_not_entailed__0006",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.871,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0007:gold_employee_leave__single__satisfiable_but_not_entailed__0007",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.794,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0008:gold_employee_leave__single__satisfiable_but_not_entailed__0008",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.756,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0009:gold_employee_leave__single__satisfiable_but_not_entailed__0009",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.697,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0010:gold_employee_leave__single__satisfiable_but_not_entailed__0010",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.757,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0011:gold_employee_leave__single__satisfiable_but_not_entailed__0011",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.693,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0012:gold_employee_leave__single__satisfiable_but_not_entailed__0012",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.697,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0013:gold_employee_leave__single__satisfiable_but_not_entailed__0013",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.825,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0014:gold_employee_leave__single__satisfiable_but_not_entailed__0014",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.823,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0015:gold_employee_leave__single__satisfiable_but_not_entailed__0015",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.704,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0016:gold_employee_leave__single__satisfiable_but_not_entailed__0016",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.713,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0017:gold_employee_leave__single__satisfiable_but_not_entailed__0017",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.719,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0018:gold_employee_leave__single__satisfiable_but_not_entailed__0018",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.737,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__satisfiable_but_not_entailed__0019:gold_employee_leave__single__satisfiable_but_not_entailed__0019",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.85,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0000:gold_employee_leave__single__valid__0000",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.511,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0001:gold_employee_leave__single__valid__0001",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.563,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0002:gold_employee_leave__single__valid__0002",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.419,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0003:gold_employee_leave__single__valid__0003",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.402,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0004:gold_employee_leave__single__valid__0004",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.373,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0005:gold_employee_leave__single__valid__0005",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.386,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0006:gold_employee_leave__single__valid__0006",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.531,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0007:gold_employee_leave__single__valid__0007",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.534,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0008:gold_employee_leave__single__valid__0008",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.814,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0009:gold_employee_leave__single__valid__0009",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.599,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0010:gold_employee_leave__single__valid__0010",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.743,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0011:gold_employee_leave__single__valid__0011",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.579,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0012:gold_employee_leave__single__valid__0012",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.46,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0013:gold_employee_leave__single__valid__0013",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.696,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0014:gold_employee_leave__single__valid__0014",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.582,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0015:gold_employee_leave__single__valid__0015",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.514,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0016:gold_employee_leave__single__valid__0016",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.415,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0017:gold_employee_leave__single__valid__0017",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.523,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0018:gold_employee_leave__single__valid__0018",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.558,
+        "correct": true
+      },
+      {
+        "case_id": "employee_leave__single__valid__0019:gold_employee_leave__single__valid__0019",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.584,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0000:gold_insurance_coverage__multi__0000_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.572,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0000:gold_insurance_coverage__multi__0000_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.879,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0001:gold_insurance_coverage__multi__0001_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.623,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0001:gold_insurance_coverage__multi__0001_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.874,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0002:gold_insurance_coverage__multi__0002_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.857,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0002:gold_insurance_coverage__multi__0002_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 5.539,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0003:gold_insurance_coverage__multi__0003_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 6.768,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0003:gold_insurance_coverage__multi__0003_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.232,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0004:gold_insurance_coverage__multi__0004_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.854,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0004:gold_insurance_coverage__multi__0004_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.917,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0005:gold_insurance_coverage__multi__0005_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.117,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0005:gold_insurance_coverage__multi__0005_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.028,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0006:gold_insurance_coverage__multi__0006_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.575,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0006:gold_insurance_coverage__multi__0006_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.839,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0007:gold_insurance_coverage__multi__0007_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.528,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0007:gold_insurance_coverage__multi__0007_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 5.818,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0008:gold_insurance_coverage__multi__0008_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.114,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0008:gold_insurance_coverage__multi__0008_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.167,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0009:gold_insurance_coverage__multi__0009_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.697,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0009:gold_insurance_coverage__multi__0009_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.87,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0010:gold_insurance_coverage__multi__0010_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.58,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0010:gold_insurance_coverage__multi__0010_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.874,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0011:gold_insurance_coverage__multi__0011_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.651,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0011:gold_insurance_coverage__multi__0011_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.986,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0012:gold_insurance_coverage__multi__0012_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.792,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0012:gold_insurance_coverage__multi__0012_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.284,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0013:gold_insurance_coverage__multi__0013_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.045,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0013:gold_insurance_coverage__multi__0013_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.831,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0014:gold_insurance_coverage__multi__0014_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.573,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0014:gold_insurance_coverage__multi__0014_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.941,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0015:gold_insurance_coverage__multi__0015_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.759,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0015:gold_insurance_coverage__multi__0015_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 5.023,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0016:gold_insurance_coverage__multi__0016_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.948,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0016:gold_insurance_coverage__multi__0016_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.903,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0017:gold_insurance_coverage__multi__0017_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.59,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0017:gold_insurance_coverage__multi__0017_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.921,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0018:gold_insurance_coverage__multi__0018_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.49,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0018:gold_insurance_coverage__multi__0018_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.874,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0019:gold_insurance_coverage__multi__0019_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.521,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__multi__0019:gold_insurance_coverage__multi__0019_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.747,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0000:gold_insurance_coverage__single__impossible_premises__0000",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.844,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0001:gold_insurance_coverage__single__impossible_premises__0001",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.912,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0002:gold_insurance_coverage__single__impossible_premises__0002",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.838,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0003:gold_insurance_coverage__single__impossible_premises__0003",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.796,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0004:gold_insurance_coverage__single__impossible_premises__0004",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.865,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0005:gold_insurance_coverage__single__impossible_premises__0005",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.817,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0006:gold_insurance_coverage__single__impossible_premises__0006",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.789,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0007:gold_insurance_coverage__single__impossible_premises__0007",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.824,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0008:gold_insurance_coverage__single__impossible_premises__0008",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.782,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0009:gold_insurance_coverage__single__impossible_premises__0009",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.828,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0010:gold_insurance_coverage__single__impossible_premises__0010",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.775,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0011:gold_insurance_coverage__single__impossible_premises__0011",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.789,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0012:gold_insurance_coverage__single__impossible_premises__0012",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.868,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0013:gold_insurance_coverage__single__impossible_premises__0013",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.784,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0014:gold_insurance_coverage__single__impossible_premises__0014",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.796,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0015:gold_insurance_coverage__single__impossible_premises__0015",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.781,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0016:gold_insurance_coverage__single__impossible_premises__0016",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.807,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0017:gold_insurance_coverage__single__impossible_premises__0017",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.814,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0018:gold_insurance_coverage__single__impossible_premises__0018",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.86,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__impossible_premises__0019:gold_insurance_coverage__single__impossible_premises__0019",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.789,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0000:gold_insurance_coverage__single__invalid__0000",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.8,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0001:gold_insurance_coverage__single__invalid__0001",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.827,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0002:gold_insurance_coverage__single__invalid__0002",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.817,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0003:gold_insurance_coverage__single__invalid__0003",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.858,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0004:gold_insurance_coverage__single__invalid__0004",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.863,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0005:gold_insurance_coverage__single__invalid__0005",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.907,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0006:gold_insurance_coverage__single__invalid__0006",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.854,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0007:gold_insurance_coverage__single__invalid__0007",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.801,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0008:gold_insurance_coverage__single__invalid__0008",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.786,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0009:gold_insurance_coverage__single__invalid__0009",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.784,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0010:gold_insurance_coverage__single__invalid__0010",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.765,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0011:gold_insurance_coverage__single__invalid__0011",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.842,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0012:gold_insurance_coverage__single__invalid__0012",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.747,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0013:gold_insurance_coverage__single__invalid__0013",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.794,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0014:gold_insurance_coverage__single__invalid__0014",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.976,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0015:gold_insurance_coverage__single__invalid__0015",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.936,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0016:gold_insurance_coverage__single__invalid__0016",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.846,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0017:gold_insurance_coverage__single__invalid__0017",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.013,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0018:gold_insurance_coverage__single__invalid__0018",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.97,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__invalid__0019:gold_insurance_coverage__single__invalid__0019",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.864,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0000:gold_insurance_coverage__single__satisfiable_but_not_entailed__0000",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.946,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0001:gold_insurance_coverage__single__satisfiable_but_not_entailed__0001",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.898,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0002:gold_insurance_coverage__single__satisfiable_but_not_entailed__0002",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.952,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0003:gold_insurance_coverage__single__satisfiable_but_not_entailed__0003",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.904,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0004:gold_insurance_coverage__single__satisfiable_but_not_entailed__0004",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.894,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0005:gold_insurance_coverage__single__satisfiable_but_not_entailed__0005",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.913,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0006:gold_insurance_coverage__single__satisfiable_but_not_entailed__0006",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.94,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0007:gold_insurance_coverage__single__satisfiable_but_not_entailed__0007",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.935,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0008:gold_insurance_coverage__single__satisfiable_but_not_entailed__0008",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.846,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0009:gold_insurance_coverage__single__satisfiable_but_not_entailed__0009",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.24,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0010:gold_insurance_coverage__single__satisfiable_but_not_entailed__0010",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.987,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0011:gold_insurance_coverage__single__satisfiable_but_not_entailed__0011",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.94,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0012:gold_insurance_coverage__single__satisfiable_but_not_entailed__0012",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.125,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0013:gold_insurance_coverage__single__satisfiable_but_not_entailed__0013",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.995,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0014:gold_insurance_coverage__single__satisfiable_but_not_entailed__0014",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.073,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0015:gold_insurance_coverage__single__satisfiable_but_not_entailed__0015",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.97,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0016:gold_insurance_coverage__single__satisfiable_but_not_entailed__0016",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.022,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0017:gold_insurance_coverage__single__satisfiable_but_not_entailed__0017",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.958,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0018:gold_insurance_coverage__single__satisfiable_but_not_entailed__0018",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.978,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__satisfiable_but_not_entailed__0019:gold_insurance_coverage__single__satisfiable_but_not_entailed__0019",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.071,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0000:gold_insurance_coverage__single__valid__0000",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.665,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0001:gold_insurance_coverage__single__valid__0001",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.677,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0002:gold_insurance_coverage__single__valid__0002",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.666,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0003:gold_insurance_coverage__single__valid__0003",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.657,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0004:gold_insurance_coverage__single__valid__0004",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.723,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0005:gold_insurance_coverage__single__valid__0005",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.622,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0006:gold_insurance_coverage__single__valid__0006",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.593,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0007:gold_insurance_coverage__single__valid__0007",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.649,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0008:gold_insurance_coverage__single__valid__0008",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.621,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0009:gold_insurance_coverage__single__valid__0009",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.607,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0010:gold_insurance_coverage__single__valid__0010",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.596,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0011:gold_insurance_coverage__single__valid__0011",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.617,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0012:gold_insurance_coverage__single__valid__0012",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.781,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0013:gold_insurance_coverage__single__valid__0013",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.908,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0014:gold_insurance_coverage__single__valid__0014",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.814,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0015:gold_insurance_coverage__single__valid__0015",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.751,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0016:gold_insurance_coverage__single__valid__0016",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.73,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0017:gold_insurance_coverage__single__valid__0017",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.808,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0018:gold_insurance_coverage__single__valid__0018",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.707,
+        "correct": true
+      },
+      {
+        "case_id": "insurance_coverage__single__valid__0019:gold_insurance_coverage__single__valid__0019",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.739,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0000:gold_park_admission__multi__0000_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.766,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0000:gold_park_admission__multi__0000_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.965,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0001:gold_park_admission__multi__0001_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.697,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0001:gold_park_admission__multi__0001_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.143,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0002:gold_park_admission__multi__0002_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.492,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0002:gold_park_admission__multi__0002_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.044,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0003:gold_park_admission__multi__0003_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.543,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0003:gold_park_admission__multi__0003_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.837,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0004:gold_park_admission__multi__0004_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.52,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0004:gold_park_admission__multi__0004_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.825,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0005:gold_park_admission__multi__0005_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.567,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0005:gold_park_admission__multi__0005_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.775,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0006:gold_park_admission__multi__0006_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.565,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0006:gold_park_admission__multi__0006_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.809,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0007:gold_park_admission__multi__0007_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.681,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0007:gold_park_admission__multi__0007_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.802,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0008:gold_park_admission__multi__0008_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.606,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0008:gold_park_admission__multi__0008_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.841,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0009:gold_park_admission__multi__0009_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.66,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0009:gold_park_admission__multi__0009_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.745,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0010:gold_park_admission__multi__0010_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.455,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0010:gold_park_admission__multi__0010_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.929,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0011:gold_park_admission__multi__0011_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.554,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0011:gold_park_admission__multi__0011_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.833,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0012:gold_park_admission__multi__0012_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.514,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0012:gold_park_admission__multi__0012_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.943,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0013:gold_park_admission__multi__0013_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.559,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0013:gold_park_admission__multi__0013_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.879,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0014:gold_park_admission__multi__0014_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.418,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0014:gold_park_admission__multi__0014_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.821,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0015:gold_park_admission__multi__0015_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.603,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0015:gold_park_admission__multi__0015_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.738,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0016:gold_park_admission__multi__0016_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.504,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0016:gold_park_admission__multi__0016_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.962,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0017:gold_park_admission__multi__0017_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.59,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0017:gold_park_admission__multi__0017_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.885,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0018:gold_park_admission__multi__0018_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.611,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0018:gold_park_admission__multi__0018_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.929,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0019:gold_park_admission__multi__0019_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.65,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__multi__0019:gold_park_admission__multi__0019_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.91,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0000:gold_park_admission__single__impossible_premises__0000",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.876,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0001:gold_park_admission__single__impossible_premises__0001",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.86,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0002:gold_park_admission__single__impossible_premises__0002",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.855,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0003:gold_park_admission__single__impossible_premises__0003",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.866,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0004:gold_park_admission__single__impossible_premises__0004",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.806,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0005:gold_park_admission__single__impossible_premises__0005",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.852,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0006:gold_park_admission__single__impossible_premises__0006",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.826,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0007:gold_park_admission__single__impossible_premises__0007",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.879,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0008:gold_park_admission__single__impossible_premises__0008",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.785,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0009:gold_park_admission__single__impossible_premises__0009",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.859,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0010:gold_park_admission__single__impossible_premises__0010",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.812,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0011:gold_park_admission__single__impossible_premises__0011",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.792,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0012:gold_park_admission__single__impossible_premises__0012",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.876,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0013:gold_park_admission__single__impossible_premises__0013",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.795,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0014:gold_park_admission__single__impossible_premises__0014",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.794,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0015:gold_park_admission__single__impossible_premises__0015",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.8,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0016:gold_park_admission__single__impossible_premises__0016",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.849,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0017:gold_park_admission__single__impossible_premises__0017",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.789,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0018:gold_park_admission__single__impossible_premises__0018",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.857,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__impossible_premises__0019:gold_park_admission__single__impossible_premises__0019",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.838,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0000:gold_park_admission__single__invalid__0000",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.981,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0001:gold_park_admission__single__invalid__0001",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.902,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0002:gold_park_admission__single__invalid__0002",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.914,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0003:gold_park_admission__single__invalid__0003",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.946,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0004:gold_park_admission__single__invalid__0004",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.76,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0005:gold_park_admission__single__invalid__0005",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.942,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0006:gold_park_admission__single__invalid__0006",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.788,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0007:gold_park_admission__single__invalid__0007",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.775,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0008:gold_park_admission__single__invalid__0008",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.7,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0009:gold_park_admission__single__invalid__0009",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.977,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0010:gold_park_admission__single__invalid__0010",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.773,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0011:gold_park_admission__single__invalid__0011",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.995,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0012:gold_park_admission__single__invalid__0012",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.887,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0013:gold_park_admission__single__invalid__0013",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.943,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0014:gold_park_admission__single__invalid__0014",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.795,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0015:gold_park_admission__single__invalid__0015",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.89,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0016:gold_park_admission__single__invalid__0016",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.913,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0017:gold_park_admission__single__invalid__0017",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.976,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0018:gold_park_admission__single__invalid__0018",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.788,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__invalid__0019:gold_park_admission__single__invalid__0019",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.849,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0000:gold_park_admission__single__satisfiable_but_not_entailed__0000",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.908,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0001:gold_park_admission__single__satisfiable_but_not_entailed__0001",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.079,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0002:gold_park_admission__single__satisfiable_but_not_entailed__0002",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.962,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0003:gold_park_admission__single__satisfiable_but_not_entailed__0003",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.127,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0004:gold_park_admission__single__satisfiable_but_not_entailed__0004",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.999,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0005:gold_park_admission__single__satisfiable_but_not_entailed__0005",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.304,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0006:gold_park_admission__single__satisfiable_but_not_entailed__0006",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.273,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0007:gold_park_admission__single__satisfiable_but_not_entailed__0007",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.962,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0008:gold_park_admission__single__satisfiable_but_not_entailed__0008",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.014,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0009:gold_park_admission__single__satisfiable_but_not_entailed__0009",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.023,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0010:gold_park_admission__single__satisfiable_but_not_entailed__0010",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.006,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0011:gold_park_admission__single__satisfiable_but_not_entailed__0011",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.957,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0012:gold_park_admission__single__satisfiable_but_not_entailed__0012",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.066,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0013:gold_park_admission__single__satisfiable_but_not_entailed__0013",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.884,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0014:gold_park_admission__single__satisfiable_but_not_entailed__0014",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.155,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0015:gold_park_admission__single__satisfiable_but_not_entailed__0015",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.063,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0016:gold_park_admission__single__satisfiable_but_not_entailed__0016",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.98,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0017:gold_park_admission__single__satisfiable_but_not_entailed__0017",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.899,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0018:gold_park_admission__single__satisfiable_but_not_entailed__0018",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.965,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__satisfiable_but_not_entailed__0019:gold_park_admission__single__satisfiable_but_not_entailed__0019",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.088,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0000:gold_park_admission__single__valid__0000",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.695,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0001:gold_park_admission__single__valid__0001",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.769,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0002:gold_park_admission__single__valid__0002",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.555,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0003:gold_park_admission__single__valid__0003",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.76,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0004:gold_park_admission__single__valid__0004",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.872,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0005:gold_park_admission__single__valid__0005",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.723,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0006:gold_park_admission__single__valid__0006",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.516,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0007:gold_park_admission__single__valid__0007",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.496,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0008:gold_park_admission__single__valid__0008",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.461,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0009:gold_park_admission__single__valid__0009",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.633,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0010:gold_park_admission__single__valid__0010",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.584,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0011:gold_park_admission__single__valid__0011",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.514,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0012:gold_park_admission__single__valid__0012",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.512,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0013:gold_park_admission__single__valid__0013",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.499,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0014:gold_park_admission__single__valid__0014",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.498,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0015:gold_park_admission__single__valid__0015",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.606,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0016:gold_park_admission__single__valid__0016",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.57,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0017:gold_park_admission__single__valid__0017",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.578,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0018:gold_park_admission__single__valid__0018",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.545,
+        "correct": true
+      },
+      {
+        "case_id": "park_admission__single__valid__0019:gold_park_admission__single__valid__0019",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.572,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0000:gold_product_returns__multi__0000_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.187,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0000:gold_product_returns__multi__0000_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.867,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0001:gold_product_returns__multi__0001_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.694,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0001:gold_product_returns__multi__0001_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.12,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0002:gold_product_returns__multi__0002_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.39,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0002:gold_product_returns__multi__0002_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.811,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0003:gold_product_returns__multi__0003_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.485,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0003:gold_product_returns__multi__0003_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.742,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0004:gold_product_returns__multi__0004_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.41,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0004:gold_product_returns__multi__0004_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.812,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0005:gold_product_returns__multi__0005_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.465,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0005:gold_product_returns__multi__0005_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.737,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0006:gold_product_returns__multi__0006_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.423,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0006:gold_product_returns__multi__0006_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.786,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0007:gold_product_returns__multi__0007_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.566,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0007:gold_product_returns__multi__0007_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.729,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0008:gold_product_returns__multi__0008_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.362,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0008:gold_product_returns__multi__0008_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.772,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0009:gold_product_returns__multi__0009_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.743,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0009:gold_product_returns__multi__0009_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.783,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0010:gold_product_returns__multi__0010_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.541,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0010:gold_product_returns__multi__0010_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.798,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0011:gold_product_returns__multi__0011_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.481,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0011:gold_product_returns__multi__0011_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.723,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0012:gold_product_returns__multi__0012_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.454,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0012:gold_product_returns__multi__0012_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.847,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0013:gold_product_returns__multi__0013_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.465,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0013:gold_product_returns__multi__0013_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.76,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0014:gold_product_returns__multi__0014_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.395,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0014:gold_product_returns__multi__0014_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.736,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0015:gold_product_returns__multi__0015_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.429,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0015:gold_product_returns__multi__0015_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.683,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0016:gold_product_returns__multi__0016_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.509,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0016:gold_product_returns__multi__0016_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.749,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0017:gold_product_returns__multi__0017_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.448,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0017:gold_product_returns__multi__0017_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.918,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0018:gold_product_returns__multi__0018_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.884,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0018:gold_product_returns__multi__0018_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.875,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0019:gold_product_returns__multi__0019_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.704,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__multi__0019:gold_product_returns__multi__0019_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.734,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0000:gold_product_returns__single__impossible_premises__0000",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.278,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0001:gold_product_returns__single__impossible_premises__0001",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.355,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0002:gold_product_returns__single__impossible_premises__0002",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.166,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0003:gold_product_returns__single__impossible_premises__0003",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.13,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0004:gold_product_returns__single__impossible_premises__0004",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.093,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0005:gold_product_returns__single__impossible_premises__0005",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.095,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0006:gold_product_returns__single__impossible_premises__0006",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.119,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0007:gold_product_returns__single__impossible_premises__0007",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.147,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0008:gold_product_returns__single__impossible_premises__0008",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.17,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0009:gold_product_returns__single__impossible_premises__0009",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.113,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0010:gold_product_returns__single__impossible_premises__0010",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.98,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0011:gold_product_returns__single__impossible_premises__0011",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.335,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0012:gold_product_returns__single__impossible_premises__0012",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.164,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0013:gold_product_returns__single__impossible_premises__0013",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.122,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0014:gold_product_returns__single__impossible_premises__0014",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.152,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0015:gold_product_returns__single__impossible_premises__0015",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.112,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0016:gold_product_returns__single__impossible_premises__0016",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.188,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0017:gold_product_returns__single__impossible_premises__0017",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.127,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0018:gold_product_returns__single__impossible_premises__0018",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.143,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__impossible_premises__0019:gold_product_returns__single__impossible_premises__0019",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 2.078,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0000:gold_product_returns__single__invalid__0000",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.877,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0001:gold_product_returns__single__invalid__0001",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.76,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0002:gold_product_returns__single__invalid__0002",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.751,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0003:gold_product_returns__single__invalid__0003",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.748,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0004:gold_product_returns__single__invalid__0004",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.673,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0005:gold_product_returns__single__invalid__0005",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.733,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0006:gold_product_returns__single__invalid__0006",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.592,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0007:gold_product_returns__single__invalid__0007",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.675,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0008:gold_product_returns__single__invalid__0008",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.656,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0009:gold_product_returns__single__invalid__0009",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.742,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0010:gold_product_returns__single__invalid__0010",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.637,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0011:gold_product_returns__single__invalid__0011",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.678,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0012:gold_product_returns__single__invalid__0012",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.568,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0013:gold_product_returns__single__invalid__0013",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.655,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0014:gold_product_returns__single__invalid__0014",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.602,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0015:gold_product_returns__single__invalid__0015",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.645,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0016:gold_product_returns__single__invalid__0016",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.572,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0017:gold_product_returns__single__invalid__0017",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.666,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0018:gold_product_returns__single__invalid__0018",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.596,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__invalid__0019:gold_product_returns__single__invalid__0019",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.662,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0000:gold_product_returns__single__satisfiable_but_not_entailed__0000",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.741,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0001:gold_product_returns__single__satisfiable_but_not_entailed__0001",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.955,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0002:gold_product_returns__single__satisfiable_but_not_entailed__0002",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.788,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0003:gold_product_returns__single__satisfiable_but_not_entailed__0003",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.773,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0004:gold_product_returns__single__satisfiable_but_not_entailed__0004",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.722,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0005:gold_product_returns__single__satisfiable_but_not_entailed__0005",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.749,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0006:gold_product_returns__single__satisfiable_but_not_entailed__0006",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.718,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0007:gold_product_returns__single__satisfiable_but_not_entailed__0007",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.729,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0008:gold_product_returns__single__satisfiable_but_not_entailed__0008",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.755,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0009:gold_product_returns__single__satisfiable_but_not_entailed__0009",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.979,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0010:gold_product_returns__single__satisfiable_but_not_entailed__0010",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.812,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0011:gold_product_returns__single__satisfiable_but_not_entailed__0011",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.813,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0012:gold_product_returns__single__satisfiable_but_not_entailed__0012",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.778,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0013:gold_product_returns__single__satisfiable_but_not_entailed__0013",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.851,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0014:gold_product_returns__single__satisfiable_but_not_entailed__0014",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.838,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0015:gold_product_returns__single__satisfiable_but_not_entailed__0015",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.753,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0016:gold_product_returns__single__satisfiable_but_not_entailed__0016",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.803,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0017:gold_product_returns__single__satisfiable_but_not_entailed__0017",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.824,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0018:gold_product_returns__single__satisfiable_but_not_entailed__0018",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.781,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__satisfiable_but_not_entailed__0019:gold_product_returns__single__satisfiable_but_not_entailed__0019",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.828,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0000:gold_product_returns__single__valid__0000",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.552,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0001:gold_product_returns__single__valid__0001",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.581,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0002:gold_product_returns__single__valid__0002",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.492,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0003:gold_product_returns__single__valid__0003",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.526,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0004:gold_product_returns__single__valid__0004",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.475,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0005:gold_product_returns__single__valid__0005",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.531,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0006:gold_product_returns__single__valid__0006",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.508,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0007:gold_product_returns__single__valid__0007",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.488,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0008:gold_product_returns__single__valid__0008",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.419,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0009:gold_product_returns__single__valid__0009",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.427,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0010:gold_product_returns__single__valid__0010",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.826,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0011:gold_product_returns__single__valid__0011",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.854,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0012:gold_product_returns__single__valid__0012",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.487,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0013:gold_product_returns__single__valid__0013",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.47,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0014:gold_product_returns__single__valid__0014",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.451,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0015:gold_product_returns__single__valid__0015",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.598,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0016:gold_product_returns__single__valid__0016",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.466,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0017:gold_product_returns__single__valid__0017",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.566,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0018:gold_product_returns__single__valid__0018",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.489,
+        "correct": true
+      },
+      {
+        "case_id": "product_returns__single__valid__0019:gold_product_returns__single__valid__0019",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.566,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0000:gold_student_aid__multi__0000_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.633,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0000:gold_student_aid__multi__0000_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.914,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0001:gold_student_aid__multi__0001_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.643,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0001:gold_student_aid__multi__0001_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.915,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0002:gold_student_aid__multi__0002_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.577,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0002:gold_student_aid__multi__0002_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.859,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0003:gold_student_aid__multi__0003_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.516,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0003:gold_student_aid__multi__0003_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.82,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0004:gold_student_aid__multi__0004_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.497,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0004:gold_student_aid__multi__0004_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.967,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0005:gold_student_aid__multi__0005_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.611,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0005:gold_student_aid__multi__0005_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.81,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0006:gold_student_aid__multi__0006_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.498,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0006:gold_student_aid__multi__0006_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.866,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0007:gold_student_aid__multi__0007_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.516,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0007:gold_student_aid__multi__0007_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.839,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0008:gold_student_aid__multi__0008_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.609,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0008:gold_student_aid__multi__0008_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.86,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0009:gold_student_aid__multi__0009_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.593,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0009:gold_student_aid__multi__0009_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.132,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0010:gold_student_aid__multi__0010_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.304,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0010:gold_student_aid__multi__0010_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.924,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0011:gold_student_aid__multi__0011_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.523,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0011:gold_student_aid__multi__0011_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.075,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0012:gold_student_aid__multi__0012_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.516,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0012:gold_student_aid__multi__0012_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.832,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0013:gold_student_aid__multi__0013_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.572,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0013:gold_student_aid__multi__0013_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.841,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0014:gold_student_aid__multi__0014_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.453,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0014:gold_student_aid__multi__0014_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.859,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0015:gold_student_aid__multi__0015_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.504,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0015:gold_student_aid__multi__0015_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.84,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0016:gold_student_aid__multi__0016_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.513,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0016:gold_student_aid__multi__0016_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.803,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0017:gold_student_aid__multi__0017_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.556,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0017:gold_student_aid__multi__0017_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.878,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0018:gold_student_aid__multi__0018_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.602,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0018:gold_student_aid__multi__0018_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.859,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0019:gold_student_aid__multi__0019_1",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.5,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__multi__0019:gold_student_aid__multi__0019_2",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.849,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0000:gold_student_aid__single__impossible_premises__0000",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.856,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0001:gold_student_aid__single__impossible_premises__0001",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.799,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0002:gold_student_aid__single__impossible_premises__0002",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.773,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0003:gold_student_aid__single__impossible_premises__0003",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.787,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0004:gold_student_aid__single__impossible_premises__0004",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.802,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0005:gold_student_aid__single__impossible_premises__0005",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.814,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0006:gold_student_aid__single__impossible_premises__0006",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.799,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0007:gold_student_aid__single__impossible_premises__0007",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.799,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0008:gold_student_aid__single__impossible_premises__0008",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.846,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0009:gold_student_aid__single__impossible_premises__0009",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.818,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0010:gold_student_aid__single__impossible_premises__0010",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.806,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0011:gold_student_aid__single__impossible_premises__0011",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.802,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0012:gold_student_aid__single__impossible_premises__0012",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.818,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0013:gold_student_aid__single__impossible_premises__0013",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.787,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0014:gold_student_aid__single__impossible_premises__0014",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.832,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0015:gold_student_aid__single__impossible_premises__0015",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.809,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0016:gold_student_aid__single__impossible_premises__0016",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.954,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0017:gold_student_aid__single__impossible_premises__0017",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.808,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0018:gold_student_aid__single__impossible_premises__0018",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.77,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__impossible_premises__0019:gold_student_aid__single__impossible_premises__0019",
+        "expected_finding": "IMPOSSIBLE_PREMISES",
+        "actual_finding": "IMPOSSIBLE_PREMISES",
+        "latency_ms": 1.795,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0000:gold_student_aid__single__invalid__0000",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.837,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0001:gold_student_aid__single__invalid__0001",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.848,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0002:gold_student_aid__single__invalid__0002",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.794,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0003:gold_student_aid__single__invalid__0003",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.851,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0004:gold_student_aid__single__invalid__0004",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.956,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0005:gold_student_aid__single__invalid__0005",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.878,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0006:gold_student_aid__single__invalid__0006",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.773,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0007:gold_student_aid__single__invalid__0007",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.804,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0008:gold_student_aid__single__invalid__0008",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.775,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0009:gold_student_aid__single__invalid__0009",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.805,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0010:gold_student_aid__single__invalid__0010",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.753,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0011:gold_student_aid__single__invalid__0011",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.847,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0012:gold_student_aid__single__invalid__0012",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.806,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0013:gold_student_aid__single__invalid__0013",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.863,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0014:gold_student_aid__single__invalid__0014",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.923,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0015:gold_student_aid__single__invalid__0015",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.857,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0016:gold_student_aid__single__invalid__0016",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 4.08,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0017:gold_student_aid__single__invalid__0017",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.818,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0018:gold_student_aid__single__invalid__0018",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.825,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__invalid__0019:gold_student_aid__single__invalid__0019",
+        "expected_finding": "INVALID",
+        "actual_finding": "INVALID",
+        "latency_ms": 3.807,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0000:gold_student_aid__single__satisfiable_but_not_entailed__0000",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.013,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0001:gold_student_aid__single__satisfiable_but_not_entailed__0001",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.996,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0002:gold_student_aid__single__satisfiable_but_not_entailed__0002",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.051,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0003:gold_student_aid__single__satisfiable_but_not_entailed__0003",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.91,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0004:gold_student_aid__single__satisfiable_but_not_entailed__0004",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.924,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0005:gold_student_aid__single__satisfiable_but_not_entailed__0005",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 3.148,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0006:gold_student_aid__single__satisfiable_but_not_entailed__0006",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.92,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0007:gold_student_aid__single__satisfiable_but_not_entailed__0007",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.883,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0008:gold_student_aid__single__satisfiable_but_not_entailed__0008",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.924,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0009:gold_student_aid__single__satisfiable_but_not_entailed__0009",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.928,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0010:gold_student_aid__single__satisfiable_but_not_entailed__0010",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.92,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0011:gold_student_aid__single__satisfiable_but_not_entailed__0011",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.913,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0012:gold_student_aid__single__satisfiable_but_not_entailed__0012",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.915,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0013:gold_student_aid__single__satisfiable_but_not_entailed__0013",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.947,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0014:gold_student_aid__single__satisfiable_but_not_entailed__0014",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.907,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0015:gold_student_aid__single__satisfiable_but_not_entailed__0015",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.889,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0016:gold_student_aid__single__satisfiable_but_not_entailed__0016",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.941,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0017:gold_student_aid__single__satisfiable_but_not_entailed__0017",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.91,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0018:gold_student_aid__single__satisfiable_but_not_entailed__0018",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.898,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__satisfiable_but_not_entailed__0019:gold_student_aid__single__satisfiable_but_not_entailed__0019",
+        "expected_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "actual_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "latency_ms": 2.912,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0000:gold_student_aid__single__valid__0000",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 7.058,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0001:gold_student_aid__single__valid__0001",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.263,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0002:gold_student_aid__single__valid__0002",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.875,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0003:gold_student_aid__single__valid__0003",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.686,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0004:gold_student_aid__single__valid__0004",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.476,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0005:gold_student_aid__single__valid__0005",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.6,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0006:gold_student_aid__single__valid__0006",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.596,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0007:gold_student_aid__single__valid__0007",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.525,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0008:gold_student_aid__single__valid__0008",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.626,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0009:gold_student_aid__single__valid__0009",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.766,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0010:gold_student_aid__single__valid__0010",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.02,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0011:gold_student_aid__single__valid__0011",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.854,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0012:gold_student_aid__single__valid__0012",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.593,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0013:gold_student_aid__single__valid__0013",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.574,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0014:gold_student_aid__single__valid__0014",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.566,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0015:gold_student_aid__single__valid__0015",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.581,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0016:gold_student_aid__single__valid__0016",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 5.596,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0017:gold_student_aid__single__valid__0017",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.873,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0018:gold_student_aid__single__valid__0018",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.735,
+        "correct": true
+      },
+      {
+        "case_id": "student_aid__single__valid__0019:gold_student_aid__single__valid__0019",
+        "expected_finding": "VALID",
+        "actual_finding": "VALID",
+        "latency_ms": 4.778,
+        "correct": true
+      }
+    ]
+  },
+  "release_gate_passed": true,
+  "release_gate_failures": [],
+  "elapsed_ms": 13059.147,
+  "failures": []
+}

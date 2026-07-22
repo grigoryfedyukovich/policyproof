@@ -12,6 +12,7 @@ from app.policy_builder.builds import (
     SpanBuildJob,
     submit_span_proposal,
 )
+from app.policy_builder.intake import PolicyUnitIntakeError
 
 
 class WorkerRepository(BuildRepository, Protocol):
@@ -118,11 +119,11 @@ class PolicyBuildWorker:
                 status=failed.status.value,
                 detail=str(error),
             )
-        except Exception as error:
+        except PolicyUnitIntakeError as error:
             failed = self.repository.fail_span_job(
                 job_id=job.job_id,
                 worker_id=self.worker_id,
-                error=f"{type(error).__name__}: {error}",
+                error=str(error),
                 actor=self.worker_id,
             )
             return WorkerIterationResult(

@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 from typing import Any, cast
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from app import __version__
 from app.compiler.smtlib_compiler import policy_to_smt2
 from app.documents.models import NormalizedDocument
 from app.documents.normalization import normalize_document
@@ -18,6 +19,7 @@ from app.domain.api_models import (
     EvaluationRunRequest,
     IsolatedVerificationRequest,
     LintRequest,
+    PilotBenchmarkRunRequest,
     PolicyBuildCreateRequest,
     PolicySemanticDiffRequest,
     PolicyTestGenerateRequest,
@@ -56,6 +58,7 @@ from app.evaluation.certification import (
     run_translation_certification_replay,
 )
 from app.evaluation.harness import EvaluationReport, run_evaluation
+from app.evaluation.pilot import PilotBenchmarkReport, run_pilot_benchmark
 from app.llm.intake import TranslationIntakeError, parse_translation_output
 from app.llm.provider import FixtureStructuredOutputProvider
 from app.llm.schemas import PolicyUnitEnvelope
@@ -93,7 +96,8 @@ from app.runtime.isolation import (
     IsolatedTaskRunner,
     IsolationLimits,
 )
-from app.security.auth import Principal, Role
+from app.security.auth import Permission, Principal, Role
+from app.security.dependencies import require_permission
 from app.storage.sqlite import (
     PublicationError,
     StorageConflictError,
@@ -167,12 +171,16 @@ def health() -> dict[str, str]:
     return {
         "status": "ok",
         "dsl_version": "0.1",
-        "application_version": "0.5.0",
-        "checkpoint_version": "0.6.0",
+        "application_version": __version__,
+        "checkpoint_version": "0.7.0",
     }
 
 
-@router.post("/verifications", response_model=VerificationResult)
+@router.post(
+    "/verifications",
+    response_model=VerificationResult,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def verify(request: VerificationRequest) -> VerificationResult:
     return verify_claim(
         request.policy_model,
@@ -183,7 +191,7 @@ def verify(request: VerificationRequest) -> VerificationResult:
     )
 
 
-@router.post("/policy-models/lint")
+@router.post("/policy-models/lint", dependencies=[Depends(require_permission(Permission.VERIFY))])
 def lint(request: LintRequest) -> dict[str, list[LintFinding]]:
     return {
         "findings": lint_module(
@@ -193,17 +201,25 @@ def lint(request: LintRequest) -> dict[str, list[LintFinding]]:
     }
 
 
-@router.post("/policy-models/render", response_model=RenderResponse)
+@router.post(
+    "/policy-models/render",
+    response_model=RenderResponse,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def render(request: RenderRequest) -> RenderResponse:
     return RenderResponse(text=render_module(request.policy_model))
 
 
-@router.post("/policy-models/smtlib", response_model=RenderResponse)
+@router.post(
+    "/policy-models/smtlib",
+    response_model=RenderResponse,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def render_smtlib(request: RenderRequest) -> RenderResponse:
     return RenderResponse(text=policy_to_smt2(request.policy_model))
 
 
-@router.post("/translations/cluster")
+@router.post("/translations/cluster", dependencies=[Depends(require_permission(Permission.VERIFY))])
 def cluster(request: AgreementRequest) -> dict[str, list[AgreementResult]]:
     try:
         clusters = cluster_claims(
@@ -218,7 +234,9 @@ def cluster(request: AgreementRequest) -> dict[str, list[AgreementResult]]:
     return {"clusters": clusters}
 
 
-@router.post("/translations/validate")
+@router.post(
+    "/translations/validate", dependencies=[Depends(require_permission(Permission.VERIFY))]
+)
 def validate_translation(
     request: TranslationValidationRequest,
 ) -> dict[str, Any]:
@@ -239,7 +257,11 @@ def validate_translation(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-@router.post("/verifications/ensemble", response_model=EnsembleVerificationResult)
+@router.post(
+    "/verifications/ensemble",
+    response_model=EnsembleVerificationResult,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def verify_ensemble(request: EnsembleRequest) -> EnsembleVerificationResult:
     try:
         return verify_translation_ensemble(
@@ -257,6 +279,7 @@ def verify_ensemble(request: EnsembleRequest) -> EnsembleVerificationResult:
 @router.post(
     "/verifications/ensemble-batch",
     response_model=BatchEnsembleResult,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
 )
 def verify_ensemble_batch(request: EnsembleRequest) -> BatchEnsembleResult:
     try:
@@ -272,7 +295,12 @@ def verify_ensemble_batch(request: EnsembleRequest) -> BatchEnsembleResult:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-@router.post("/documents", status_code=201, response_model=NormalizedDocument)
+@router.post(
+    "/documents",
+    status_code=201,
+    response_model=NormalizedDocument,
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def ingest_document(
     body: DocumentIngestRequest,
     request: Request,
@@ -291,7 +319,12 @@ def ingest_document(
     return document
 
 
-@router.post("/documents/structured", status_code=201, response_model=StructuredDocument)
+@router.post(
+    "/documents/structured",
+    status_code=201,
+    response_model=StructuredDocument,
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def ingest_structured_document(
     body: StructuredDocumentIngestRequest,
     request: Request,
@@ -305,7 +338,7 @@ def ingest_structured_document(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-@router.get("/documents")
+@router.get("/documents", dependencies=[Depends(require_permission(Permission.READ))])
 def list_documents(
     request: Request,
     limit: int = Query(default=100, ge=1, le=500),
@@ -313,7 +346,11 @@ def list_documents(
     return {"documents": _repo(request).list_documents(limit=limit)}
 
 
-@router.get("/documents/{document_id}/structure", response_model=StructuredDocument)
+@router.get(
+    "/documents/{document_id}/structure",
+    response_model=StructuredDocument,
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
 def get_document_structure(document_id: str, request: Request) -> StructuredDocument:
     try:
         return _repo(request).get_structured_document(document_id)
@@ -324,7 +361,11 @@ def get_document_structure(document_id: str, request: Request) -> StructuredDocu
         ) from error
 
 
-@router.get("/documents/{document_id}", response_model=NormalizedDocument)
+@router.get(
+    "/documents/{document_id}",
+    response_model=NormalizedDocument,
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
 def get_document(document_id: str, request: Request) -> NormalizedDocument:
     try:
         return _repo(request).get_document(document_id)
@@ -335,12 +376,14 @@ def get_document(document_id: str, request: Request) -> NormalizedDocument:
         ) from error
 
 
-@router.get("/schemas/policy-unit")
+@router.get("/schemas/policy-unit", dependencies=[Depends(require_permission(Permission.READ))])
 def policy_unit_schema() -> dict[str, Any]:
     return PolicyUnitEnvelope.model_json_schema()
 
 
-@router.post("/policy-units/diagnose")
+@router.post(
+    "/policy-units/diagnose", dependencies=[Depends(require_permission(Permission.EDIT_POLICY))]
+)
 def diagnose_unit(
     body: PolicyUnitDiagnoseRequest,
     request: Request,
@@ -365,7 +408,9 @@ def diagnose_unit(
     }
 
 
-@router.post("/policy-units/validate")
+@router.post(
+    "/policy-units/validate", dependencies=[Depends(require_permission(Permission.EDIT_POLICY))]
+)
 def validate_unit(
     body: PolicyUnitDiagnoseRequest,
     request: Request,
@@ -395,7 +440,11 @@ def validate_unit(
     }
 
 
-@router.post("/policy-models/versions", status_code=201)
+@router.post(
+    "/policy-models/versions",
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def create_policy_version(
     body: PolicyVersionCreateRequest,
     request: Request,
@@ -416,7 +465,10 @@ def create_policy_version(
     return _version_payload(version)
 
 
-@router.get("/policy-models/{model_id}/versions")
+@router.get(
+    "/policy-models/{model_id}/versions",
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
 def list_policy_versions(
     model_id: str,
     request: Request,
@@ -431,6 +483,7 @@ def list_policy_versions(
 @router.get(
     "/policy-models/versions/{version_id}/readiness",
     response_model=PublicationReadiness,
+    dependencies=[Depends(require_permission(Permission.READ))],
 )
 def publication_readiness(
     version_id: str,
@@ -450,7 +503,10 @@ def publication_readiness(
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
-@router.post("/policy-models/versions/{version_id}/publish")
+@router.post(
+    "/policy-models/versions/{version_id}/publish",
+    dependencies=[Depends(require_permission(Permission.PUBLISH_POLICY))],
+)
 def publish_policy_version(
     version_id: str,
     body: PublishPolicyVersionRequest,
@@ -473,7 +529,11 @@ def publish_policy_version(
     return _version_payload(version)
 
 
-@router.post("/policy-models/{model_id}/builds", status_code=201)
+@router.post(
+    "/policy-models/{model_id}/builds",
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def create_policy_build(
     model_id: str,
     body: PolicyBuildCreateRequest,
@@ -493,7 +553,7 @@ def create_policy_build(
     return build.model_dump(mode="json")
 
 
-@router.post("/build-jobs/lease")
+@router.post("/build-jobs/lease", dependencies=[Depends(require_permission(Permission.RUN_WORKER))])
 def lease_build_job(body: SpanJobLeaseRequest, request: Request) -> dict[str, Any]:
     job = _repo(request).lease_next_span_job(
         worker_id=body.worker_id,
@@ -503,7 +563,10 @@ def lease_build_job(body: SpanJobLeaseRequest, request: Request) -> dict[str, An
     return {"job": None if job is None else job.model_dump(mode="json")}
 
 
-@router.post("/build-jobs/{job_id}/heartbeat")
+@router.post(
+    "/build-jobs/{job_id}/heartbeat",
+    dependencies=[Depends(require_permission(Permission.RUN_WORKER))],
+)
 def heartbeat_build_job(
     job_id: str,
     body: SpanJobHeartbeatRequest,
@@ -522,7 +585,9 @@ def heartbeat_build_job(
     return job.model_dump(mode="json")
 
 
-@router.post("/build-jobs/{job_id}/fail")
+@router.post(
+    "/build-jobs/{job_id}/fail", dependencies=[Depends(require_permission(Permission.RUN_WORKER))]
+)
 def fail_build_job(
     job_id: str,
     body: SpanJobFailRequest,
@@ -542,7 +607,7 @@ def fail_build_job(
     return job.model_dump(mode="json")
 
 
-@router.get("/builds/{build_id}")
+@router.get("/builds/{build_id}", dependencies=[Depends(require_permission(Permission.READ))])
 def get_policy_build(build_id: str, request: Request) -> dict[str, Any]:
     try:
         return _repo(request).get_policy_build(build_id).model_dump(mode="json")
@@ -550,7 +615,10 @@ def get_policy_build(build_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"build not found: {build_id}") from error
 
 
-@router.post("/builds/{build_id}/spans/{span_id}")
+@router.post(
+    "/builds/{build_id}/spans/{span_id}",
+    dependencies=[Depends(require_permission(Permission.RUN_WORKER))],
+)
 def submit_build_span(
     build_id: str,
     span_id: str,
@@ -570,7 +638,9 @@ def submit_build_span(
     return build.model_dump(mode="json")
 
 
-@router.post("/builds/{build_id}/compose")
+@router.post(
+    "/builds/{build_id}/compose", dependencies=[Depends(require_permission(Permission.EDIT_POLICY))]
+)
 def compose_policy_build(
     build_id: str,
     body: ComposeBuildRequest,
@@ -590,7 +660,11 @@ def compose_policy_build(
     return build.model_dump(mode="json")
 
 
-@router.post("/builds/{build_id}/versions", status_code=201)
+@router.post(
+    "/builds/{build_id}/versions",
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def create_version_from_build(
     build_id: str,
     body: CreateVersionFromBuildRequest,
@@ -615,7 +689,10 @@ def create_version_from_build(
     return _version_payload(version)
 
 
-@router.get("/policy-models/versions/{version_id}/review")
+@router.get(
+    "/policy-models/versions/{version_id}/review",
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
 def review_policy_version(version_id: str, request: Request) -> dict[str, Any]:
     repository = _repo(request)
     try:
@@ -657,7 +734,11 @@ def review_policy_version(version_id: str, request: Request) -> dict[str, Any]:
     return {"version": _version_payload(version), "rules": rules}
 
 
-@router.post("/policy-models/versions/{version_id}/rules/{rule_id}", status_code=201)
+@router.post(
+    "/policy-models/versions/{version_id}/rules/{rule_id}",
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def edit_policy_rule(
     version_id: str,
     rule_id: str,
@@ -698,6 +779,7 @@ def edit_policy_rule(
     "/policy-models/versions/{version_id}/reviews",
     status_code=201,
     response_model=ReviewDecision,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
 )
 def record_review_decision(
     version_id: str,
@@ -722,6 +804,7 @@ def record_review_decision(
 @router.get(
     "/policy-models/versions/{version_id}/reviews",
     response_model=ReviewSummary,
+    dependencies=[Depends(require_permission(Permission.READ))],
 )
 def get_review_summary(version_id: str, request: Request) -> ReviewSummary:
     try:
@@ -734,6 +817,7 @@ def get_review_summary(version_id: str, request: Request) -> ReviewSummary:
     "/policy-models/versions/{version_id}/test-suites",
     status_code=201,
     response_model=PolicyTestSuite,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
 )
 def create_policy_test_suite(
     version_id: str,
@@ -758,6 +842,7 @@ def create_policy_test_suite(
 @router.get(
     "/policy-models/versions/{version_id}/test-suites",
     response_model=list[PolicyTestSuite],
+    dependencies=[Depends(require_permission(Permission.READ))],
 )
 def list_policy_test_suites(version_id: str, request: Request) -> list[PolicyTestSuite]:
     try:
@@ -769,6 +854,7 @@ def list_policy_test_suites(version_id: str, request: Request) -> list[PolicyTes
 @router.post(
     "/policy-models/test-suites/{suite_id}/status",
     response_model=PolicyTestSuite,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
 )
 def update_policy_test_suite_status(
     suite_id: str,
@@ -789,6 +875,7 @@ def update_policy_test_suite_status(
     "/policy-models/test-suites/{suite_id}/runs",
     status_code=201,
     response_model=PolicyTestSuiteRun,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
 )
 def execute_policy_test_suite(
     suite_id: str,
@@ -805,7 +892,11 @@ def execute_policy_test_suite(
         raise HTTPException(status_code=404, detail=str(error)) from error
 
 
-@router.post("/policy-models/source-coverage", response_model=SourceCoverageReport)
+@router.post(
+    "/policy-models/source-coverage",
+    response_model=SourceCoverageReport,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def source_coverage(body: SourceCoverageRequest) -> SourceCoverageReport:
     return compute_source_coverage(
         body.document,
@@ -814,7 +905,11 @@ def source_coverage(body: SourceCoverageRequest) -> SourceCoverageReport:
     )
 
 
-@router.post("/policy-models/semantic-diff", response_model=PolicySemanticDiff)
+@router.post(
+    "/policy-models/semantic-diff",
+    response_model=PolicySemanticDiff,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def semantic_diff(body: PolicySemanticDiffRequest) -> PolicySemanticDiff:
     return compare_policy_models(
         body.before,
@@ -824,17 +919,29 @@ def semantic_diff(body: PolicySemanticDiffRequest) -> PolicySemanticDiff:
     )
 
 
-@router.post("/policy-models/tests", response_model=list[PolicyTestResult])
+@router.post(
+    "/policy-models/tests",
+    response_model=list[PolicyTestResult],
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def run_tests(body: PolicyTestRunRequest) -> list[PolicyTestResult]:
     return list(run_policy_tests(body.policy_model, body.tests, timeout_ms=body.timeout_ms))
 
 
-@router.post("/policy-models/tests/generate", response_model=GeneratedPolicyTestSuite)
+@router.post(
+    "/policy-models/tests/generate",
+    response_model=GeneratedPolicyTestSuite,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
 def generate_tests(body: PolicyTestGenerateRequest) -> GeneratedPolicyTestSuite:
     return generate_policy_tests(body.policy_model, timeout_ms=body.timeout_ms)
 
 
-@router.post("/verifications/recorded", status_code=201)
+@router.post(
+    "/verifications/recorded",
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def record_verification(
     body: RecordedVerificationRequest,
     request: Request,
@@ -870,7 +977,11 @@ def record_verification(
     }
 
 
-@router.get("/verifications/{verification_id}/bundle", response_model=VerificationBundle)
+@router.get(
+    "/verifications/{verification_id}/bundle",
+    response_model=VerificationBundle,
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
 def get_verification_bundle(
     verification_id: str,
     request: Request,
@@ -884,7 +995,11 @@ def get_verification_bundle(
         ) from error
 
 
-@router.post("/verifications/refine-replay", response_model=AnswerRefinementResult)
+@router.post(
+    "/verifications/refine-replay",
+    response_model=AnswerRefinementResult,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def refine_verification_replay(
     body: RefinementReplayRequest,
     request: Request,
@@ -959,7 +1074,11 @@ def refine_verification_replay(
     return stored.result
 
 
-@router.get("/refinements/{refinement_id}", response_model=AnswerRefinementResult)
+@router.get(
+    "/refinements/{refinement_id}",
+    response_model=AnswerRefinementResult,
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
 def get_refinement(refinement_id: str, request: Request) -> AnswerRefinementResult:
     try:
         return _repo(request).get_refinement(refinement_id).result
@@ -973,6 +1092,7 @@ def get_refinement(refinement_id: str, request: Request) -> AnswerRefinementResu
 @router.post(
     "/evaluations/translation-certification-replay",
     response_model=TranslationCertificationReport,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
 )
 def certify_translation_replay(
     body: TranslationCertificationReplayRequest,
@@ -986,7 +1106,11 @@ def certify_translation_replay(
     )
 
 
-@router.post("/evaluations/run", response_model=EvaluationReport)
+@router.post(
+    "/evaluations/run",
+    response_model=EvaluationReport,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def evaluate(body: EvaluationRunRequest) -> EvaluationReport:
     return run_evaluation(
         body.cases,
@@ -996,7 +1120,25 @@ def evaluate(body: EvaluationRunRequest) -> EvaluationReport:
     )
 
 
-@router.get("/audit-events")
+@router.post(
+    "/evaluations/pilot",
+    response_model=PilotBenchmarkReport,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
+def run_pilot_evaluation(body: PilotBenchmarkRunRequest) -> PilotBenchmarkReport:
+    try:
+        return run_pilot_benchmark(
+            body.corpus_root,
+            body.manifest_path,
+            limit=body.limit,
+            timeout_ms=body.timeout_ms,
+            high_assurance=body.high_assurance,
+        )
+    except (FileNotFoundError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get("/audit-events", dependencies=[Depends(require_permission(Permission.VIEW_AUDIT))])
 def audit_events(
     request: Request,
     aggregate_id: str | None = Query(default=None),
@@ -1012,12 +1154,14 @@ def audit_events(
     }
 
 
-@router.get("/audit-events/verify")
+@router.get(
+    "/audit-events/verify", dependencies=[Depends(require_permission(Permission.VIEW_AUDIT))]
+)
 def verify_audit_events(request: Request) -> dict[str, bool]:
     return {"chain_valid": _repo(request).verify_audit_chain(force=True)}
 
 
-@router.get("/session")
+@router.get("/session", dependencies=[Depends(require_permission(Permission.READ))])
 def session(request: Request) -> dict[str, Any]:
     principal = _principal(request)
     return {
@@ -1031,7 +1175,28 @@ def session(request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/tenants", status_code=201)
+@router.post(
+    "/session/revoke",
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
+def revoke_current_session(request: Request) -> dict[str, Any]:
+    principal = _principal(request)
+    if principal.token_id is None or principal.expires_at is None:
+        raise HTTPException(status_code=409, detail="the current session has no revocable token")
+    _repo(request).revoke_token(
+        token_id=principal.token_id,
+        user_id=principal.user_id,
+        expires_at=principal.expires_at,
+        actor=principal.user_id,
+    )
+    return {"revoked": True, "token_id": principal.token_id}
+
+
+@router.post(
+    "/tenants",
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.MANAGE_TENANT))],
+)
 def create_tenant(body: TenantCreateRequest, request: Request) -> dict[str, str]:
     _require_current_tenant(request, body.tenant_id)
     repository = request.app.state.repository
@@ -1042,7 +1207,11 @@ def create_tenant(body: TenantCreateRequest, request: Request) -> dict[str, str]
     )
 
 
-@router.post("/tenants/{tenant_id}/users", status_code=201)
+@router.post(
+    "/tenants/{tenant_id}/users",
+    status_code=201,
+    dependencies=[Depends(require_permission(Permission.MANAGE_TENANT))],
+)
 def upsert_tenant_user(
     tenant_id: str,
     body: TenantUserUpsertRequest,
@@ -1059,7 +1228,10 @@ def upsert_tenant_user(
     )
 
 
-@router.put("/tenants/{tenant_id}/users/{user_id}/membership")
+@router.put(
+    "/tenants/{tenant_id}/users/{user_id}/membership",
+    dependencies=[Depends(require_permission(Permission.MANAGE_TENANT))],
+)
 def set_tenant_membership(
     tenant_id: str,
     user_id: str,
@@ -1079,8 +1251,15 @@ def set_tenant_membership(
     )
 
 
-@router.post("/symbols/search", response_model=list[SymbolSearchHit])
-def symbol_search(body: SymbolSearchRequest) -> list[SymbolSearchHit]:
+@router.post(
+    "/symbols/search",
+    response_model=list[SymbolSearchHit],
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
+def symbol_search(body: SymbolSearchRequest, response: Response) -> list[SymbolSearchHit]:
+    response.headers["Warning"] = (
+        '299 PolicyProof "deterministic hash embeddings are an offline fallback, not a semantic model"'
+    )
     return list(
         search_symbols(
             body.policy_model,
@@ -1091,7 +1270,11 @@ def symbol_search(body: SymbolSearchRequest) -> list[SymbolSearchHit]:
     )
 
 
-@router.post("/symbols/merge-preview", response_model=MergeImpactPreview)
+@router.post(
+    "/symbols/merge-preview",
+    response_model=MergeImpactPreview,
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def symbol_merge_preview(body: SymbolMergePreviewRequest) -> MergeImpactPreview:
     try:
         return preview_symbol_merge(
@@ -1103,7 +1286,10 @@ def symbol_merge_preview(body: SymbolMergePreviewRequest) -> MergeImpactPreview:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-@router.post("/policy-models/versions/{version_id}/symbol-index")
+@router.post(
+    "/policy-models/versions/{version_id}/symbol-index",
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
 def persist_symbol_index(version_id: str, request: Request) -> dict[str, Any]:
     repository = _repo(request)
     try:
@@ -1122,10 +1308,18 @@ def persist_symbol_index(version_id: str, request: Request) -> dict[str, Any]:
         "embedding_model": embedder.model_id,
         "dimensions": embedder.dimensions,
         "record_count": count,
+        "warning": (
+            "Deterministic hash embeddings are an offline fallback and must not be "
+            "reported as production semantic embeddings."
+        ),
     }
 
 
-@router.post("/verifications/isolated", response_model=VerificationResult)
+@router.post(
+    "/verifications/isolated",
+    response_model=VerificationResult,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
 def isolated_verification(body: IsolatedVerificationRequest) -> VerificationResult:
     runner = IsolatedTaskRunner(
         limits=IsolationLimits(

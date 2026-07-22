@@ -7,7 +7,7 @@ import z3
 from pydantic import BaseModel, ConfigDict
 
 from app.compiler.evaluator import get_assignment_failures
-from app.compiler.z3_compiler import compile_expr, compile_policy, decode_model
+from app.compiler.z3_compiler import CompiledPolicy, compile_expr, compile_policy, decode_model
 from app.dsl.ast import Claim, Expr, ExprOp, PolicyModule, Rule
 from app.dsl.canonicalize import canonicalize_expr
 from app.verifier.models import Finding, VerificationResult
@@ -92,12 +92,12 @@ def run_policy_tests(
 
 def _model_for(
     module: PolicyModule,
+    compiled: CompiledPolicy,
     *,
     extra: list[z3.BoolRef],
     disabled_rule_id: str | None = None,
     timeout_ms: int,
 ) -> tuple[z3.CheckSatResult, dict[str, Any] | None]:
-    compiled = compile_policy(module)
     solver = z3.Solver()
     solver.set(timeout=timeout_ms)
     solver.add(compiled.base_constraints)
@@ -147,11 +147,13 @@ def generate_policy_tests(
         z3_assertion = compile_expr(assertion, compiled.context)
         status, satisfying = _model_for(
             module,
+            compiled,
             extra=[z3_guard, z3_assertion],
             timeout_ms=timeout_ms,
         )
         violating_status, violating = _model_for(
             module,
+            compiled,
             extra=[z3_guard, z3.Not(z3_assertion)],
             disabled_rule_id=rule.rule_id,
             timeout_ms=timeout_ms,

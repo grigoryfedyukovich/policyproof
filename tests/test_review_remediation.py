@@ -203,7 +203,7 @@ def test_permissive_quorum_with_one_intake_error_is_partial_not_ambiguous() -> N
         [output("a"), output("b"), "not json"],
         required_agreement=2,
     )
-    assert result.status == AlignmentStatus.PARTIAL
+    assert result.status == AlignmentStatus.DEGRADED
     assert result.groups[0].group.accepted
     assert result.groups[0].finding == Finding.VALID
     assert result.intake_errors

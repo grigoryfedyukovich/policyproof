@@ -123,12 +123,16 @@ class PostgresRepository(SQLiteRepository):
     def create_policy_version(self, module: Any, **kwargs: Any) -> Any:
         # Version numbers are allocated from MAX(version_number). Serialize each
         # policy model's allocator across processes to preserve monotonic versions.
+        from app.dsl.typecheck import validate_module
+
+        validate_module(module)
         with self._lock, self._connection:
             self._connection.execute(
                 "SELECT pg_advisory_xact_lock(hashtext(?))",
                 (f"policyproof_version:{module.module_id}",),
             )
-            return super().create_policy_version(module, **kwargs)
+            version_id = self._create_policy_version_unlocked(module, **kwargs)
+        return self.get_policy_version(version_id)
 
     def lease_next_span_job(
         self,

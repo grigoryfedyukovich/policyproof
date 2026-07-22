@@ -153,8 +153,10 @@ def compose_build(
     merge_decisions: tuple[MergeDecision, ...] = (),
 ) -> PolicyBuild:
     build = repository.get_policy_build(build_id)
-    if any(job.status != SpanJobStatus.ACCEPTED for job in build.jobs):
-        raise ValueError("all span jobs must be accepted before composition")
+    if build.status not in {BuildStatus.READY_TO_COMPOSE, BuildStatus.REVIEW_REQUIRED}:
+        raise ValueError("build is not ready for composition")
+    if not build.jobs or any(job.status != SpanJobStatus.ACCEPTED for job in build.jobs):
+        raise ValueError("at least one accepted span job is required before composition")
     base_module: PolicyModule | None = None
     if build.base_version_id is not None:
         base_module = repository.get_policy_version(build.base_version_id).module

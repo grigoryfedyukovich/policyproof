@@ -255,50 +255,35 @@ class TenantScopedRepository:
         self._assert("POLICY_MODEL", str(kwargs["model_id"]))
         return self.repository.load_symbol_embeddings(**kwargs)
 
+    def revoke_token(
+        self,
+        *,
+        token_id: str,
+        user_id: str,
+        expires_at: int,
+        actor: str,
+    ) -> None:
+        if user_id != actor:
+            raise ValueError("a principal may only revoke its own token")
+        self.repository.revoke_token(
+            token_id=token_id,
+            tenant_id=self.tenant_id,
+            user_id=user_id,
+            expires_at=expires_at,
+            actor=actor,
+        )
+        self._bind("TOKEN", token_id)
+
     def list_audit_events(
         self, *, aggregate_id: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
         if aggregate_id is not None:
-            # Aggregate types are not known from the URL, so only return it when any
-            # tenant resource binding matches the requested identifier.
-            owned = any(
-                aggregate_id
-                in self.repository.list_tenant_resource_ids(
-                    tenant_id=self.tenant_id, resource_type=kind
-                )
-                for kind in (
-                    "DOCUMENT",
-                    "POLICY_MODEL",
-                    "POLICY_VERSION",
-                    "POLICY_BUILD",
-                    "VERIFICATION",
-                    "REFINEMENT",
-                    "POLICY_TEST_SUITE",
-                )
-            )
-            if not owned:
+            if not self.repository.tenant_owns_any_resource_id(
+                tenant_id=self.tenant_id, resource_id=aggregate_id
+            ):
                 raise StorageNotFoundError(f"aggregate not found: {aggregate_id}")
             return self.repository.list_audit_events(aggregate_id=aggregate_id, limit=limit)
-        allowed: set[str] = set()
-        for kind in (
-            "DOCUMENT",
-            "POLICY_MODEL",
-            "POLICY_VERSION",
-            "POLICY_BUILD",
-            "VERIFICATION",
-            "REFINEMENT",
-            "POLICY_TEST_SUITE",
-        ):
-            allowed.update(
-                self.repository.list_tenant_resource_ids(
-                    tenant_id=self.tenant_id, resource_type=kind
-                )
-            )
-        return [
-            event
-            for event in self.repository.list_audit_events(limit=max(limit * 5, 500))
-            if event["aggregate_id"] in allowed
-        ][:limit]
+        return self.repository.list_audit_events_for_tenant(tenant_id=self.tenant_id, limit=limit)
 
     def verify_audit_chain(self, *, force: bool = False) -> bool:
         return self.repository.verify_audit_chain(force=force)

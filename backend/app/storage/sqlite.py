@@ -24,7 +24,7 @@ from app.policy_builder.builds import (
 )
 from app.policy_builder.composition import CompositionResult
 from app.policy_builder.coverage import compute_source_coverage
-from app.policy_builder.linting import Severity, lint_module
+from app.policy_builder.linting import LintFinding, Severity, lint_module
 from app.policy_builder.publication import PublicationReadiness
 from app.policy_builder.review import (
     ReviewDecision,
@@ -123,6 +123,7 @@ class SQLiteRepository:
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._audit_chain_cache: bool | None = None
+        self._lint_cache: dict[str, tuple[LintFinding, ...]] = {}
         self._init_schema()
 
     def close(self) -> None:
@@ -300,6 +301,16 @@ class SQLiteRepository:
             updated_at TEXT NOT NULL,
             PRIMARY KEY (tenant_id, user_id)
         );
+        CREATE TABLE IF NOT EXISTS revoked_tokens (
+            token_id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+            expires_at INTEGER NOT NULL,
+            revoked_at TEXT NOT NULL,
+            actor TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expiry
+            ON revoked_tokens(expires_at);
         CREATE TABLE IF NOT EXISTS resource_tenants (
             resource_type TEXT NOT NULL,
             resource_id TEXT NOT NULL,
@@ -558,59 +569,76 @@ class SQLiteRepository:
         parent_version_id: str | None = None,
     ) -> StoredPolicyVersion:
         validate_module(module)
-        semantic_hash = module_semantic_hash(module)
         with self._lock, self._connection:
-            self._connection.execute(
-                "INSERT OR IGNORE INTO policy_models (model_id, created_at) VALUES (?, ?)",
-                (module.module_id, _utcnow()),
-            )
-            latest = self._connection.execute(
-                "SELECT MAX(version_number) AS latest FROM policy_versions WHERE model_id = ?",
-                (module.module_id,),
-            ).fetchone()["latest"]
-            version_number = int(latest or 0) + 1
-            if parent_version_id is not None:
-                parent = self._connection.execute(
-                    "SELECT model_id FROM policy_versions WHERE version_id = ?",
-                    (parent_version_id,),
-                ).fetchone()
-                if parent is None:
-                    raise StorageNotFoundError(parent_version_id)
-                if parent["model_id"] != module.module_id:
-                    raise StorageConflictError("parent version belongs to a different policy model")
-            version_id = f"pv_{uuid.uuid4().hex}"
-            created_at = _utcnow()
-            self._connection.execute(
-                """INSERT INTO policy_versions
-                   (version_id, model_id, version_number, status, semantic_hash, payload_json,
-                    parent_version_id, actor, note, created_at, published_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
-                (
-                    version_id,
-                    module.module_id,
-                    version_number,
-                    PolicyVersionStatus.DRAFT.value,
-                    semantic_hash,
-                    module.model_dump_json(),
-                    parent_version_id,
-                    actor,
-                    note,
-                    created_at,
-                ),
-            )
-            self._append_audit_unlocked(
-                event_type="POLICY_VERSION_CREATED",
+            version_id = self._create_policy_version_unlocked(
+                module,
                 actor=actor,
-                aggregate_type="POLICY_MODEL",
-                aggregate_id=module.module_id,
-                payload={
-                    "version_id": version_id,
-                    "version_number": version_number,
-                    "semantic_hash": semantic_hash,
-                    "parent_version_id": parent_version_id,
-                },
+                note=note,
+                parent_version_id=parent_version_id,
             )
         return self.get_policy_version(version_id)
+
+    def _create_policy_version_unlocked(
+        self,
+        module: PolicyModule,
+        *,
+        actor: str,
+        note: str | None = None,
+        parent_version_id: str | None = None,
+    ) -> str:
+        """Insert a version inside an already-open repository transaction."""
+        semantic_hash = module_semantic_hash(module)
+        self._connection.execute(
+            "INSERT OR IGNORE INTO policy_models (model_id, created_at) VALUES (?, ?)",
+            (module.module_id, _utcnow()),
+        )
+        latest = self._connection.execute(
+            "SELECT MAX(version_number) AS latest FROM policy_versions WHERE model_id = ?",
+            (module.module_id,),
+        ).fetchone()["latest"]
+        version_number = int(latest or 0) + 1
+        if parent_version_id is not None:
+            parent = self._connection.execute(
+                "SELECT model_id FROM policy_versions WHERE version_id = ?",
+                (parent_version_id,),
+            ).fetchone()
+            if parent is None:
+                raise StorageNotFoundError(parent_version_id)
+            if parent["model_id"] != module.module_id:
+                raise StorageConflictError("parent version belongs to a different policy model")
+        version_id = f"pv_{uuid.uuid4().hex}"
+        created_at = _utcnow()
+        self._connection.execute(
+            """INSERT INTO policy_versions
+               (version_id, model_id, version_number, status, semantic_hash, payload_json,
+                parent_version_id, actor, note, created_at, published_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
+            (
+                version_id,
+                module.module_id,
+                version_number,
+                PolicyVersionStatus.DRAFT.value,
+                semantic_hash,
+                module.model_dump_json(),
+                parent_version_id,
+                actor,
+                note,
+                created_at,
+            ),
+        )
+        self._append_audit_unlocked(
+            event_type="POLICY_VERSION_CREATED",
+            actor=actor,
+            aggregate_type="POLICY_MODEL",
+            aggregate_id=module.module_id,
+            payload={
+                "version_id": version_id,
+                "version_number": version_number,
+                "semantic_hash": semantic_hash,
+                "parent_version_id": parent_version_id,
+            },
+        )
+        return version_id
 
     def get_policy_version(self, version_id: str) -> StoredPolicyVersion:
         with self._lock:
@@ -900,15 +928,8 @@ class SQLiteRepository:
             )
         return run
 
-    def get_latest_policy_test_run(self, suite_id: str) -> PolicyTestSuiteRun | None:
-        with self._lock:
-            row = self._connection.execute(
-                """SELECT * FROM policy_test_suite_runs
-                   WHERE suite_id = ? ORDER BY created_at DESC, run_id DESC LIMIT 1""",
-                (suite_id,),
-            ).fetchone()
-        if row is None:
-            return None
+    @staticmethod
+    def _policy_test_run_from_row(row: Any) -> PolicyTestSuiteRun:
         from app.policy_builder.testing import PolicyTestResult
 
         return PolicyTestSuiteRun(
@@ -923,6 +944,40 @@ class SQLiteRepository:
             created_at=row["created_at"],
         )
 
+    def get_latest_policy_test_run(self, suite_id: str) -> PolicyTestSuiteRun | None:
+        return self.get_latest_policy_test_runs((suite_id,)).get(suite_id)
+
+    def get_latest_policy_test_runs(
+        self, suite_ids: tuple[str, ...]
+    ) -> dict[str, PolicyTestSuiteRun]:
+        if not suite_ids:
+            return {}
+        placeholders = ",".join("?" for _ in suite_ids)
+        with self._lock:
+            rows = self._connection.execute(
+                f"""SELECT * FROM (
+                        SELECT r.*, ROW_NUMBER() OVER (
+                            PARTITION BY suite_id
+                            ORDER BY created_at DESC, run_id DESC
+                        ) AS row_rank
+                        FROM policy_test_suite_runs AS r
+                        WHERE suite_id IN ({placeholders})
+                    ) AS ranked
+                    WHERE row_rank = 1""",
+                suite_ids,
+            ).fetchall()
+        return {row["suite_id"]: self._policy_test_run_from_row(row) for row in rows}
+
+    def _lint_module_cached(self, module: PolicyModule) -> tuple[LintFinding, ...]:
+        semantic_hash = module_semantic_hash(module)
+        with self._lock:
+            cached = self._lint_cache.get(semantic_hash)
+        if cached is not None:
+            return cached
+        findings = tuple(lint_module(module))
+        with self._lock:
+            return self._lint_cache.setdefault(semantic_hash, findings)
+
     def assess_publication_readiness(
         self,
         version_id: str,
@@ -932,7 +987,7 @@ class SQLiteRepository:
         minimum_source_coverage: float = 0.95,
     ) -> PublicationReadiness:
         version = self.get_policy_version(version_id)
-        lint_findings = tuple(lint_module(version.module))
+        lint_findings = self._lint_module_cached(version.module)
         blocking = [item.message for item in lint_findings if item.severity == Severity.ERROR]
         warnings = [item.message for item in lint_findings if item.severity != Severity.ERROR]
         try:
@@ -966,9 +1021,12 @@ class SQLiteRepository:
             for suite in self.list_policy_test_suites(version_id)
             if suite.mandatory and suite.status == PolicyTestSuiteStatus.ACTIVE
         ]
+        latest_runs = self.get_latest_policy_test_runs(
+            tuple(suite.suite_id for suite in mandatory_suites)
+        )
         passing = 0
         for suite in mandatory_suites:
-            latest = self.get_latest_policy_test_run(suite.suite_id)
+            latest = latest_runs.get(suite.suite_id)
             if latest is not None and latest.passed:
                 passing += 1
             else:
@@ -1000,7 +1058,11 @@ class SQLiteRepository:
             validate_module(version.module, require_publishable=True)
         except DSLValidationError as error:
             raise PublicationError(f"policy version cannot be published: {error}") from error
-        blocking = [item for item in lint_module(version.module) if item.severity == Severity.ERROR]
+        blocking = [
+            item
+            for item in self._lint_module_cached(version.module)
+            if item.severity == Severity.ERROR
+        ]
         if blocking:
             raise PublicationError(
                 "policy version cannot be published: "
@@ -1020,8 +1082,11 @@ class SQLiteRepository:
             raise PublicationError(
                 "policy version cannot be published: no active mandatory policy test suite"
             )
+        latest_runs = self.get_latest_policy_test_runs(
+            tuple(suite.suite_id for suite in mandatory_suites)
+        )
         for suite in mandatory_suites:
-            latest_run = self.get_latest_policy_test_run(suite.suite_id)
+            latest_run = latest_runs.get(suite.suite_id)
             if latest_run is None or not latest_run.passed:
                 raise PublicationError(
                     f"policy version cannot be published: mandatory suite {suite.suite_id} has no passing latest run"
@@ -1721,6 +1786,47 @@ class SQLiteRepository:
             )
         return run_id
 
+    @staticmethod
+    def _audit_event_from_row(row: Any) -> dict[str, Any]:
+        return {
+            "sequence": row["sequence"],
+            "event_id": row["event_id"],
+            "occurred_at": row["occurred_at"],
+            "event_type": row["event_type"],
+            "actor": row["actor"],
+            "aggregate_type": row["aggregate_type"],
+            "aggregate_id": row["aggregate_id"],
+            "payload": json.loads(row["payload_json"]),
+            "previous_hash": row["previous_hash"],
+            "event_hash": row["event_hash"],
+        }
+
+    def list_audit_events_for_tenant(
+        self, *, tenant_id: str, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        if limit < 1 or limit > 10_000:
+            raise ValueError("limit must be between 1 and 10000")
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT DISTINCT a.*
+                   FROM audit_events AS a
+                   INNER JOIN resource_tenants AS r ON r.resource_id = a.aggregate_id
+                   WHERE r.tenant_id = ?
+                   ORDER BY a.sequence DESC
+                   LIMIT ?""",
+                (tenant_id, limit),
+            ).fetchall()
+        return [self._audit_event_from_row(row) for row in rows]
+
+    def tenant_owns_any_resource_id(self, *, tenant_id: str, resource_id: str) -> bool:
+        with self._lock:
+            row = self._connection.execute(
+                """SELECT 1 FROM resource_tenants
+                   WHERE tenant_id = ? AND resource_id = ? LIMIT 1""",
+                (tenant_id, resource_id),
+            ).fetchone()
+        return row is not None
+
     def list_audit_events(
         self, *, aggregate_id: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
@@ -1733,21 +1839,7 @@ class SQLiteRepository:
         params.append(limit)
         with self._lock:
             rows = self._connection.execute(query, params).fetchall()
-        return [
-            {
-                "sequence": row["sequence"],
-                "event_id": row["event_id"],
-                "occurred_at": row["occurred_at"],
-                "event_type": row["event_type"],
-                "actor": row["actor"],
-                "aggregate_type": row["aggregate_type"],
-                "aggregate_id": row["aggregate_id"],
-                "payload": json.loads(row["payload_json"]),
-                "previous_hash": row["previous_hash"],
-                "event_hash": row["event_hash"],
-            }
-            for row in rows
-        ]
+        return [self._audit_event_from_row(row) for row in rows]
 
     def verify_audit_chain(self, *, force: bool = False) -> bool:
         with self._lock:
@@ -1942,6 +2034,54 @@ class SQLiteRepository:
             "updated_at": row["updated_at"],
         }
 
+    def revoke_token(
+        self,
+        *,
+        token_id: str,
+        tenant_id: str,
+        user_id: str,
+        expires_at: int,
+        actor: str,
+    ) -> None:
+        if not token_id.strip():
+            raise ValueError("token_id is required")
+        now_epoch = int(datetime.now(UTC).timestamp())
+        with self._lock, self._connection:
+            self._connection.execute(
+                "DELETE FROM revoked_tokens WHERE expires_at < ?",
+                (now_epoch,),
+            )
+            self._connection.execute(
+                """INSERT INTO revoked_tokens
+                   (token_id, tenant_id, user_id, expires_at, revoked_at, actor)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(token_id) DO UPDATE SET
+                       expires_at = excluded.expires_at,
+                       revoked_at = excluded.revoked_at,
+                       actor = excluded.actor""",
+                (token_id, tenant_id, user_id, expires_at, _utcnow(), actor),
+            )
+            self._append_audit_unlocked(
+                event_type="TOKEN_REVOKED",
+                actor=actor,
+                aggregate_type="TOKEN",
+                aggregate_id=token_id,
+                payload={
+                    "token_id": token_id,
+                    "tenant_id": tenant_id,
+                    "expires_at": expires_at,
+                },
+            )
+
+    def is_token_revoked(self, token_id: str, *, now: int | None = None) -> bool:
+        current = int(datetime.now(UTC).timestamp()) if now is None else now
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT 1 FROM revoked_tokens WHERE token_id = ? AND expires_at >= ?",
+                (token_id, current),
+            ).fetchone()
+        return row is not None
+
     def bind_resource_tenant(
         self,
         *,
@@ -2018,16 +2158,15 @@ class SQLiteRepository:
                 vector = tuple(float(value) for value in record.vector)
                 text_hash = hashlib.sha256(record.text.encode("utf-8")).hexdigest()
                 self._connection.execute(
-                    """DELETE FROM symbol_embeddings
-                       WHERE model_id = ? AND policy_semantic_hash = ?
-                         AND symbol_id = ? AND embedding_model = ?""",
-                    (model_id, policy_semantic_hash, record.symbol_id, record.embedding_model),
-                )
-                self._connection.execute(
                     """INSERT INTO symbol_embeddings
                        (model_id, policy_semantic_hash, symbol_id, embedding_model,
                         dimensions, vector_json, text_sha256, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(model_id, policy_semantic_hash, symbol_id, embedding_model)
+                       DO UPDATE SET dimensions = excluded.dimensions,
+                                     vector_json = excluded.vector_json,
+                                     text_sha256 = excluded.text_sha256,
+                                     created_at = excluded.created_at""",
                     (
                         model_id,
                         policy_semantic_hash,

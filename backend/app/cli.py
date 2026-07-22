@@ -13,6 +13,7 @@ from app.evaluation.certification import (
 )
 from app.evaluation.corpus import CorpusStore, SyntheticCorpusConfig, generate_corpus
 from app.evaluation.corpus_runner import run_corpus_regression
+from app.evaluation.pilot import generate_pilot_manifest, run_pilot_benchmark
 from app.examples import demo_claims, park_policy
 from app.llm.provider import FixtureStructuredOutputProvider
 from app.llm.schemas import AnswerRevisionEnvelope, TranslationEnvelope
@@ -257,6 +258,44 @@ def run_local_corpus_regression(path: str, *, limit: int, timeout_ms: int) -> No
         raise SystemExit(1)
 
 
+def generate_local_pilot(
+    corpus_root: str,
+    manifest_path: str,
+    *,
+    single_per_domain_finding: int,
+    multi_per_domain: int,
+    overwrite: bool,
+) -> None:
+    manifest = generate_pilot_manifest(
+        corpus_root,
+        manifest_path,
+        single_per_domain_finding=single_per_domain_finding,
+        multi_per_domain=multi_per_domain,
+        overwrite=overwrite,
+    )
+    print(manifest.model_dump_json(indent=2))
+
+
+def run_local_pilot(
+    corpus_root: str,
+    manifest_path: str,
+    *,
+    limit: int,
+    timeout_ms: int,
+    high_assurance: bool,
+) -> None:
+    report = run_pilot_benchmark(
+        corpus_root,
+        manifest_path,
+        limit=None if limit == 0 else limit,
+        timeout_ms=timeout_ms,
+        high_assurance=high_assurance,
+    )
+    print(report.model_dump_json(indent=2))
+    if not report.release_gate_passed:
+        raise SystemExit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="policyproof")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -327,6 +366,24 @@ def main() -> None:
         help="Number of stratified cases; use 0 for the complete corpus",
     )
     corpus_regression.add_argument("--timeout-ms", type=int, default=2_000)
+    pilot_generate = subparsers.add_parser(
+        "generate-pilot-benchmark",
+        help="Create a content-addressed pilot benchmark manifest from the local corpus",
+    )
+    pilot_generate.add_argument("corpus_root")
+    pilot_generate.add_argument("manifest_path")
+    pilot_generate.add_argument("--single-per-domain-finding", type=int, default=40)
+    pilot_generate.add_argument("--multi-per-domain", type=int, default=40)
+    pilot_generate.add_argument("--overwrite", action="store_true")
+    pilot_run = subparsers.add_parser(
+        "run-pilot-benchmark",
+        help="Run the pilot release gate over intake, alignment, and exact findings",
+    )
+    pilot_run.add_argument("corpus_root")
+    pilot_run.add_argument("manifest_path")
+    pilot_run.add_argument("--limit", type=int, default=0)
+    pilot_run.add_argument("--timeout-ms", type=int, default=2_000)
+    pilot_run.add_argument("--high-assurance", action="store_true")
     args = parser.parse_args()
     if args.command == "demo":
         demo()
@@ -374,6 +431,22 @@ def main() -> None:
             args.path,
             limit=args.limit,
             timeout_ms=args.timeout_ms,
+        )
+    elif args.command == "generate-pilot-benchmark":
+        generate_local_pilot(
+            args.corpus_root,
+            args.manifest_path,
+            single_per_domain_finding=args.single_per_domain_finding,
+            multi_per_domain=args.multi_per_domain,
+            overwrite=args.overwrite,
+        )
+    elif args.command == "run-pilot-benchmark":
+        run_local_pilot(
+            args.corpus_root,
+            args.manifest_path,
+            limit=args.limit,
+            timeout_ms=args.timeout_ms,
+            high_assurance=args.high_assurance,
         )
 
 

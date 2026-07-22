@@ -1,53 +1,31 @@
 from __future__ import annotations
 
 import logging
-import time
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
+from app import __version__
 from app.api.routes import router
-from app.observability.telemetry import (
-    metric_registry,
-    reset_request_context,
-    set_request_context,
-)
+from app.observability.telemetry import metric_registry
 from app.security.auth import (
-    AuthError,
     AuthSettings,
     Permission,
-    Principal,
     Role,
     TokenService,
-    principal_for_disabled_auth,
+)
+from app.security.dependencies import require_permission
+from app.security.middleware import (
+    install_authentication_middleware,
+    install_observability_middleware,
 )
 from app.storage.factory import create_repository
-from app.storage.tenant import TenantScopedRepository
 
 logger = logging.getLogger(__name__)
-
-
-def _required_permission(method: str, path: str) -> Permission:
-    if method == "GET":
-        if path.startswith("/api/audit-events"):
-            return Permission.VIEW_AUDIT
-        return Permission.READ
-    if path.startswith("/api/build-jobs"):
-        return Permission.RUN_WORKER
-    if path.endswith("/publish"):
-        return Permission.PUBLISH_POLICY
-    if "/reviews" in path or "/test-suites" in path:
-        return Permission.REVIEW_POLICY
-    if path.startswith(("/api/verifications", "/api/evaluations")):
-        return Permission.VERIFY
-    if path.startswith("/api/tenants"):
-        return Permission.MANAGE_TENANT
-    return Permission.EDIT_POLICY
 
 
 def create_app(
@@ -95,7 +73,7 @@ def create_app(
 
     application = FastAPI(
         title="PolicyProof",
-        version="0.6.0",
+        version=__version__,
         description=(
             "Typed policy DSL, solver-backed verification, tenant isolation, and operational controls."
         ),
@@ -105,112 +83,13 @@ def create_app(
     application.state.auth_settings = settings
     application.state.token_service = token_service
 
-    @application.middleware("http")
-    async def operational_middleware(request: Request, call_next):  # type: ignore[no-untyped-def]
-        request_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex}"
-        if len(request_id) > 128 or any(ord(char) < 32 for char in request_id):
-            request_id = f"req_{uuid.uuid4().hex}"
-        context_tokens = set_request_context(request_id=request_id)
-        started = time.perf_counter()
-        status_code = 500
-        principal: Principal | None = None
-
-        def reject(
-            code: int,
-            *,
-            detail: str,
-            error_code: str,
-            authenticate: bool = False,
-        ) -> JSONResponse:
-            nonlocal status_code
-            status_code = code
-            headers = {"X-Request-ID": request_id}
-            if authenticate:
-                headers["WWW-Authenticate"] = "Bearer"
-            return JSONResponse(
-                status_code=code,
-                content={"detail": detail, "error_code": error_code},
-                headers=headers,
-            )
-
-        try:
-            exempt = request.url.path in {"/", "/review", "/metrics", "/api/health"}
-            if settings.required and not exempt:
-                authorization = request.headers.get("Authorization", "")
-                scheme, separator, token = authorization.partition(" ")
-                if separator != " " or scheme.casefold() != "bearer" or not token:
-                    return reject(
-                        401,
-                        detail="Bearer authentication is required.",
-                        error_code="AUTH_REQUIRED",
-                        authenticate=True,
-                    )
-                try:
-                    principal = token_service.verify(token)
-                except AuthError as error:
-                    return reject(
-                        401,
-                        detail=str(error),
-                        error_code="INVALID_TOKEN",
-                        authenticate=True,
-                    )
-                membership = request.app.state.repository.get_tenant_membership(
-                    tenant_id=principal.tenant_id,
-                    user_id=principal.user_id,
-                )
-                if membership is None or membership["disabled"]:
-                    return reject(
-                        403,
-                        detail="Tenant membership is inactive.",
-                        error_code="MEMBERSHIP_REQUIRED",
-                    )
-                try:
-                    allowed_roles = {Role(item) for item in membership["roles"]}
-                except ValueError:
-                    return reject(
-                        403,
-                        detail="Tenant membership contains invalid roles.",
-                        error_code="MEMBERSHIP_INVALID",
-                    )
-                if not set(principal.roles).issubset(allowed_roles):
-                    return reject(
-                        403,
-                        detail="Token roles exceed the active tenant membership.",
-                        error_code="ROLE_MISMATCH",
-                    )
-            elif not exempt:
-                principal = principal_for_disabled_auth()
-
-            if principal is not None:
-                required = _required_permission(request.method, request.url.path)
-                if not principal.allows(required):
-                    return reject(
-                        403,
-                        detail=f"Permission {required.value} is required.",
-                        error_code="PERMISSION_DENIED",
-                    )
-                request.state.principal = principal
-                request.state.tenant_repository = TenantScopedRepository(
-                    request.app.state.repository, principal.tenant_id
-                )
-            response = await call_next(request)
-            status_code = response.status_code
-            response.headers["X-Request-ID"] = request_id
-            return response
-        finally:
-            duration = time.perf_counter() - started
-            route = getattr(request.scope.get("route"), "path", request.url.path)
-            status = str(status_code)
-            metric_registry.increment(
-                "policyproof_http_requests",
-                labels={"method": request.method, "route": str(route), "status": status},
-            )
-            metric_registry.observe(
-                "policyproof_http_request_duration_seconds",
-                duration,
-                labels={"method": request.method, "route": str(route), "status": status},
-            )
-            reset_request_context(context_tokens)
+    install_authentication_middleware(
+        application,
+        settings=settings,
+        token_service=token_service,
+    )
+    # Registered last so request IDs and metrics wrap authentication rejections.
+    install_observability_middleware(application)
 
     application.include_router(router)
 
@@ -264,7 +143,11 @@ def create_app(
     def review_ui() -> FileResponse:
         return FileResponse(Path(__file__).parent / "web" / "review.html")
 
-    @application.get("/metrics", include_in_schema=False)
+    @application.get(
+        "/metrics",
+        include_in_schema=False,
+        dependencies=[Depends(require_permission(Permission.VIEW_METRICS))],
+    )
     def metrics() -> PlainTextResponse:
         return PlainTextResponse(
             metric_registry.render_prometheus(),

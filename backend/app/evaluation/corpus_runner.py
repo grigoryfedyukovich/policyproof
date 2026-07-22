@@ -6,6 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.compiler.z3_compiler import CompiledPolicy, compile_policy
 from app.evaluation.corpus import CorpusCase, CorpusStore, validate_output_expectation
 from app.verifier.ensemble import verify_translation_batch_ensemble
 from app.verifier.verification import verify_claim
@@ -67,8 +68,13 @@ def run_corpus_regression(
     output_count = 0
     gold_count = 0
     selected = stratified_cases(store, limit=limit)
+    compiled_by_domain: dict[str, CompiledPolicy] = {}
     for case in selected:
         module = store.get_policy(case.domain_id)
+        compiled = compiled_by_domain.get(case.domain_id)
+        if compiled is None:
+            compiled = compile_policy(module)
+            compiled_by_domain[case.domain_id] = compiled
         outputs = store.outputs_for_case(case.case_id)
         for output in outputs:
             output_count += 1
@@ -88,6 +94,7 @@ def run_corpus_regression(
             [output.as_raw_output() for output in outputs],
             required_agreement=case.required_agreement,
             timeout_ms=timeout_ms,
+            compiled=compiled,
         )
         if ensemble.status != case.expected_alignment_status:
             failures.append(
@@ -100,7 +107,7 @@ def run_corpus_regression(
             )
         for claim, expected in zip(case.gold_claims, case.expected_findings, strict=True):
             gold_count += 1
-            actual = verify_claim(module, claim, timeout_ms=timeout_ms).finding
+            actual = verify_claim(module, claim, timeout_ms=timeout_ms, compiled=compiled).finding
             if actual != expected:
                 failures.append(
                     CorpusRegressionFailure(

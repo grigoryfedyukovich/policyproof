@@ -4,6 +4,7 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.compiler.z3_compiler import CompiledPolicy
 from app.dsl.ast import PolicyModule
 from app.llm.intake import TranslationIntakeError, parse_translation_output
 from app.verifier.alignment import AlignmentStatus, BatchEnsembleResult, verify_aligned_translations
@@ -44,6 +45,7 @@ def verify_translation_batch_ensemble(
     timeout_ms: int = 2_000,
     high_assurance: bool = False,
     secondary_timeout_ms: int | None = None,
+    compiled: CompiledPolicy | None = None,
 ) -> BatchEnsembleResult:
     if not raw_outputs:
         return BatchEnsembleResult(
@@ -92,6 +94,7 @@ def verify_translation_batch_ensemble(
         expected_translator_ids=unique_expected,
         high_assurance=high_assurance,
         secondary_timeout_ms=secondary_timeout_ms,
+        compiled=compiled,
     )
 
 
