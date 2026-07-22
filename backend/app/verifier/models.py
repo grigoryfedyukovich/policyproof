@@ -4,7 +4,7 @@ from enum import StrEnum
 from fractions import Fraction
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 
 class Finding(StrEnum):
@@ -22,10 +22,10 @@ class Finding(StrEnum):
 
 class Evidence(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    sufficient_rule_ids: list[str] = []
+    sufficient_rule_ids: list[str] = Field(default_factory=list)
     supports_conclusion: dict[str, Any] | None = None
     refutes_conclusion: dict[str, Any] | None = None
-    solver_statuses: dict[str, str] = {}
+    solver_statuses: dict[str, str] = Field(default_factory=dict)
     note: str | None = None
 
     @field_serializer("supports_conclusion", "refutes_conclusion")

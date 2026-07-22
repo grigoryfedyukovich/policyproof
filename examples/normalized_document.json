@@ -1,0 +1,83 @@
+{
+  "document_id": "doc_c96da32d83f2a952e147",
+  "source_name": "source_policy.md",
+  "media_type": "text/markdown",
+  "raw_sha256": "2c3e852cd3d00df1af420e3f3b6589dc9027005753542b24dea33a34bdb8198b",
+  "normalized_sha256": "c96da32d83f2a952e147387dbdecadf0bcf70d8b6ed0c9e2b9929bd6c7d6ced4",
+  "normalized_text": "# Park admission\n\nGeneral admission is $50.\n\nThe low-season admission fee is 75% of the regular admission fee.\n\nSeniors older than 65 qualify for a 40% discount.",
+  "spans": [
+    {
+      "span_id": "span_3187fff11880eb304f3940a1",
+      "document_id": "doc_c96da32d83f2a952e147",
+      "ordinal": 0,
+      "kind": "HEADING",
+      "text": "# Park admission",
+      "normalized_start": 0,
+      "normalized_end": 16,
+      "start_position": {
+        "line": 1,
+        "column": 1
+      },
+      "end_position": {
+        "line": 1,
+        "column": 17
+      },
+      "content_sha256": "2ac7bda7a79c5de3a00dcfca234551a362c7cf6c4b47c1c1f4367635ffbbd0ec"
+    },
+    {
+      "span_id": "span_cfd55cef2865841299c63d88",
+      "document_id": "doc_c96da32d83f2a952e147",
+      "ordinal": 1,
+      "kind": "PARAGRAPH",
+      "text": "General admission is $50.",
+      "normalized_start": 18,
+      "normalized_end": 43,
+      "start_position": {
+        "line": 3,
+        "column": 1
+      },
+      "end_position": {
+        "line": 3,
+        "column": 26
+      },
+      "content_sha256": "9b53e33736e5ce2973b2a0d92b5d6b4eb756c7a72dc5d47450458e24c9418c46"
+    },
+    {
+      "span_id": "span_3d8a5391961f038d6855929c",
+      "document_id": "doc_c96da32d83f2a952e147",
+      "ordinal": 2,
+      "kind": "PARAGRAPH",
+      "text": "The low-season admission fee is 75% of the regular admission fee.",
+      "normalized_start": 45,
+      "normalized_end": 110,
+      "start_position": {
+        "line": 5,
+        "column": 1
+      },
+      "end_position": {
+        "line": 5,
+        "column": 66
+      },
+      "content_sha256": "913dacd0ebc8b356368da978fd9ab0e2cb91069d1d5f8b7fc41f48d4bf7ad4dc"
+    },
+    {
+      "span_id": "span_c77ab9e8e8d828c2883c5987",
+      "document_id": "doc_c96da32d83f2a952e147",
+      "ordinal": 3,
+      "kind": "PARAGRAPH",
+      "text": "Seniors older than 65 qualify for a 40% discount.",
+      "normalized_start": 112,
+      "normalized_end": 161,
+      "start_position": {
+        "line": 7,
+        "column": 1
+      },
+      "end_position": {
+        "line": 7,
+        "column": 50
+      },
+      "content_sha256": "c48ffd9398c9f839b5bc95be0de24cd79f94847e3393ac653064db170e5ec9d5"
+    }
+  ],
+  "metadata": {}
+}

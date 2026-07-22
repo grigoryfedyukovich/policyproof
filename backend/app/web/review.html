@@ -1,0 +1,176 @@
+<div class="pp-shell">
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f6f7f9; color: #16181d; }
+    .pp-shell { min-height: 100vh; }
+    header { display:flex; justify-content:space-between; gap:16px; align-items:center; padding:18px 24px; background:#101828; color:#fff; }
+    header h1 { margin:0; font-size:20px; }
+    header a { color:#d0d5dd; }
+    main { max-width: 1280px; margin:0 auto; padding:20px; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:18px; }
+    section { background:#fff; border:1px solid #dfe3ea; border-radius:14px; padding:18px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+    h2 { margin:0 0 12px; font-size:17px; }
+    h3 { font-size:14px; margin:18px 0 8px; }
+    label { display:block; font-size:13px; font-weight:600; margin-top:10px; }
+    input, textarea, button { font:inherit; }
+    input, textarea { width:100%; border:1px solid #cfd5df; border-radius:10px; padding:10px 12px; margin-top:5px; background:#fff; color:#111827; }
+    textarea { min-height:170px; resize:vertical; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; }
+    button { border:0; border-radius:10px; padding:10px 14px; margin-top:12px; cursor:pointer; background:#175cd3; color:#fff; font-weight:600; }
+    button.secondary { background:#344054; }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .status { margin-top:12px; border-radius:10px; padding:10px 12px; background:#eef4ff; border:1px solid #b2ccff; white-space:pre-wrap; }
+    .status.error { background:#fff1f3; border-color:#fda29b; }
+    .status.success { background:#ecfdf3; border-color:#abefc6; }
+    .span-list { display:grid; gap:8px; margin-top:12px; max-height:440px; overflow:auto; }
+    .span { border:1px solid #e4e7ec; border-radius:10px; padding:10px; }
+    .span-top { display:flex; justify-content:space-between; gap:10px; font-size:12px; color:#667085; }
+    .span pre { margin:8px 0 0; white-space:pre-wrap; font-family:inherit; font-size:13px; }
+    .diagnostic { border-left:4px solid #d92d20; padding:8px 10px; margin-top:8px; background:#fff7f6; }
+    .diagnostic.WARNING { border-color:#dc6803; background:#fffaeb; }
+    .diagnostic.INFO { border-color:#1570ef; background:#eff8ff; }
+    .diagnostic code { font-size:12px; }
+    .muted { color:#667085; font-size:13px; }
+    @media (max-width: 850px) { main { grid-template-columns:1fr; } .row { grid-template-columns:1fr; } }
+  </style>
+  <header>
+    <div>
+      <h1>PolicyProof Review Workspace</h1>
+      <div style="font-size:13px;color:#d0d5dd;margin-top:3px">Source-bound policy-unit intake and deterministic diagnostics</div>
+    </div>
+    <a href="/docs">API docs</a>
+  </header>
+  <main>
+    <section>
+      <h2>1. Ingest source document</h2>
+      <div class="row">
+        <label>Source name<input id="sourceName" value="sample-policy.txt"></label>
+        <label>Actor<input id="actor" value="reviewer@example.com"></label>
+      </div>
+      <label>Natural-language policy<textarea id="sourceText">General admission is $50.
+
+Seniors older than 65 receive a 40% discount.</textarea></label>
+      <button type="button" id="ingestButton">Normalize and create stable spans</button>
+      <div id="ingestStatus" class="status" aria-live="polite">No document loaded.</div>
+      <div id="spans" class="span-list"></div>
+    </section>
+
+    <section>
+      <h2>2. Review a policy-unit proposal</h2>
+      <p class="muted">Paste a structured proposal. The server checks schema shape, document binding, source ranges, type safety, duplicate semantics, and base-model binding.</p>
+      <label>PolicyUnitEnvelope JSON<textarea id="proposalText" spellcheck="false">{}</textarea></label>
+      <div class="row">
+        <button type="button" id="templateButton" class="secondary" disabled>Generate source-bound template</button>
+        <button type="button" id="diagnoseButton" disabled>Run deterministic diagnostics</button>
+      </div>
+      <div id="diagnoseStatus" class="status" aria-live="polite">Ingest a document first.</div>
+      <div id="diagnostics"></div>
+    </section>
+  </main>
+  <script>
+    const state = { document: null };
+    const byId = (id) => document.getElementById(id);
+
+    function setStatus(element, message, kind = "") {
+      element.className = `status ${kind}`.trim();
+      element.textContent = message;
+    }
+
+    function renderSpans(doc) {
+      const container = byId("spans");
+      container.innerHTML = "";
+      for (const span of doc.spans) {
+        const item = document.createElement("article");
+        item.className = "span";
+        item.innerHTML = `<div class="span-top"><code>${span.span_id}</code><span>${span.kind} · line ${span.start_position.line}</span></div><pre></pre>`;
+        item.querySelector("pre").textContent = span.text;
+        container.appendChild(item);
+      }
+    }
+
+    function makeTemplate() {
+      if (!state.document || !state.document.spans.length) return;
+      const span = state.document.spans[0];
+      const template = {
+        schema_version: "0.2",
+        proposal_id: "proposal_001",
+        proposer_id: "manual-review",
+        document_id: state.document.document_id,
+        span_ids: [span.span_id],
+        base_module_id: null,
+        base_policy_semantic_hash: null,
+        declarations: [],
+        rules: [],
+        ambiguities: [{
+          ambiguity_id: "amb_001",
+          message: "Replace this template ambiguity with typed declarations and rules.",
+          blocking: true,
+          provenance: [{span_id: span.span_id, start: 0, end: span.text.length}]
+        }],
+        unsupported_fragments: []
+      };
+      byId("proposalText").value = JSON.stringify(template, null, 2);
+    }
+
+    byId("ingestButton").addEventListener("click", async () => {
+      setStatus(byId("ingestStatus"), "Normalizing and storing document…");
+      try {
+        const response = await fetch("/api/documents", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            source_name: byId("sourceName").value,
+            text: byId("sourceText").value,
+            actor: byId("actor").value
+          })
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        state.document = body;
+        renderSpans(body);
+        setStatus(byId("ingestStatus"), `${body.document_id}\n${body.spans.length} stable spans · SHA-256 ${body.normalized_sha256}`, "success");
+        byId("templateButton").disabled = false;
+        byId("diagnoseButton").disabled = false;
+        makeTemplate();
+        setStatus(byId("diagnoseStatus"), "Proposal template is ready.");
+      } catch (error) {
+        setStatus(byId("ingestStatus"), String(error), "error");
+      }
+    });
+
+    byId("templateButton").addEventListener("click", makeTemplate);
+
+    byId("diagnoseButton").addEventListener("click", async () => {
+      if (!state.document) return;
+      const diagnosticsContainer = byId("diagnostics");
+      diagnosticsContainer.innerHTML = "";
+      setStatus(byId("diagnoseStatus"), "Running deterministic validation…");
+      try {
+        const response = await fetch("/api/policy-units/diagnose", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            document_id: state.document.document_id,
+            raw_output: byId("proposalText").value,
+            base_policy_model: null
+          })
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        setStatus(byId("diagnoseStatus"), body.accepted ? "Accepted: no blocking diagnostics." : "Not accepted: fix blocking diagnostics below.", body.accepted ? "success" : "error");
+        if (!body.diagnostics.length) {
+          diagnosticsContainer.innerHTML = '<p class="muted">No diagnostics.</p>';
+        }
+        for (const diagnostic of body.diagnostics) {
+          const item = document.createElement("div");
+          item.className = `diagnostic ${diagnostic.severity}`;
+          const hint = diagnostic.suggested_action ? `<div style="margin-top:4px">${diagnostic.suggested_action}</div>` : "";
+          item.innerHTML = `<strong>${diagnostic.code}</strong> · <code>${diagnostic.path}</code><div>${diagnostic.message}</div>${hint}`;
+          diagnosticsContainer.appendChild(item);
+        }
+      } catch (error) {
+        setStatus(byId("diagnoseStatus"), String(error), "error");
+      }
+    });
+  </script>
+</div>

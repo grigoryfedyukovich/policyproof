@@ -1,0 +1,109 @@
+{
+  "schema_version": "0.2",
+  "proposal_id": "proposal_general_admission",
+  "proposer_id": "example",
+  "document_id": "doc_c96da32d83f2a952e147",
+  "span_ids": [
+    "span_cfd55cef2865841299c63d88"
+  ],
+  "base_module_id": null,
+  "base_policy_semantic_hash": null,
+  "declarations": [
+    {
+      "kind": "symbol",
+      "symbol_id": "base_fee",
+      "name": "base_fee",
+      "sort": {
+        "kind": "Real",
+        "enum_id": null
+      },
+      "description": "Regular admission fee",
+      "bounds": null,
+      "aliases": [],
+      "provenance": [
+        {
+          "span_id": "span_cfd55cef2865841299c63d88",
+          "start": 0,
+          "end": 25
+        }
+      ],
+      "status": "DRAFT"
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "rule_base_fee",
+      "name": "Regular admission fee",
+      "guard": {
+        "op": "bool",
+        "symbol_id": null,
+        "bool_value": true,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": null,
+        "right": null,
+        "antecedent": null,
+        "consequent": null
+      },
+      "exceptions": [],
+      "assertion": {
+        "op": "eq",
+        "symbol_id": null,
+        "bool_value": null,
+        "int_value": null,
+        "real_value": null,
+        "enum_id": null,
+        "enum_member": null,
+        "arg": null,
+        "args": [],
+        "left": {
+          "op": "ref",
+          "symbol_id": "base_fee",
+          "bool_value": null,
+          "int_value": null,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "right": {
+          "op": "int",
+          "symbol_id": null,
+          "bool_value": null,
+          "int_value": 50,
+          "real_value": null,
+          "enum_id": null,
+          "enum_member": null,
+          "arg": null,
+          "args": [],
+          "left": null,
+          "right": null,
+          "antecedent": null,
+          "consequent": null
+        },
+        "antecedent": null,
+        "consequent": null
+      },
+      "provenance": [
+        {
+          "span_id": "span_cfd55cef2865841299c63d88",
+          "start": 0,
+          "end": 25
+        }
+      ],
+      "review_status": "DRAFT",
+      "author": "example"
+    }
+  ],
+  "ambiguities": [],
+  "unsupported_fragments": []
+}

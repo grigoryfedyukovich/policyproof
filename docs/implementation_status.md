@@ -1,28 +1,58 @@
-# Implementation status — seed 0.1.0
+# Implementation status — checkpoint 0.2.0
 
 ## Complete in this checkpoint
 
-- PolicyDSL AST for Bool, Int, Real, Enum, rules, exceptions, and claims.
-- Exact rational normalization.
-- Typechecker and closed-operation validation.
-- Deterministic structured-English renderer.
-- Canonicalization and semantic hashes.
-- Z3 compilation, activation literals, bounds, enum domains, and model decoding.
-- Independent AST evaluator for witness checking.
-- Mandatory verdict precedence and four executable verdict classes.
-- Unsat-core extraction with bounded deletion shrinking.
-- Dual witnesses for underdetermined claims.
-- Basic policy linter.
-- Strict semantic claim clustering.
-- Raw JSON LLM-output intake bound to a policy semantic hash.
-- Conservative k-output ensemble gate; disagreement becomes `TRANSLATION_AMBIGUOUS`.
-- FastAPI endpoints, CLI demo, examples, and tests.
+### Source documents
+
+- Deterministic Unicode and line-ending normalization.
+- Stable content-derived document and source-span IDs.
+- Block classification for headings, paragraphs, list items, table rows, and code blocks.
+- Normalized offsets plus line/column coordinates.
+- SQLite-backed document and span storage.
+
+### Policy model builder boundary
+
+- Closed `PolicyUnitEnvelope` structured-output schema.
+- Exact document, span, base-module ID, and semantic-hash binding.
+- Provenance range validation relative to each source span.
+- Deterministic diagnostics for schema failures, unknown spans, bad ranges, missing provenance, duplicate declarations/rules, unknown symbols, ambiguous aliases, and semantic duplicate rules.
+- Validated provisional policy-module composition.
+- Review UI for source-to-proposal inspection and diagnostics.
+
+### Answer verifier boundary
+
+- Multiple claims per translator output.
+- Solver-based strict semantic equivalence with explicit `EQUIVALENT`, `DIFFERENT`, `VACUOUS`, and `UNKNOWN` comparison states.
+- Conservative one-to-one claim alignment across translators.
+- Claim-level confidence, missing-translator reporting, and abstention.
+- Batch ensemble endpoint while retaining the original one-claim compatibility endpoint.
+
+### Persistence and audit
+
+- Draft, published, and archived policy-model versions.
+- Publication checks for type safety, blocking ambiguities, and linter errors.
+- One active published version per model.
+- Translation-run metadata storage.
+- Append-only SHA-256 hash-chained audit events with chain verification.
+
+### Provider integration boundary
+
+- Provider-neutral structured-output protocol.
+- Deterministic fixture provider for tests and offline development.
+- Optional injected Responses-style client adapter without importing a network SDK into the trusted kernel.
+- Bounded claim and policy-unit service payloads containing vocabulary and source spans, never solver code.
+
+### Verification
+
+- 18 automated tests pass.
+- Python bytecode compilation and CLI demos pass.
 
 ## Next implementation checkpoint
 
-1. Source-document normalization and stable span storage.
-2. Policy-unit proposal intake and deterministic repair diagnostics.
-3. Multi-claim alignment across three translator outputs.
-4. Persistent model/version/audit records.
-5. Provider adapter using structured outputs; no direct solver syntax.
-6. Review UI for source-to-rule inspection and publication.
+1. Document-wide build orchestration with resumable span jobs.
+2. Symbol candidate retrieval, clustering, and human merge decisions.
+3. Policy-unit composition conflicts and targeted repair requests.
+4. Structured-English rule editor and source-highlight review UI.
+5. Manual and solver-generated policy test cases.
+6. Immutable verification bundles containing policy version, translations, solver evidence, and audit hashes.
+7. Evaluation harness for soundness, false-positive rate, recall, latency, and translation disagreement.

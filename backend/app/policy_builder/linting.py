@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 
 import z3
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.compiler.z3_compiler import compile_policy
 from app.dsl.ast import Expr, ExprOp, PolicyModule, SymbolDecl
@@ -22,7 +22,7 @@ class LintFinding(BaseModel):
     code: str
     severity: Severity
     message: str
-    related_ids: list[str] = []
+    related_ids: list[str] = Field(default_factory=list)
 
 
 def _refs(expr: Expr) -> set[str]:

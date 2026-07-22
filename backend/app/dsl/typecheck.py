@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from app.dsl.ast import (
-    BOOL, INT, REAL, EnumDecl, Expr, ExprOp, PolicyModule, Rule, Sort, SortKind, SymbolDecl,
+    BOOL, INT, REAL, DeclarationStatus, EnumDecl, Expr, ExprOp, PolicyModule, ReviewStatus, Rule, Sort, SortKind, SymbolDecl,
 )
 
 
@@ -150,8 +150,22 @@ def validate_module(module: PolicyModule, *, require_publishable: bool = False) 
             raise DSLValidationError(f"duplicate rule id: {rule.rule_id}")
         rule_ids.add(rule.rule_id)
         validate_rule(rule, env)
-    if require_publishable and any(item.blocking for item in module.ambiguities):
-        raise DSLValidationError("published module cannot contain blocking ambiguities")
+    if require_publishable:
+        if not module.source_document_ids:
+            raise DSLValidationError("published module must reference at least one source document")
+        if any(item.blocking for item in module.ambiguities):
+            raise DSLValidationError("published module cannot contain blocking ambiguities")
+        for declaration in module.declarations:
+            if not declaration.provenance:
+                identifier = declaration.enum_id if isinstance(declaration, EnumDecl) else declaration.symbol_id
+                raise DSLValidationError(f"published declaration {identifier} requires provenance")
+            if isinstance(declaration, SymbolDecl) and declaration.status == DeclarationStatus.DRAFT:
+                raise DSLValidationError(f"published symbol {declaration.symbol_id} is still DRAFT")
+        for rule in module.rules:
+            if not rule.provenance:
+                raise DSLValidationError(f"published rule {rule.rule_id} requires provenance")
+            if rule.review_status == ReviewStatus.DRAFT:
+                raise DSLValidationError(f"published rule {rule.rule_id} is still DRAFT")
     return env
 
 
