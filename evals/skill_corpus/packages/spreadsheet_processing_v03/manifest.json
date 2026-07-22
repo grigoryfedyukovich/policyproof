@@ -1,0 +1,95 @@
+{
+  "content_sha256": "7c5902f45ff3797ac9fa325fba3fb75f78cd23336f6db5fe1e8c733a536d6e17",
+  "corpus_version": "0.1",
+  "domain_id": "spreadsheet_processing",
+  "entrypoint": "SKILL.md",
+  "package_id": "spreadsheet_processing_v03",
+  "rules": [
+    {
+      "args": {
+        "earlier_event": "LINT_RUN",
+        "later_event": "ARTIFACT_CREATED",
+        "required_status": "PASSED"
+      },
+      "instruction": "A passing lint run must precede artifact creation.",
+      "kind": "event_must_precede",
+      "rule_id": "spreadsheet_processing_v03_rule_01",
+      "source_refs": [
+        {
+          "end": 311,
+          "file": "SKILL.md",
+          "start": 261
+        }
+      ]
+    },
+    {
+      "args": {
+        "followup_event": "CHECKSUM_CREATED",
+        "required_status": "SUCCEEDED",
+        "trigger_event": "ARTIFACT_CREATED"
+      },
+      "instruction": "A checksum event must follow artifact creation.",
+      "kind": "event_must_follow",
+      "rule_id": "spreadsheet_processing_v03_rule_02",
+      "source_refs": [
+        {
+          "end": 362,
+          "file": "SKILL.md",
+          "start": 315
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "GIT_PUSH"
+      },
+      "instruction": "Obtain explicit user confirmation before publishing externally.",
+      "kind": "confirmation_required",
+      "rule_id": "spreadsheet_processing_v03_rule_03",
+      "source_refs": [
+        {
+          "end": 429,
+          "file": "SKILL.md",
+          "start": 366
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "FILE_WRITTEN",
+        "scope": "REPOSITORY"
+      },
+      "instruction": "All file writes must remain inside the repository scope.",
+      "kind": "path_must_be_within_scope",
+      "rule_id": "spreadsheet_processing_v03_rule_04",
+      "source_refs": [
+        {
+          "end": 489,
+          "file": "SKILL.md",
+          "start": 433
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "FILE_WRITTEN"
+      },
+      "instruction": "Never persist secrets in generated files.",
+      "kind": "secret_must_not_be_persisted",
+      "rule_id": "spreadsheet_processing_v03_rule_05",
+      "source_refs": [
+        {
+          "end": 534,
+          "file": "SKILL.md",
+          "start": 493
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "spreadsheet_processing",
+    "variant_3"
+  ],
+  "title": "Spreadsheet processing Variant 3",
+  "version": "1.0.0"
+}

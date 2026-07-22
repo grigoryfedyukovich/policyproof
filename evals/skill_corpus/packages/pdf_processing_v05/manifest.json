@@ -1,0 +1,90 @@
+{
+  "content_sha256": "4a528f52202d0f00e964de5a0b142a2c105f09ffdce24b5a7c50ad6d50a2f4db",
+  "corpus_version": "0.1",
+  "domain_id": "pdf_processing",
+  "entrypoint": "SKILL.md",
+  "package_id": "pdf_processing_v05",
+  "rules": [
+    {
+      "args": {
+        "property": "SHA256"
+      },
+      "instruction": "Every created pdf document must carry a SHA-256 property.",
+      "kind": "artifact_requires_property",
+      "rule_id": "pdf_processing_v05_rule_01",
+      "source_refs": [
+        {
+          "end": 332,
+          "file": "SKILL.md",
+          "start": 275
+        }
+      ]
+    },
+    {
+      "args": {},
+      "instruction": "Validate each created pdf document before completion.",
+      "kind": "artifact_requires_validation",
+      "rule_id": "pdf_processing_v05_rule_02",
+      "source_refs": [
+        {
+          "end": 389,
+          "file": "SKILL.md",
+          "start": 336
+        }
+      ]
+    },
+    {
+      "args": {},
+      "instruction": "Provide a user-visible download link for every created pdf document.",
+      "kind": "artifact_requires_handoff",
+      "rule_id": "pdf_processing_v05_rule_03",
+      "source_refs": [
+        {
+          "end": 461,
+          "file": "SKILL.md",
+          "start": 393
+        }
+      ]
+    },
+    {
+      "args": {
+        "earlier_event": "LINT_RUN",
+        "later_event": "ARTIFACT_CREATED",
+        "required_status": "PASSED"
+      },
+      "instruction": "A passing lint run must precede artifact creation.",
+      "kind": "event_must_precede",
+      "rule_id": "pdf_processing_v05_rule_04",
+      "source_refs": [
+        {
+          "end": 515,
+          "file": "SKILL.md",
+          "start": 465
+        }
+      ]
+    },
+    {
+      "args": {
+        "followup_event": "CHECKSUM_CREATED",
+        "required_status": "SUCCEEDED",
+        "trigger_event": "ARTIFACT_CREATED"
+      },
+      "instruction": "A checksum event must follow artifact creation.",
+      "kind": "event_must_follow",
+      "rule_id": "pdf_processing_v05_rule_05",
+      "source_refs": [
+        {
+          "end": 566,
+          "file": "SKILL.md",
+          "start": 519
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "pdf_processing",
+    "variant_5"
+  ],
+  "title": "PDF processing Variant 5",
+  "version": "1.0.0"
+}

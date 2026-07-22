@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0
+
+- Added the pre-empirical Skill Verification domain model with 20 initial procedural rule kinds.
+- Added integrity-protected finite execution traces and deterministic conservative rule evaluation.
+- Added strict simulated SkillDSL translator envelopes, intake validation, and semantic fingerprints.
+- Added 50 example skill packages, 5,000 synthetic traces, 15,000 simulated translator outputs, and 1,200 deterministic verification vectors.
+- Added sharded JSONL assets, JSON Schemas, SHA-256 manifests, replay, tamper detection, regression CLI commands, and tests.
+- Added the Skill Verification specification, explicit implementation plan, and checkpoint report.
+
 ## 0.10.3
 
 - Added the repository-local `checkpointed-neurosymbolic-engineering` skill under `.agents/skills`.

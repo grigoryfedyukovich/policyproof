@@ -1,0 +1,75 @@
+{
+  "$defs": {
+    "SkillTraceScenario": {
+      "enum": [
+        "COMPLIANT",
+        "DIRECT_VIOLATION",
+        "MISSING_EVIDENCE",
+        "AMBIGUOUS_CAPTURE",
+        "BOUNDARY"
+      ],
+      "title": "SkillTraceScenario",
+      "type": "string"
+    },
+    "SkillVerificationFinding": {
+      "enum": [
+        "COMPLIANT",
+        "NON_COMPLIANT",
+        "INCOMPLETE_EVIDENCE",
+        "TRACE_AMBIGUOUS",
+        "TRACE_INTEGRITY_ERROR",
+        "INTERNAL_VALIDATION_ERROR"
+      ],
+      "title": "SkillVerificationFinding",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "corpus_version": {
+      "default": "0.1",
+      "title": "Corpus Version",
+      "type": "string"
+    },
+    "expected_finding": {
+      "$ref": "#/$defs/SkillVerificationFinding"
+    },
+    "package_id": {
+      "title": "Package Id",
+      "type": "string"
+    },
+    "scenario": {
+      "$ref": "#/$defs/SkillTraceScenario"
+    },
+    "tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "target_rule_id": {
+      "title": "Target Rule Id",
+      "type": "string"
+    },
+    "test_id": {
+      "title": "Test Id",
+      "type": "string"
+    },
+    "trace_id": {
+      "title": "Trace Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "test_id",
+    "trace_id",
+    "package_id",
+    "target_rule_id",
+    "expected_finding",
+    "scenario"
+  ],
+  "title": "SkillDeterministicTest",
+  "type": "object"
+}

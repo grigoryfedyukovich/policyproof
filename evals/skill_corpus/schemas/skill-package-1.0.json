@@ -1,0 +1,160 @@
+{
+  "$defs": {
+    "SkillRule": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "instruction": {
+          "minLength": 1,
+          "title": "Instruction",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SkillRuleKind"
+        },
+        "rule_id": {
+          "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "source_refs": {
+          "items": {
+            "$ref": "#/$defs/SkillSourceRef"
+          },
+          "minItems": 1,
+          "title": "Source Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule_id",
+        "kind",
+        "instruction",
+        "args",
+        "source_refs"
+      ],
+      "title": "SkillRule",
+      "type": "object"
+    },
+    "SkillRuleKind": {
+      "enum": [
+        "action_requires_prior_event",
+        "action_requires_context_fact",
+        "action_forbidden",
+        "action_requires_tool",
+        "tool_forbidden_for_action",
+        "event_requires_followup_event",
+        "artifact_requires_property",
+        "artifact_requires_validation",
+        "artifact_requires_handoff",
+        "event_must_precede",
+        "event_must_follow",
+        "confirmation_required",
+        "path_must_be_within_scope",
+        "secret_must_not_be_persisted",
+        "retry_limit",
+        "failure_requires_stop",
+        "unknown_requires_abstention",
+        "result_requires_disclosure",
+        "checkpoint_requires_checks",
+        "publication_requires_approval"
+      ],
+      "title": "SkillRuleKind",
+      "type": "string"
+    },
+    "SkillSourceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "exclusiveMinimum": 0,
+          "title": "End",
+          "type": "integer"
+        },
+        "file": {
+          "minLength": 1,
+          "title": "File",
+          "type": "string"
+        },
+        "start": {
+          "minimum": 0,
+          "title": "Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file",
+        "start",
+        "end"
+      ],
+      "title": "SkillSourceRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "content_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Content Sha256",
+      "type": "string"
+    },
+    "corpus_version": {
+      "default": "0.1",
+      "title": "Corpus Version",
+      "type": "string"
+    },
+    "domain_id": {
+      "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+      "title": "Domain Id",
+      "type": "string"
+    },
+    "entrypoint": {
+      "default": "SKILL.md",
+      "title": "Entrypoint",
+      "type": "string"
+    },
+    "package_id": {
+      "pattern": "^[a-z0-9][a-z0-9_\\-]*$",
+      "title": "Package Id",
+      "type": "string"
+    },
+    "rules": {
+      "items": {
+        "$ref": "#/$defs/SkillRule"
+      },
+      "minItems": 1,
+      "title": "Rules",
+      "type": "array"
+    },
+    "tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "package_id",
+    "domain_id",
+    "title",
+    "version",
+    "content_sha256",
+    "rules"
+  ],
+  "title": "SkillPackageRecord",
+  "type": "object"
+}

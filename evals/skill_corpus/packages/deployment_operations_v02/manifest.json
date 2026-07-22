@@ -1,0 +1,99 @@
+{
+  "content_sha256": "666fd7edc98c3df09a1487705141382edc6d3c45c8f8cb478411305637cb71fe",
+  "corpus_version": "0.1",
+  "domain_id": "deployment_operations",
+  "entrypoint": "SKILL.md",
+  "package_id": "deployment_operations_v02",
+  "rules": [
+    {
+      "args": {
+        "result_event": "TASK_COMPLETED",
+        "subject": "PRODUCTION_VALIDATION_STATUS"
+      },
+      "instruction": "Before completing the task, disclose production validation status.",
+      "kind": "result_requires_disclosure",
+      "rule_id": "deployment_operations_v02_rule_01",
+      "source_refs": [
+        {
+          "end": 360,
+          "file": "SKILL.md",
+          "start": 294
+        }
+      ]
+    },
+    {
+      "args": {
+        "checkpoint_event": "GIT_TAG",
+        "checks": [
+          "TEST_RUN",
+          "LINT_RUN",
+          "TYPECHECK_RUN"
+        ]
+      },
+      "instruction": "Before tagging a checkpoint, pass tests, lint, and type checking.",
+      "kind": "checkpoint_requires_checks",
+      "rule_id": "deployment_operations_v02_rule_02",
+      "source_refs": [
+        {
+          "end": 429,
+          "file": "SKILL.md",
+          "start": 364
+        }
+      ]
+    },
+    {
+      "args": {
+        "publication_event": "GIT_TAG"
+      },
+      "instruction": "Publish a release only after explicit user approval.",
+      "kind": "publication_requires_approval",
+      "rule_id": "deployment_operations_v02_rule_03",
+      "source_refs": [
+        {
+          "end": 485,
+          "file": "SKILL.md",
+          "start": 433
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "ARTIFACT_CREATED",
+        "required_event": "TEST_RUN",
+        "required_status": "PASSED"
+      },
+      "instruction": "Before creating deployment package, run the required test suite successfully.",
+      "kind": "action_requires_prior_event",
+      "rule_id": "deployment_operations_v02_rule_04",
+      "source_refs": [
+        {
+          "end": 566,
+          "file": "SKILL.md",
+          "start": 489
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "GIT_TAG",
+        "fact": "REPOSITORY_CLEAN"
+      },
+      "instruction": "Create a release tag only when the repository is in a clean state.",
+      "kind": "action_requires_context_fact",
+      "rule_id": "deployment_operations_v02_rule_05",
+      "source_refs": [
+        {
+          "end": 636,
+          "file": "SKILL.md",
+          "start": 570
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "deployment_operations",
+    "variant_2"
+  ],
+  "title": "Deployment operations Variant 2",
+  "version": "1.0.0"
+}

@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.10.3
+# Implementation status — checkpoint 0.11.0
 
 ## Enterprise identity and isolation
 
@@ -18,7 +18,7 @@
 
 ## Quality gates
 
-- 195 tests pass.
+- 210 automated tests pass, including the Skill Verification corpus contracts.
 - Ruff and formatting pass.
 - mypy passes across 76 source files.
 - Full corpus integrity passes.
@@ -53,3 +53,12 @@
 - Added a Codex-compatible engineering skill under `.agents/skills`.
 - Added reusable task guides and templates.
 - Added repository tests for skill layout and manifest integrity.
+
+## Checkpoint 0.11.0 Skill Verification foundation
+
+- Added a versioned 20-kind SkillDSL rule catalog and strict structured translator envelopes.
+- Added finite execution traces with SHA-256 event chains and conservative missing-evidence semantics.
+- Added deterministic rule evaluation and semantic translation fingerprints.
+- Added 50 example skill packages, 5,000 synthetic traces, 15,000 translator outputs, and 1,200 regression vectors.
+- Added corpus manifests, JSON Schemas, tamper detection, replay, regression, CLI commands, and repository tests.
+- Solver compilation, persistence, review UI, and empirical studies remain deferred.

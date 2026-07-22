@@ -1,0 +1,90 @@
+{
+  "content_sha256": "790e8c46a0ddf8fe3e5b8397b19954f660b49a75a430258c3f21f51d314743b7",
+  "corpus_version": "0.1",
+  "domain_id": "deployment_operations",
+  "entrypoint": "SKILL.md",
+  "package_id": "deployment_operations_v05",
+  "rules": [
+    {
+      "args": {},
+      "instruction": "Validate each created deployment package before completion.",
+      "kind": "artifact_requires_validation",
+      "rule_id": "deployment_operations_v05_rule_01",
+      "source_refs": [
+        {
+          "end": 353,
+          "file": "SKILL.md",
+          "start": 294
+        }
+      ]
+    },
+    {
+      "args": {},
+      "instruction": "Provide a user-visible download link for every created deployment package.",
+      "kind": "artifact_requires_handoff",
+      "rule_id": "deployment_operations_v05_rule_02",
+      "source_refs": [
+        {
+          "end": 431,
+          "file": "SKILL.md",
+          "start": 357
+        }
+      ]
+    },
+    {
+      "args": {
+        "earlier_event": "LINT_RUN",
+        "later_event": "ARTIFACT_CREATED",
+        "required_status": "PASSED"
+      },
+      "instruction": "A passing lint run must precede artifact creation.",
+      "kind": "event_must_precede",
+      "rule_id": "deployment_operations_v05_rule_03",
+      "source_refs": [
+        {
+          "end": 485,
+          "file": "SKILL.md",
+          "start": 435
+        }
+      ]
+    },
+    {
+      "args": {
+        "followup_event": "CHECKSUM_CREATED",
+        "required_status": "SUCCEEDED",
+        "trigger_event": "ARTIFACT_CREATED"
+      },
+      "instruction": "A checksum event must follow artifact creation.",
+      "kind": "event_must_follow",
+      "rule_id": "deployment_operations_v05_rule_04",
+      "source_refs": [
+        {
+          "end": 536,
+          "file": "SKILL.md",
+          "start": 489
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "GIT_PUSH"
+      },
+      "instruction": "Obtain explicit user confirmation before publishing externally.",
+      "kind": "confirmation_required",
+      "rule_id": "deployment_operations_v05_rule_05",
+      "source_refs": [
+        {
+          "end": 603,
+          "file": "SKILL.md",
+          "start": 540
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "deployment_operations",
+    "variant_5"
+  ],
+  "title": "Deployment operations Variant 5",
+  "version": "1.0.0"
+}

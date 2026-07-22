@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.10.3 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.11.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.10.3
+## Implemented through 0.11.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -71,7 +71,11 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Content-addressed retrieval certification with top-1 accuracy, recall@k, MRR, case rankings, and release thresholds.
 - Sandboxed evaluation artifact paths under `POLICYPROOF_EVAL_ROOT`, with traversal and symlink escape prevention.
 - Deterministic OIDC clocks, parsed JWKS key caching, normalized PDF page ranges, conflict-safe annotation writes, incremental audit verification, and aggregate annotation progress.
-- 195 automated tests plus Ruff and mypy quality gates.
+- Repository-local checkpoint engineering skill under `.agents/skills`.
+- Skill Verification regression foundation with 20 rule kinds, hash-chained execution traces, conservative findings, and strict structured translator intake.
+- Deterministic Skill Verification corpus with 50 example skill packages, 5,000 synthetic traces, 15,000 simulated translator outputs, and 1,200 verification vectors.
+- Manifest verification, JSON Schemas, replay provider, semantic fingerprints, corpus regression runner, and CLI workflows for Skill Verification assets.
+- 210 automated tests plus Ruff and mypy quality gates.
 
 ## Documentation
 
@@ -90,6 +94,8 @@ policyproof certification-demo
 policyproof retrieval-certification-demo
 policyproof verify-corpus evals/corpus/v0.1
 policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
+policyproof verify-skill-corpus evals/skill_corpus
+policyproof run-skill-corpus-regression evals/skill_corpus
 policyproof run-pilot-benchmark evals/corpus/v0.1 evals/pilot/v0.1/manifest.json
 policyproof verify-benchmark-package evals/adjudicated/v0.1 --corpus-root evals/corpus/v0.1
 policyproof run-live-certification-replay evals/corpus/v0.1 evals/adjudicated/v0.1 --limit 120
@@ -165,6 +171,23 @@ policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
 
 Use `--limit 0` for the complete corpus.
 
+
+## Skill Verification synthetic corpus
+
+The repository includes a deterministic pre-empirical corpus under `evals/skill_corpus`:
+
+- 50 example `SKILL.md` packages across ten domains;
+- 5,000 integrity-protected execution traces;
+- 15,000 simulated structured translator outputs;
+- 1,200 deterministic verification vectors;
+- all 20 initial SkillDSL rule kinds.
+
+These assets test engineering contracts and do not establish live-model or real-agent performance. The normative design and phased implementation plan are in `docs/skill_verification_spec.md` and `docs/skill_verification_implementation_plan.md`.
+
+```bash
+policyproof verify-skill-corpus evals/skill_corpus
+policyproof run-skill-corpus-regression evals/skill_corpus
+```
 
 ## PolicyLogicBench pilot
 

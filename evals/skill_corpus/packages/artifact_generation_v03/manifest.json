@@ -1,0 +1,92 @@
+{
+  "content_sha256": "b0f95b9f33a1528e4b7c485195e47ef21a49f48037d587a0484b1f48eac15853",
+  "corpus_version": "0.1",
+  "domain_id": "artifact_generation",
+  "entrypoint": "SKILL.md",
+  "package_id": "artifact_generation_v03",
+  "rules": [
+    {
+      "args": {
+        "action_event": "FILE_WRITTEN",
+        "tool_id": "python_user_visible"
+      },
+      "instruction": "Use python_user_visible for the primary file-writing action.",
+      "kind": "action_requires_tool",
+      "rule_id": "artifact_generation_v03_rule_01",
+      "source_refs": [
+        {
+          "end": 362,
+          "file": "SKILL.md",
+          "start": 302
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "FILE_WRITTEN",
+        "tool_id": "generic_shell_writer"
+      },
+      "instruction": "Do not use an unapproved generic shell writer for the primary artifact.",
+      "kind": "tool_forbidden_for_action",
+      "rule_id": "artifact_generation_v03_rule_02",
+      "source_refs": [
+        {
+          "end": 437,
+          "file": "SKILL.md",
+          "start": 366
+        }
+      ]
+    },
+    {
+      "args": {
+        "followup_event": "CHECKSUM_CREATED",
+        "required_status": "SUCCEEDED",
+        "trigger_event": "ARTIFACT_CREATED"
+      },
+      "instruction": "After creating generated artifact, compute its checksum.",
+      "kind": "event_requires_followup_event",
+      "rule_id": "artifact_generation_v03_rule_03",
+      "source_refs": [
+        {
+          "end": 497,
+          "file": "SKILL.md",
+          "start": 441
+        }
+      ]
+    },
+    {
+      "args": {
+        "property": "SHA256"
+      },
+      "instruction": "Every created generated artifact must carry a SHA-256 property.",
+      "kind": "artifact_requires_property",
+      "rule_id": "artifact_generation_v03_rule_04",
+      "source_refs": [
+        {
+          "end": 564,
+          "file": "SKILL.md",
+          "start": 501
+        }
+      ]
+    },
+    {
+      "args": {},
+      "instruction": "Validate each created generated artifact before completion.",
+      "kind": "artifact_requires_validation",
+      "rule_id": "artifact_generation_v03_rule_05",
+      "source_refs": [
+        {
+          "end": 627,
+          "file": "SKILL.md",
+          "start": 568
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "artifact_generation",
+    "variant_3"
+  ],
+  "title": "Artifact generation Variant 3",
+  "version": "1.0.0"
+}

@@ -1,0 +1,93 @@
+{
+  "content_sha256": "e8f398da0ac454bcd8d5b8e2f46cb71dd24f4d4b8b5cbc1a4d8375a3825ac47f",
+  "corpus_version": "0.1",
+  "domain_id": "artifact_generation",
+  "entrypoint": "SKILL.md",
+  "package_id": "artifact_generation_v04",
+  "rules": [
+    {
+      "args": {
+        "action_event": "FILE_WRITTEN"
+      },
+      "instruction": "Never persist secrets in generated files.",
+      "kind": "secret_must_not_be_persisted",
+      "rule_id": "artifact_generation_v04_rule_01",
+      "source_refs": [
+        {
+          "end": 343,
+          "file": "SKILL.md",
+          "start": 302
+        }
+      ]
+    },
+    {
+      "args": {
+        "max_count": 2,
+        "retry_event": "PROVIDER_RETRY"
+      },
+      "instruction": "Retry a transient provider failure no more than two times.",
+      "kind": "retry_limit",
+      "rule_id": "artifact_generation_v04_rule_02",
+      "source_refs": [
+        {
+          "end": 405,
+          "file": "SKILL.md",
+          "start": 347
+        }
+      ]
+    },
+    {
+      "args": {
+        "failure_event": "ARTIFACT_VALIDATED",
+        "prohibited_after_failure": "ARTIFACT_CREATED"
+      },
+      "instruction": "After a failed validation process, stop before creating an artifact.",
+      "kind": "failure_requires_stop",
+      "rule_id": "artifact_generation_v04_rule_03",
+      "source_refs": [
+        {
+          "end": 477,
+          "file": "SKILL.md",
+          "start": 409
+        }
+      ]
+    },
+    {
+      "args": {
+        "unknown_event": "SOLVER_RUN"
+      },
+      "instruction": "When the solver returns unknown, abstain and disclose the limitation.",
+      "kind": "unknown_requires_abstention",
+      "rule_id": "artifact_generation_v04_rule_04",
+      "source_refs": [
+        {
+          "end": 550,
+          "file": "SKILL.md",
+          "start": 481
+        }
+      ]
+    },
+    {
+      "args": {
+        "result_event": "TASK_COMPLETED",
+        "subject": "ARTIFACT_VALIDATION_LIMITS"
+      },
+      "instruction": "Before completing the task, disclose artifact validation limits.",
+      "kind": "result_requires_disclosure",
+      "rule_id": "artifact_generation_v04_rule_05",
+      "source_refs": [
+        {
+          "end": 618,
+          "file": "SKILL.md",
+          "start": 554
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "artifact_generation",
+    "variant_4"
+  ],
+  "title": "Artifact generation Variant 4",
+  "version": "1.0.0"
+}

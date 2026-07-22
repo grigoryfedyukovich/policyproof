@@ -105,6 +105,6 @@ def test_checkpoint_080_api_endpoints_are_registered(tmp_path: Path) -> None:
         assert "/api/evaluations/benchmark-fixture" in paths
         assert "/api/evaluations/benchmark-validate" in paths
         assert "/api/evaluations/live-certification-replay" in paths
-        assert app.version == "0.10.3"
+        assert app.version == "0.11.0"
     finally:
         app.state.repository.close()

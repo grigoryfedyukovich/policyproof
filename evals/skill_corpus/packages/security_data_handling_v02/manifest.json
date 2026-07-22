@@ -1,0 +1,98 @@
+{
+  "content_sha256": "362ef8a2c89a31983f9c58661233ab0c81e832ecc1eec49145ab6ca8a5163d6d",
+  "corpus_version": "0.1",
+  "domain_id": "security_data_handling",
+  "entrypoint": "SKILL.md",
+  "package_id": "security_data_handling_v02",
+  "rules": [
+    {
+      "args": {
+        "max_count": 2,
+        "retry_event": "PROVIDER_RETRY"
+      },
+      "instruction": "Retry a transient provider failure no more than two times.",
+      "kind": "retry_limit",
+      "rule_id": "security_data_handling_v02_rule_01",
+      "source_refs": [
+        {
+          "end": 375,
+          "file": "SKILL.md",
+          "start": 317
+        }
+      ]
+    },
+    {
+      "args": {
+        "failure_event": "ARTIFACT_VALIDATED",
+        "prohibited_after_failure": "ARTIFACT_CREATED"
+      },
+      "instruction": "After a failed validation process, stop before creating an artifact.",
+      "kind": "failure_requires_stop",
+      "rule_id": "security_data_handling_v02_rule_02",
+      "source_refs": [
+        {
+          "end": 447,
+          "file": "SKILL.md",
+          "start": 379
+        }
+      ]
+    },
+    {
+      "args": {
+        "unknown_event": "SOLVER_RUN"
+      },
+      "instruction": "When the solver returns unknown, abstain and disclose the limitation.",
+      "kind": "unknown_requires_abstention",
+      "rule_id": "security_data_handling_v02_rule_03",
+      "source_refs": [
+        {
+          "end": 520,
+          "file": "SKILL.md",
+          "start": 451
+        }
+      ]
+    },
+    {
+      "args": {
+        "result_event": "TASK_COMPLETED",
+        "subject": "SECURITY_TEST_COVERAGE"
+      },
+      "instruction": "Before completing the task, disclose security test coverage.",
+      "kind": "result_requires_disclosure",
+      "rule_id": "security_data_handling_v02_rule_04",
+      "source_refs": [
+        {
+          "end": 584,
+          "file": "SKILL.md",
+          "start": 524
+        }
+      ]
+    },
+    {
+      "args": {
+        "checkpoint_event": "GIT_TAG",
+        "checks": [
+          "TEST_RUN",
+          "LINT_RUN",
+          "TYPECHECK_RUN"
+        ]
+      },
+      "instruction": "Before tagging a checkpoint, pass tests, lint, and type checking.",
+      "kind": "checkpoint_requires_checks",
+      "rule_id": "security_data_handling_v02_rule_05",
+      "source_refs": [
+        {
+          "end": 653,
+          "file": "SKILL.md",
+          "start": 588
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "security_data_handling",
+    "variant_2"
+  ],
+  "title": "Security and data handling Variant 2",
+  "version": "1.0.0"
+}

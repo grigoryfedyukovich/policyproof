@@ -22,6 +22,7 @@ Synthetic regression success is not interchangeable with empirical reliability.
 | Integration | Real PostgreSQL, cvc5, OIDC/JWKS, provider sandboxes | Partially available | Required before release candidate |
 | End-to-end | browser/API policy authoring through verification and export | TestClient plus fixture workflows | Required before release candidate |
 | Regression corpus | 6,000 queries and 18,000 translator outputs | Content-addressed local corpus | Full run nightly; stratified run on commit |
+| Skill regression corpus | 50 packages, 5,000 traces, 15,000 translator outputs, 1,200 vectors | Hash-chained synthetic corpus | Full deterministic run on commit |
 | Human benchmark | independently annotated hidden policy cases | Workflow implemented; evidence absent | Required for domain release |
 | Live certification | repeated multi-translator runs | Protocol implemented; fixture replay only | Required for every model/prompt/schema change |
 | Operational | load, concurrency, chaos, backup/restore, migration rollback | Not complete | Required for production launch |
@@ -40,6 +41,7 @@ Synthetic regression success is not interchangeable with empirical reliability.
 - Evaluation API paths cannot escape the configured storage root through traversal or symlinks.
 - Fixture labels cannot satisfy independent-human-adjudication gates.
 - Release artifacts detect tampering and bind all relevant versions.
+- Skill traces distinguish explicit violations from incomplete evidence and detect hash-chain tampering.
 
 ## Test data policy
 
@@ -65,6 +67,8 @@ ruff format --check .
 mypy backend
 policyproof verify-corpus evals/corpus/v0.1
 policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
+policyproof verify-skill-corpus evals/skill_corpus
+policyproof run-skill-corpus-regression evals/skill_corpus
 policyproof verify-benchmark-package <sealed-package>
 policyproof verify-release-attestation <attestation>
 ```

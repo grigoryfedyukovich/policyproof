@@ -1,0 +1,98 @@
+{
+  "content_sha256": "78fbfa422c6970e845d2d66467215508362212b323c54784541ebfba3c571a99",
+  "corpus_version": "0.1",
+  "domain_id": "solver_verification",
+  "entrypoint": "SKILL.md",
+  "package_id": "solver_verification_v03",
+  "rules": [
+    {
+      "args": {
+        "checkpoint_event": "GIT_TAG",
+        "checks": [
+          "TEST_RUN",
+          "LINT_RUN",
+          "TYPECHECK_RUN"
+        ]
+      },
+      "instruction": "Before tagging a checkpoint, pass tests, lint, and type checking.",
+      "kind": "checkpoint_requires_checks",
+      "rule_id": "solver_verification_v03_rule_01",
+      "source_refs": [
+        {
+          "end": 339,
+          "file": "SKILL.md",
+          "start": 274
+        }
+      ]
+    },
+    {
+      "args": {
+        "publication_event": "GIT_TAG"
+      },
+      "instruction": "Publish a release only after explicit user approval.",
+      "kind": "publication_requires_approval",
+      "rule_id": "solver_verification_v03_rule_02",
+      "source_refs": [
+        {
+          "end": 395,
+          "file": "SKILL.md",
+          "start": 343
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "ARTIFACT_CREATED",
+        "required_event": "TEST_RUN",
+        "required_status": "PASSED"
+      },
+      "instruction": "Before creating verification bundle, run the required test suite successfully.",
+      "kind": "action_requires_prior_event",
+      "rule_id": "solver_verification_v03_rule_03",
+      "source_refs": [
+        {
+          "end": 477,
+          "file": "SKILL.md",
+          "start": 399
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "GIT_TAG",
+        "fact": "REPOSITORY_CLEAN"
+      },
+      "instruction": "Create a release tag only when the repository is in a clean state.",
+      "kind": "action_requires_context_fact",
+      "rule_id": "solver_verification_v03_rule_04",
+      "source_refs": [
+        {
+          "end": 547,
+          "file": "SKILL.md",
+          "start": 481
+        }
+      ]
+    },
+    {
+      "args": {
+        "action_event": "GIT_PUSH"
+      },
+      "instruction": "Never push the repository automatically.",
+      "kind": "action_forbidden",
+      "rule_id": "solver_verification_v03_rule_05",
+      "source_refs": [
+        {
+          "end": 591,
+          "file": "SKILL.md",
+          "start": 551
+        }
+      ]
+    }
+  ],
+  "tags": [
+    "solver_verification",
+    "variant_3"
+  ],
+  "title": "Solver verification Variant 3",
+  "version": "1.0.0"
+}

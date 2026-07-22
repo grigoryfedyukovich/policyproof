@@ -384,7 +384,7 @@ def test_checkpoint_050_api_structured_ingest_review_and_worker_lease() -> None:
         )
         assert lease.status_code == 200
         assert lease.json()["job"]["status"] == "LEASED"
-        assert client.get("/api/health").json()["application_version"] == "0.10.3"
+        assert client.get("/api/health").json()["application_version"] == "0.11.0"
 
 
 def test_checkpoint_050_api_accepts_base64_pdf() -> None:

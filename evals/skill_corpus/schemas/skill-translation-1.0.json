@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "SkillSemanticGroup": {
+      "enum": [
+        "CANONICAL",
+        "OPPOSITE",
+        "ABSTAIN",
+        "INVALID"
+      ],
+      "title": "SkillSemanticGroup",
+      "type": "string"
+    },
+    "SkillTranslationExpectation": {
+      "enum": [
+        "ACCEPTED",
+        "REJECTED"
+      ],
+      "title": "SkillTranslationExpectation",
+      "type": "string"
+    },
+    "SkillTranslationVariant": {
+      "enum": [
+        "CANONICAL",
+        "EQUIVALENT_REORDERED",
+        "EQUIVALENT_PARAPHRASE",
+        "OPPOSITE_OBLIGATION",
+        "DECLARED_AMBIGUITY",
+        "MISSING_SOURCE_REF",
+        "UNKNOWN_RULE_KIND",
+        "EXTRA_FIELD",
+        "MALFORMED_JSON"
+      ],
+      "title": "SkillTranslationVariant",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "corpus_version": {
+      "default": "0.1",
+      "title": "Corpus Version",
+      "type": "string"
+    },
+    "expected_error_contains": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Expected Error Contains"
+    },
+    "expected_intake": {
+      "$ref": "#/$defs/SkillTranslationExpectation"
+    },
+    "expected_semantic_group": {
+      "$ref": "#/$defs/SkillSemanticGroup"
+    },
+    "output_id": {
+      "title": "Output Id",
+      "type": "string"
+    },
+    "package_id": {
+      "title": "Package Id",
+      "type": "string"
+    },
+    "payload": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Payload"
+    },
+    "raw_text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Raw Text"
+    },
+    "trace_id": {
+      "title": "Trace Id",
+      "type": "string"
+    },
+    "translator_id": {
+      "title": "Translator Id",
+      "type": "string"
+    },
+    "variant": {
+      "$ref": "#/$defs/SkillTranslationVariant"
+    }
+  },
+  "required": [
+    "output_id",
+    "trace_id",
+    "package_id",
+    "translator_id",
+    "variant",
+    "expected_intake",
+    "expected_semantic_group"
+  ],
+  "title": "SkillTranslatorOutput",
+  "type": "object"
+}

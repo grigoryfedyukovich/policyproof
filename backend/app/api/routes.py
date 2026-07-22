@@ -238,7 +238,7 @@ def health() -> dict[str, str]:
         "status": "ok",
         "dsl_version": "0.1",
         "application_version": __version__,
-        "checkpoint_version": "0.10.3",
+        "checkpoint_version": "0.11.0",
     }
 
 

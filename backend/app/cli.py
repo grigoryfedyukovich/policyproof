@@ -45,6 +45,11 @@ from app.llm.services import AnswerRevisionService, ClaimTranslationService
 from app.policy_builder.linting import lint_module
 from app.policy_builder.retrieval import DeterministicHashEmbedder
 from app.security.auth import AuthSettings, Role, TokenService
+from app.skill_verification.corpus import (
+    SkillCorpusStore,
+    generate_skill_corpus,
+    run_skill_corpus_regression,
+)
 from app.storage.factory import create_repository
 from app.verifier.refinement import refine_answer
 from app.verifier.verification import verify_claim
@@ -323,6 +328,37 @@ def run_local_corpus_regression(path: str, *, limit: int, timeout_ms: int) -> No
         limit=None if limit == 0 else limit,
         timeout_ms=timeout_ms,
     )
+    print(report.model_dump_json(indent=2))
+    if not report.passed:
+        raise SystemExit(1)
+
+
+def generate_skill_corpus_cli(path: str) -> None:
+    manifest = generate_skill_corpus(path)
+    print(manifest.model_dump_json(indent=2))
+
+
+def verify_skill_corpus_cli(path: str, *, validate_records: bool) -> None:
+    store = SkillCorpusStore(path)
+    store.verify_integrity(validate_records=validate_records)
+    print(
+        json.dumps(
+            {
+                "corpus_version": store.manifest.corpus_version,
+                "packages": store.manifest.package_count,
+                "traces": store.manifest.trace_count,
+                "translator_outputs": store.manifest.translator_output_count,
+                "deterministic_tests": store.manifest.deterministic_test_count,
+                "integrity": "VALID",
+                "records_validated": validate_records,
+            },
+            indent=2,
+        )
+    )
+
+
+def run_skill_corpus_regression_cli(path: str, *, limit: int) -> None:
+    report = run_skill_corpus_regression(path, limit=None if limit == 0 else limit)
     print(report.model_dump_json(indent=2))
     if not report.passed:
         raise SystemExit(1)
@@ -627,6 +663,32 @@ def main() -> None:
         help="Number of stratified cases; use 0 for the complete corpus",
     )
     corpus_regression.add_argument("--timeout-ms", type=int, default=2_000)
+    skill_corpus = subparsers.add_parser(
+        "generate-skill-corpus",
+        help="Generate the deterministic skill-verification corpus",
+    )
+    skill_corpus.add_argument("path")
+    skill_corpus_verify = subparsers.add_parser(
+        "verify-skill-corpus",
+        help="Verify skill corpus hashes, schemas, trace chains, and bindings",
+    )
+    skill_corpus_verify.add_argument("path")
+    skill_corpus_verify.add_argument(
+        "--hashes-only",
+        action="store_true",
+        help="Skip record parsing and relationship validation",
+    )
+    skill_corpus_regression = subparsers.add_parser(
+        "run-skill-corpus-regression",
+        help="Run deterministic skill-verification vectors and translator intake checks",
+    )
+    skill_corpus_regression.add_argument("path")
+    skill_corpus_regression.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="Number of deterministic vectors; use 0 for all 1,200",
+    )
     pilot_generate = subparsers.add_parser(
         "generate-pilot-benchmark",
         help="Create a content-addressed pilot benchmark manifest from the local corpus",
@@ -774,6 +836,12 @@ def main() -> None:
             limit=args.limit,
             timeout_ms=args.timeout_ms,
         )
+    elif args.command == "generate-skill-corpus":
+        generate_skill_corpus_cli(args.path)
+    elif args.command == "verify-skill-corpus":
+        verify_skill_corpus_cli(args.path, validate_records=not args.hashes_only)
+    elif args.command == "run-skill-corpus-regression":
+        run_skill_corpus_regression_cli(args.path, limit=args.limit)
     elif args.command == "generate-pilot-benchmark":
         generate_local_pilot(
             args.corpus_root,
