@@ -1,23 +1,55 @@
 from __future__ import annotations
 
-from app.dsl.ast import PolicyModule
-from app.dsl.canonicalize import semantic_hash
+from typing import Any
+
+from app.dsl.ast import EnumDecl, PolicyModule, Rule, SymbolDecl
+from app.dsl.canonicalize import canonicalize_rule, semantic_hash
+
+
+def _declaration_payload(item: EnumDecl | SymbolDecl) -> dict[str, Any]:
+    payload = item.model_dump(
+        mode="json",
+        exclude_none=True,
+        exclude={"provenance", "status"},
+    )
+    if isinstance(item, EnumDecl):
+        # Enum ordinals are an implementation detail; policy expressions refer to
+        # member names, so declaration order and member order are non-semantic.
+        payload["members"] = sorted(payload["members"])
+    else:
+        payload["aliases"] = sorted(payload.get("aliases", []), key=str.casefold)
+    return payload
+
+
+def _declaration_key(payload: dict[str, Any]) -> tuple[str, str]:
+    return (
+        str(payload["kind"]),
+        str(payload.get("enum_id") or payload.get("symbol_id")),
+    )
+
+
+def _rule_payload(rule: Rule) -> dict[str, Any]:
+    canonical = canonicalize_rule(rule)
+    return canonical.model_dump(
+        mode="json",
+        exclude_none=True,
+        exclude={"name", "provenance", "review_status", "author", "rule_id"},
+    )
 
 
 def module_semantic_hash(module: PolicyModule) -> str:
-    """Hash only semantic declarations and rules, excluding mutable build metadata."""
-    return semantic_hash({
-        "dsl_version": module.dsl_version,
-        "declarations": [
-            item.model_dump(mode="json", exclude_none=True, exclude={"provenance", "status"})
-            for item in module.declarations
-        ],
-        "rules": [
-            item.model_dump(
-                mode="json",
-                exclude_none=True,
-                exclude={"name", "provenance", "review_status", "author", "rule_id"},
-            )
-            for item in module.rules
-        ],
-    })
+    """Hash logical content independently of presentation and tuple ordering."""
+
+    declarations = sorted(
+        (_declaration_payload(item) for item in module.declarations),
+        key=_declaration_key,
+    )
+    rules = [_rule_payload(rule) for rule in module.rules]
+    rules.sort(key=semantic_hash)
+    return semantic_hash(
+        {
+            "dsl_version": module.dsl_version,
+            "declarations": declarations,
+            "rules": rules,
+        }
+    )

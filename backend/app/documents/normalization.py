@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 from app.documents.models import NormalizedDocument, SourceSpan, SpanKind, TextPosition
 
-
 _BLANK_BLOCK = re.compile(r"\n[ \t]*\n(?:[ \t]*\n)+")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+\S")
 _LIST_ITEM = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)\S")
@@ -103,18 +102,29 @@ def _segment_blocks(text: str) -> list[_Block]:
         if not stripped:
             if block_start is not None:
                 block_text = "\n".join(block_lines)
-                blocks.append(_Block(block_start, line_start - 1 if line_start > block_start else line_start, block_text, _classify_block(block_text)))
+                blocks.append(
+                    _Block(
+                        block_start,
+                        line_start - 1 if line_start > block_start else line_start,
+                        block_text,
+                        _classify_block(block_text),
+                    )
+                )
                 block_start = None
                 block_lines = []
             index += len(line)
             continue
 
-        is_single_line_block = bool(_HEADING.match(content) or _LIST_ITEM.match(content) or _TABLE_ROW.match(content))
+        is_single_line_block = bool(
+            _HEADING.match(content) or _LIST_ITEM.match(content) or _TABLE_ROW.match(content)
+        )
         if is_single_line_block:
             if block_start is not None:
                 block_text = "\n".join(block_lines)
                 prior_end = line_start - 1 if line_start > block_start else line_start
-                blocks.append(_Block(block_start, prior_end, block_text, _classify_block(block_text)))
+                blocks.append(
+                    _Block(block_start, prior_end, block_text, _classify_block(block_text))
+                )
                 block_start = None
                 block_lines = []
             blocks.append(_Block(line_start, line_end, content, _classify_block(content)))
@@ -126,16 +136,20 @@ def _segment_blocks(text: str) -> list[_Block]:
 
     if block_start is not None:
         block_text = "\n".join(block_lines)
-        blocks.append(_Block(block_start, len(text), block_text, _classify_block(block_text, inside_code=in_code)))
+        blocks.append(
+            _Block(
+                block_start, len(text), block_text, _classify_block(block_text, inside_code=in_code)
+            )
+        )
 
     # Defensive reconstruction check. Offsets must always select exactly the text.
     clean: list[_Block] = []
     for block in blocks:
-        selected = text[block.start:block.end]
+        selected = text[block.start : block.end]
         if selected != block.text:
             # The only expected difference is a separator newline trimmed at block end.
             end = block.start + len(block.text)
-            selected = text[block.start:end]
+            selected = text[block.start : end]
             if selected != block.text:
                 raise AssertionError("deterministic segmentation produced inconsistent offsets")
             block = _Block(block.start, end, block.text, block.kind)
@@ -161,18 +175,20 @@ def normalize_document(
         content_hash = sha256_text(block.text)
         stable_material = f"{resolved_document_id}:{block.start}:{block.end}:{content_hash}"
         span_hash = sha256_text(stable_material)
-        spans.append(SourceSpan(
-            span_id=f"span_{span_hash[:24]}",
-            document_id=resolved_document_id,
-            ordinal=ordinal,
-            kind=block.kind,
-            text=block.text,
-            normalized_start=block.start,
-            normalized_end=block.end,
-            start_position=_position(normalized, block.start),
-            end_position=_position(normalized, block.end),
-            content_sha256=content_hash,
-        ))
+        spans.append(
+            SourceSpan(
+                span_id=f"span_{span_hash[:24]}",
+                document_id=resolved_document_id,
+                ordinal=ordinal,
+                kind=block.kind,
+                text=block.text,
+                normalized_start=block.start,
+                normalized_end=block.end,
+                start_position=_position(normalized, block.start),
+                end_position=_position(normalized, block.end),
+                content_sha256=content_hash,
+            )
+        )
 
     return NormalizedDocument(
         document_id=resolved_document_id,

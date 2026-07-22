@@ -5,7 +5,6 @@ import json
 
 from app.dsl.ast import Expr, ExprOp, Rational, Rule
 
-
 COMMUTATIVE = {ExprOp.AND, ExprOp.OR, ExprOp.ADD, ExprOp.MUL}
 
 
@@ -48,23 +47,34 @@ def canonicalize_expr(expr: Expr) -> Expr:
         return Expr(op=expr.op, left=left, right=right)
     if expr.op == ExprOp.REAL:
         value = expr.real_value
-        return Expr(op=ExprOp.REAL, real_value=Rational(numerator=value.numerator, denominator=value.denominator))
+        return Expr(
+            op=ExprOp.REAL,
+            real_value=Rational(numerator=value.numerator, denominator=value.denominator),
+        )
     return expr
 
 
 def canonicalize_rule(rule: Rule) -> Rule:
-    return rule.model_copy(update={
-        "guard": canonicalize_expr(rule.guard),
-        "exceptions": tuple(sorted((canonicalize_expr(item) for item in rule.exceptions), key=semantic_hash)),
-        "assertion": canonicalize_expr(rule.assertion),
-    })
+    return rule.model_copy(
+        update={
+            "guard": canonicalize_expr(rule.guard),
+            "exceptions": tuple(
+                sorted((canonicalize_expr(item) for item in rule.exceptions), key=semantic_hash)
+            ),
+            "assertion": canonicalize_expr(rule.assertion),
+        }
+    )
 
 
 def semantic_hash(value: Expr | Rule | dict) -> str:
     if isinstance(value, Expr):
         payload = value.model_dump(mode="json", exclude_none=True)
     elif isinstance(value, Rule):
-        payload = value.model_dump(mode="json", exclude_none=True, exclude={"name", "provenance", "review_status", "author", "rule_id"})
+        payload = value.model_dump(
+            mode="json",
+            exclude_none=True,
+            exclude={"name", "provenance", "review_status", "author", "rule_id"},
+        )
     else:
         payload = value
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()

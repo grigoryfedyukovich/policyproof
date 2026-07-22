@@ -29,10 +29,13 @@ class Evidence(BaseModel):
     note: str | None = None
 
     @field_serializer("supports_conclusion", "refutes_conclusion")
-    def serialize_assignment(self, value: dict[str, Any] | None):
+    def serialize_assignment(self, value: dict[str, Any] | None) -> dict[str, Any] | None:
         if value is None:
             return None
-        return {key: (f"{item.numerator}/{item.denominator}" if isinstance(item, Fraction) else item) for key, item in value.items()}
+        return {
+            key: (f"{item.numerator}/{item.denominator}" if isinstance(item, Fraction) else item)
+            for key, item in value.items()
+        }
 
 
 class VerificationResult(BaseModel):

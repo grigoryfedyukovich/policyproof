@@ -30,24 +30,51 @@ def evaluate(expr: Expr, assignment: dict[str, Any]) -> Any:
     if expr.op == ExprOp.OR:
         return any(bool(evaluate(arg, assignment)) for arg in expr.args)
     if expr.op == ExprOp.IMPLIES:
-        return (not bool(evaluate(expr.antecedent, assignment))) or bool(evaluate(expr.consequent, assignment))
-    if expr.op in {ExprOp.EQ, ExprOp.NE, ExprOp.LT, ExprOp.LE, ExprOp.GT, ExprOp.GE, ExprOp.SUB, ExprOp.DIV}:
-        left, right = evaluate(expr.left, assignment), evaluate(expr.right, assignment)
-        if expr.op == ExprOp.EQ: return left == right
-        if expr.op == ExprOp.NE: return left != right
-        if expr.op == ExprOp.LT: return left < right
-        if expr.op == ExprOp.LE: return left <= right
-        if expr.op == ExprOp.GT: return left > right
-        if expr.op == ExprOp.GE: return left >= right
-        if expr.op == ExprOp.SUB: return left - right
-        if right == 0: raise EvaluationError("division by zero")
-        return Fraction(left, right) if isinstance(left, int) and isinstance(right, int) else left / right
+        return (not bool(evaluate(expr.antecedent, assignment))) or bool(
+            evaluate(expr.consequent, assignment)
+        )
+    if expr.op in {
+        ExprOp.EQ,
+        ExprOp.NE,
+        ExprOp.LT,
+        ExprOp.LE,
+        ExprOp.GT,
+        ExprOp.GE,
+        ExprOp.SUB,
+        ExprOp.DIV,
+    }:
+        left = evaluate(expr.left, assignment)
+        right = evaluate(expr.right, assignment)
+        if expr.op == ExprOp.EQ:
+            return left == right
+        if expr.op == ExprOp.NE:
+            return left != right
+        if expr.op == ExprOp.LT:
+            return left < right
+        if expr.op == ExprOp.LE:
+            return left <= right
+        if expr.op == ExprOp.GT:
+            return left > right
+        if expr.op == ExprOp.GE:
+            return left >= right
+        if expr.op == ExprOp.SUB:
+            return left - right
+        if right == 0:
+            raise EvaluationError("division by zero")
+        return (
+            Fraction(left, right)
+            if isinstance(left, int) and isinstance(right, int)
+            else left / right
+        )
     if expr.op == ExprOp.ADD:
         return sum((evaluate(arg, assignment) for arg in expr.args), start=0)
     if expr.op == ExprOp.MUL:
-        result: int | Fraction = 1
-        for arg in expr.args:
-            result *= evaluate(arg, assignment)
+        values = [evaluate(arg, assignment) for arg in expr.args]
+        result: int | Fraction = (
+            Fraction(1, 1) if any(isinstance(value, Fraction) for value in values) else 1
+        )
+        for value in values:
+            result *= value
         return result
     raise EvaluationError(f"unsupported op {expr.op}")
 
@@ -58,8 +85,18 @@ def evaluate_rule(rule: Rule, assignment: dict[str, Any]) -> bool:
     return (not guard) or excepted or bool(evaluate(rule.assertion, assignment))
 
 
-def validate_assignment(module: PolicyModule, assignment: dict[str, Any]) -> list[str]:
+def get_assignment_failures(
+    module: PolicyModule,
+    assignment: dict[str, Any],
+) -> list[str]:
+    """Return deterministic assignment and rule-evaluation failures."""
+
     failures: list[str] = []
+    enum_members = {
+        declaration.enum_id: set(declaration.members)
+        for declaration in module.declarations
+        if declaration.kind == "enum"
+    }
     for declaration in module.declarations:
         if not isinstance(declaration, SymbolDecl):
             continue
@@ -69,12 +106,33 @@ def validate_assignment(module: PolicyModule, assignment: dict[str, Any]) -> lis
         value = assignment[declaration.symbol_id]
         if declaration.sort.kind == SortKind.BOOL and not isinstance(value, bool):
             failures.append(f"{declaration.symbol_id} must be Bool")
-        elif declaration.sort.kind == SortKind.INT and (not isinstance(value, int) or isinstance(value, bool)):
+        elif declaration.sort.kind == SortKind.INT and (
+            not isinstance(value, int) or isinstance(value, bool)
+        ):
             failures.append(f"{declaration.symbol_id} must be Int")
-        elif declaration.sort.kind == SortKind.REAL and not isinstance(value, (int, Fraction)):
+        elif declaration.sort.kind == SortKind.REAL and not isinstance(
+            value,
+            (int, Fraction),
+        ):
             failures.append(f"{declaration.symbol_id} must be Real")
-        elif declaration.sort.kind == SortKind.ENUM and not isinstance(value, str):
-            failures.append(f"{declaration.symbol_id} must be Enum member")
+        elif declaration.sort.kind == SortKind.ENUM:
+            if not isinstance(value, str):
+                failures.append(f"{declaration.symbol_id} must be Enum member")
+            elif value not in enum_members.get(declaration.sort.enum_id, set()):
+                failures.append(f"{declaration.symbol_id} has unknown enum member {value!r}")
+        if declaration.bounds and isinstance(value, (int, Fraction)):
+            if declaration.bounds.minimum is not None and value < Fraction(
+                declaration.bounds.minimum
+            ):
+                failures.append(
+                    f"{declaration.symbol_id} is below minimum {declaration.bounds.minimum}"
+                )
+            if declaration.bounds.maximum is not None and value > Fraction(
+                declaration.bounds.maximum
+            ):
+                failures.append(
+                    f"{declaration.symbol_id} is above maximum {declaration.bounds.maximum}"
+                )
     for rule in module.rules:
         try:
             if not evaluate_rule(rule, assignment):
@@ -82,3 +140,9 @@ def validate_assignment(module: PolicyModule, assignment: dict[str, Any]) -> lis
         except EvaluationError as error:
             failures.append(f"rule {rule.rule_id}: {error}")
     return failures
+
+
+def validate_assignment(module: PolicyModule, assignment: dict[str, Any]) -> list[str]:
+    """Backward-compatible alias; prefer :func:`get_assignment_failures`."""
+
+    return get_assignment_failures(module, assignment)

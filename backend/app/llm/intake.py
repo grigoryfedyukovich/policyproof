@@ -45,9 +45,15 @@ def parse_translation_output(raw_output: str, module: PolicyModule) -> AcceptedT
         try:
             validate_claim(module, claim.premise, claim.conclusion)
         except DSLValidationError as error:
-            raise TranslationIntakeError(f"claim {claim.claim_id} failed typechecking: {error}") from error
-        canonical.append(claim.model_copy(update={
-            "premise": canonicalize_expr(claim.premise),
-            "conclusion": canonicalize_expr(claim.conclusion),
-        }))
+            raise TranslationIntakeError(
+                f"claim {claim.claim_id} failed typechecking: {error}"
+            ) from error
+        canonical.append(
+            claim.model_copy(
+                update={
+                    "premise": canonicalize_expr(claim.premise),
+                    "conclusion": canonicalize_expr(claim.conclusion),
+                }
+            )
+        )
     return AcceptedTranslation(envelope=envelope, canonical_claims=tuple(canonical))

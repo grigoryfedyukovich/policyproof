@@ -36,7 +36,7 @@ class SourceSpan(FrozenModel):
     content_sha256: str
 
     @model_validator(mode="after")
-    def valid_range(self) -> "SourceSpan":
+    def valid_range(self) -> SourceSpan:
         if self.normalized_end < self.normalized_start:
             raise ValueError("normalized_end must be >= normalized_start")
         if not self.text:
@@ -55,7 +55,7 @@ class NormalizedDocument(FrozenModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def spans_belong_to_document(self) -> "NormalizedDocument":
+    def spans_belong_to_document(self) -> NormalizedDocument:
         previous_end = -1
         seen: set[str] = set()
         for expected_ordinal, span in enumerate(self.spans):
@@ -67,7 +67,7 @@ class NormalizedDocument(FrozenModel):
                 raise ValueError(f"duplicate span id: {span.span_id}")
             if span.normalized_start < previous_end:
                 raise ValueError("source spans must not overlap")
-            if self.normalized_text[span.normalized_start:span.normalized_end] != span.text:
+            if self.normalized_text[span.normalized_start : span.normalized_end] != span.text:
                 raise ValueError(f"span {span.span_id} text does not match normalized document")
             seen.add(span.span_id)
             previous_end = span.normalized_end

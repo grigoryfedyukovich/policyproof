@@ -3,7 +3,7 @@ from __future__ import annotations
 from app.dsl.ast import Expr, ExprOp
 from app.dsl.canonicalize import canonicalize_expr, semantic_hash
 from app.dsl.renderer import render_expr
-from app.examples import and_, demo_claims, park_policy
+from app.examples import demo_claims, park_policy
 from app.policy_builder.linting import lint_module
 from app.verifier.models import Finding
 from app.verifier.verification import verify_claim

@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.2.0
+# Implementation status — checkpoint 0.2.1
 
 ## Complete in this checkpoint
 
@@ -42,10 +42,20 @@
 - Optional injected Responses-style client adapter without importing a network SDK into the trusted kernel.
 - Bounded claim and policy-unit service payloads containing vocabulary and source spans, never solver code.
 
-### Verification
+### Review remediation and verification
 
-- 18 automated tests pass.
-- Python bytecode compilation and CLI demos pass.
+- All P0, P1, and P2 defects from the checkpoint-1 code review are fixed.
+- Policy hashes are independent of declaration and rule ordering.
+- Solver arithmetic matches the independent evaluator for exact division and mixed numeric expressions.
+- Agreement timeouts are surfaced as solver-unknown states.
+- Independent evidence discrepancies emit `INTERNAL_VALIDATION_ERROR`.
+- Type environments and build metadata are deeply immutable.
+- AST node-count and arithmetic-degree limits are enforced.
+- API route responses are annotated and unhandled failures are sanitised.
+- 29 automated tests pass.
+- Ruff lint and formatting checks pass.
+- mypy passes on all 37 source files.
+- Python bytecode compilation, editable installation, and CLI demos pass.
 
 ## Next implementation checkpoint
 

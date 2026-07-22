@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 from app.documents.normalization import normalize_document
-from app.dsl.ast import Expr, Rule, SourceRef, SymbolDecl, BOOL
+from app.dsl.ast import BOOL, Expr, Rule, SourceRef, SymbolDecl
 from app.llm.schemas import PolicyUnitEnvelope
-from app.policy_builder.intake import DiagnosticSeverity, diagnose_policy_unit, parse_policy_unit_output
+from app.policy_builder.intake import (
+    DiagnosticSeverity,
+    diagnose_policy_unit,
+    parse_policy_unit_output,
+)
 
 
 def _proposal(document_id: str, span_id: str, span_length: int) -> PolicyUnitEnvelope:
@@ -13,20 +17,24 @@ def _proposal(document_id: str, span_id: str, span_length: int) -> PolicyUnitEnv
         proposer_id="translator_a",
         document_id=document_id,
         span_ids=[span_id],
-        declarations=[SymbolDecl(
-            symbol_id="is_entry_allowed",
-            name="is_entry_allowed",
-            sort=BOOL,
-            description="Whether entry is allowed",
-            provenance=provenance,
-        )],
-        rules=[Rule(
-            rule_id="rule_entry",
-            name="Entry is allowed",
-            assertion=Expr.ref("is_entry_allowed"),
-            provenance=provenance,
-            author="translator_a",
-        )],
+        declarations=[
+            SymbolDecl(
+                symbol_id="is_entry_allowed",
+                name="is_entry_allowed",
+                sort=BOOL,
+                description="Whether entry is allowed",
+                provenance=provenance,
+            )
+        ],
+        rules=[
+            Rule(
+                rule_id="rule_entry",
+                name="Entry is allowed",
+                assertion=Expr.ref("is_entry_allowed"),
+                provenance=provenance,
+                author="translator_a",
+            )
+        ],
     )
 
 
@@ -60,15 +68,25 @@ def test_policy_unit_diagnostics_are_actionable() -> None:
     document = normalize_document("Entry is allowed.", source_name="policy.txt")
     span = document.spans[0]
     proposal = _proposal(document.document_id, span.span_id, len(span.text))
-    broken = proposal.model_copy(update={
-        "rules": [proposal.rules[0].model_copy(update={
-            "assertion": Expr.ref("unknown_symbol"),
-            "provenance": (SourceRef(span_id=span.span_id, start=0, end=len(span.text) + 4),),
-        })],
-    })
+    broken = proposal.model_copy(
+        update={
+            "rules": [
+                proposal.rules[0].model_copy(
+                    update={
+                        "assertion": Expr.ref("unknown_symbol"),
+                        "provenance": (
+                            SourceRef(span_id=span.span_id, start=0, end=len(span.text) + 4),
+                        ),
+                    }
+                )
+            ],
+        }
+    )
 
     _, diagnostics = diagnose_policy_unit(broken.model_dump_json(), document)
     codes = {item.code for item in diagnostics}
     assert "UNKNOWN_SYMBOL" in codes
     assert "PROVENANCE_RANGE" in codes
-    assert all(item.suggested_action for item in diagnostics if item.severity == DiagnosticSeverity.ERROR)
+    assert all(
+        item.suggested_action for item in diagnostics if item.severity == DiagnosticSeverity.ERROR
+    )

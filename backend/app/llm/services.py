@@ -8,7 +8,6 @@ from app.dsl.hashes import module_semantic_hash
 from app.llm.provider import ProviderResult, StructuredOutputProvider
 from app.llm.schemas import PolicyUnitEnvelope, TranslationEnvelope
 
-
 CLAIM_TRANSLATOR_PROMPT = """You translate natural-language statements into PolicyProof Claim objects.
 Use only symbol IDs and enum members supplied in the payload.
 Do not emit SMT, solver syntax, executable code, or undeclared symbols.
@@ -29,24 +28,30 @@ def policy_vocabulary(module: PolicyModule) -> dict[str, Any]:
     symbols = []
     for declaration in module.declarations:
         if isinstance(declaration, EnumDecl):
-            enums.append({
-                "enum_id": declaration.enum_id,
-                "name": declaration.name,
-                "members": list(declaration.members),
-            })
+            enums.append(
+                {
+                    "enum_id": declaration.enum_id,
+                    "name": declaration.name,
+                    "members": list(declaration.members),
+                }
+            )
         elif isinstance(declaration, SymbolDecl):
-            symbols.append({
-                "symbol_id": declaration.symbol_id,
-                "name": declaration.name,
-                "sort": declaration.sort.model_dump(mode="json"),
-                "description": declaration.description,
-                "aliases": list(declaration.aliases),
-            })
+            symbols.append(
+                {
+                    "symbol_id": declaration.symbol_id,
+                    "name": declaration.name,
+                    "sort": declaration.sort.model_dump(mode="json"),
+                    "description": declaration.description,
+                    "aliases": list(declaration.aliases),
+                }
+            )
     return {"enums": enums, "symbols": symbols}
 
 
 class ClaimTranslationService:
-    def __init__(self, provider: StructuredOutputProvider, *, prompt_version: str = "claim-v0.2") -> None:
+    def __init__(
+        self, provider: StructuredOutputProvider, *, prompt_version: str = "claim-v0.2"
+    ) -> None:
         self.provider = provider
         self.prompt_version = prompt_version
 
@@ -74,7 +79,9 @@ class ClaimTranslationService:
 
 
 class PolicyUnitFormalizationService:
-    def __init__(self, provider: StructuredOutputProvider, *, prompt_version: str = "policy-unit-v0.2") -> None:
+    def __init__(
+        self, provider: StructuredOutputProvider, *, prompt_version: str = "policy-unit-v0.2"
+    ) -> None:
         self.provider = provider
         self.prompt_version = prompt_version
 
@@ -109,11 +116,13 @@ class PolicyUnitFormalizationService:
             "base_vocabulary": {"enums": [], "symbols": []},
         }
         if base_module is not None:
-            payload.update({
-                "base_module_id": base_module.module_id,
-                "base_policy_semantic_hash": module_semantic_hash(base_module),
-                "base_vocabulary": policy_vocabulary(base_module),
-            })
+            payload.update(
+                {
+                    "base_module_id": base_module.module_id,
+                    "base_policy_semantic_hash": module_semantic_hash(base_module),
+                    "base_vocabulary": policy_vocabulary(base_module),
+                }
+            )
         return self.provider.generate(
             schema=PolicyUnitEnvelope,
             system_prompt=POLICY_UNIT_PROMPT,

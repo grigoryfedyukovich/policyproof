@@ -4,9 +4,9 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.dsl.ast import Claim, PolicyModule
+from app.dsl.ast import PolicyModule
 from app.llm.intake import TranslationIntakeError, parse_translation_output
-from app.verifier.alignment import BatchEnsembleResult, AlignmentStatus, verify_aligned_translations
+from app.verifier.alignment import AlignmentStatus, BatchEnsembleResult, verify_aligned_translations
 from app.verifier.models import Finding, VerificationResult
 
 
@@ -29,7 +29,11 @@ def _declared_translator_id(raw: str, index: int) -> str:
     except json.JSONDecodeError:
         return f"translator[{index}]"
     translator_id = value.get("translator_id") if isinstance(value, dict) else None
-    return translator_id if isinstance(translator_id, str) and translator_id else f"translator[{index}]"
+    return (
+        translator_id
+        if isinstance(translator_id, str) and translator_id
+        else f"translator[{index}]"
+    )
 
 
 def verify_translation_batch_ensemble(
@@ -101,6 +105,14 @@ def verify_translation_ensemble(
         timeout_ms=timeout_ms,
     )
     denominator = len(raw_outputs)
+    if batch.status == AlignmentStatus.SOLVER_UNKNOWN:
+        return EnsembleVerificationResult(
+            finding=Finding.SOLVER_UNKNOWN,
+            agreement_numerator=0,
+            agreement_denominator=denominator,
+            clusters=[],
+            intake_errors=batch.intake_errors,
+        )
     if not batch.groups:
         return EnsembleVerificationResult(
             finding=Finding.NO_TRANSLATION,
@@ -119,9 +131,16 @@ def verify_translation_ensemble(
             agreement_denominator=denominator,
             selected_claim_id=best.group.representative_claim_id,
             clusters=cluster_payload,
-            intake_errors=[*batch.intake_errors, "multiple aligned claims require the batch ensemble endpoint"],
+            intake_errors=[
+                *batch.intake_errors,
+                "multiple aligned claims require the batch ensemble endpoint",
+            ],
         )
-    if not best.group.accepted or batch.status == AlignmentStatus.AMBIGUOUS or best.verification is None:
+    if (
+        not best.group.accepted
+        or batch.status == AlignmentStatus.AMBIGUOUS
+        or best.verification is None
+    ):
         return EnsembleVerificationResult(
             finding=Finding.TRANSLATION_AMBIGUOUS,
             agreement_numerator=best.group.confidence_numerator,

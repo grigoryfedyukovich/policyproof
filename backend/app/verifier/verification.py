@@ -1,26 +1,34 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+from typing import Any
 
 import z3
 
-from app.compiler.evaluator import evaluate, validate_assignment
+from app.compiler.evaluator import EvaluationError, evaluate, get_assignment_failures
 from app.compiler.z3_compiler import CompiledPolicy, compile_expr, compile_policy, decode_model
-from app.dsl.ast import Claim, Expr, ExprOp, PolicyModule
+from app.dsl.ast import Claim, Expr, PolicyModule
 from app.dsl.canonicalize import canonicalize_expr
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import DSLValidationError, validate_claim
 from app.verifier.models import Evidence, Finding, VerificationResult
 
+logger = logging.getLogger(__name__)
 
-@dataclass
+
+@dataclass(frozen=True)
 class QueryResult:
     status: z3.CheckSatResult
     model: z3.ModelRef | None
     core_rule_ids: list[str]
 
 
-def _query(compiled: CompiledPolicy, extra: list[z3.BoolRef], timeout_ms: int) -> QueryResult:
+def _query(
+    compiled: CompiledPolicy,
+    extra: list[z3.BoolRef],
+    timeout_ms: int,
+) -> QueryResult:
     solver = z3.Solver()
     solver.set(timeout=timeout_ms)
     solver.set(unsat_core=True)
@@ -33,17 +41,30 @@ def _query(compiled: CompiledPolicy, extra: list[z3.BoolRef], timeout_ms: int) -
         return QueryResult(status=status, model=solver.model(), core_rule_ids=[])
     if status == z3.unsat:
         core_names = {str(item) for item in solver.unsat_core()}
-        core_ids = [rule_id for rule_id, activation in compiled.activations.items() if str(activation) in core_names]
-        return QueryResult(status=status, model=None, core_rule_ids=_shrink_core(compiled, extra, core_ids, timeout_ms))
+        core_ids = [
+            rule_id
+            for rule_id, activation in compiled.activations.items()
+            if str(activation) in core_names
+        ]
+        return QueryResult(
+            status=status,
+            model=None,
+            core_rule_ids=_shrink_core(compiled, extra, core_ids, timeout_ms),
+        )
     return QueryResult(status=status, model=None, core_rule_ids=[])
 
 
-def _shrink_core(compiled: CompiledPolicy, extra: list[z3.BoolRef], core_ids: list[str], timeout_ms: int) -> list[str]:
+def _shrink_core(
+    compiled: CompiledPolicy,
+    extra: list[z3.BoolRef],
+    core_ids: list[str],
+    timeout_ms: int,
+) -> list[str]:
     current = list(core_ids)
     for candidate in list(current):
         trial = [item for item in current if item != candidate]
         solver = z3.Solver()
-        solver.set(timeout=max(50, timeout_ms // 4))
+        solver.set(timeout=max(250, timeout_ms // 2))
         solver.add(compiled.base_constraints)
         solver.add(compiled.rule_constraints)
         solver.add(extra)
@@ -53,13 +74,18 @@ def _shrink_core(compiled: CompiledPolicy, extra: list[z3.BoolRef], core_ids: li
     return current
 
 
-def verify_claim(module: PolicyModule, claim: Claim, *, timeout_ms: int = 2_000) -> VerificationResult:
+def verify_claim(
+    module: PolicyModule,
+    claim: Claim,
+    *,
+    timeout_ms: int = 2_000,
+) -> VerificationResult:
     policy_hash = module_semantic_hash(module)
     try:
-        validate_claim(module, claim.premise, claim.conclusion)
+        env = validate_claim(module, claim.premise, claim.conclusion)
         premise = canonicalize_expr(claim.premise)
         conclusion = canonicalize_expr(claim.conclusion)
-        compiled = compile_policy(module)
+        compiled = compile_policy(module, env=env)
     except (DSLValidationError, ValueError) as error:
         return VerificationResult(
             finding=Finding.POLICY_MODEL_INVALID,
@@ -78,11 +104,30 @@ def verify_claim(module: PolicyModule, claim: Claim, *, timeout_ms: int = 2_000)
     if q_p.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
     if q_p.status == z3.unsat:
+        evidence = Evidence(
+            sufficient_rule_ids=q_p.core_rule_ids,
+            solver_statuses=statuses,
+        )
+        if not _recheck_unsat_core(
+            compiled,
+            [p],
+            q_p.core_rule_ids,
+            timeout_ms,
+        ):
+            return _internal_error(
+                module,
+                claim,
+                policy_hash,
+                evidence,
+                "independent recheck failed for impossible premises",
+            )
         return VerificationResult(
-            finding=Finding.IMPOSSIBLE_PREMISES, claim_id=claim.claim_id,
-            policy_model_id=module.module_id, policy_semantic_hash=policy_hash,
-            evidence=Evidence(sufficient_rule_ids=q_p.core_rule_ids, solver_statuses=statuses),
-            independently_validated=_recheck_unsat_core(compiled, [p], q_p.core_rule_ids, timeout_ms),
+            finding=Finding.IMPOSSIBLE_PREMISES,
+            claim_id=claim.claim_id,
+            policy_model_id=module.module_id,
+            policy_semantic_hash=policy_hash,
+            evidence=evidence,
+            independently_validated=True,
         )
 
     q_true = _query(compiled, [p, c], timeout_ms)
@@ -90,11 +135,30 @@ def verify_claim(module: PolicyModule, claim: Claim, *, timeout_ms: int = 2_000)
     if q_true.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
     if q_true.status == z3.unsat:
+        evidence = Evidence(
+            sufficient_rule_ids=q_true.core_rule_ids,
+            solver_statuses=statuses,
+        )
+        if not _recheck_unsat_core(
+            compiled,
+            [p, c],
+            q_true.core_rule_ids,
+            timeout_ms,
+        ):
+            return _internal_error(
+                module,
+                claim,
+                policy_hash,
+                evidence,
+                "independent recheck failed for invalid conclusion",
+            )
         return VerificationResult(
-            finding=Finding.INVALID, claim_id=claim.claim_id,
-            policy_model_id=module.module_id, policy_semantic_hash=policy_hash,
-            evidence=Evidence(sufficient_rule_ids=q_true.core_rule_ids, solver_statuses=statuses),
-            independently_validated=_recheck_unsat_core(compiled, [p, c], q_true.core_rule_ids, timeout_ms),
+            finding=Finding.INVALID,
+            claim_id=claim.claim_id,
+            policy_model_id=module.module_id,
+            policy_semantic_hash=policy_hash,
+            evidence=evidence,
+            independently_validated=True,
         )
 
     q_false = _query(compiled, [p, z3.Not(c)], timeout_ms)
@@ -102,53 +166,168 @@ def verify_claim(module: PolicyModule, claim: Claim, *, timeout_ms: int = 2_000)
     if q_false.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
     if q_false.status == z3.unsat:
+        evidence = Evidence(
+            sufficient_rule_ids=q_false.core_rule_ids,
+            solver_statuses=statuses,
+        )
+        if not _recheck_unsat_core(
+            compiled,
+            [p, z3.Not(c)],
+            q_false.core_rule_ids,
+            timeout_ms,
+        ):
+            return _internal_error(
+                module,
+                claim,
+                policy_hash,
+                evidence,
+                "independent recheck failed for valid conclusion",
+            )
         return VerificationResult(
-            finding=Finding.VALID, claim_id=claim.claim_id,
-            policy_model_id=module.module_id, policy_semantic_hash=policy_hash,
-            evidence=Evidence(sufficient_rule_ids=q_false.core_rule_ids, solver_statuses=statuses),
-            independently_validated=_recheck_unsat_core(compiled, [p, z3.Not(c)], q_false.core_rule_ids, timeout_ms),
+            finding=Finding.VALID,
+            claim_id=claim.claim_id,
+            policy_model_id=module.module_id,
+            policy_semantic_hash=policy_hash,
+            evidence=evidence,
+            independently_validated=True,
+        )
+
+    if q_true.model is None or q_false.model is None:
+        return _internal_error(
+            module,
+            claim,
+            policy_hash,
+            Evidence(solver_statuses=statuses),
+            "solver reported SAT without returning both witness models",
         )
 
     true_assignment = decode_model(compiled, q_true.model)
     false_assignment = decode_model(compiled, q_false.model)
-    valid_true = _validate_witness(module, premise, conclusion, true_assignment, expected_conclusion=True)
-    valid_false = _validate_witness(module, premise, conclusion, false_assignment, expected_conclusion=False)
+    valid_true, true_error = _validate_witness(
+        module,
+        premise,
+        conclusion,
+        true_assignment,
+        expected_conclusion=True,
+    )
+    valid_false, false_error = _validate_witness(
+        module,
+        premise,
+        conclusion,
+        false_assignment,
+        expected_conclusion=False,
+    )
+    evidence = Evidence(
+        supports_conclusion=true_assignment,
+        refutes_conclusion=false_assignment,
+        solver_statuses=statuses,
+        note="Both assignments were checked by the independent AST evaluator.",
+    )
+    if not valid_true or not valid_false:
+        details = (
+            "; ".join(item for item in (true_error, false_error) if item)
+            or "independent witness validation failed"
+        )
+        return _internal_error(
+            module,
+            claim,
+            policy_hash,
+            evidence,
+            details,
+        )
     return VerificationResult(
-        finding=Finding.SATISFIABLE_BUT_NOT_ENTAILED, claim_id=claim.claim_id,
-        policy_model_id=module.module_id, policy_semantic_hash=policy_hash,
-        evidence=Evidence(
-            supports_conclusion=true_assignment,
-            refutes_conclusion=false_assignment,
-            solver_statuses=statuses,
-            note="Both assignments were checked by the independent AST evaluator.",
-        ),
-        independently_validated=valid_true and valid_false,
-        error=None if valid_true and valid_false else "independent witness validation failed",
+        finding=Finding.SATISFIABLE_BUT_NOT_ENTAILED,
+        claim_id=claim.claim_id,
+        policy_model_id=module.module_id,
+        policy_semantic_hash=policy_hash,
+        evidence=evidence,
+        independently_validated=True,
     )
 
 
-def _recheck_unsat_core(compiled: CompiledPolicy, extra: list[z3.BoolRef], core_ids: list[str], timeout_ms: int) -> bool:
+def _recheck_unsat_core(
+    compiled: CompiledPolicy,
+    extra: list[z3.BoolRef],
+    core_ids: list[str],
+    timeout_ms: int,
+) -> bool:
     solver = z3.Solver()
     solver.set(timeout=timeout_ms)
     solver.add(compiled.base_constraints)
     solver.add(compiled.rule_constraints)
     solver.add(extra)
-    return solver.check(*[compiled.activations[item] for item in core_ids]) == z3.unsat
+    status = solver.check(*[compiled.activations[item] for item in core_ids])
+    return bool(status == z3.unsat)
 
 
-def _validate_witness(module: PolicyModule, premise: Expr, conclusion: Expr, assignment: dict, *, expected_conclusion: bool) -> bool:
-    if validate_assignment(module, assignment):
-        return False
+def _validate_witness(
+    module: PolicyModule,
+    premise: Expr,
+    conclusion: Expr,
+    assignment: dict[str, Any],
+    *,
+    expected_conclusion: bool,
+) -> tuple[bool, str | None]:
+    failures = get_assignment_failures(module, assignment)
+    if failures:
+        return False, ", ".join(failures)
     try:
-        return bool(evaluate(premise, assignment)) and bool(evaluate(conclusion, assignment)) is expected_conclusion
-    except Exception:
-        return False
+        premise_value = bool(evaluate(premise, assignment))
+        conclusion_value = bool(evaluate(conclusion, assignment))
+        if not premise_value:
+            return False, "witness does not satisfy the premise"
+        if conclusion_value is not expected_conclusion:
+            return (
+                False,
+                "witness conclusion value disagrees with the solver result",
+            )
+        return True, None
+    except EvaluationError as error:
+        logger.error("witness validation failed: %s", error)
+        return False, str(error)
+    except Exception as error:  # defensive boundary around independent checker
+        logger.exception("unexpected error in witness validation")
+        return False, f"unexpected evaluator error: {type(error).__name__}"
 
 
-def _unknown(module: PolicyModule, claim: Claim, policy_hash: str, statuses: dict[str, str]) -> VerificationResult:
+def _internal_error(
+    module: PolicyModule,
+    claim: Claim,
+    policy_hash: str,
+    evidence: Evidence,
+    message: str,
+) -> VerificationResult:
+    logger.error(
+        "internal validation error for policy=%s claim=%s: %s",
+        module.module_id,
+        claim.claim_id,
+        message,
+    )
     return VerificationResult(
-        finding=Finding.SOLVER_UNKNOWN, claim_id=claim.claim_id,
-        policy_model_id=module.module_id, policy_semantic_hash=policy_hash,
-        evidence=Evidence(solver_statuses=statuses, note="Solver returned unknown or timed out."),
+        finding=Finding.INTERNAL_VALIDATION_ERROR,
+        claim_id=claim.claim_id,
+        policy_model_id=module.module_id,
+        policy_semantic_hash=policy_hash,
+        evidence=evidence,
+        independently_validated=False,
+        error=message,
+    )
+
+
+def _unknown(
+    module: PolicyModule,
+    claim: Claim,
+    policy_hash: str,
+    statuses: dict[str, str],
+) -> VerificationResult:
+    return VerificationResult(
+        finding=Finding.SOLVER_UNKNOWN,
+        claim_id=claim.claim_id,
+        policy_model_id=module.module_id,
+        policy_semantic_hash=policy_hash,
+        evidence=Evidence(
+            solver_statuses=statuses,
+            note="Solver returned unknown or timed out.",
+        ),
         independently_validated=False,
     )

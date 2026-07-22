@@ -46,7 +46,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="policyproof")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("demo", help="Run the solver-backed park-policy example")
-    subparsers.add_parser("document-demo", help="Show deterministic document normalization and spans")
+    subparsers.add_parser(
+        "document-demo", help="Show deterministic document normalization and spans"
+    )
     database = subparsers.add_parser("init-db", help="Create the SQLite checkpoint schema")
     database.add_argument("path")
     args = parser.parse_args()

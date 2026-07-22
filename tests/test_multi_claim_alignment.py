@@ -60,7 +60,11 @@ def test_missing_claim_causes_claim_level_abstention() -> None:
 def test_legacy_single_claim_endpoint_refuses_multi_claim_batch() -> None:
     result = verify_translation_ensemble(
         park_policy(),
-        [output("a", ["valid", "invalid"]), output("b", ["valid", "invalid"]), output("c", ["valid", "invalid"])],
+        [
+            output("a", ["valid", "invalid"]),
+            output("b", ["valid", "invalid"]),
+            output("c", ["valid", "invalid"]),
+        ],
         required_agreement=3,
     )
     assert result.finding == Finding.TRANSLATION_AMBIGUOUS

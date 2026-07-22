@@ -24,8 +24,10 @@ def test_raw_translation_is_bound_to_policy_hash() -> None:
     assert accepted.canonical_claims[0].claim_id == "valid"
 
     bad = TranslationEnvelope(
-        claims=[demo_claims()["valid"]], translator_id="bad",
-        policy_model_id=module.module_id, policy_semantic_hash="wrong",
+        claims=[demo_claims()["valid"]],
+        translator_id="bad",
+        policy_model_id=module.module_id,
+        policy_semantic_hash="wrong",
     ).model_dump_json()
     try:
         parse_translation_output(bad, module)

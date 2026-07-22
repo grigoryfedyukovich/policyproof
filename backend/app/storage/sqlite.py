@@ -161,16 +161,18 @@ class SQLiteRepository:
         event_id = f"evt_{uuid.uuid4().hex}"
         occurred_at = _utcnow()
         payload_json = _canonical_json(payload)
-        material = _canonical_json({
-            "event_id": event_id,
-            "occurred_at": occurred_at,
-            "event_type": event_type,
-            "actor": actor,
-            "aggregate_type": aggregate_type,
-            "aggregate_id": aggregate_id,
-            "payload": payload,
-            "previous_hash": previous_hash,
-        })
+        material = _canonical_json(
+            {
+                "event_id": event_id,
+                "occurred_at": occurred_at,
+                "event_type": event_type,
+                "actor": actor,
+                "aggregate_type": aggregate_type,
+                "aggregate_id": aggregate_id,
+                "payload": payload,
+                "previous_hash": previous_hash,
+            }
+        )
         event_hash = hashlib.sha256(material.encode("utf-8")).hexdigest()
         self._connection.execute(
             """INSERT INTO audit_events
@@ -196,7 +198,9 @@ class SQLiteRepository:
             "previous_hash": previous_hash,
         }
 
-    def save_document(self, document: NormalizedDocument, *, actor: str = "SYSTEM") -> NormalizedDocument:
+    def save_document(
+        self, document: NormalizedDocument, *, actor: str = "SYSTEM"
+    ) -> NormalizedDocument:
         with self._lock, self._connection:
             existing = self._connection.execute(
                 "SELECT normalized_sha256 FROM documents WHERE document_id = ?",
@@ -293,7 +297,8 @@ class SQLiteRepository:
             version_number = int(latest or 0) + 1
             if parent_version_id is not None:
                 parent = self._connection.execute(
-                    "SELECT model_id FROM policy_versions WHERE version_id = ?", (parent_version_id,)
+                    "SELECT model_id FROM policy_versions WHERE version_id = ?",
+                    (parent_version_id,),
                 ).fetchone()
                 if parent is None:
                     raise StorageNotFoundError(parent_version_id)
@@ -371,7 +376,8 @@ class SQLiteRepository:
         blocking = [item for item in lint_module(version.module) if item.severity == Severity.ERROR]
         if blocking:
             raise PublicationError(
-                "policy version cannot be published: " + "; ".join(item.message for item in blocking)
+                "policy version cannot be published: "
+                + "; ".join(item.message for item in blocking)
             )
         published_at = _utcnow()
         with self._lock, self._connection:
@@ -448,7 +454,9 @@ class SQLiteRepository:
             )
         return run_id
 
-    def list_audit_events(self, *, aggregate_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    def list_audit_events(
+        self, *, aggregate_id: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
         query = "SELECT * FROM audit_events"
         params: list[Any] = []
         if aggregate_id is not None:
@@ -484,16 +492,18 @@ class SQLiteRepository:
             if row["previous_hash"] != previous_hash:
                 return False
             payload = json.loads(row["payload_json"])
-            material = _canonical_json({
-                "event_id": row["event_id"],
-                "occurred_at": row["occurred_at"],
-                "event_type": row["event_type"],
-                "actor": row["actor"],
-                "aggregate_type": row["aggregate_type"],
-                "aggregate_id": row["aggregate_id"],
-                "payload": payload,
-                "previous_hash": previous_hash,
-            })
+            material = _canonical_json(
+                {
+                    "event_id": row["event_id"],
+                    "occurred_at": row["occurred_at"],
+                    "event_type": row["event_type"],
+                    "actor": row["actor"],
+                    "aggregate_type": row["aggregate_type"],
+                    "aggregate_id": row["aggregate_id"],
+                    "payload": payload,
+                    "previous_hash": previous_hash,
+                }
+            )
             expected = hashlib.sha256(material.encode("utf-8")).hexdigest()
             if expected != row["event_hash"]:
                 return False

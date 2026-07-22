@@ -24,13 +24,22 @@ class PolicyUnitEnvelope(BaseModel):
     unsupported_fragments: list[UnsupportedFragment] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def no_silent_empty_output(self) -> "PolicyUnitEnvelope":
-        if not self.declarations and not self.rules and not self.ambiguities and not self.unsupported_fragments:
-            raise ValueError("empty policy unit must explicitly report ambiguity or unsupported content")
+    def no_silent_empty_output(self) -> PolicyUnitEnvelope:
+        if (
+            not self.declarations
+            and not self.rules
+            and not self.ambiguities
+            and not self.unsupported_fragments
+        ):
+            raise ValueError(
+                "empty policy unit must explicitly report ambiguity or unsupported content"
+            )
         if len(set(self.span_ids)) != len(self.span_ids):
             raise ValueError("span_ids must be unique")
         if (self.base_module_id is None) != (self.base_policy_semantic_hash is None):
-            raise ValueError("base_module_id and base_policy_semantic_hash must be supplied together")
+            raise ValueError(
+                "base_module_id and base_policy_semantic_hash must be supplied together"
+            )
         return self
 
 
@@ -51,9 +60,11 @@ class TranslationEnvelope(BaseModel):
     policy_semantic_hash: str
 
     @model_validator(mode="after")
-    def no_silent_empty_output(self) -> "TranslationEnvelope":
+    def no_silent_empty_output(self) -> TranslationEnvelope:
         if not self.claims and not self.ambiguities and not self.unsupported_fragments:
-            raise ValueError("empty translation must explicitly report ambiguity or unsupported content")
+            raise ValueError(
+                "empty translation must explicitly report ambiguity or unsupported content"
+            )
         claim_ids = [claim.claim_id for claim in self.claims]
         if len(set(claim_ids)) != len(claim_ids):
             raise ValueError("claim ids must be unique within one translator output")

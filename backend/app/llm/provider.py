@@ -6,7 +6,6 @@ from typing import Any, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
 
-
 T = TypeVar("T", bound=BaseModel)
 
 
@@ -74,7 +73,9 @@ class FixtureStructuredOutputProvider:
             else:
                 parsed = schema.model_validate(value)
         except Exception as error:
-            raise ProviderCallError(f"fixture response did not match {schema.__name__}: {error}") from error
+            raise ProviderCallError(
+                f"fixture response did not match {schema.__name__}: {error}"
+            ) from error
         return ProviderResult(
             parsed=parsed,
             provider=self.provider_name,

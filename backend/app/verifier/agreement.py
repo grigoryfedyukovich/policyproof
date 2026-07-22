@@ -5,10 +5,14 @@ from enum import StrEnum
 import z3
 from pydantic import BaseModel, ConfigDict
 
-from app.compiler.z3_compiler import compile_expr, compile_policy
+from app.compiler.z3_compiler import CompiledPolicy, compile_expr, compile_policy
 from app.dsl.ast import Claim, PolicyModule
 from app.dsl.canonicalize import canonicalize_expr
-from app.dsl.typecheck import validate_claim
+from app.dsl.typecheck import validate_claim, validate_claim_expressions
+
+
+class AgreementSolverUnknown(RuntimeError):
+    """Raised when semantic agreement cannot be decided within the solver budget."""
 
 
 class EquivalenceStatus(StrEnum):
@@ -40,10 +44,11 @@ class AgreementResult(BaseModel):
 
 def _check(solver: z3.Solver, expression: z3.BoolRef) -> z3.CheckSatResult:
     solver.push()
-    solver.add(expression)
-    status = solver.check()
-    solver.pop()
-    return status
+    try:
+        solver.add(expression)
+        return solver.check()
+    finally:
+        solver.pop()
 
 
 def compare_claims(
@@ -52,10 +57,16 @@ def compare_claims(
     right: Claim,
     *,
     timeout_ms: int = 2_000,
+    compiled: CompiledPolicy | None = None,
 ) -> ClaimComparison:
-    validate_claim(module, left.premise, left.conclusion)
-    validate_claim(module, right.premise, right.conclusion)
-    compiled = compile_policy(module)
+    if compiled is None:
+        env = validate_claim(module, left.premise, left.conclusion)
+        validate_claim_expressions(right.premise, right.conclusion, env)
+        compiled = compile_policy(module, env=env)
+    else:
+        validate_claim_expressions(left.premise, left.conclusion, compiled.env)
+        validate_claim_expressions(right.premise, right.conclusion, compiled.env)
+
     lp = compile_expr(canonicalize_expr(left.premise), compiled.context)
     lc = compile_expr(canonicalize_expr(left.conclusion), compiled.context)
     rp = compile_expr(canonicalize_expr(right.premise), compiled.context)
@@ -101,11 +112,41 @@ def compare_claims(
     )
 
 
-def claims_strictly_equivalent(module: PolicyModule, left: Claim, right: Claim, *, timeout_ms: int = 2_000) -> bool:
-    return compare_claims(module, left, right, timeout_ms=timeout_ms).status == EquivalenceStatus.EQUIVALENT
+def claims_strictly_equivalent(
+    module: PolicyModule,
+    left: Claim,
+    right: Claim,
+    *,
+    timeout_ms: int = 2_000,
+    compiled: CompiledPolicy | None = None,
+) -> bool:
+    comparison = compare_claims(
+        module,
+        left,
+        right,
+        timeout_ms=timeout_ms,
+        compiled=compiled,
+    )
+    if comparison.status == EquivalenceStatus.UNKNOWN:
+        raise AgreementSolverUnknown(
+            f"semantic comparison timed out for {left.claim_id} and {right.claim_id}"
+        )
+    return comparison.status == EquivalenceStatus.EQUIVALENT
 
 
-def cluster_claims(module: PolicyModule, claims: list[Claim], *, timeout_ms: int = 2_000) -> list[AgreementResult]:
+def cluster_claims(
+    module: PolicyModule,
+    claims: list[Claim],
+    *,
+    timeout_ms: int = 2_000,
+) -> list[AgreementResult]:
+    if not claims:
+        return []
+    env = validate_claim(module, claims[0].premise, claims[0].conclusion)
+    for claim in claims[1:]:
+        validate_claim_expressions(claim.premise, claim.conclusion, env)
+    compiled = compile_policy(module, env=env)
+
     remaining = list(claims)
     clusters: list[AgreementResult] = []
     total = len(claims)
@@ -114,16 +155,24 @@ def cluster_claims(module: PolicyModule, claims: list[Claim], *, timeout_ms: int
         supporting = [representative]
         survivors: list[Claim] = []
         for candidate in remaining:
-            if claims_strictly_equivalent(module, representative, candidate, timeout_ms=timeout_ms):
+            if claims_strictly_equivalent(
+                module,
+                representative,
+                candidate,
+                timeout_ms=timeout_ms,
+                compiled=compiled,
+            ):
                 supporting.append(candidate)
             else:
                 survivors.append(candidate)
         remaining = survivors
-        clusters.append(AgreementResult(
-            representative_claim_id=representative.claim_id,
-            supporting_claim_ids=[item.claim_id for item in supporting],
-            confidence_numerator=len(supporting),
-            confidence_denominator=total,
-            strict_equivalence=True,
-        ))
+        clusters.append(
+            AgreementResult(
+                representative_claim_id=representative.claim_id,
+                supporting_claim_ids=[item.claim_id for item in supporting],
+                confidence_numerator=len(supporting),
+                confidence_denominator=total,
+                strict_equivalence=True,
+            )
+        )
     return clusters

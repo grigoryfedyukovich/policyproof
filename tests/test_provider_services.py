@@ -27,13 +27,17 @@ class CapturingProvider:
             policy_model_id=module.module_id,
             policy_semantic_hash=module_semantic_hash(module),
         )
-        return ProviderResult(parsed=parsed, provider=self.provider_name, model_name=self.model_name)
+        return ProviderResult(
+            parsed=parsed, provider=self.provider_name, model_name=self.model_name
+        )
 
 
 def test_translation_service_sends_only_policy_vocabulary_not_solver_code() -> None:
     provider = CapturingProvider()
     service = ClaimTranslationService(provider)
-    result = service.translate(text="The answer is correct.", module=park_policy(), translator_id="t1")
+    result = service.translate(
+        text="The answer is correct.", module=park_policy(), translator_id="t1"
+    )
 
     assert result.parsed.translator_id == "t1"
     assert provider.payload is not None

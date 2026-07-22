@@ -5,10 +5,16 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.compiler.z3_compiler import compile_policy
 from app.dsl.ast import Claim, PolicyModule
 from app.dsl.canonicalize import canonicalize_expr, semantic_hash
 from app.llm.intake import AcceptedTranslation
-from app.verifier.agreement import ClaimComparison, EquivalenceStatus, compare_claims
+from app.verifier.agreement import (
+    AgreementSolverUnknown,
+    ClaimComparison,
+    EquivalenceStatus,
+    compare_claims,
+)
 from app.verifier.models import Finding, VerificationResult
 from app.verifier.verification import verify_claim
 
@@ -18,6 +24,7 @@ class AlignmentStatus(StrEnum):
     PARTIAL = "PARTIAL"
     AMBIGUOUS = "AMBIGUOUS"
     NO_TRANSLATION = "NO_TRANSLATION"
+    SOLVER_UNKNOWN = "SOLVER_UNKNOWN"
 
 
 class ClaimSupport(BaseModel):
@@ -66,10 +73,18 @@ class _MutableGroup:
 
 
 def _group_id(claim: Claim) -> str:
-    payload = semantic_hash({
-        "premise": canonicalize_expr(claim.premise).model_dump(mode="json", exclude_none=True),
-        "conclusion": canonicalize_expr(claim.conclusion).model_dump(mode="json", exclude_none=True),
-    })
+    payload = semantic_hash(
+        {
+            "premise": canonicalize_expr(claim.premise).model_dump(
+                mode="json",
+                exclude_none=True,
+            ),
+            "conclusion": canonicalize_expr(claim.conclusion).model_dump(
+                mode="json",
+                exclude_none=True,
+            ),
+        }
+    )
     return f"cg_{payload[:20]}"
 
 
@@ -92,63 +107,80 @@ def align_translations(
     if required_agreement < 1 or required_agreement > len(translator_ids):
         raise ValueError("required_agreement must be between 1 and the ensemble size")
 
+    # Compile the immutable policy once for all O(n²) semantic comparisons.
+    compiled = compile_policy(module)
     groups: list[_MutableGroup] = []
     for translation in translations:
         translator_id = translation.envelope.translator_id
         for claim in translation.canonical_claims:
             equivalents: list[tuple[_MutableGroup, ClaimComparison]] = []
-            unknowns: list[tuple[_MutableGroup, ClaimComparison]] = []
             for group in groups:
-                comparison = compare_claims(module, group.representative, claim, timeout_ms=timeout_ms)
+                comparison = compare_claims(
+                    module,
+                    group.representative,
+                    claim,
+                    timeout_ms=timeout_ms,
+                    compiled=compiled,
+                )
+                if comparison.status == EquivalenceStatus.UNKNOWN:
+                    raise AgreementSolverUnknown(
+                        "semantic alignment solver returned unknown for "
+                        f"{group.representative.claim_id} and {claim.claim_id}"
+                    )
                 if comparison.status == EquivalenceStatus.EQUIVALENT:
                     equivalents.append((group, comparison))
-                elif comparison.status == EquivalenceStatus.UNKNOWN:
-                    unknowns.append((group, comparison))
 
             if len(equivalents) == 1 and translator_id not in equivalents[0][0].members:
                 group, comparison = equivalents[0]
                 group.members[translator_id] = claim
                 group.notes.append(comparison)
             elif len(equivalents) == 0:
-                group = _MutableGroup(representative=claim, members={translator_id: claim})
-                if unknowns:
-                    group.ambiguous = True
-                    group.notes.extend(note for _, note in unknowns)
-                    for other, note in unknowns:
-                        other.ambiguous = True
-                        other.notes.append(note)
-                groups.append(group)
+                groups.append(
+                    _MutableGroup(
+                        representative=claim,
+                        members={translator_id: claim},
+                    )
+                )
             else:
-                # Multiple equivalent matches, or duplicate equivalent claims from the same translator,
-                # mean the decomposition itself is not one-to-one and must be reviewed.
+                # Multiple equivalent matches, or duplicate equivalent claims from
+                # one translator, mean the decomposition is not one-to-one.
                 for group, comparison in equivalents:
                     group.ambiguous = True
                     group.notes.append(comparison)
-                duplicate = _MutableGroup(
-                    representative=claim,
-                    members={translator_id: claim},
-                    ambiguous=True,
-                    notes=[comparison for _, comparison in equivalents],
+                groups.append(
+                    _MutableGroup(
+                        representative=claim,
+                        members={translator_id: claim},
+                        ambiguous=True,
+                        notes=[comparison for _, comparison in equivalents],
+                    )
                 )
-                groups.append(duplicate)
 
     result: list[tuple[AlignedClaimGroup, Claim]] = []
     total = len(translator_ids)
     for group in groups:
-        support = [ClaimSupport(translator_id=tid, claim_id=claim.claim_id) for tid, claim in sorted(group.members.items())]
+        support = [
+            ClaimSupport(translator_id=tid, claim_id=claim.claim_id)
+            for tid, claim in sorted(group.members.items())
+        ]
         missing = sorted(set(translator_ids) - set(group.members))
         accepted = len(support) >= required_agreement and not group.ambiguous
-        result.append((AlignedClaimGroup(
-            group_id=_group_id(group.representative),
-            representative_claim_id=group.representative.claim_id,
-            support=support,
-            missing_translator_ids=missing,
-            confidence_numerator=len(support),
-            confidence_denominator=total,
-            accepted=accepted,
-            ambiguous=group.ambiguous,
-            comparison_notes=group.notes,
-        ), group.representative))
+        result.append(
+            (
+                AlignedClaimGroup(
+                    group_id=_group_id(group.representative),
+                    representative_claim_id=group.representative.claim_id,
+                    support=support,
+                    missing_translator_ids=missing,
+                    confidence_numerator=len(support),
+                    confidence_denominator=total,
+                    accepted=accepted,
+                    ambiguous=group.ambiguous,
+                    comparison_notes=group.notes,
+                ),
+                group.representative,
+            )
+        )
     result.sort(key=lambda item: (-item[0].confidence_numerator, item[0].group_id))
     return result
 
@@ -163,7 +195,9 @@ def verify_aligned_translations(
     expected_translator_ids: list[str] | None = None,
 ) -> BatchEnsembleResult:
     errors = intake_errors or []
-    translator_ids = expected_translator_ids or [item.envelope.translator_id for item in translations]
+    translator_ids = expected_translator_ids or [
+        item.envelope.translator_id for item in translations
+    ]
     if not translations:
         return BatchEnsembleResult(
             status=AlignmentStatus.NO_TRANSLATION,
@@ -173,42 +207,73 @@ def verify_aligned_translations(
             intake_errors=errors,
         )
 
-    aligned = align_translations(
-        module,
-        translations,
-        required_agreement=required_agreement,
-        timeout_ms=timeout_ms,
-        expected_translator_ids=translator_ids,
-    )
+    try:
+        aligned = align_translations(
+            module,
+            translations,
+            required_agreement=required_agreement,
+            timeout_ms=timeout_ms,
+            expected_translator_ids=translator_ids,
+        )
+    except AgreementSolverUnknown as error:
+        return BatchEnsembleResult(
+            status=AlignmentStatus.SOLVER_UNKNOWN,
+            translator_ids=translator_ids,
+            required_agreement=required_agreement,
+            groups=[],
+            intake_errors=[*errors, str(error)],
+        )
+
     group_results: list[ClaimGroupVerification] = []
     for group, representative in aligned:
         if not group.accepted:
-            group_results.append(ClaimGroupVerification(
-                group=group,
-                finding=Finding.TRANSLATION_AMBIGUOUS,
-            ))
+            group_results.append(
+                ClaimGroupVerification(
+                    group=group,
+                    finding=Finding.TRANSLATION_AMBIGUOUS,
+                )
+            )
         else:
-            verification = verify_claim(module, representative, timeout_ms=timeout_ms)
-            group_results.append(ClaimGroupVerification(
-                group=group,
-                finding=verification.finding,
-                verification=verification,
-            ))
+            verification = verify_claim(
+                module,
+                representative,
+                timeout_ms=timeout_ms,
+            )
+            group_results.append(
+                ClaimGroupVerification(
+                    group=group,
+                    finding=verification.finding,
+                    verification=verification,
+                )
+            )
 
     declared_ambiguities = {
-        item.envelope.translator_id: [value.model_dump(mode="json") for value in item.envelope.ambiguities]
-        for item in translations if item.envelope.ambiguities
+        item.envelope.translator_id: [
+            value.model_dump(mode="json") for value in item.envelope.ambiguities
+        ]
+        for item in translations
+        if item.envelope.ambiguities
     }
     unsupported = {
-        item.envelope.translator_id: [value.model_dump(mode="json") for value in item.envelope.unsupported_fragments]
-        for item in translations if item.envelope.unsupported_fragments
+        item.envelope.translator_id: [
+            value.model_dump(mode="json") for value in item.envelope.unsupported_fragments
+        ]
+        for item in translations
+        if item.envelope.unsupported_fragments
     }
-    if errors or declared_ambiguities or unsupported or any(not item.group.accepted for item in group_results):
+    if (
+        declared_ambiguities
+        or unsupported
+        or any(not item.group.accepted for item in group_results)
+    ):
         status = AlignmentStatus.AMBIGUOUS
+    elif errors or any(item.group.missing_translator_ids for item in group_results):
+        # A permissive k-of-n configuration may still be accepted with one failed
+        # translator. Preserve that fact as PARTIAL instead of silently converting
+        # an accepted quorum into ambiguity.
+        status = AlignmentStatus.PARTIAL
     elif not group_results:
         status = AlignmentStatus.NO_TRANSLATION
-    elif any(item.group.missing_translator_ids for item in group_results):
-        status = AlignmentStatus.PARTIAL
     else:
         status = AlignmentStatus.ALIGNED
 

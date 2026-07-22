@@ -28,7 +28,9 @@ def test_document_policy_version_and_hash_chained_audit() -> None:
 
         events = repository.list_audit_events(limit=20)
         assert {item["event_type"] for item in events} >= {
-            "DOCUMENT_INGESTED", "POLICY_VERSION_CREATED", "POLICY_VERSION_PUBLISHED"
+            "DOCUMENT_INGESTED",
+            "POLICY_VERSION_CREATED",
+            "POLICY_VERSION_PUBLISHED",
         }
         assert repository.verify_audit_chain()
     finally:

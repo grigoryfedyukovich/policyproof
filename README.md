@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.2.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.2.1 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -15,10 +15,11 @@ natural-language statement -> typed claim batches from independent translators
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass the solver-backed verification path.
 
-## Implemented in 0.2.0
+## Implemented through 0.2.1
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, semantic hashes, rendering, and Z3 compilation.
+- Review-remediation hardening: order-independent policy hashes, exact Real division, sort-correct bounds and multiplication, non-ambiguous solver-unknown propagation, deep immutability, complexity limits, sanitised API failures, and explicit independent-check failure verdicts.
 - Conservative `VALID`, `INVALID`, `SATISFIABLE_BUT_NOT_ENTAILED`, `IMPOSSIBLE_PREMISES`, and `SOLVER_UNKNOWN` verdicts.
 - Unsat-core evidence and independently checked witness assignments.
 - Unicode/document normalization with deterministic source-span IDs and normalized offsets.
@@ -28,7 +29,7 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Draft and publication lifecycle for policy-model versions.
 - Provider-neutral structured-output adapters, including a deterministic fixture provider and an optional injected Responses-style client adapter.
 - A review workspace at `/review` for document ingestion, stable-span inspection, and policy-unit diagnostics.
-- FastAPI endpoints and 18 automated tests.
+- FastAPI endpoints and 29 automated tests.
 
 ## Run
 

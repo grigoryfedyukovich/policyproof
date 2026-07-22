@@ -1,11 +1,29 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from types import MappingProxyType
 
 from app.dsl.ast import (
-    BOOL, INT, REAL, DeclarationStatus, EnumDecl, Expr, ExprOp, PolicyModule, ReviewStatus, Rule, Sort, SortKind, SymbolDecl,
+    BOOL,
+    INT,
+    REAL,
+    DeclarationStatus,
+    EnumDecl,
+    Expr,
+    ExprOp,
+    PolicyModule,
+    ReviewStatus,
+    Rule,
+    Sort,
+    SortKind,
+    SymbolDecl,
 )
+
+MAX_EXPRESSION_DEPTH = 64
+MAX_EXPRESSION_NODES = 10_000
+MAX_ARITHMETIC_DEGREE = 4
 
 
 class DSLValidationError(ValueError):
@@ -14,18 +32,20 @@ class DSLValidationError(ValueError):
 
 @dataclass(frozen=True)
 class TypeEnvironment:
-    symbols: dict[str, SymbolDecl]
-    enums: dict[str, EnumDecl]
+    symbols: Mapping[str, SymbolDecl]
+    enums: Mapping[str, EnumDecl]
 
     @classmethod
-    def from_module(cls, module: PolicyModule) -> "TypeEnvironment":
+    def from_module(cls, module: PolicyModule) -> TypeEnvironment:
         symbols: dict[str, SymbolDecl] = {}
         enums: dict[str, EnumDecl] = {}
         declaration_ids: set[str] = set()
         names: set[str] = set()
         aliases: dict[str, str] = {}
         for declaration in module.declarations:
-            identifier = declaration.enum_id if isinstance(declaration, EnumDecl) else declaration.symbol_id
+            identifier = (
+                declaration.enum_id if isinstance(declaration, EnumDecl) else declaration.symbol_id
+            )
             if identifier in declaration_ids:
                 raise DSLValidationError(f"duplicate declaration id: {identifier}")
             declaration_ids.add(identifier)
@@ -41,7 +61,16 @@ class TypeEnvironment:
                     if normalized in aliases and aliases[normalized] != declaration.symbol_id:
                         raise DSLValidationError(f"ambiguous alias: {alias}")
                     aliases[normalized] = declaration.symbol_id
-        return cls(symbols=symbols, enums=enums)
+        return cls(
+            symbols=MappingProxyType(symbols),
+            enums=MappingProxyType(enums),
+        )
+
+
+@dataclass(frozen=True)
+class ExpressionComplexity:
+    node_count: int
+    arithmetic_degree: int
 
 
 def _is_numeric(sort: Sort) -> bool:
@@ -60,10 +89,75 @@ def _compatible(left: Sort, right: Sort) -> bool:
     return _is_numeric(left) and _is_numeric(right)
 
 
-def infer_sort(expr: Expr, env: TypeEnvironment, *, depth: int = 0, max_depth: int = 64) -> Sort:
+def _children(expr: Expr) -> tuple[Expr, ...]:
+    children = tuple(
+        item
+        for item in (expr.arg, expr.left, expr.right, expr.antecedent, expr.consequent)
+        if item is not None
+    )
+    return children + expr.args
+
+
+def expression_complexity(expr: Expr, env: TypeEnvironment) -> ExpressionComplexity:
+    """Return AST size and a conservative polynomial arithmetic degree.
+
+    Numeric references have degree one, constants degree zero, addition takes
+    the maximum, and multiplication sums degrees. Division by a non-constant is
+    deliberately classified above the supported bound because it leaves the
+    polynomial fragment and is expensive for SMT solving.
+    """
+
+    child_metrics = [expression_complexity(child, env) for child in _children(expr)]
+    node_count = 1 + sum(item.node_count for item in child_metrics)
+
+    if expr.op == ExprOp.REF:
+        declaration = env.symbols.get(expr.symbol_id or "")
+        degree = 1 if declaration is not None and _is_numeric(declaration.sort) else 0
+    elif expr.op in {ExprOp.INT, ExprOp.REAL, ExprOp.BOOL, ExprOp.ENUM}:
+        degree = 0
+    elif expr.op == ExprOp.MUL:
+        degree = sum(item.arithmetic_degree for item in child_metrics)
+    elif expr.op == ExprOp.DIV:
+        numerator_degree = child_metrics[0].arithmetic_degree
+        denominator_degree = child_metrics[1].arithmetic_degree
+        degree = numerator_degree if denominator_degree == 0 else MAX_ARITHMETIC_DEGREE + 1
+    else:
+        degree = max((item.arithmetic_degree for item in child_metrics), default=0)
+    return ExpressionComplexity(node_count=node_count, arithmetic_degree=degree)
+
+
+def validate_expression_complexity(
+    expr: Expr,
+    env: TypeEnvironment,
+    *,
+    max_nodes: int = MAX_EXPRESSION_NODES,
+    max_arithmetic_degree: int = MAX_ARITHMETIC_DEGREE,
+) -> ExpressionComplexity:
+    metrics = expression_complexity(expr, env)
+    if metrics.node_count > max_nodes:
+        raise DSLValidationError(
+            f"expression exceeds max node count {max_nodes}: {metrics.node_count}"
+        )
+    if metrics.arithmetic_degree > max_arithmetic_degree:
+        raise DSLValidationError(
+            "expression exceeds supported arithmetic degree "
+            f"{max_arithmetic_degree}: {metrics.arithmetic_degree}"
+        )
+    return metrics
+
+
+def infer_sort(
+    expr: Expr,
+    env: TypeEnvironment,
+    *,
+    depth: int = 0,
+    max_depth: int = MAX_EXPRESSION_DEPTH,
+) -> Sort:
     if depth > max_depth:
         raise DSLValidationError(f"expression exceeds max depth {max_depth}")
-    recurse = lambda item: infer_sort(item, env, depth=depth + 1, max_depth=max_depth)
+
+    def recurse(item: Expr) -> Sort:
+        return infer_sort(item, env, depth=depth + 1, max_depth=max_depth)
 
     if expr.op == ExprOp.REF:
         if expr.symbol_id not in env.symbols:
@@ -127,9 +221,12 @@ def _expect(actual: Sort, expected: Sort, op: ExprOp) -> None:
 
 
 def validate_rule(rule: Rule, env: TypeEnvironment) -> None:
+    validate_expression_complexity(rule.guard, env)
     _expect(infer_sort(rule.guard, env), BOOL, ExprOp.IMPLIES)
     for exception in rule.exceptions:
+        validate_expression_complexity(exception, env)
         _expect(infer_sort(exception, env), BOOL, ExprOp.NOT)
+    validate_expression_complexity(rule.assertion, env)
     _expect(infer_sort(rule.assertion, env), BOOL, ExprOp.IMPLIES)
 
 
@@ -138,13 +235,17 @@ def validate_module(module: PolicyModule, *, require_publishable: bool = False) 
     rule_ids: set[str] = set()
     for symbol in env.symbols.values():
         if symbol.sort.kind == SortKind.ENUM and symbol.sort.enum_id not in env.enums:
-            raise DSLValidationError(f"symbol {symbol.symbol_id} references unknown enum {symbol.sort.enum_id}")
+            raise DSLValidationError(
+                f"symbol {symbol.symbol_id} references unknown enum {symbol.sort.enum_id}"
+            )
         if symbol.bounds and symbol.sort.kind not in {SortKind.INT, SortKind.REAL}:
             raise DSLValidationError(f"bounds only allowed on numeric symbol {symbol.symbol_id}")
         if symbol.bounds and symbol.sort.kind == SortKind.INT:
             for value in (symbol.bounds.minimum, symbol.bounds.maximum):
                 if value is not None and Fraction(value).denominator != 1:
-                    raise DSLValidationError(f"integer bound must be integral for {symbol.symbol_id}")
+                    raise DSLValidationError(
+                        f"integer bound must be integral for {symbol.symbol_id}"
+                    )
     for rule in module.rules:
         if rule.rule_id in rule_ids:
             raise DSLValidationError(f"duplicate rule id: {rule.rule_id}")
@@ -157,9 +258,16 @@ def validate_module(module: PolicyModule, *, require_publishable: bool = False) 
             raise DSLValidationError("published module cannot contain blocking ambiguities")
         for declaration in module.declarations:
             if not declaration.provenance:
-                identifier = declaration.enum_id if isinstance(declaration, EnumDecl) else declaration.symbol_id
+                identifier = (
+                    declaration.enum_id
+                    if isinstance(declaration, EnumDecl)
+                    else declaration.symbol_id
+                )
                 raise DSLValidationError(f"published declaration {identifier} requires provenance")
-            if isinstance(declaration, SymbolDecl) and declaration.status == DeclarationStatus.DRAFT:
+            if (
+                isinstance(declaration, SymbolDecl)
+                and declaration.status == DeclarationStatus.DRAFT
+            ):
                 raise DSLValidationError(f"published symbol {declaration.symbol_id} is still DRAFT")
         for rule in module.rules:
             if not rule.provenance:
@@ -169,8 +277,18 @@ def validate_module(module: PolicyModule, *, require_publishable: bool = False) 
     return env
 
 
-def validate_claim(module: PolicyModule, premise: Expr, conclusion: Expr) -> TypeEnvironment:
-    env = validate_module(module)
+def validate_claim_expressions(
+    premise: Expr,
+    conclusion: Expr,
+    env: TypeEnvironment,
+) -> None:
+    validate_expression_complexity(premise, env)
+    validate_expression_complexity(conclusion, env)
     _expect(infer_sort(premise, env), BOOL, ExprOp.AND)
     _expect(infer_sort(conclusion, env), BOOL, ExprOp.AND)
+
+
+def validate_claim(module: PolicyModule, premise: Expr, conclusion: Expr) -> TypeEnvironment:
+    env = validate_module(module)
+    validate_claim_expressions(premise, conclusion, env)
     return env
