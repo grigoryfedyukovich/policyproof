@@ -1,32 +1,31 @@
-# Implementation status - checkpoint 0.8.0
+# Implementation status — checkpoint 0.9.0
 
-## Benchmark governance
+## Human evaluation operations
 
-- Content-addressed benchmark packages bind source corpus, policy hashes, query hashes, split assignments, and file hashes.
-- Distinct-annotator consensus and explicit adjudication resolve labels.
-- Fixture annotations are first-class and cannot be confused with human judgments.
-- Exact duplicate queries remain within one split; near-duplicate leakage is reported.
-- The bundled governance fixture contains 1,200 cases and 2,400 annotations.
+- Tenant-scoped annotation projects persist source and benchmark hash bindings.
+- Blind assignments enforce distinct reviewers and balanced coverage.
+- Annotation submissions are bound to authenticated identities and open assignments.
+- Consensus, disagreement queues, and adjudication are implemented.
+- Frozen or sealed projects export content-addressed benchmark packages.
+- A dedicated annotation workspace is available at `/annotate`.
 
-## Provider certification
+## Model release governance
 
-- Three translator calls are run per case and repeated across configurable rounds.
-- Provider/model/request metadata, raw outputs, usage, and call latency are retained.
-- Intake, semantic matching, alignment, exact findings, false-positive `VALID` decisions, and run stability are measured.
-- Certification reports are content-addressed and self-verifying.
-- Local corpus replay exercises the complete protocol without network credentials.
+- Certification runs can be compared case by case against a baseline.
+- New false-positive `VALID` results are explicit release blockers.
+- Operator attestations bind benchmark, certification, provider, model, prompt, and claims.
+- Attestation secrets are read from the environment rather than API payloads.
 
 ## Quality gates
 
-- 91 tests pass.
-- Ruff passes.
-- mypy passes across 71 source files.
+- 97 tests pass.
+- Ruff and formatting pass.
+- mypy passes across 72 source files.
 - Full corpus integrity passes.
-- Benchmark package integrity and source binding pass.
-- The stored 120-case / 1,080-call replay passes all configured gates.
+- A 600-case stratified regression passes.
 
 ## Explicit limitations
 
-- No included annotation is an independent human judgment.
-- No included provider call is a live LLM request.
-- PostgreSQL RLS, external OIDC, real embeddings, scanned-document OCR, and a naturally occurring held-out benchmark remain later work.
+- The repository enables human annotation but ships no independently human-annotated benchmark.
+- The included provider evidence remains deterministic replay data.
+- Live-model and real-domain claims require external annotators and repeated provider runs on a hidden held-out split.

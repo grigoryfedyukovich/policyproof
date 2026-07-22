@@ -16,6 +16,16 @@ from app.documents.structure import StructuredDocument
 from app.dsl.ast import Claim, PolicyModule
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import DSLValidationError, validate_module
+from app.evaluation.annotation_ops import (
+    AnnotationAssignment,
+    AnnotationAssignmentStatus,
+    AnnotationProject,
+    AnnotationProjectProgress,
+    AnnotationProjectStatus,
+    build_adjudication_queue,
+    compute_project_progress,
+)
+from app.evaluation.governance import BenchmarkCaseRef, CaseAdjudication, CaseAnnotation
 from app.policy_builder.builds import (
     BuildStatus,
     PolicyBuild,
@@ -331,7 +341,70 @@ class SQLiteRepository:
             created_at TEXT NOT NULL,
             PRIMARY KEY (model_id, policy_semantic_hash, symbol_id, embedding_model)
         );
-        CREATE TABLE IF NOT EXISTS audit_events (
+        CREATE TABLE IF NOT EXISTS annotation_projects (
+            project_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            benchmark_root TEXT NOT NULL,
+            corpus_root TEXT NOT NULL,
+            benchmark_manifest_sha256 TEXT NOT NULL,
+            source_corpus_manifest_sha256 TEXT NOT NULL,
+            required_annotations_per_case INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            case_count INTEGER NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS annotation_project_cases (
+            project_id TEXT NOT NULL REFERENCES annotation_projects(project_id) ON DELETE CASCADE,
+            case_id TEXT NOT NULL,
+            source_case_id TEXT NOT NULL,
+            split TEXT NOT NULL,
+            domain_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            PRIMARY KEY (project_id, case_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_annotation_cases_project_split
+            ON annotation_project_cases(project_id, split, domain_id, case_id);
+        CREATE TABLE IF NOT EXISTS annotation_assignments (
+            assignment_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES annotation_projects(project_id) ON DELETE CASCADE,
+            case_id TEXT NOT NULL,
+            annotator_id TEXT NOT NULL,
+            status TEXT NOT NULL,
+            assigned_at TEXT NOT NULL,
+            completed_at TEXT NULL,
+            UNIQUE(project_id, case_id, annotator_id),
+            FOREIGN KEY(project_id, case_id) REFERENCES annotation_project_cases(project_id, case_id)
+                ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_annotation_assignments_project_status
+            ON annotation_assignments(project_id, status, annotator_id, case_id);
+        CREATE TABLE IF NOT EXISTS benchmark_case_annotations (
+            annotation_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES annotation_projects(project_id) ON DELETE CASCADE,
+            assignment_id TEXT NOT NULL UNIQUE REFERENCES annotation_assignments(assignment_id)
+                ON DELETE CASCADE,
+            case_id TEXT NOT NULL,
+            annotator_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(project_id, case_id, annotator_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_case_annotations_project_case
+            ON benchmark_case_annotations(project_id, case_id, created_at);
+        CREATE TABLE IF NOT EXISTS benchmark_case_adjudications (
+            adjudication_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES annotation_projects(project_id) ON DELETE CASCADE,
+            case_id TEXT NOT NULL,
+            adjudicator_id TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(project_id, case_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_case_adjudications_project_case
+            ON benchmark_case_adjudications(project_id, case_id);
+                CREATE TABLE IF NOT EXISTS audit_events (
             sequence INTEGER PRIMARY KEY AUTOINCREMENT,
             event_id TEXT UNIQUE NOT NULL,
             occurred_at TEXT NOT NULL,
@@ -2202,4 +2275,496 @@ class SQLiteRepository:
                 "vector": tuple(float(value) for value in json.loads(row["vector_json"])),
             }
             for row in rows
+        )
+
+    def create_annotation_project(
+        self,
+        project: AnnotationProject,
+        cases: tuple[BenchmarkCaseRef, ...],
+        *,
+        actor: str,
+    ) -> AnnotationProject:
+        if len(cases) != project.case_count:
+            raise ValueError("annotation project case count mismatch")
+        if len({item.case_id for item in cases}) != len(cases):
+            raise ValueError("annotation project contains duplicate case IDs")
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                "SELECT project_id FROM annotation_projects WHERE project_id = ?",
+                (project.project_id,),
+            ).fetchone()
+            if existing is not None:
+                raise StorageConflictError(
+                    f"annotation project already exists: {project.project_id}"
+                )
+            self._connection.execute(
+                """INSERT INTO annotation_projects
+                   (project_id, name, benchmark_root, corpus_root, benchmark_manifest_sha256,
+                    source_corpus_manifest_sha256, required_annotations_per_case, status,
+                    case_count, created_by, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    project.project_id,
+                    project.name,
+                    project.benchmark_root,
+                    project.corpus_root,
+                    project.benchmark_manifest_sha256,
+                    project.source_corpus_manifest_sha256,
+                    project.required_annotations_per_case,
+                    project.status.value,
+                    project.case_count,
+                    project.created_by,
+                    project.created_at,
+                    project.updated_at,
+                ),
+            )
+            self._connection.executemany(
+                """INSERT INTO annotation_project_cases
+                   (project_id, case_id, source_case_id, split, domain_id, payload_json)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        project.project_id,
+                        item.case_id,
+                        item.source_case_id,
+                        item.split.value,
+                        item.domain_id,
+                        item.model_dump_json(),
+                    )
+                    for item in cases
+                ],
+            )
+            self._append_audit_unlocked(
+                event_type="ANNOTATION_PROJECT_CREATED",
+                actor=actor,
+                aggregate_type="ANNOTATION_PROJECT",
+                aggregate_id=project.project_id,
+                payload={
+                    "case_count": project.case_count,
+                    "required_annotations_per_case": project.required_annotations_per_case,
+                    "benchmark_manifest_sha256": project.benchmark_manifest_sha256,
+                },
+            )
+        return project
+
+    def _annotation_project_from_row(self, row: Any) -> AnnotationProject:
+        return AnnotationProject(
+            project_id=str(row["project_id"]),
+            name=str(row["name"]),
+            benchmark_root=str(row["benchmark_root"]),
+            corpus_root=str(row["corpus_root"]),
+            benchmark_manifest_sha256=str(row["benchmark_manifest_sha256"]),
+            source_corpus_manifest_sha256=str(row["source_corpus_manifest_sha256"]),
+            required_annotations_per_case=int(row["required_annotations_per_case"]),
+            status=AnnotationProjectStatus(str(row["status"])),
+            case_count=int(row["case_count"]),
+            created_by=str(row["created_by"]),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    def get_annotation_project(self, project_id: str) -> AnnotationProject:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM annotation_projects WHERE project_id = ?", (project_id,)
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(project_id)
+        return self._annotation_project_from_row(row)
+
+    def list_annotation_projects(self, *, limit: int = 100) -> tuple[AnnotationProject, ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM annotation_projects ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return tuple(self._annotation_project_from_row(row) for row in rows)
+
+    def list_annotation_projects_for_ids(
+        self, project_ids: tuple[str, ...], *, limit: int = 100
+    ) -> tuple[AnnotationProject, ...]:
+        if not project_ids:
+            return ()
+        placeholders = ",".join("?" for _ in project_ids)
+        with self._lock:
+            rows = self._connection.execute(
+                f"""SELECT * FROM annotation_projects
+                    WHERE project_id IN ({placeholders})
+                    ORDER BY created_at DESC LIMIT ?""",
+                (*project_ids, limit),
+            ).fetchall()
+        return tuple(self._annotation_project_from_row(row) for row in rows)
+
+    def list_annotation_project_cases(self, project_id: str) -> tuple[BenchmarkCaseRef, ...]:
+        self.get_annotation_project(project_id)
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT payload_json FROM annotation_project_cases
+                   WHERE project_id = ? ORDER BY case_id""",
+                (project_id,),
+            ).fetchall()
+        return tuple(BenchmarkCaseRef.model_validate_json(row["payload_json"]) for row in rows)
+
+    def get_annotation_project_case(self, project_id: str, case_id: str) -> BenchmarkCaseRef:
+        with self._lock:
+            row = self._connection.execute(
+                """SELECT payload_json FROM annotation_project_cases
+                   WHERE project_id = ? AND case_id = ?""",
+                (project_id, case_id),
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(f"{project_id}:{case_id}")
+        return BenchmarkCaseRef.model_validate_json(row["payload_json"])
+
+    def set_annotation_project_status(
+        self,
+        project_id: str,
+        status: AnnotationProjectStatus,
+        *,
+        actor: str,
+    ) -> AnnotationProject:
+        current = self.get_annotation_project(project_id)
+        allowed: dict[AnnotationProjectStatus, set[AnnotationProjectStatus]] = {
+            AnnotationProjectStatus.DRAFT: {AnnotationProjectStatus.ACTIVE},
+            AnnotationProjectStatus.ACTIVE: {AnnotationProjectStatus.FROZEN},
+            AnnotationProjectStatus.FROZEN: {
+                AnnotationProjectStatus.ACTIVE,
+                AnnotationProjectStatus.SEALED,
+            },
+            AnnotationProjectStatus.SEALED: set(),
+        }
+        if status == current.status:
+            return current
+        if status not in allowed[current.status]:
+            raise StorageConflictError(
+                f"invalid annotation project transition {current.status.value} -> {status.value}"
+            )
+        if status == AnnotationProjectStatus.SEALED:
+            progress = self.get_annotation_project_progress(project_id)
+            if progress.unresolved_count:
+                raise StorageConflictError(
+                    f"cannot seal project with {progress.unresolved_count} unresolved case(s)"
+                )
+        updated_at = _utcnow()
+        with self._lock, self._connection:
+            result = self._connection.execute(
+                """UPDATE annotation_projects SET status = ?, updated_at = ?
+                   WHERE project_id = ? AND status = ?""",
+                (status.value, updated_at, project_id, current.status.value),
+            )
+            if result.rowcount != 1:
+                raise StorageConflictError("annotation project changed concurrently")
+            self._append_audit_unlocked(
+                event_type="ANNOTATION_PROJECT_STATUS_CHANGED",
+                actor=actor,
+                aggregate_type="ANNOTATION_PROJECT",
+                aggregate_id=project_id,
+                payload={"before": current.status.value, "after": status.value},
+            )
+        return self.get_annotation_project(project_id)
+
+    def _annotation_assignment_from_row(self, row: Any) -> AnnotationAssignment:
+        return AnnotationAssignment(
+            assignment_id=str(row["assignment_id"]),
+            project_id=str(row["project_id"]),
+            case_id=str(row["case_id"]),
+            annotator_id=str(row["annotator_id"]),
+            status=AnnotationAssignmentStatus(str(row["status"])),
+            assigned_at=str(row["assigned_at"]),
+            completed_at=None if row["completed_at"] is None else str(row["completed_at"]),
+        )
+
+    def claim_annotation_assignment(
+        self,
+        *,
+        project_id: str,
+        annotator_id: str,
+        split: str | None = None,
+        actor: str,
+    ) -> AnnotationAssignment | None:
+        if not annotator_id.strip():
+            raise ValueError("annotator_id is required")
+        project = self.get_annotation_project(project_id)
+        if project.status != AnnotationProjectStatus.ACTIVE:
+            raise StorageConflictError("annotation project is not active")
+        with self._lock, self._connection:
+            existing = self._connection.execute(
+                """SELECT * FROM annotation_assignments
+                   WHERE project_id = ? AND annotator_id = ? AND status = ?
+                   ORDER BY assigned_at LIMIT 1""",
+                (project_id, annotator_id, AnnotationAssignmentStatus.ASSIGNED.value),
+            ).fetchone()
+            if existing is not None:
+                return self._annotation_assignment_from_row(existing)
+            split_clause = ""
+            parameters: list[Any] = [
+                project_id,
+                AnnotationAssignmentStatus.RELEASED.value,
+                project.required_annotations_per_case,
+                project_id,
+                annotator_id,
+            ]
+            if split is not None:
+                split_clause = " AND c.split = ?"
+                parameters.append(split)
+            row = self._connection.execute(
+                f"""SELECT c.*
+                    FROM annotation_project_cases c
+                    WHERE c.project_id = ?
+                      AND (SELECT COUNT(*) FROM annotation_assignments a
+                           WHERE a.project_id = c.project_id AND a.case_id = c.case_id
+                             AND a.status != ?) < ?
+                      AND NOT EXISTS (
+                           SELECT 1 FROM annotation_assignments own
+                           WHERE own.project_id = ? AND own.case_id = c.case_id
+                             AND own.annotator_id = ?)
+                      {split_clause}
+                    ORDER BY
+                      (SELECT COUNT(*) FROM benchmark_case_annotations ba
+                       WHERE ba.project_id = c.project_id AND ba.case_id = c.case_id),
+                      (SELECT COUNT(*) FROM annotation_assignments aa
+                       WHERE aa.project_id = c.project_id AND aa.case_id = c.case_id
+                         AND aa.status != '{AnnotationAssignmentStatus.RELEASED.value}'),
+                      c.case_id
+                    LIMIT 1""",
+                tuple(parameters),
+            ).fetchone()
+            if row is None:
+                return None
+            assignment = AnnotationAssignment(
+                assignment_id=f"assign_{uuid.uuid4().hex}",
+                project_id=project_id,
+                case_id=str(row["case_id"]),
+                annotator_id=annotator_id,
+                status=AnnotationAssignmentStatus.ASSIGNED,
+                assigned_at=_utcnow(),
+            )
+            self._connection.execute(
+                """INSERT INTO annotation_assignments
+                   (assignment_id, project_id, case_id, annotator_id, status,
+                    assigned_at, completed_at)
+                   VALUES (?, ?, ?, ?, ?, ?, NULL)""",
+                (
+                    assignment.assignment_id,
+                    assignment.project_id,
+                    assignment.case_id,
+                    assignment.annotator_id,
+                    assignment.status.value,
+                    assignment.assigned_at,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="ANNOTATION_CASE_ASSIGNED",
+                actor=actor,
+                aggregate_type="ANNOTATION_PROJECT",
+                aggregate_id=project_id,
+                payload={
+                    "assignment_id": assignment.assignment_id,
+                    "case_id": assignment.case_id,
+                    "annotator_id": annotator_id,
+                },
+            )
+        return assignment
+
+    def get_annotation_assignment(self, assignment_id: str) -> AnnotationAssignment:
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM annotation_assignments WHERE assignment_id = ?", (assignment_id,)
+            ).fetchone()
+        if row is None:
+            raise StorageNotFoundError(assignment_id)
+        return self._annotation_assignment_from_row(row)
+
+    def list_annotation_assignments(self, project_id: str) -> tuple[AnnotationAssignment, ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT * FROM annotation_assignments
+                   WHERE project_id = ? ORDER BY assigned_at, assignment_id""",
+                (project_id,),
+            ).fetchall()
+        return tuple(self._annotation_assignment_from_row(row) for row in rows)
+
+    def release_annotation_assignment(
+        self,
+        assignment_id: str,
+        *,
+        annotator_id: str,
+        actor: str,
+    ) -> AnnotationAssignment:
+        assignment = self.get_annotation_assignment(assignment_id)
+        if assignment.annotator_id != annotator_id:
+            raise StorageNotFoundError(assignment_id)
+        if assignment.status != AnnotationAssignmentStatus.ASSIGNED:
+            raise StorageConflictError("only assigned work may be released")
+        with self._lock, self._connection:
+            self._connection.execute(
+                """UPDATE annotation_assignments SET status = ?
+                   WHERE assignment_id = ? AND status = ?""",
+                (
+                    AnnotationAssignmentStatus.RELEASED.value,
+                    assignment_id,
+                    AnnotationAssignmentStatus.ASSIGNED.value,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="ANNOTATION_ASSIGNMENT_RELEASED",
+                actor=actor,
+                aggregate_type="ANNOTATION_PROJECT",
+                aggregate_id=assignment.project_id,
+                payload={"assignment_id": assignment_id, "case_id": assignment.case_id},
+            )
+        return self.get_annotation_assignment(assignment_id)
+
+    def submit_case_annotation(
+        self,
+        *,
+        assignment_id: str,
+        annotation: CaseAnnotation,
+        actor: str,
+    ) -> CaseAnnotation:
+        assignment = self.get_annotation_assignment(assignment_id)
+        project = self.get_annotation_project(assignment.project_id)
+        if project.status != AnnotationProjectStatus.ACTIVE:
+            raise StorageConflictError("annotation project is not active")
+        if assignment.status != AnnotationAssignmentStatus.ASSIGNED:
+            raise StorageConflictError("annotation assignment is not open")
+        if annotation.case_id != assignment.case_id:
+            raise ValueError("annotation case_id does not match assignment")
+        if annotation.annotator_id != assignment.annotator_id:
+            raise ValueError("annotation annotator_id does not match assignment")
+        if annotation.fixture_annotation:
+            raise ValueError("human annotation workflow cannot submit fixture annotations")
+        completed_at = _utcnow()
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO benchmark_case_annotations
+                   (annotation_id, project_id, assignment_id, case_id, annotator_id,
+                    payload_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    annotation.annotation_id,
+                    assignment.project_id,
+                    assignment_id,
+                    annotation.case_id,
+                    annotation.annotator_id,
+                    annotation.model_dump_json(),
+                    annotation.created_at,
+                ),
+            )
+            result = self._connection.execute(
+                """UPDATE annotation_assignments
+                   SET status = ?, completed_at = ?
+                   WHERE assignment_id = ? AND status = ?""",
+                (
+                    AnnotationAssignmentStatus.COMPLETED.value,
+                    completed_at,
+                    assignment_id,
+                    AnnotationAssignmentStatus.ASSIGNED.value,
+                ),
+            )
+            if result.rowcount != 1:
+                raise StorageConflictError("annotation assignment changed concurrently")
+            self._append_audit_unlocked(
+                event_type="BENCHMARK_CASE_ANNOTATED",
+                actor=actor,
+                aggregate_type="ANNOTATION_PROJECT",
+                aggregate_id=assignment.project_id,
+                payload={
+                    "annotation_id": annotation.annotation_id,
+                    "case_id": annotation.case_id,
+                    "annotator_id": annotation.annotator_id,
+                    "disposition": annotation.disposition.value,
+                },
+            )
+        return annotation
+
+    def list_case_annotations(
+        self,
+        project_id: str,
+        *,
+        case_id: str | None = None,
+    ) -> tuple[CaseAnnotation, ...]:
+        parameters: tuple[Any, ...]
+        condition = "project_id = ?"
+        parameters = (project_id,)
+        if case_id is not None:
+            condition += " AND case_id = ?"
+            parameters = (project_id, case_id)
+        with self._lock:
+            rows = self._connection.execute(
+                f"""SELECT payload_json FROM benchmark_case_annotations
+                    WHERE {condition} ORDER BY created_at, annotation_id""",
+                parameters,
+            ).fetchall()
+        return tuple(CaseAnnotation.model_validate_json(row["payload_json"]) for row in rows)
+
+    def submit_case_adjudication(
+        self,
+        *,
+        project_id: str,
+        adjudication: CaseAdjudication,
+        actor: str,
+    ) -> CaseAdjudication:
+        project = self.get_annotation_project(project_id)
+        if project.status not in {AnnotationProjectStatus.ACTIVE, AnnotationProjectStatus.FROZEN}:
+            raise StorageConflictError("annotation project cannot accept adjudications")
+        self.get_annotation_project_case(project_id, adjudication.case_id)
+        annotations = self.list_case_annotations(project_id, case_id=adjudication.case_id)
+        known_ids = {item.annotation_id for item in annotations}
+        if len({item.annotator_id for item in annotations}) < project.required_annotations_per_case:
+            raise StorageConflictError("case does not have enough independent annotations")
+        if not set(adjudication.resolved_annotation_ids).issubset(known_ids):
+            raise ValueError("adjudication references unknown project annotations")
+        with self._lock, self._connection:
+            self._connection.execute(
+                """INSERT INTO benchmark_case_adjudications
+                   (adjudication_id, project_id, case_id, adjudicator_id, payload_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    adjudication.adjudication_id,
+                    project_id,
+                    adjudication.case_id,
+                    adjudication.adjudicator_id,
+                    adjudication.model_dump_json(),
+                    adjudication.created_at,
+                ),
+            )
+            self._append_audit_unlocked(
+                event_type="BENCHMARK_CASE_ADJUDICATED",
+                actor=actor,
+                aggregate_type="ANNOTATION_PROJECT",
+                aggregate_id=project_id,
+                payload={
+                    "adjudication_id": adjudication.adjudication_id,
+                    "case_id": adjudication.case_id,
+                    "disposition": adjudication.disposition.value,
+                },
+            )
+        return adjudication
+
+    def list_case_adjudications(self, project_id: str) -> tuple[CaseAdjudication, ...]:
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT payload_json FROM benchmark_case_adjudications
+                   WHERE project_id = ? ORDER BY created_at, adjudication_id""",
+                (project_id,),
+            ).fetchall()
+        return tuple(CaseAdjudication.model_validate_json(row["payload_json"]) for row in rows)
+
+    def get_annotation_project_progress(self, project_id: str) -> AnnotationProjectProgress:
+        project = self.get_annotation_project(project_id)
+        return compute_project_progress(
+            project,
+            self.list_annotation_project_cases(project_id),
+            self.list_annotation_assignments(project_id),
+            self.list_case_annotations(project_id),
+            self.list_case_adjudications(project_id),
+        )
+
+    def get_adjudication_queue(self, project_id: str) -> tuple[Any, ...]:
+        project = self.get_annotation_project(project_id)
+        return build_adjudication_queue(
+            project,
+            self.list_annotation_project_cases(project_id),
+            self.list_case_annotations(project_id),
+            self.list_case_adjudications(project_id),
         )

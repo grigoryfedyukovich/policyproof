@@ -87,11 +87,13 @@ class PostgresRepository(SQLiteRepository):
             self._init_schema()
 
     def _init_schema(self) -> None:
-        migration = (
-            Path(__file__).parent / "migrations" / "postgres" / "0001_initial.sql"
-        ).read_text(encoding="utf-8")
+        migration_root = Path(__file__).parent / "migrations" / "postgres"
+        migrations = tuple(sorted(migration_root.glob("*.sql")))
+        if not migrations:
+            raise RuntimeError("no PostgreSQL migrations were packaged")
         with self._lock, self._connection:
-            self._connection.executescript(migration)
+            for path in migrations:
+                self._connection.executescript(path.read_text(encoding="utf-8"))
 
     def _ensure_column_unlocked(self, table: str, column: str, definition: str) -> None:
         # PostgreSQL migrations are additive and idempotent; runtime ALTERs are not used.
@@ -222,3 +224,32 @@ class PostgresRepository(SQLiteRepository):
                 },
             )
         return self.get_span_job(row["job_id"])
+
+    def _with_annotation_project_lock(self, project_id: str) -> None:
+        self._connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(?))",
+            (f"policyproof_annotation_project:{project_id}",),
+        )
+
+    def claim_annotation_assignment(self, **kwargs: Any) -> Any:
+        project_id = str(kwargs["project_id"])
+        with self._lock, self._connection:
+            self._with_annotation_project_lock(project_id)
+            return super().claim_annotation_assignment(**kwargs)
+
+    def submit_case_annotation(self, **kwargs: Any) -> Any:
+        assignment = self.get_annotation_assignment(str(kwargs["assignment_id"]))
+        with self._lock, self._connection:
+            self._with_annotation_project_lock(assignment.project_id)
+            return super().submit_case_annotation(**kwargs)
+
+    def submit_case_adjudication(self, **kwargs: Any) -> Any:
+        project_id = str(kwargs["project_id"])
+        with self._lock, self._connection:
+            self._with_annotation_project_lock(project_id)
+            return super().submit_case_adjudication(**kwargs)
+
+    def set_annotation_project_status(self, project_id: str, status: Any, **kwargs: Any) -> Any:
+        with self._lock, self._connection:
+            self._with_annotation_project_lock(project_id)
+            return super().set_annotation_project_status(project_id, status, **kwargs)

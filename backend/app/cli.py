@@ -2,11 +2,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from app.documents.structure import parse_text_source
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.renderer import render_module
+from app.evaluation.annotation_ops import (
+    AnnotationProjectStatus,
+    ReleaseAttestation,
+    compare_certification_runs,
+    create_project_definition,
+    create_release_attestation,
+    export_annotation_project_package,
+    verify_release_attestation,
+)
 from app.evaluation.certification import (
     CertificationReplayCase,
     run_translation_certification_replay,
@@ -18,7 +28,10 @@ from app.evaluation.governance import (
     BenchmarkSplit,
     generate_fixture_benchmark_package,
 )
-from app.evaluation.live_certification import run_corpus_live_certification_replay
+from app.evaluation.live_certification import (
+    LiveCertificationRun,
+    run_corpus_live_certification_replay,
+)
 from app.evaluation.pilot import generate_pilot_manifest, run_pilot_benchmark
 from app.examples import demo_claims, park_policy
 from app.llm.provider import FixtureStructuredOutputProvider
@@ -363,6 +376,132 @@ def run_live_certification_replay(
         raise SystemExit(1)
 
 
+def create_annotation_project_cli(
+    database: str,
+    benchmark_root: str,
+    corpus_root: str,
+    *,
+    name: str,
+    created_by: str,
+    required_annotations: int | None,
+    activate: bool,
+) -> None:
+    project, cases = create_project_definition(
+        name=name,
+        benchmark_root=benchmark_root,
+        corpus_root=corpus_root,
+        created_by=created_by,
+        required_annotations_per_case=required_annotations,
+    )
+    repository = create_repository(database)
+    try:
+        repository.create_annotation_project(project, cases, actor=created_by)
+        if activate:
+            project = repository.set_annotation_project_status(
+                project.project_id, AnnotationProjectStatus.ACTIVE, actor=created_by
+            )
+        print(project.model_dump_json(indent=2))
+    finally:
+        repository.close()
+
+
+def set_annotation_project_status_cli(
+    database: str, project_id: str, *, status: AnnotationProjectStatus, actor: str
+) -> None:
+    repository = create_repository(database)
+    try:
+        result = repository.set_annotation_project_status(project_id, status, actor=actor)
+        print(result.model_dump_json(indent=2))
+    finally:
+        repository.close()
+
+
+def export_annotation_project_cli(
+    database: str,
+    project_id: str,
+    output_root: str,
+    *,
+    overwrite: bool,
+) -> None:
+    repository = create_repository(database)
+    try:
+        project = repository.get_annotation_project(project_id)
+        result = export_annotation_project_package(
+            project,
+            repository.list_annotation_project_cases(project_id),
+            repository.list_case_annotations(project_id),
+            repository.list_case_adjudications(project_id),
+            output_root,
+            overwrite=overwrite,
+        )
+        print(result.model_dump_json(indent=2))
+        if not result.validation_ready:
+            raise SystemExit(1)
+    finally:
+        repository.close()
+
+
+def compare_certification_runs_cli(
+    baseline_path: str, candidate_path: str, *, output_path: str | None
+) -> None:
+    baseline = LiveCertificationRun.model_validate_json(
+        Path(baseline_path).read_text(encoding="utf-8")
+    )
+    candidate = LiveCertificationRun.model_validate_json(
+        Path(candidate_path).read_text(encoding="utf-8")
+    )
+    report = compare_certification_runs(baseline, candidate)
+    payload = report.model_dump_json(indent=2)
+    if output_path is not None:
+        Path(output_path).write_text(payload + "\n", encoding="utf-8")
+    print(payload)
+    if not report.passed:
+        raise SystemExit(1)
+
+
+def sign_release_attestation_cli(
+    certification_path: str,
+    *,
+    project_id: str,
+    benchmark_hash: str,
+    issued_by: str,
+    claims: tuple[str, ...],
+    secret_env: str,
+    output_path: str,
+) -> None:
+    secret = os.getenv(secret_env)
+    if secret is None:
+        raise SystemExit(f"environment variable {secret_env} is not set")
+    certification = LiveCertificationRun.model_validate_json(
+        Path(certification_path).read_text(encoding="utf-8")
+    )
+    if not certification.passed:
+        raise SystemExit("certification run did not pass")
+    attestation = create_release_attestation(
+        project_id=project_id,
+        benchmark_content_sha256=benchmark_hash,
+        certification=certification,
+        issued_by=issued_by,
+        claims=claims,
+        secret=secret,
+    )
+    Path(output_path).write_text(attestation.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    print(attestation.model_dump_json(indent=2))
+
+
+def verify_release_attestation_cli(attestation_path: str, *, secret_env: str) -> None:
+    secret = os.getenv(secret_env)
+    if secret is None:
+        raise SystemExit(f"environment variable {secret_env} is not set")
+    attestation = ReleaseAttestation.model_validate_json(
+        Path(attestation_path).read_text(encoding="utf-8")
+    )
+    valid = verify_release_attestation(attestation, secret=secret)
+    print(json.dumps({"valid": valid}, indent=2))
+    if not valid:
+        raise SystemExit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="policyproof")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -481,6 +620,55 @@ def main() -> None:
     live_replay.add_argument("--repetitions", type=int, default=3)
     live_replay.add_argument("--timeout-ms", type=int, default=2_000)
     live_replay.add_argument("--output")
+    annotation_create = subparsers.add_parser(
+        "create-annotation-project",
+        help="Create a persisted blind human-annotation project from a benchmark package",
+    )
+    annotation_create.add_argument("database")
+    annotation_create.add_argument("benchmark_root")
+    annotation_create.add_argument("corpus_root")
+    annotation_create.add_argument("--name", required=True)
+    annotation_create.add_argument("--created-by", required=True)
+    annotation_create.add_argument("--required-annotations", type=int)
+    annotation_create.add_argument("--activate", action="store_true")
+    annotation_status = subparsers.add_parser(
+        "set-annotation-project-status", help="Transition an annotation project lifecycle state"
+    )
+    annotation_status.add_argument("database")
+    annotation_status.add_argument("project_id")
+    annotation_status.add_argument(
+        "status", choices=[item.value for item in AnnotationProjectStatus]
+    )
+    annotation_status.add_argument("--actor", required=True)
+    annotation_export = subparsers.add_parser(
+        "export-annotation-project", help="Export annotations and adjudications as a sealed package"
+    )
+    annotation_export.add_argument("database")
+    annotation_export.add_argument("project_id")
+    annotation_export.add_argument("output_root")
+    annotation_export.add_argument("--overwrite", action="store_true")
+    drift = subparsers.add_parser(
+        "compare-certification-runs",
+        help="Detect case-level regressions between certification runs",
+    )
+    drift.add_argument("baseline")
+    drift.add_argument("candidate")
+    drift.add_argument("--output")
+    attest = subparsers.add_parser(
+        "sign-release-attestation", help="Sign a passing certification run and benchmark binding"
+    )
+    attest.add_argument("certification")
+    attest.add_argument("--project-id", required=True)
+    attest.add_argument("--benchmark-hash", required=True)
+    attest.add_argument("--issued-by", required=True)
+    attest.add_argument("--claim", action="append", required=True)
+    attest.add_argument("--secret-env", default="POLICYPROOF_ATTESTATION_SECRET")
+    attest.add_argument("--output", required=True)
+    attest_verify = subparsers.add_parser(
+        "verify-release-attestation", help="Verify a signed release attestation"
+    )
+    attest_verify.add_argument("attestation")
+    attest_verify.add_argument("--secret-env", default="POLICYPROOF_ATTESTATION_SECRET")
     args = parser.parse_args()
     if args.command == "demo":
         demo()
@@ -570,6 +758,41 @@ def main() -> None:
             timeout_ms=args.timeout_ms,
             output_path=args.output,
         )
+    elif args.command == "create-annotation-project":
+        create_annotation_project_cli(
+            args.database,
+            args.benchmark_root,
+            args.corpus_root,
+            name=args.name,
+            created_by=args.created_by,
+            required_annotations=args.required_annotations,
+            activate=args.activate,
+        )
+    elif args.command == "set-annotation-project-status":
+        set_annotation_project_status_cli(
+            args.database,
+            args.project_id,
+            status=AnnotationProjectStatus(args.status),
+            actor=args.actor,
+        )
+    elif args.command == "export-annotation-project":
+        export_annotation_project_cli(
+            args.database, args.project_id, args.output_root, overwrite=args.overwrite
+        )
+    elif args.command == "compare-certification-runs":
+        compare_certification_runs_cli(args.baseline, args.candidate, output_path=args.output)
+    elif args.command == "sign-release-attestation":
+        sign_release_attestation_cli(
+            args.certification,
+            project_id=args.project_id,
+            benchmark_hash=args.benchmark_hash,
+            issued_by=args.issued_by,
+            claims=tuple(args.claim),
+            secret_env=args.secret_env,
+            output_path=args.output,
+        )
+    elif args.command == "verify-release-attestation":
+        verify_release_attestation_cli(args.attestation, secret_env=args.secret_env)
 
 
 if __name__ == "__main__":

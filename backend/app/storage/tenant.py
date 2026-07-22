@@ -290,3 +290,74 @@ class TenantScopedRepository:
 
     def audit_chain_head(self) -> str | None:
         return self.repository.audit_chain_head()
+
+    def create_annotation_project(self, project: Any, cases: Any, *, actor: str) -> Any:
+        result = self.repository.create_annotation_project(project, cases, actor=actor)
+        self._bind("ANNOTATION_PROJECT", result.project_id)
+        return result
+
+    def get_annotation_project(self, project_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.get_annotation_project(project_id)
+
+    def list_annotation_projects(self, *, limit: int = 100) -> Any:
+        allowed = self.repository.list_tenant_resource_ids(
+            tenant_id=self.tenant_id, resource_type="ANNOTATION_PROJECT"
+        )
+        return self.repository.list_annotation_projects_for_ids(allowed, limit=limit)
+
+    def list_annotation_project_cases(self, project_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.list_annotation_project_cases(project_id)
+
+    def get_annotation_project_case(self, project_id: str, case_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.get_annotation_project_case(project_id, case_id)
+
+    def set_annotation_project_status(self, project_id: str, status: Any, *, actor: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.set_annotation_project_status(project_id, status, actor=actor)
+
+    def claim_annotation_assignment(self, **kwargs: Any) -> Any:
+        project_id = str(kwargs["project_id"])
+        self._assert("ANNOTATION_PROJECT", project_id)
+        result = self.repository.claim_annotation_assignment(**kwargs)
+        if result is not None:
+            self._bind("ANNOTATION_ASSIGNMENT", result.assignment_id)
+        return result
+
+    def get_annotation_assignment(self, assignment_id: str) -> Any:
+        self._assert("ANNOTATION_ASSIGNMENT", assignment_id)
+        return self.repository.get_annotation_assignment(assignment_id)
+
+    def list_annotation_assignments(self, project_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.list_annotation_assignments(project_id)
+
+    def release_annotation_assignment(self, assignment_id: str, **kwargs: Any) -> Any:
+        self._assert("ANNOTATION_ASSIGNMENT", assignment_id)
+        return self.repository.release_annotation_assignment(assignment_id, **kwargs)
+
+    def submit_case_annotation(self, **kwargs: Any) -> Any:
+        self._assert("ANNOTATION_ASSIGNMENT", str(kwargs["assignment_id"]))
+        return self.repository.submit_case_annotation(**kwargs)
+
+    def list_case_annotations(self, project_id: str, **kwargs: Any) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.list_case_annotations(project_id, **kwargs)
+
+    def submit_case_adjudication(self, **kwargs: Any) -> Any:
+        self._assert("ANNOTATION_PROJECT", str(kwargs["project_id"]))
+        return self.repository.submit_case_adjudication(**kwargs)
+
+    def list_case_adjudications(self, project_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.list_case_adjudications(project_id)
+
+    def get_annotation_project_progress(self, project_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.get_annotation_project_progress(project_id)
+
+    def get_adjudication_queue(self, project_id: str) -> Any:
+        self._assert("ANNOTATION_PROJECT", project_id)
+        return self.repository.get_adjudication_queue(project_id)

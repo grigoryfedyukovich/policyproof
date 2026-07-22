@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -12,8 +13,15 @@ from app.documents.normalization import normalize_document
 from app.documents.structure import StructuredDocument, parse_source_payload
 from app.domain.api_models import (
     AgreementRequest,
+    AnnotationAssignmentClaimRequest,
+    AnnotationProjectCreateRequest,
+    AnnotationProjectExportRequest,
+    AnnotationProjectStatusRequest,
     BenchmarkFixtureGenerateRequest,
     BenchmarkPackageValidateRequest,
+    CaseAdjudicationSubmitRequest,
+    CaseAnnotationSubmitRequest,
+    CertificationDriftRequest,
     ComposeBuildRequest,
     CreateVersionFromBuildRequest,
     DocumentIngestRequest,
@@ -35,6 +43,8 @@ from app.domain.api_models import (
     PublishPolicyVersionRequest,
     RecordedVerificationRequest,
     RefinementReplayRequest,
+    ReleaseAttestationCreateRequest,
+    ReleaseAttestationVerifyRequest,
     RenderRequest,
     RenderResponse,
     ReviewDecisionRequest,
@@ -56,6 +66,21 @@ from app.domain.api_models import (
 )
 from app.dsl.ast import PolicyModule, SymbolDecl
 from app.dsl.renderer import render_module, render_rule
+from app.evaluation.annotation_ops import (
+    AdjudicationQueueItem,
+    AnnotationExportResult,
+    AnnotationProject,
+    AnnotationProjectProgress,
+    BlindCaseView,
+    CertificationDriftReport,
+    ReleaseAttestation,
+    build_blind_case_view,
+    compare_certification_runs,
+    create_project_definition,
+    create_release_attestation,
+    export_annotation_project_package,
+    verify_release_attestation,
+)
 from app.evaluation.certification import (
     TranslationCertificationReport,
     run_translation_certification_replay,
@@ -64,6 +89,8 @@ from app.evaluation.governance import (
     BenchmarkPackageManifest,
     BenchmarkPackageStore,
     BenchmarkValidationReport,
+    CaseAdjudication,
+    CaseAnnotation,
     generate_fixture_benchmark_package,
 )
 from app.evaluation.harness import EvaluationReport, run_evaluation
@@ -158,6 +185,16 @@ def _actor(request: Request) -> str:
     return _principal(request).user_id
 
 
+def _attestation_secret() -> str:
+    secret = os.getenv("POLICYPROOF_ATTESTATION_SECRET")
+    if secret is None or len(secret.encode("utf-8")) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="POLICYPROOF_ATTESTATION_SECRET must contain at least 32 bytes",
+        )
+    return secret
+
+
 def _require_current_tenant(request: Request, tenant_id: str) -> None:
     if _principal(request).tenant_id != tenant_id:
         raise HTTPException(status_code=404, detail=f"tenant not found: {tenant_id}")
@@ -185,7 +222,7 @@ def health() -> dict[str, str]:
         "status": "ok",
         "dsl_version": "0.1",
         "application_version": __version__,
-        "checkpoint_version": "0.8.0",
+        "checkpoint_version": "0.9.0",
     }
 
 
@@ -1208,6 +1245,292 @@ def live_certification_replay(
         )
     except (FileNotFoundError, ValueError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/annotation-projects",
+    response_model=AnnotationProject,
+    dependencies=[Depends(require_permission(Permission.MANAGE_TENANT))],
+)
+def create_annotation_project(
+    request: Request,
+    body: AnnotationProjectCreateRequest,
+) -> AnnotationProject:
+    try:
+        project, cases = create_project_definition(
+            name=body.name,
+            benchmark_root=body.benchmark_root,
+            corpus_root=body.corpus_root,
+            created_by=_actor(request),
+            required_annotations_per_case=body.required_annotations_per_case,
+        )
+        return _repo(request).create_annotation_project(project, cases, actor=_actor(request))
+    except (FileNotFoundError, ValueError, StorageConflictError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get(
+    "/evaluations/annotation-projects",
+    response_model=tuple[AnnotationProject, ...],
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
+def list_annotation_projects(
+    request: Request,
+    limit: int = Query(default=100, ge=1, le=500),
+) -> tuple[AnnotationProject, ...]:
+    return _repo(request).list_annotation_projects(limit=limit)
+
+
+@router.get(
+    "/evaluations/annotation-projects/{project_id}",
+    response_model=AnnotationProject,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
+def get_annotation_project(request: Request, project_id: str) -> AnnotationProject:
+    try:
+        return _repo(request).get_annotation_project(project_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/annotation-projects/{project_id}/status",
+    response_model=AnnotationProject,
+    dependencies=[Depends(require_permission(Permission.MANAGE_TENANT))],
+)
+def set_annotation_project_status(
+    request: Request,
+    project_id: str,
+    body: AnnotationProjectStatusRequest,
+) -> AnnotationProject:
+    try:
+        return _repo(request).set_annotation_project_status(
+            project_id,
+            body.status,
+            actor=_actor(request),
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except StorageConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/annotation-projects/{project_id}/assignments/next",
+    response_model=BlindCaseView | None,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
+def claim_annotation_case(
+    request: Request,
+    project_id: str,
+    body: AnnotationAssignmentClaimRequest,
+) -> BlindCaseView | None:
+    actor = _actor(request)
+    try:
+        assignment = _repo(request).claim_annotation_assignment(
+            project_id=project_id,
+            annotator_id=actor,
+            split=None if body.split is None else body.split.value,
+            actor=actor,
+        )
+        if assignment is None:
+            return None
+        project = _repo(request).get_annotation_project(project_id)
+        case_ref = _repo(request).get_annotation_project_case(project_id, assignment.case_id)
+        return build_blind_case_view(project, assignment, case_ref)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except StorageConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.get(
+    "/evaluations/annotation-assignments/{assignment_id}",
+    response_model=BlindCaseView,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
+def get_annotation_case(request: Request, assignment_id: str) -> BlindCaseView:
+    try:
+        assignment = _repo(request).get_annotation_assignment(assignment_id)
+        if assignment.annotator_id != _actor(request):
+            raise HTTPException(status_code=404, detail="assignment not found")
+        project = _repo(request).get_annotation_project(assignment.project_id)
+        case_ref = _repo(request).get_annotation_project_case(
+            assignment.project_id, assignment.case_id
+        )
+        return build_blind_case_view(project, assignment, case_ref)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/annotation-assignments/{assignment_id}/annotation",
+    response_model=CaseAnnotation,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
+def submit_annotation(
+    request: Request,
+    assignment_id: str,
+    body: CaseAnnotationSubmitRequest,
+) -> CaseAnnotation:
+    actor = _actor(request)
+    if body.annotation.annotator_id != actor:
+        raise HTTPException(status_code=422, detail="annotator_id must match authenticated user")
+    try:
+        return _repo(request).submit_case_annotation(
+            assignment_id=assignment_id,
+            annotation=body.annotation,
+            actor=actor,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (StorageConflictError, ValueError) as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/annotation-assignments/{assignment_id}/release",
+    response_model=dict[str, Any],
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
+def release_annotation_assignment(request: Request, assignment_id: str) -> dict[str, Any]:
+    try:
+        assignment = _repo(request).release_annotation_assignment(
+            assignment_id,
+            annotator_id=_actor(request),
+            actor=_actor(request),
+        )
+        return assignment.model_dump(mode="json")
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except StorageConflictError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.get(
+    "/evaluations/annotation-projects/{project_id}/progress",
+    response_model=AnnotationProjectProgress,
+    dependencies=[Depends(require_permission(Permission.REVIEW_POLICY))],
+)
+def annotation_project_progress(
+    request: Request,
+    project_id: str,
+) -> AnnotationProjectProgress:
+    try:
+        return _repo(request).get_annotation_project_progress(project_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.get(
+    "/evaluations/annotation-projects/{project_id}/adjudication-queue",
+    response_model=tuple[AdjudicationQueueItem, ...],
+    dependencies=[Depends(require_permission(Permission.PUBLISH_POLICY))],
+)
+def adjudication_queue(
+    request: Request,
+    project_id: str,
+) -> tuple[AdjudicationQueueItem, ...]:
+    try:
+        return _repo(request).get_adjudication_queue(project_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/annotation-projects/{project_id}/adjudications",
+    response_model=CaseAdjudication,
+    dependencies=[Depends(require_permission(Permission.PUBLISH_POLICY))],
+)
+def submit_adjudication(
+    request: Request,
+    project_id: str,
+    body: CaseAdjudicationSubmitRequest,
+) -> CaseAdjudication:
+    if body.adjudication.adjudicator_id != _actor(request):
+        raise HTTPException(status_code=422, detail="adjudicator_id must match authenticated user")
+    try:
+        return _repo(request).submit_case_adjudication(
+            project_id=project_id,
+            adjudication=body.adjudication,
+            actor=_actor(request),
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (StorageConflictError, ValueError) as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/annotation-projects/{project_id}/export",
+    response_model=AnnotationExportResult,
+    dependencies=[Depends(require_permission(Permission.PUBLISH_POLICY))],
+)
+def export_annotation_project(
+    request: Request,
+    project_id: str,
+    body: AnnotationProjectExportRequest,
+) -> AnnotationExportResult:
+    try:
+        project = _repo(request).get_annotation_project(project_id)
+        if project.status.value not in {"FROZEN", "SEALED"}:
+            raise StorageConflictError("project must be frozen before export")
+        return export_annotation_project_package(
+            project,
+            _repo(request).list_annotation_project_cases(project_id),
+            _repo(request).list_case_annotations(project_id),
+            _repo(request).list_case_adjudications(project_id),
+            body.output_root,
+            overwrite=body.overwrite,
+        )
+    except StorageNotFoundError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (StorageConflictError, FileExistsError, ValueError) as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/certification-drift",
+    response_model=CertificationDriftReport,
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
+def certification_drift(body: CertificationDriftRequest) -> CertificationDriftReport:
+    return compare_certification_runs(body.baseline, body.candidate)
+
+
+@router.post(
+    "/evaluations/release-attestations",
+    response_model=ReleaseAttestation,
+    dependencies=[Depends(require_permission(Permission.PUBLISH_POLICY))],
+)
+def issue_release_attestation(
+    request: Request,
+    body: ReleaseAttestationCreateRequest,
+) -> ReleaseAttestation:
+    if not body.certification.passed:
+        raise HTTPException(
+            status_code=422, detail="certification run must pass before attestation"
+        )
+    try:
+        return create_release_attestation(
+            project_id=body.project_id,
+            benchmark_content_sha256=body.benchmark_content_sha256,
+            certification=body.certification,
+            issued_by=_actor(request),
+            claims=body.claims,
+            secret=_attestation_secret(),
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post(
+    "/evaluations/release-attestations/verify",
+    response_model=dict[str, bool],
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
+def verify_attestation(body: ReleaseAttestationVerifyRequest) -> dict[str, bool]:
+    return {"valid": verify_release_attestation(body.attestation, secret=_attestation_secret())}
 
 
 @router.get("/audit-events", dependencies=[Depends(require_permission(Permission.VIEW_AUDIT))])

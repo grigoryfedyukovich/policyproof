@@ -143,6 +143,10 @@ def create_app(
     def review_ui() -> FileResponse:
         return FileResponse(Path(__file__).parent / "web" / "review.html")
 
+    @application.get("/annotate", include_in_schema=False)
+    def annotation_ui() -> FileResponse:
+        return FileResponse(Path(__file__).parent / "web" / "annotate.html")
+
     @application.get(
         "/metrics",
         include_in_schema=False,

@@ -68,8 +68,9 @@ def test_hmac_tokens_enforce_expiry_signature_and_permissions() -> None:
     with pytest.raises(AuthError, match="expired"):
         service.verify(token, now=1_061)
     header, payload, signature = token.split(".")
+    replacement = "A" if signature[-1] != "A" else "B"
     with pytest.raises(AuthError, match="signature"):
-        service.verify(f"{header}.{payload}.{signature[:-1]}A", now=1_030)
+        service.verify(f"{header}.{payload}.{signature[:-1]}{replacement}", now=1_030)
 
 
 def test_auth_rbac_and_tenant_isolation_through_api() -> None:

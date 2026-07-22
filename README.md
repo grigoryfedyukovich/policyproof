@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.8.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.9.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.8.0
+## Implemented through 0.9.0
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -59,7 +59,12 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Content-addressed benchmark-governance packages with double-annotation consensus, adjudication records, stable split assignment, source-manifest binding, and leakage diagnostics.
 - A 1,200-case / 2,400-annotation adjudication fixture for exercising the governance workflow without claiming human review.
 - Repeated three-translator live-certification protocol with provider metadata, latency and usage accounting, semantic stability, exact alignment/finding checks, false-positive gates, and hash-verified run artifacts.
-- 91 automated tests plus Ruff and mypy quality gates.
+- Persisted tenant-scoped blind annotation projects with balanced independent assignments, lifecycle controls, consensus, and adjudication.
+- Content-addressed human-evaluation exports that preserve fixture provenance and source-corpus binding.
+- Baseline/candidate certification drift analysis with case-level regression reasons and new false-positive `VALID` blocking.
+- Environment-keyed release attestations binding benchmark, certification, provider, model, prompt, operator, and claims.
+- Dedicated `/annotate` browser workspace plus annotation and release-governance CLI commands.
+- 97 automated tests plus Ruff and mypy quality gates.
 
 ## Run
 
@@ -76,12 +81,15 @@ policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
 policyproof run-pilot-benchmark evals/corpus/v0.1 evals/pilot/v0.1/manifest.json
 policyproof verify-benchmark-package evals/adjudicated/v0.1 --corpus-root evals/corpus/v0.1
 policyproof run-live-certification-replay evals/corpus/v0.1 evals/adjudicated/v0.1 --limit 120
+policyproof create-annotation-project ./policyproof.db evals/adjudicated/v0.1 evals/corpus/v0.1 --name "Human review" --created-by admin --activate
+policyproof compare-certification-runs baseline.json candidate.json
 uvicorn app.main:app --app-dir backend --reload
 ```
 
 Open:
 
 - `http://127.0.0.1:8000/review` for source review and resumable build controls;
+- `http://127.0.0.1:8000/annotate` for blind benchmark annotation;
 - `http://127.0.0.1:8000/docs` for the API.
 
 For file-backed persistence:
@@ -107,7 +115,7 @@ policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
   --secret "$POLICYPROOF_AUTH_SECRET"
 ```
 
-Operational details are in `docs/checkpoint_0.6_operations.md`; benchmark governance and repeated provider certification are specified in `docs/spec_0.8.0.md`.
+Operational details are in `docs/checkpoint_0.6_operations.md`; benchmark governance is specified in `docs/spec_0.8.0.md`; blind human evaluation and release attestation are specified in `docs/spec_0.9.0.md`.
 
 ## Local synthetic corpus
 
@@ -178,6 +186,33 @@ policyproof run-live-certification-replay \
 
 The bundled annotations are deterministic fixtures, not human judgments. The replay provider is local and deterministic, not a live LLM. The same protocol accepts a network `StructuredOutputProvider` in deployment, but model-specific claims require repeated live runs on an independently adjudicated hidden test split.
 
+## Human annotation and release governance
+
+Checkpoint 0.9 turns sealed benchmark references into a persisted blind workflow:
+
+```bash
+policyproof create-annotation-project \
+  ./policyproof.db evals/adjudicated/v0.1 evals/corpus/v0.1 \
+  --name "Independent policy review" --created-by admin --activate
+
+policyproof set-annotation-project-status \
+  ./policyproof.db aproject_... FROZEN --actor admin
+
+policyproof export-annotation-project \
+  ./policyproof.db aproject_... evals/human/v1
+
+policyproof compare-certification-runs baseline.json candidate.json
+
+export POLICYPROOF_ATTESTATION_SECRET='replace-with-at-least-32-random-bytes'
+policyproof sign-release-attestation certification.json \
+  --project-id aproject_... --benchmark-hash <sha256> \
+  --issued-by release-manager --claim "hidden test gate passed" \
+  --output release-attestation.json
+policyproof verify-release-attestation release-attestation.json
+```
+
+The browser annotation screen intentionally omits expected findings, fixture labels, prior annotations, and adjudication outcomes. Included benchmark labels and provider calls remain fixtures; genuine human and live-model evidence must be collected separately.
+
 ## Main API surfaces
 
 ```text
@@ -218,6 +253,21 @@ POST /api/evaluations/translation-certification-replay
 POST /api/evaluations/pilot
 POST /api/evaluations/benchmark-fixture
 POST /api/evaluations/benchmark-validate
+POST /api/evaluations/annotation-projects
+GET  /api/evaluations/annotation-projects
+GET  /api/evaluations/annotation-projects/{project_id}
+POST /api/evaluations/annotation-projects/{project_id}/status
+POST /api/evaluations/annotation-projects/{project_id}/assignments/next
+GET  /api/evaluations/annotation-assignments/{assignment_id}
+POST /api/evaluations/annotation-assignments/{assignment_id}/annotation
+POST /api/evaluations/annotation-assignments/{assignment_id}/release
+GET  /api/evaluations/annotation-projects/{project_id}/progress
+GET  /api/evaluations/annotation-projects/{project_id}/adjudication-queue
+POST /api/evaluations/annotation-projects/{project_id}/adjudications
+POST /api/evaluations/annotation-projects/{project_id}/export
+POST /api/evaluations/certification-drift
+POST /api/evaluations/release-attestations
+POST /api/evaluations/release-attestations/verify
 POST /api/evaluations/live-certification-replay
 GET  /api/session
 POST /api/session/revoke

@@ -7,9 +7,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.documents.models import NormalizedDocument
 from app.documents.structure import SourcePayload
 from app.dsl.ast import Claim, PolicyModule, Rule
+from app.evaluation.annotation_ops import (
+    AnnotationProjectStatus,
+    ReleaseAttestation,
+)
 from app.evaluation.certification import CertificationReplayCase
-from app.evaluation.governance import BenchmarkSplit
+from app.evaluation.governance import BenchmarkSplit, CaseAdjudication, CaseAnnotation
 from app.evaluation.harness import EvaluationCase
+from app.evaluation.live_certification import LiveCertificationRun
 from app.policy_builder.composition import MergeDecision
 from app.policy_builder.review import ReviewDecisionKind, ReviewTargetKind
 from app.policy_builder.testing import PolicyTestCase, PolicyTestSuiteStatus
@@ -290,3 +295,47 @@ class LiveCertificationReplayRequest(StrictModel):
     limit: int | None = Field(default=None, ge=1, le=10_000)
     repetitions: int = Field(default=3, ge=1, le=20)
     timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+
+
+class AnnotationProjectCreateRequest(StrictModel):
+    name: str = Field(min_length=1, max_length=500)
+    benchmark_root: str = Field(min_length=1, max_length=2_000)
+    corpus_root: str = Field(min_length=1, max_length=2_000)
+    required_annotations_per_case: int | None = Field(default=None, ge=2, le=10)
+
+
+class AnnotationProjectStatusRequest(StrictModel):
+    status: AnnotationProjectStatus
+
+
+class AnnotationAssignmentClaimRequest(StrictModel):
+    split: BenchmarkSplit | None = None
+
+
+class CaseAnnotationSubmitRequest(StrictModel):
+    annotation: CaseAnnotation
+
+
+class CaseAdjudicationSubmitRequest(StrictModel):
+    adjudication: CaseAdjudication
+
+
+class AnnotationProjectExportRequest(StrictModel):
+    output_root: str = Field(min_length=1, max_length=2_000)
+    overwrite: bool = False
+
+
+class CertificationDriftRequest(StrictModel):
+    baseline: LiveCertificationRun
+    candidate: LiveCertificationRun
+
+
+class ReleaseAttestationCreateRequest(StrictModel):
+    project_id: str = Field(min_length=1, max_length=500)
+    benchmark_content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    certification: LiveCertificationRun
+    claims: tuple[str, ...] = Field(min_length=1, max_length=20)
+
+
+class ReleaseAttestationVerifyRequest(StrictModel):
+    attestation: ReleaseAttestation

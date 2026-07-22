@@ -1367,14 +1367,20 @@ class CorpusStore:
                     if line.strip():
                         yield CorpusOutput.model_validate_json(line)
 
-    def _load_indexes(self) -> None:
+    def _load_cases(self) -> None:
         if self._cases is None:
             self._cases = {item.case_id: item for item in self.iter_cases()}
+
+    def _load_outputs(self) -> None:
         if self._outputs is None:
             grouped: dict[str, dict[str, CorpusOutput]] = defaultdict(dict)
             for item in self.iter_outputs():
                 grouped[item.case_id][item.translator_id] = item
             self._outputs = dict(grouped)
+
+    def _load_indexes(self) -> None:
+        self._load_cases()
+        self._load_outputs()
 
     def _load_policies(self) -> None:
         if self._policies is not None:
@@ -1410,7 +1416,7 @@ class CorpusStore:
                 )
 
     def get_case(self, case_id: str) -> CorpusCase:
-        self._load_indexes()
+        self._load_cases()
         assert self._cases is not None
         try:
             return self._cases[case_id]
