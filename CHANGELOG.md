@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.3
+
+- Added the repository-local `checkpointed-neurosymbolic-engineering` skill under `.agents/skills`.
+- Added reusable task guides and release/report templates for checkpoint delivery, code-review remediation, and repository-history reconstruction.
+- Added tests that verify skill discovery layout, frontmatter, manifest completeness, and internal artifact integrity.
+
 ## 0.10.2
 
 - Sandboxed every filesystem-backed evaluation API operation below `POLICYPROOF_EVAL_ROOT` and sanitized path failures.

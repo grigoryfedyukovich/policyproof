@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.10.2
+# Implementation status — checkpoint 0.10.3
 
 ## Enterprise identity and isolation
 
@@ -47,3 +47,9 @@
 - Production PostgreSQL should use a connection pool with one connection per request.
 - OCR and learned-retrieval quality require target-domain evaluation.
 - Independent human benchmark collection and repeated live-model certification remain deployment activities.
+
+## Checkpoint 0.10.3 repository-local skill
+
+- Added a Codex-compatible engineering skill under `.agents/skills`.
+- Added reusable task guides and templates.
+- Added repository tests for skill layout and manifest integrity.

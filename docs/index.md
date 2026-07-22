@@ -4,6 +4,7 @@ PolicyProof documentation is organized by purpose. `docs/spec.md` is the cumulat
 
 ## Start here
 
+- [Repository-local agent skills](agent_skills.md): reusable checkpoint, review, packaging, and history workflows.
 - [System reference](system_reference.md): components, data flow, trust boundaries, verdict semantics, storage, and deployment modes.
 - [Completion assessment](completion_assessment.md): current maturity, what “complete” means, and evidence still required.
 - [Roadmap to 1.0](roadmap_to_1.0.md): remaining engineering and validation work, ordered by release risk.
@@ -15,6 +16,7 @@ PolicyProof documentation is organized by purpose. `docs/spec.md` is the cumulat
 
 ## Normative specifications
 
+- [Checkpoint 0.10.3 report](checkpoint_0.10.3_report.md)
 - [Cumulative specification](spec.md)
 - [Compact external specification](external_spec.md)
 - [Checkpoint 0.10.2 report](checkpoint_0.10.2_report.md)

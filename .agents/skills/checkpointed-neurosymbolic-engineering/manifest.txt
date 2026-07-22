@@ -1,0 +1,7 @@
+SKILL.md
+tasks/checkpoint-delivery.md
+tasks/review-remediation.md
+tasks/history-reconstruction.md
+templates/checkpoint-report.md
+templates/review-remediation-matrix.md
+templates/release-checklist.md
