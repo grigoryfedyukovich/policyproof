@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.10.0
+# Implementation status — checkpoint 0.10.1
 
 ## Enterprise identity and isolation
 
@@ -18,11 +18,19 @@
 
 ## Quality gates
 
-- 107 tests pass.
+- 180 tests pass.
 - Ruff and formatting pass.
 - mypy passes across 75 source files.
 - Full corpus integrity passes.
 - A 600-case stratified regression passes.
+
+## Documentation and test hardening
+
+- Added a centralized documentation map, system reference, completion assessment, test strategy, traceability matrix, security model, release checklist, and roadmap to 1.0.
+- Added ADRs for the core trust decisions.
+- Added route-authorization and documentation-integrity contract tests.
+- Added broad OIDC, HMAC, embedding, OCR/PDF, semantic-hash, canonicalization, exact-arithmetic, and verdict-precedence matrices.
+- Added a reproducible CI workflow and contributor requirements for trust-boundary changes.
 
 ## Explicit limitations
 

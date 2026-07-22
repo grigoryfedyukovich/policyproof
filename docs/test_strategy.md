@@ -1,0 +1,71 @@
+# Test strategy
+
+## Objectives
+
+The test program protects four distinct properties:
+
+1. **Kernel correctness:** the AST, type system, canonicalization, solver compilation, verdict order, and evidence checks agree.
+2. **Boundary safety:** malformed, stale, ambiguous, unsupported, or adversarial provider outputs cannot become active logic.
+3. **System integrity:** persistence, tenant isolation, audit chains, publication, annotation, and release artifacts preserve invariants.
+4. **Empirical reliability:** live translators and real policies meet measured soundness and stability gates.
+
+Synthetic regression success is not interchangeable with empirical reliability.
+
+## Test layers
+
+| Layer | Scope | Current mechanism | 1.0 expectation |
+|---|---|---|---|
+| Unit | AST, validators, renderers, compilers, metrics | Pytest matrices | Required on every commit |
+| Metamorphic | Reordering, normalization, equivalent formulas, hash stability | Deterministic parameterized tests | Required on every commit |
+| Component | intake, alignment, storage, policy builds, review, bundles | SQLite and fixture providers | Required on every commit |
+| Contract | OIDC, OCR, embedding, PostgreSQL SQL/RLS, provider schemas | Local fake transports and migration checks | Required on every commit |
+| Integration | Real PostgreSQL, cvc5, OIDC/JWKS, provider sandboxes | Partially available | Required before release candidate |
+| End-to-end | browser/API policy authoring through verification and export | TestClient plus fixture workflows | Required before release candidate |
+| Regression corpus | 6,000 queries and 18,000 translator outputs | Content-addressed local corpus | Full run nightly; stratified run on commit |
+| Human benchmark | independently annotated hidden policy cases | Workflow implemented; evidence absent | Required for domain release |
+| Live certification | repeated multi-translator runs | Protocol implemented; fixture replay only | Required for every model/prompt/schema change |
+| Operational | load, concurrency, chaos, backup/restore, migration rollback | Not complete | Required for production launch |
+| Security | route authorization, token/RLS isolation, fuzzing, penetration test | Strong unit contracts; external test absent | Required for production launch |
+
+## Required invariants
+
+- Module semantic hashes are insensitive to presentation and tuple ordering.
+- Every accepted translation is bound to the exact policy semantic hash.
+- No LLM or OCR output reaches a solver without schema and semantic validation.
+- A `VALID` verdict cannot be returned from contradictory premises.
+- Witness assignments must satisfy the policy under the independent evaluator.
+- Solver uncertainty never becomes disagreement or validity silently.
+- Published policy versions are immutable and source-linked.
+- Cross-tenant resources are indistinguishable from missing resources.
+- Fixture labels cannot satisfy independent-human-adjudication gates.
+- Release artifacts detect tampering and bind all relevant versions.
+
+## Test data policy
+
+Test data is separated into:
+
+- small hand-authored unit fixtures;
+- generated adversarial and metamorphic fixtures;
+- deterministic synthetic corpus;
+- governance fixtures explicitly marked `fixture_annotation=true`;
+- independently annotated hidden benchmark data;
+- live-provider run evidence.
+
+Only the final two categories may support external accuracy or soundness claims.
+
+## Release gates
+
+A release candidate must pass:
+
+```text
+pytest
+ruff check .
+ruff format --check .
+mypy backend
+policyproof verify-corpus evals/corpus/v0.1
+policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
+policyproof verify-benchmark-package <sealed-package>
+policyproof verify-release-attestation <attestation>
+```
+
+Production release additionally requires live PostgreSQL/OIDC/provider integration, hidden benchmark certification, backup/restore rehearsal, and security sign-off.

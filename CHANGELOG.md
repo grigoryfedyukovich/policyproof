@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.1
+
+- Added a centralized documentation map, system reference, completion assessment, security and trust model, traceability matrix, test strategy, release checklist, and roadmap to 1.0.
+- Added five architecture decision records covering the LLM trust boundary, normative AST, conservative verdicts, immutable policy versions, and evidence segregation.
+- Added documentation-link, version-consistency, API inventory, and route-authorization contract tests.
+- Added OIDC/HMAC security boundary matrices, embedding/OCR provider boundary matrices, and logic metamorphic tests.
+- Expanded the automated suite from 107 to 180 tests.
+- Added CI and contributor guidance for formal-kernel, security, and evidence-governance changes.
+
 ## 0.10.0
 
 - Added asymmetric OIDC JWT verification with static or cached HTTPS JWKS providers, exact issuer/audience validation, nested claims, and role-prefix mapping.
