@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.4
+
+- Added 162 deterministic Phase-3 formal-kernel tests covering expression typing, complexity limits, publishability, independent evaluation, assignment validation, SMT-LIB query construction, verification verdict control flow, witness checking, unsat-core rechecks, and cvc5 adapter behavior.
+- Added complete operation matrices for all DSL expression operators across Bool, Int, Real, and Enum sorts, including invalid-sort, static-division, alias, bounds, provenance, review, and identified-author failures.
+- Added solver-independent control-flow tests for every primary verification query stage, secondary-solver policy outcome, missing-model condition, and independent-witness failure path.
+- Hardened SMT-LIB export to reject unsupported query kinds instead of silently treating them as premise-only queries.
+- Hardened cvc5 logic insertion so a comment containing `(set-logic` does not suppress the required explicit logic command.
+- Expanded collection from 527 to 689 tests.
+
 ## 0.11.3
 
 - Added 142 Phase-2 storage tests covering SQLite documents, versions, review decisions, test suites, resumable builds, evidence bundles, refinements, translation runs, tenant ownership, annotation lifecycle, PostgreSQL SQL translation, migration splitting, transaction scopes, and generated-resource binding.

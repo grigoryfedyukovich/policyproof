@@ -39,8 +39,12 @@ def verification_query_to_smt2(
     solver.add(compiled_policy.rule_constraints)
     solver.add(list(compiled_policy.activations.values()))
     solver.add(premise)
-    if kind == VerificationQueryKind.PREMISES_AND_CONCLUSION:
+    if kind == VerificationQueryKind.PREMISES:
+        pass
+    elif kind == VerificationQueryKind.PREMISES_AND_CONCLUSION:
         solver.add(conclusion)
     elif kind == VerificationQueryKind.PREMISES_AND_NOT_CONCLUSION:
         solver.add(z3.Not(conclusion))
+    else:
+        raise ValueError(f"unsupported verification query kind: {kind!r}")
     return str(solver.to_smt2())

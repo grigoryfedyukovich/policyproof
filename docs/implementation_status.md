@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.11.3
+# Implementation status — checkpoint 0.11.4
 
 ## Enterprise identity and isolation
 
@@ -18,8 +18,8 @@
 
 ## Quality gates
 
-- The repository collects 527 tests after the Phase-2 expansion.
-- All 138 new local Phase-2 tests pass; four live PostgreSQL tests are collected and skip unless an explicitly disposable PostgreSQL test database is configured.
+- The repository collects 689 tests after the Phase-3 expansion.
+- All 162 new local Phase-3 tests pass. Four live PostgreSQL tests remain guarded and skip unless an explicitly disposable PostgreSQL test database is configured.
 - Python bytecode compilation passes for `backend` and `tests`.
 - CI collects line and branch coverage, uploads `coverage.xml`, and runs the live PostgreSQL tests against PostgreSQL 16 in a dedicated job.
 - The complete solver-backed suite, Ruff, mypy, and live PostgreSQL job were not rerun in this constrained workspace because `z3-solver`, Ruff, mypy, and psycopg/PostgreSQL are unavailable. Earlier full-suite results remain historical evidence only.
@@ -99,3 +99,13 @@
 - Generated resource ownership is pre-bound inside the tenant request transaction before forced-RLS protected inserts.
 - Corrected the annotation and adjudication RLS policy table names.
 - Added a PostgreSQL 16 CI service job for migration idempotence, forced-RLS isolation, rollback, and concurrent leasing.
+
+## Checkpoint 0.11.4 Phase-3 formal-kernel hardening
+
+- Added 162 deterministic formal-core tests, increasing collection from 527 to 689.
+- Added complete typechecker matrices for expression operators, sort promotion, static division rejection, declarations, aliases, bounds, complexity, rules, claims, and publication requirements.
+- Added independent evaluator matrices for all operators, exact rational arithmetic, rule semantics, assignment types, enum membership, bounds, missing values, and rule failures.
+- Added direct SMT-LIB query-construction tests and explicit rejection of unsupported query kinds.
+- Added deterministic verification-control tests for every primary query stage, verdict path, failed unsat recheck, secondary-solver policy, missing model, and witness-validation failure.
+- Added cvc5 adapter parser/command doubles for confirmed unsat, disagreement, unknown, unavailable, missing result, and native-boundary exceptions.
+- Corrected explicit-logic detection so SMT-LIB comments cannot masquerade as a `set-logic` command.

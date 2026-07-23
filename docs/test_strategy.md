@@ -105,3 +105,16 @@ The second coverage tranche deepens storage, tenancy, and PostgreSQL behavior:
 - destructive live database tests require both `POLICYPROOF_TEST_POSTGRES_DSN` and `POLICYPROOF_ALLOW_POSTGRES_TEST_RESET=1`, and refuse to reset a database whose name does not contain `test`.
 
 The repository now collects 527 tests. Four PostgreSQL tests are intentionally skipped outside the guarded live-integration environment.
+
+## Checkpoint 0.11.4 Phase-3 formal-kernel expansion
+
+The third coverage tranche isolates the deterministic formal core and solver-evidence control flow:
+
+- the typechecker has a complete operator/sort matrix plus declaration, alias, bounds, complexity, rule, claim, and publishability failures;
+- the independent evaluator has operation, exact-rational, division, rule-truth-table, assignment-type, enum, bounds, and rule-failure matrices;
+- SMT-LIB export is tested for stable constraint layering, all query kinds, precompiled-policy reuse, and unsupported-kind rejection;
+- primary verification orchestration is tested for every solver-status stage, verdict path, independent unsat recheck, missing model, witness failure, and internal-error boundary;
+- the cvc5 adapter is tested with deterministic parser/command doubles for confirmed unsat, disagreement, unknown, unavailable, missing result, and native-boundary errors;
+- native Z3 and cvc5 integration remain separate integration evidence and are not replaced by control-flow doubles.
+
+The repository now collects 689 tests. The 162 new tests are deterministic and secret-free.

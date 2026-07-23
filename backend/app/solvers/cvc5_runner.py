@@ -42,8 +42,9 @@ class ValidityRechecker(Protocol):
 
 
 def _with_explicit_logic(smt2: str) -> str:
-    if "(set-logic" in smt2:
-        return smt2
+    for line in smt2.splitlines():
+        if line.lstrip().startswith("(set-logic"):
+            return smt2
     return "(set-logic ALL)\n" + smt2
 
 
