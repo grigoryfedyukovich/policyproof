@@ -65,6 +65,31 @@ class EnsembleRequest(StrictModel):
     secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
 
 
+class LiveTranslationRequest(StrictModel):
+    policy_model: PolicyModule
+    text: str = Field(min_length=1, max_length=20_000)
+    translator_ids: tuple[str, ...] = Field(
+        default=("translator_a", "translator_b", "translator_c"),
+        min_length=1,
+        max_length=10,
+    )
+
+
+class LiveEnsembleRequest(LiveTranslationRequest):
+    required_agreement: int | None = Field(default=None, ge=1, le=10)
+    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
+    high_assurance: bool = False
+    secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
+
+
+class LivePolicyUnitFormalizationRequest(StrictModel):
+    document_id: str = Field(min_length=1)
+    span_ids: tuple[str, ...] = Field(min_length=1, max_length=100)
+    proposal_id: str = Field(min_length=1)
+    proposer_id: str = Field(min_length=1)
+    base_policy_model: PolicyModule | None = None
+
+
 class DocumentIngestRequest(StrictModel):
     source_name: str
     text: str
@@ -339,27 +364,3 @@ class ReleaseAttestationCreateRequest(StrictModel):
 
 class ReleaseAttestationVerifyRequest(StrictModel):
     attestation: ReleaseAttestation
-
-class LiveTranslationRequest(StrictModel):
-    policy_model: PolicyModule
-    text: str = Field(min_length=1, max_length=20_000)
-    translator_ids: tuple[str, ...] = Field(
-        default=("translator_1",),
-        min_length=1,
-        max_length=10,
-    )
-
-
-class LiveEnsembleRequest(LiveTranslationRequest):
-    required_agreement: int | None = Field(default=None, ge=1, le=10)
-    timeout_ms: int = Field(default=2_000, ge=50, le=30_000)
-    high_assurance: bool = False
-    secondary_timeout_ms: int | None = Field(default=None, ge=50, le=30_000)
-
-
-class LivePolicyUnitFormalizationRequest(StrictModel):
-    document_id: str = Field(min_length=1, max_length=500)
-    span_ids: tuple[str, ...] = Field(min_length=1, max_length=500)
-    proposal_id: str = Field(min_length=1, max_length=500)
-    proposer_id: str = Field(min_length=1, max_length=500)
-    base_policy_model: PolicyModule | None = None

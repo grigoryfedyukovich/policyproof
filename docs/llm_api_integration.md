@@ -1,45 +1,173 @@
 # Live LLM API integration
 
-Live structured-output calls are optional and disabled by default. Both an explicit provider opt-in and a server-side API key are required:
+PolicyProof can call an OpenAI-compatible structured-output endpoint for three trust-bounded operations:
+
+- natural-language claim translation;
+- redundant translation followed by solver-backed ensemble verification;
+- source-bound policy-unit formalization.
+
+The integration adapts the transport, retry, metadata, cache, and compatible-gateway patterns from the supplied ScheduleProof LLM terminal module. PolicyProof retains its own closed schemas, semantic-hash bindings, source provenance, deterministic intake, and solver authority.
+
+## Install
+
+```bash
+python -m pip install -e '.[llm]'
+```
+
+For development and all optional checks:
+
+```bash
+python -m pip install -e '.[dev,operations,llm]'
+```
+
+## Configure
+
+Live calls are opt-in. An API key alone does not enable outbound requests.
 
 ```bash
 export POLICYPROOF_LLM_PROVIDER=openai
-export OPENAI_API_KEY='secret-manager-injected-key'
+export OPENAI_API_KEY='...'
 export OPENAI_MODEL='gpt-5.6'
 ```
 
-Install the optional client dependency with `python -m pip install -e '.[llm]'` and inspect configuration with `policyproof llm-status`.
+Optional settings:
 
-The API key is read from the process environment and is not accepted in request bodies. Live outputs remain proposals: claim translations pass typed deterministic intake before solver verification, and policy-unit proposals are diagnosed before any persistence or publication action.
-
-## Transport modes
-
-`POLICYPROOF_LLM_API_MODE=responses` uses typed Responses parsing. `chat_completions` uses a strict JSON-schema response format for compatible gateways. `OPENAI_BASE_URL` selects a compatible endpoint, and `POLICYPROOF_LLM_API_KEY_HEADER` optionally mirrors the API key into a gateway-specific header.
-
-Provider calls use bounded exponential retries for transient transport, throttling, and server failures. Configure them with:
-
-```text
-POLICYPROOF_LLM_MAX_ATTEMPTS=3
-POLICYPROOF_LLM_RETRY_BASE_SECONDS=0.25
+```bash
+export OPENAI_API_MODE=responses          # responses or chat_completions
+export OPENAI_TIMEOUT_SECONDS=12
+export OPENAI_MAX_ATTEMPTS=2              # 1 or 2
+export OPENAI_REASONING_EFFORT=low
+export POLICYPROOF_LLM_CACHE_ENABLED=true
+export POLICYPROOF_LLM_CACHE_MAX_ENTRIES=512
+export POLICYPROOF_LLM_CACHE_TTL_SECONDS=86400
 ```
 
-Failures crossing the API boundary expose stable sanitized categories rather than raw SDK or upstream response text.
+Compatible gateways can additionally use:
 
-## Semantic cache
-
-Successful structured responses may be retained in a process-local TTL/LRU cache. The key includes the model, transport mode, reasoning setting, schema, system prompt, exact canonical payload, and output-token bound. Cached JSON is revalidated against the requested Pydantic schema before reuse.
-
-```text
-POLICYPROOF_LLM_CACHE_ENABLED=true
-POLICYPROOF_LLM_CACHE_TTL_SECONDS=900
-POLICYPROOF_LLM_CACHE_MAX_ENTRIES=256
+```bash
+export OPENAI_BASE_URL='https://gateway.example.com/v1'
+export OPENAI_API_KEY_HEADER='api-key'
 ```
 
-## Routes
+Store keys in an environment injector or secret manager. Do not place them in policy documents, request bodies, source control, logs, or verification bundles.
 
-- `GET /api/llm/status`
-- `POST /api/translations/live`
-- `POST /api/verifications/ensemble-live`
-- `POST /api/policy-units/formalize-live`
+## Status
 
-No live provider is used when `POLICYPROOF_LLM_PROVIDER` is unset.
+```bash
+policyproof llm-status
+```
+
+Or:
+
+```bash
+curl http://localhost:8000/api/llm/status \
+  -H "Authorization: Bearer $POLICYPROOF_TOKEN"
+```
+
+The status response reports provider, model, API mode, cache state, and credential source. It never returns the key.
+
+## Terminal translation
+
+Provide a JSON-serialized `PolicyModule` and a natural-language statement:
+
+```bash
+policyproof llm-translate ./policy.json \
+  'A low-season budget of 40 is sufficient.' \
+  --translator-count 3
+```
+
+Every output is:
+
+1. parsed into `TranslationEnvelope`;
+2. bound to the exact policy model ID and semantic hash;
+3. typechecked against the policy vocabulary;
+4. canonicalized before being returned.
+
+## Terminal ensemble verification
+
+```bash
+policyproof llm-verify ./policy.json \
+  'A low-season budget of 40 is sufficient.' \
+  --translator-count 3 \
+  --required-agreement 2
+```
+
+The LLM supplies typed claim proposals. Z3 and the independent evaluator remain responsible for the verification finding.
+
+## API routes
+
+### Translate
+
+```text
+POST /api/translations/live
+```
+
+Body:
+
+```json
+{
+  "policy_model": {"module_id": "..."},
+  "text": "A low-season budget of 40 is sufficient.",
+  "translator_ids": ["translator_a", "translator_b", "translator_c"]
+}
+```
+
+### Translate and verify
+
+```text
+POST /api/verifications/ensemble-live
+```
+
+The body extends the translation request with agreement and solver settings. The response contains provider metadata, validated translations, and the deterministic ensemble-verification result.
+
+### Formalize a policy unit
+
+```text
+POST /api/policy-units/formalize-live
+```
+
+The document must already be stored. The request supplies exact span IDs. Returned declarations and rules are checked for:
+
+- document and span binding;
+- exact source ranges;
+- base-module identity and semantic hash;
+- closed-schema conformance;
+- PolicyDSL type correctness.
+
+The proposal is not published automatically.
+
+## Failure behavior
+
+PolicyProof does not silently replace a failed live call with an offline interpretation.
+
+Provider failures return a stable category:
+
+```text
+authentication
+rate_limit
+gateway_request
+invalid_model_response
+model_unavailable
+```
+
+A failed call does not modify policy state. Provider output that fails deterministic intake receives a 422 response and is not passed to the solver.
+
+## Cache semantics
+
+The in-memory cache key binds:
+
+- provider and model;
+- full system prompt;
+- exact payload;
+- Pydantic JSON Schema;
+- output-token limit.
+
+Cache entries are TTL- and LRU-bounded. Cache hits still reconstruct and validate the Pydantic response. The cache is process-local and is not an empirical-results store.
+
+## Data-governance note
+
+A live request sends the supplied natural-language text and the relevant PolicyProof vocabulary or source spans to the configured endpoint. Deployments handling confidential material must use an approved endpoint, retention policy, and secret-management process.
+
+## Validation boundary
+
+The checkpoint tests use injected fake SDK clients and fixture providers. They establish transport construction, retry behavior, schema validation, caching, API routing, and deterministic intake. They do not establish that any external account, key, model, or gateway is currently available.

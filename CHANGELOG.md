@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.5
+
+- Added 220 deterministic Phase-4 tests covering policy corpus integrity, benchmark governance, annotation and adjudication models, live-certification drift, release attestations, all 20 Skill Verification rule kinds, execution-trace integrity, and SkillDSL translator binding.
+- Added a five-scenario semantic matrix for every initial Skill Verification rule kind: compliant, direct violation, missing evidence, ambiguous capture, and boundary behavior.
+- Sandboxed manifest-declared corpus, benchmark, and Skill Verification file paths against absolute paths, traversal, and symlink escapes.
+- Added per-file JSONL record-count verification for benchmark and Skill Verification manifests.
+- Strengthened Skill Verification corpus referential integrity across packages, traces, translator outputs, deterministic vectors, translator identity, and target rules.
+- Corrected stale runtime-version assertions in legacy API checkpoint tests.
+- Expanded collection from 689 to 909 tests.
+- Reconciled the LLM provider subsystem with a branch that had independently re-implemented checkpoint 0.11.1: adopted request-ID tracing, per-call latency metadata, client-level request timeouts, disabled SDK-level auto-retry (retry is application-level only), a generic `CachingStructuredOutputProvider` decorator, and `LLMSettings` validation (header-name format, `base_url` scheme, required key when enabled). Retained this branch's more robust immutable API-route (re-)installation in `create_app`. See `docs/checkpoint_0.11.5_migration_notes.md`.
+
 ## 0.11.4
 
 - Added 162 deterministic Phase-3 formal-kernel tests covering expression typing, complexity limits, publishability, independent evaluation, assignment validation, SMT-LIB query construction, verification verdict control flow, witness checking, unsat-core rechecks, and cvc5 adapter behavior.

@@ -118,3 +118,16 @@ The third coverage tranche isolates the deterministic formal core and solver-evi
 - native Z3 and cvc5 integration remain separate integration evidence and are not replaced by control-flow doubles.
 
 The repository now collects 689 tests. The 162 new tests are deterministic and secret-free.
+
+## Checkpoint 0.11.5 Phase-4 evaluation and Skill Verification expansion
+
+The fourth coverage tranche targets generated evidence, human-evaluation governance, release certification, and the pre-empirical Skill Verification kernel:
+
+- all 20 initial Skill Verification rule kinds have compliant, direct-violation, missing-evidence, ambiguous-capture, and boundary tests;
+- trace and translation integrity tests cover canonical hashes, sequence and identity invariants, tampering, semantic fingerprints, and strict binding to package, trace, translator, and target rule;
+- policy corpus tests cover generation, shard integrity, path sandboxing, record relationships, leakage diagnostics, and malformed manifests;
+- benchmark package tests cover source binding, stable splits, consensus/adjudication structures, self-hashes, path containment, descriptor counts, and tampering;
+- annotation and certification tests cover source changes, blind views, progress, unresolved exports, drift regressions, signed release attestations, provider accounting, latency percentiles, and finding cardinality;
+- manifest-backed stores reject absolute, traversal, and symlink-escape paths before opening files.
+
+The repository now collects 909 tests. The 220 new tests are deterministic, secret-free, and make no human-annotation or live-model quality claim. They do not replace native solver, live PostgreSQL, or live provider integration evidence.

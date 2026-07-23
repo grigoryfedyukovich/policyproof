@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.11.4
+# Implementation status — checkpoint 0.11.5
 
 ## Enterprise identity and isolation
 
@@ -18,11 +18,11 @@
 
 ## Quality gates
 
-- The repository collects 689 tests after the Phase-3 expansion.
-- All 162 new local Phase-3 tests pass. Four live PostgreSQL tests remain guarded and skip unless an explicitly disposable PostgreSQL test database is configured.
+- The repository collects 909 tests after the Phase-4 expansion.
+- All 220 new local Phase-4 tests pass. Four live PostgreSQL tests remain guarded and skip unless an explicitly disposable PostgreSQL test database is configured.
 - Python bytecode compilation passes for `backend` and `tests`.
 - CI collects line and branch coverage, uploads `coverage.xml`, and runs the live PostgreSQL tests against PostgreSQL 16 in a dedicated job.
-- The complete solver-backed suite, Ruff, mypy, and live PostgreSQL job were not rerun in this constrained workspace because `z3-solver`, Ruff, mypy, and psycopg/PostgreSQL are unavailable. Earlier full-suite results remain historical evidence only.
+- The complete solver-backed suite, Ruff, mypy, and live PostgreSQL job were not rerun in this constrained workspace because `z3-solver`, Ruff, mypy, and psycopg/PostgreSQL are unavailable. The Phase-4 tests were run with a temporary import-only Z3 shim and do not execute native solver semantics. Earlier full-suite results remain historical evidence only.
 - Full corpus integrity and the 600-case regression remain historical evidence from the unchanged corpus checkpoint.
 
 ## Documentation and test hardening
@@ -109,3 +109,16 @@
 - Added deterministic verification-control tests for every primary query stage, verdict path, failed unsat recheck, secondary-solver policy, missing model, and witness-validation failure.
 - Added cvc5 adapter parser/command doubles for confirmed unsat, disagreement, unknown, unavailable, missing result, and native-boundary exceptions.
 - Corrected explicit-logic detection so SMT-LIB comments cannot masquerade as a `set-logic` command.
+
+## Checkpoint 0.11.5 Phase-4 evaluation and Skill Verification hardening
+
+- Added 220 deterministic tests, increasing collection from 689 to 909.
+- Added direct five-scenario semantic coverage for all 20 initial Skill Verification rule kinds: compliance, direct violation, missing evidence, ambiguous capture, and boundary behavior.
+- Added trace-model and hash-chain tests for source references, event sequencing, duplicate identifiers, timestamps, canonical payloads, previous-hash links, event hashes, trace hashes, and tampering findings.
+- Added SkillDSL translation tests for parsing, semantic fingerprints, strict package/trace/translator identity binding, accepted and rejected intake, and unknown target rules.
+- Added policy corpus tests for deterministic generation, manifest integrity, absolute/traversal/symlink path rejection, missing files, byte/hash/count tampering, foreign-key lookups, leakage diagnostics, and sandbox behavior.
+- Added benchmark-governance tests for source binding, consensus, adjudication, stable splits, self-hashes, warnings, record counts, path escapes, and content tampering.
+- Added annotation and certification tests for project/source binding, blind case views, progress and adjudication queues, complete and incomplete exports, certification drift, release attestation signing/tampering, latency percentiles, provider usage, and one-finding-per-claim requirements.
+- Corpus, benchmark, and Skill Verification stores now resolve roots and reject manifest paths that are absolute or escape through traversal or symlinks.
+- Benchmark and Skill Verification integrity verification now checks declared JSONL record counts.
+- Skill Verification corpus verification now enforces package/trace/rule relationships and translator identity in addition to file hashes and top-level counts.

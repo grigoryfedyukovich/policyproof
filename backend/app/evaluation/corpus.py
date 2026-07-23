@@ -1304,7 +1304,7 @@ class CorpusIntegrityError(ValueError):
 
 class CorpusStore:
     def __init__(self, root: str | Path) -> None:
-        self.root = Path(root)
+        self.root = Path(root).expanduser().resolve()
         self.manifest = CorpusManifest.model_validate_json(
             (self.root / "manifest.json").read_text(encoding="utf-8")
         )
@@ -1315,9 +1315,18 @@ class CorpusStore:
     def _shards(self, record_type: str) -> tuple[CorpusShard, ...]:
         return tuple(item for item in self.manifest.shards if item.record_type == record_type)
 
+    def _path(self, relative_path: str) -> Path:
+        candidate = Path(relative_path)
+        if candidate.is_absolute():
+            raise CorpusIntegrityError(f"absolute corpus path is not allowed: {relative_path}")
+        resolved = (self.root / candidate).resolve(strict=False)
+        if not resolved.is_relative_to(self.root):
+            raise CorpusIntegrityError(f"corpus path escapes root: {relative_path}")
+        return resolved
+
     def verify_integrity(self, *, validate_records: bool = True) -> None:
         for shard in self.manifest.shards:
-            path = self.root / shard.relative_path
+            path = self._path(shard.relative_path)
             if not path.is_file():
                 raise CorpusIntegrityError(f"missing corpus shard: {shard.relative_path}")
             if path.stat().st_size != shard.byte_count:
@@ -1338,7 +1347,7 @@ class CorpusStore:
 
     def iter_cases(self) -> Iterator[CorpusCase]:
         for shard in self._shards("queries"):
-            path = self.root / shard.relative_path
+            path = self._path(shard.relative_path)
             with path.open(encoding="utf-8") as handle:
                 for line in handle:
                     if line.strip():
@@ -1346,7 +1355,7 @@ class CorpusStore:
 
     def iter_outputs(self) -> Iterator[CorpusOutput]:
         for shard in self._shards("outputs"):
-            path = self.root / shard.relative_path
+            path = self._path(shard.relative_path)
             with path.open(encoding="utf-8") as handle:
                 for line in handle:
                     if line.strip():
@@ -1372,7 +1381,7 @@ class CorpusStore:
             return
         policies: dict[str, PolicyModule] = {}
         for shard in self._shards("policies"):
-            path = self.root / shard.relative_path
+            path = self._path(shard.relative_path)
             domain_id = path.stem
             policies[domain_id] = PolicyModule.model_validate_json(path.read_text(encoding="utf-8"))
         self._policies = policies

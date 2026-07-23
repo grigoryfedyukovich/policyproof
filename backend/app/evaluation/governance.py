@@ -566,7 +566,7 @@ def generate_fixture_benchmark_package(
 
 class BenchmarkPackageStore:
     def __init__(self, root: str | Path) -> None:
-        self.root = Path(root)
+        self.root = Path(root).expanduser().resolve()
         self.manifest = BenchmarkPackageManifest.model_validate_json(
             (self.root / "manifest.json").read_text(encoding="utf-8")
         )
@@ -577,11 +577,22 @@ class BenchmarkPackageStore:
     def _file(self, record_type: str) -> BenchmarkFile | None:
         return next((item for item in self.manifest.files if item.record_type == record_type), None)
 
+    def _path(self, relative_path: str) -> Path:
+        candidate = Path(relative_path)
+        if candidate.is_absolute():
+            raise BenchmarkIntegrityError(
+                f"absolute benchmark path is not allowed: {relative_path}"
+            )
+        resolved = (self.root / candidate).resolve(strict=False)
+        if not resolved.is_relative_to(self.root):
+            raise BenchmarkIntegrityError(f"benchmark path escapes root: {relative_path}")
+        return resolved
+
     def iter_cases(self) -> Iterator[BenchmarkCaseRef]:
         descriptor = self._file("cases")
         if descriptor is None:
             return
-        with (self.root / descriptor.relative_path).open(encoding="utf-8") as handle:
+        with self._path(descriptor.relative_path).open(encoding="utf-8") as handle:
             for line in handle:
                 if line.strip():
                     yield BenchmarkCaseRef.model_validate_json(line)
@@ -590,7 +601,7 @@ class BenchmarkPackageStore:
         descriptor = self._file("annotations")
         if descriptor is None:
             return
-        with (self.root / descriptor.relative_path).open(encoding="utf-8") as handle:
+        with self._path(descriptor.relative_path).open(encoding="utf-8") as handle:
             for line in handle:
                 if line.strip():
                     yield CaseAnnotation.model_validate_json(line)
@@ -599,7 +610,7 @@ class BenchmarkPackageStore:
         descriptor = self._file("adjudications")
         if descriptor is None:
             return
-        with (self.root / descriptor.relative_path).open(encoding="utf-8") as handle:
+        with self._path(descriptor.relative_path).open(encoding="utf-8") as handle:
             for line in handle:
                 if line.strip():
                     yield CaseAdjudication.model_validate_json(line)
@@ -640,13 +651,20 @@ class BenchmarkPackageStore:
         if _sha256_json(_canonical_manifest_payload(self.manifest)) != self.manifest.content_sha256:
             raise BenchmarkIntegrityError("benchmark manifest content hash mismatch")
         for descriptor in self.manifest.files:
-            path = self.root / descriptor.relative_path
+            path = self._path(descriptor.relative_path)
             if not path.is_file():
                 raise BenchmarkIntegrityError(f"missing benchmark file: {descriptor.relative_path}")
             if path.stat().st_size != descriptor.byte_count:
                 raise BenchmarkIntegrityError(f"byte count mismatch: {descriptor.relative_path}")
             if _sha256_file(path) != descriptor.sha256:
                 raise BenchmarkIntegrityError(f"sha256 mismatch: {descriptor.relative_path}")
+            if descriptor.record_type in {"cases", "annotations", "adjudications"}:
+                with path.open(encoding="utf-8") as handle:
+                    record_count = sum(1 for line in handle if line.strip())
+                if record_count != descriptor.record_count:
+                    raise BenchmarkIntegrityError(
+                        f"record count mismatch: {descriptor.relative_path}"
+                    )
         self._load()
         assert self._cases is not None and self._annotations is not None
         assert self._adjudications is not None

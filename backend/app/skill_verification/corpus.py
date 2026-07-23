@@ -1009,7 +1009,11 @@ def validate_skill_translator_output(output: SkillTranslatorOutput) -> None:
         return
     if output.expected_intake != SkillTranslationExpectation.ACCEPTED:
         raise SkillCorpusIntegrityError(f"output {output.output_id} unexpectedly passed intake")
-    if parsed.package_id != output.package_id or parsed.trace_id != output.trace_id:
+    if (
+        parsed.package_id != output.package_id
+        or parsed.trace_id != output.trace_id
+        or parsed.translator_id != output.translator_id
+    ):
         raise SkillCorpusIntegrityError(f"output {output.output_id} binding mismatch")
 
 
@@ -1272,7 +1276,7 @@ def generate_skill_corpus(
 
 class SkillCorpusStore:
     def __init__(self, root: str | Path, *, verify: bool = True) -> None:
-        self.root = Path(root)
+        self.root = Path(root).expanduser().resolve()
         self.manifest = SkillCorpusManifest.model_validate_json(
             (self.root / "manifest.json").read_text(encoding="utf-8")
         )
@@ -1286,9 +1290,20 @@ class SkillCorpusStore:
     def _files(self, record_type: str) -> tuple[SkillCorpusFile, ...]:
         return tuple(item for item in self.manifest.files if item.record_type == record_type)
 
+    def _path(self, relative_path: str) -> Path:
+        candidate = Path(relative_path)
+        if candidate.is_absolute():
+            raise SkillCorpusIntegrityError(
+                f"absolute skill corpus path is not allowed: {relative_path}"
+            )
+        resolved = (self.root / candidate).resolve(strict=False)
+        if not resolved.is_relative_to(self.root):
+            raise SkillCorpusIntegrityError(f"skill corpus path escapes root: {relative_path}")
+        return resolved
+
     def _iter_jsonl(self, record_type: str) -> Iterator[dict[str, Any]]:
         for shard in self._files(record_type):
-            path = self.root / shard.relative_path
+            path = self._path(shard.relative_path)
             with path.open(encoding="utf-8") as handle:
                 for line in handle:
                     if line.strip():
@@ -1350,13 +1365,25 @@ class SkillCorpusStore:
 
     def verify_integrity(self, *, validate_records: bool = True) -> None:
         for item in self.manifest.files:
-            path = self.root / item.relative_path
+            path = self._path(item.relative_path)
             if not path.is_file():
                 raise SkillCorpusIntegrityError(f"missing corpus file {item.relative_path}")
             if path.stat().st_size != item.byte_count:
                 raise SkillCorpusIntegrityError(f"byte count mismatch for {item.relative_path}")
             if _sha256_file(path) != item.sha256:
                 raise SkillCorpusIntegrityError(f"sha256 mismatch for {item.relative_path}")
+            if item.record_type in {
+                "packages",
+                "traces",
+                "translator_outputs",
+                "deterministic_tests",
+            }:
+                with path.open(encoding="utf-8") as handle:
+                    record_count = sum(1 for line in handle if line.strip())
+                if record_count != item.record_count:
+                    raise SkillCorpusIntegrityError(
+                        f"record count mismatch for {item.relative_path}"
+                    )
         if not validate_records:
             return
         packages = tuple(self.iter_packages())
@@ -1371,8 +1398,10 @@ class SkillCorpusStore:
             raise SkillCorpusIntegrityError("translator output count mismatch")
         if len(tests) != self.manifest.deterministic_test_count:
             raise SkillCorpusIntegrityError("deterministic test count mismatch")
-        package_ids = {item.package_id for item in packages}
-        trace_ids = {item.trace_id for item in traces}
+        packages_by_id = {item.package_id: item for item in packages}
+        traces_by_id = {item.trace_id: item for item in traces}
+        package_ids = set(packages_by_id)
+        trace_ids = set(traces_by_id)
         if len(package_ids) != len(packages) or len(trace_ids) != len(traces):
             raise SkillCorpusIntegrityError("duplicate package or trace IDs")
         for trace in traces:
@@ -1385,6 +1414,10 @@ class SkillCorpusStore:
         for output in outputs:
             if output.trace_id not in trace_ids or output.package_id not in package_ids:
                 raise SkillCorpusIntegrityError(f"output {output.output_id} has invalid binding")
+            if traces_by_id[output.trace_id].package_id != output.package_id:
+                raise SkillCorpusIntegrityError(
+                    f"output {output.output_id} package/trace binding mismatch"
+                )
             key = (output.trace_id, output.translator_id)
             if key in output_keys:
                 raise SkillCorpusIntegrityError(f"duplicate output binding {key}")
@@ -1400,6 +1433,16 @@ class SkillCorpusStore:
         for test in tests:
             if test.trace_id not in trace_ids or test.package_id not in package_ids:
                 raise SkillCorpusIntegrityError(f"test {test.test_id} has invalid binding")
+            trace = traces_by_id[test.trace_id]
+            if trace.package_id != test.package_id or trace.target_rule_id != test.target_rule_id:
+                raise SkillCorpusIntegrityError(
+                    f"test {test.test_id} package/trace/rule binding mismatch"
+                )
+            package = packages_by_id[test.package_id]
+            if test.target_rule_id not in {rule.rule_id for rule in package.rules}:
+                raise SkillCorpusIntegrityError(
+                    f"test {test.test_id} references unknown package rule"
+                )
 
 
 class SkillCorpusReplayProvider:
