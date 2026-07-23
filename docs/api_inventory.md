@@ -1,6 +1,6 @@
 # API inventory
 
-PolicyProof exposes **77 API operations**. Authorization is declared as a route dependency; `/api/health` is the only public API operation. Browser shells are separately served at `/`, `/review`, and `/annotate`.
+PolicyProof exposes **81 API operations**. Authorization is declared as a route dependency; `/api/health` is the only public API operation. Browser shells are separately served at `/`, `/review`, and `/annotate`.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
@@ -40,6 +40,7 @@ PolicyProof exposes **77 API operations**. Authorization is declared as a route 
 | `POST` | `/api/evaluations/run` | `VERIFY` |  |
 | `POST` | `/api/evaluations/translation-certification-replay` | `VERIFY` |  |
 | `GET` | `/api/health` | `PUBLIC` |  |
+| `GET` | `/api/llm/status` | `READ` | Report live-provider configuration without exposing credentials. |
 | `POST` | `/api/policy-models/lint` | `VERIFY` |  |
 | `POST` | `/api/policy-models/render` | `VERIFY` |  |
 | `POST` | `/api/policy-models/semantic-diff` | `VERIFY` |  |
@@ -62,6 +63,7 @@ PolicyProof exposes **77 API operations**. Authorization is declared as a route 
 | `POST` | `/api/policy-models/{model_id}/builds` | `EDIT_POLICY` |  |
 | `GET` | `/api/policy-models/{model_id}/versions` | `READ` |  |
 | `POST` | `/api/policy-units/diagnose` | `EDIT_POLICY` |  |
+| `POST` | `/api/policy-units/formalize-live` | `EDIT_POLICY` | Generate and deterministically diagnose a source-bound policy-unit proposal. |
 | `POST` | `/api/policy-units/validate` | `EDIT_POLICY` |  |
 | `GET` | `/api/refinements/{refinement_id}` | `READ` |  |
 | `GET` | `/api/schemas/policy-unit` | `READ` |  |
@@ -73,9 +75,11 @@ PolicyProof exposes **77 API operations**. Authorization is declared as a route 
 | `POST` | `/api/tenants/{tenant_id}/users` | `MANAGE_TENANT` |  |
 | `PUT` | `/api/tenants/{tenant_id}/users/{user_id}/membership` | `MANAGE_TENANT` |  |
 | `POST` | `/api/translations/cluster` | `VERIFY` |  |
+| `POST` | `/api/translations/live` | `VERIFY` | Generate source-bound typed claim translations with the configured provider. |
 | `POST` | `/api/translations/validate` | `VERIFY` |  |
 | `POST` | `/api/verifications` | `VERIFY` |  |
 | `POST` | `/api/verifications/ensemble` | `VERIFY` |  |
+| `POST` | `/api/verifications/ensemble-live` | `VERIFY` | Run a live translation ensemble followed by deterministic verification. |
 | `POST` | `/api/verifications/ensemble-batch` | `VERIFY` |  |
 | `POST` | `/api/verifications/isolated` | `VERIFY` |  |
 | `POST` | `/api/verifications/recorded` | `VERIFY` |  |

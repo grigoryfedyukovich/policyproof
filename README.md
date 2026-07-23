@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.11.0 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.11.2 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.11.0
+## Implemented through 0.11.2
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -75,7 +75,10 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Skill Verification regression foundation with 20 rule kinds, hash-chained execution traces, conservative findings, and strict structured translator intake.
 - Deterministic Skill Verification corpus with 50 example skill packages, 5,000 synthetic traces, 15,000 simulated translator outputs, and 1,200 verification vectors.
 - Manifest verification, JSON Schemas, replay provider, semantic fingerprints, corpus regression runner, and CLI workflows for Skill Verification assets.
-- 210 automated tests plus Ruff and mypy quality gates.
+- Optional API-key-backed live structured-output transport adapted from the supplied ScheduleProof module, with explicit opt-in, bounded retries, exact semantic caching, sanitized failures, and no implicit fallback.
+- Live claim translation, redundant ensemble verification, and source-bound policy-unit formalization through API and CLI while retaining deterministic intake and solver authority.
+- Phase-1 test hardening adds 164 deterministic CLI, API-authentication, middleware, dependency, repository-factory, and request-contract cases, bringing collection to 385 tests.
+- CI now records branch coverage and uploads `coverage.xml`; the complete solver-backed suite still requires the normal environment with `z3-solver`.
 
 ## Documentation
 
@@ -84,7 +87,7 @@ Start with [the documentation map](docs/index.md), [completion assessment](docs/
 ## Run
 
 ```bash
-python -m pip install -e '.[dev,operations]'
+python -m pip install -e '.[dev,operations,llm]'
 pytest
 policyproof demo
 policyproof assurance-demo
@@ -92,6 +95,7 @@ policyproof refinement-demo
 policyproof document-demo
 policyproof certification-demo
 policyproof retrieval-certification-demo
+policyproof llm-status
 policyproof verify-corpus evals/corpus/v0.1
 policyproof run-corpus-regression evals/corpus/v0.1 --limit 600
 policyproof verify-skill-corpus evals/skill_corpus
@@ -134,6 +138,17 @@ policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
 ```
 
 Enterprise identity, RLS, OCR, and embedding operations are in `docs/checkpoint_0.10_operations.md`; benchmark governance is specified in `docs/spec_0.8.0.md`; blind human evaluation and release attestation are specified in `docs/spec_0.9.0.md`.
+
+For optional live structured-output calls:
+
+```bash
+export POLICYPROOF_LLM_PROVIDER=openai
+export OPENAI_API_KEY='replace-with-a-secret-manager-injected-key'
+export OPENAI_MODEL='gpt-5.6'
+policyproof llm-status
+```
+
+See [`docs/llm_api_integration.md`](docs/llm_api_integration.md). The key is read only from the server environment; live output still passes the existing typed intake and solver pipeline.
 
 ## Local synthetic corpus
 

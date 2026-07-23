@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.documents.structure import parse_text_source
@@ -39,6 +40,9 @@ from app.evaluation.retrieval_certification import (
     run_retrieval_certification,
 )
 from app.examples import demo_claims, park_policy
+from app.llm.config import LLMSettings
+from app.llm.intake import parse_translation_output
+from app.llm.openai_provider import create_structured_output_provider_from_env
 from app.llm.provider import FixtureStructuredOutputProvider
 from app.llm.schemas import AnswerRevisionEnvelope, TranslationEnvelope
 from app.llm.services import AnswerRevisionService, ClaimTranslationService
@@ -51,6 +55,7 @@ from app.skill_verification.corpus import (
     run_skill_corpus_regression,
 )
 from app.storage.factory import create_repository
+from app.verifier.ensemble import verify_translation_ensemble
 from app.verifier.refinement import refine_answer
 from app.verifier.verification import verify_claim
 
@@ -126,6 +131,120 @@ def refinement_demo() -> None:
     print(result.model_dump_json(indent=2))
     if result.status.value != "VERIFIED":
         raise SystemExit(1)
+
+
+def _load_policy_module(path: str) -> PolicyModule:
+    return PolicyModule.model_validate_json(Path(path).read_text(encoding="utf-8"))
+
+
+def llm_status_cli() -> None:
+    settings = LLMSettings.from_env()
+    print(
+        json.dumps(
+            {
+                "enabled": settings.enabled,
+                "provider": settings.provider if settings.enabled else None,
+                "model": settings.model if settings.enabled else None,
+                "api_mode": settings.api_mode if settings.enabled else None,
+                "cache_enabled": settings.cache_enabled if settings.enabled else False,
+                "credential_source": "server_environment" if settings.enabled else None,
+            },
+            indent=2,
+        )
+    )
+
+
+def llm_translate_cli(
+    policy_model_path: str,
+    text: str,
+    *,
+    translator_count: int,
+) -> None:
+    provider = create_structured_output_provider_from_env()
+    if provider is None:
+        raise SystemExit(
+            "live LLM provider is disabled; set POLICYPROOF_LLM_PROVIDER=openai and OPENAI_API_KEY"
+        )
+    module = _load_policy_module(policy_model_path)
+    service = ClaimTranslationService(provider)
+    translations: list[dict[str, object]] = []
+    for index in range(translator_count):
+        translator_id = f"translator_{index + 1}"
+        result = service.translate(text=text, module=module, translator_id=translator_id)
+        accepted = parse_translation_output(result.raw_output, module)
+        if accepted.envelope.translator_id != translator_id:
+            raise SystemExit(
+                f"provider translator_id mismatch: expected {translator_id}, "
+                f"got {accepted.envelope.translator_id}"
+            )
+        translations.append(
+            {
+                "translator_id": translator_id,
+                "envelope": accepted.envelope.model_dump(mode="json"),
+                "provider": result.provider,
+                "model_name": result.model_name,
+                "response_id": result.response_id,
+                "request_id": result.request_id,
+                "usage": result.usage,
+                "metadata": result.metadata,
+            }
+        )
+    print(json.dumps({"translations": translations}, indent=2))
+
+
+def llm_verify_cli(
+    policy_model_path: str,
+    text: str,
+    *,
+    translator_count: int,
+    required_agreement: int | None,
+    timeout_ms: int,
+) -> None:
+    provider = create_structured_output_provider_from_env()
+    if provider is None:
+        raise SystemExit(
+            "live LLM provider is disabled; set POLICYPROOF_LLM_PROVIDER=openai and OPENAI_API_KEY"
+        )
+    module = _load_policy_module(policy_model_path)
+    service = ClaimTranslationService(provider)
+    outputs: list[str] = []
+    metadata: list[dict[str, object]] = []
+    for index in range(translator_count):
+        translator_id = f"translator_{index + 1}"
+        result = service.translate(text=text, module=module, translator_id=translator_id)
+        accepted = parse_translation_output(result.raw_output, module)
+        if accepted.envelope.translator_id != translator_id:
+            raise SystemExit(
+                f"provider translator_id mismatch: expected {translator_id}, "
+                f"got {accepted.envelope.translator_id}"
+            )
+        outputs.append(result.raw_output)
+        metadata.append(
+            {
+                "translator_id": translator_id,
+                "provider": result.provider,
+                "model_name": result.model_name,
+                "response_id": result.response_id,
+                "request_id": result.request_id,
+                "usage": result.usage,
+                "metadata": result.metadata,
+            }
+        )
+    verification = verify_translation_ensemble(
+        module,
+        outputs,
+        required_agreement=required_agreement,
+        timeout_ms=timeout_ms,
+    )
+    print(
+        json.dumps(
+            {
+                "translations": metadata,
+                "verification": verification.model_dump(mode="json"),
+            },
+            indent=2,
+        )
+    )
 
 
 def document_demo() -> None:
@@ -589,7 +708,7 @@ def verify_release_attestation_cli(attestation_path: str, *, secret_env: str) ->
         raise SystemExit(1)
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="policyproof")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("demo", help="Run the solver-backed park-policy example")
@@ -609,6 +728,26 @@ def main() -> None:
         "retrieval-certification-demo",
         help="Run the content-addressed symbol-retrieval certification gate",
     )
+    subparsers.add_parser(
+        "llm-status",
+        help="Show live LLM configuration without exposing credentials",
+    )
+    llm_translate = subparsers.add_parser(
+        "llm-translate",
+        help="Translate text into typed claims with the configured live provider",
+    )
+    llm_translate.add_argument("policy_model")
+    llm_translate.add_argument("text")
+    llm_translate.add_argument("--translator-count", type=int, default=3, choices=range(1, 11))
+    llm_verify = subparsers.add_parser(
+        "llm-verify",
+        help="Run a live translation ensemble and solver-backed verification",
+    )
+    llm_verify.add_argument("policy_model")
+    llm_verify.add_argument("text")
+    llm_verify.add_argument("--translator-count", type=int, default=3, choices=range(1, 11))
+    llm_verify.add_argument("--required-agreement", type=int)
+    llm_verify.add_argument("--timeout-ms", type=int, default=2_000)
     database = subparsers.add_parser(
         "init-db", help="Create or migrate a SQLite/PostgreSQL PolicyProof database"
     )
@@ -786,7 +925,10 @@ def main() -> None:
     )
     attest_verify.add_argument("attestation")
     attest_verify.add_argument("--secret-env", default="POLICYPROOF_ATTESTATION_SECRET")
-    args = parser.parse_args()
+    return parser
+
+
+def dispatch_cli(args: argparse.Namespace) -> None:
     if args.command == "demo":
         demo()
     elif args.command == "assurance-demo":
@@ -799,6 +941,22 @@ def main() -> None:
         certification_demo()
     elif args.command == "retrieval-certification-demo":
         retrieval_certification_demo()
+    elif args.command == "llm-status":
+        llm_status_cli()
+    elif args.command == "llm-translate":
+        llm_translate_cli(
+            args.policy_model,
+            args.text,
+            translator_count=args.translator_count,
+        )
+    elif args.command == "llm-verify":
+        llm_verify_cli(
+            args.policy_model,
+            args.text,
+            translator_count=args.translator_count,
+            required_agreement=args.required_agreement,
+            timeout_ms=args.timeout_ms,
+        )
     elif args.command == "init-db":
         init_db(args.path)
     elif args.command == "bootstrap-tenant":
@@ -918,6 +1076,12 @@ def main() -> None:
         )
     elif args.command == "verify-release-attestation":
         verify_release_attestation_cli(args.attestation, secret_env=args.secret_env)
+
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = build_parser()
+    dispatch_cli(parser.parse_args(argv))
 
 
 if __name__ == "__main__":

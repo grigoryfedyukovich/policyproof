@@ -14,7 +14,10 @@ logger = logging.getLogger(__name__)
 
 
 class ProviderCallError(RuntimeError):
-    pass
+    def __init__(self, reason: str, *, retryable: bool = False) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.retryable = retryable
 
 
 @dataclass(frozen=True)
@@ -132,7 +135,7 @@ class OpenAIResponsesStructuredProvider:
             raise
         except (OSError, TimeoutError) as error:
             raise ProviderCallError(
-                f"structured-output provider transport failed: {error}"
+                f"structured-output provider transport failed: {error}", retryable=True
             ) from error
         except Exception as error:
             # The adapter is intentionally SDK-neutral, so provider-specific API

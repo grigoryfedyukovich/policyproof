@@ -74,3 +74,21 @@ policyproof verify-release-attestation <attestation>
 ```
 
 Production release additionally requires live PostgreSQL/OIDC/provider integration, hidden benchmark certification, backup/restore rehearsal, and security sign-off.
+
+## Checkpoint 0.11.2 Phase-1 coverage expansion
+
+The first coverage-expansion tranche establishes executable-surface contracts before deeper
+storage and solver matrices:
+
+- every one of the 29 CLI commands is parser- and dispatch-tested;
+- every protected API operation is called without credentials and must fail at the
+  authentication boundary before body or resource processing;
+- the Markdown API inventory must exactly match the 81 registered operations;
+- OpenAPI must declare bearer security for every non-health API operation;
+- request IDs, permission dependencies, repository selection, membership enforcement,
+  revocation, telemetry, and internal-error sanitization have focused tests;
+- CI runs branch coverage and publishes `coverage.xml` as an artifact.
+
+No global `fail_under` threshold is set until the complete solver-enabled baseline is measured.
+New changes should preserve or increase total coverage, and trust-boundary changes should target
+at least 90% changed-line coverage.

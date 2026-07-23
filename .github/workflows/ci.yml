@@ -19,6 +19,10 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy backend
-      - run: pytest
+      - run: pytest --cov=app --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: policyproof-coverage
+          path: coverage.xml
       - run: policyproof verify-corpus evals/corpus/v0.1
       - run: policyproof run-corpus-regression evals/corpus/v0.1 --limit 600

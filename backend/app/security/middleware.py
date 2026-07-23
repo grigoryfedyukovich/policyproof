@@ -27,7 +27,7 @@ RequestHandler = Callable[[Request], Awaitable[Response]]
 
 def _request_id(request: Request) -> str:
     supplied = request.headers.get("X-Request-ID")
-    if supplied and len(supplied) <= 128 and not any(ord(char) < 32 for char in supplied):
+    if supplied and len(supplied) <= 128 and all(32 <= ord(char) <= 126 for char in supplied):
         return supplied
     return f"req_{uuid.uuid4().hex}"
 

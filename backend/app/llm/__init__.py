@@ -1,4 +1,6 @@
+from app.llm.config import LLMSettings
 from app.llm.intake import AcceptedTranslation, TranslationIntakeError, parse_translation_output
+from app.llm.openai_provider import create_structured_output_provider_from_env
 from app.llm.provider import (
     FixtureStructuredOutputProvider,
     OpenAIResponsesStructuredProvider,
@@ -14,6 +16,8 @@ from app.llm.services import (
 )
 
 __all__ = [
+    "LLMSettings",
+    "create_structured_output_provider_from_env",
     "AcceptedTranslation",
     "TranslationIntakeError",
     "parse_translation_output",

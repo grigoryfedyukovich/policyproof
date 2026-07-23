@@ -14,6 +14,8 @@ from app import __version__
 from app.api.routes import router
 from app.documents.structure import OCRProvider
 from app.evaluation.paths import EvaluationPathSandbox
+from app.llm.openai_provider import create_structured_output_provider_from_env
+from app.llm.provider import StructuredOutputProvider
 from app.observability.telemetry import metric_registry
 from app.policy_builder.embedding_provider import create_embedding_backend_from_env
 from app.policy_builder.retrieval import EmbeddingBackend
@@ -46,6 +48,7 @@ def create_app(
     embedding_backend: EmbeddingBackend | None = None,
     ocr_provider: OCRProvider | None = None,
     evaluation_root: str | Path | None = None,
+    llm_provider: StructuredOutputProvider | None = None,
 ) -> FastAPI:
     settings = AuthSettings.from_env()
     if auth_required is not None or auth_secret is not None:
@@ -65,6 +68,11 @@ def create_app(
         token_service = TokenService(settings)
         verifier = token_service
     resolved_embedding_backend = embedding_backend or create_embedding_backend_from_env()
+    resolved_llm_provider = (
+        llm_provider
+        if llm_provider is not None
+        else create_structured_output_provider_from_env()
+    )
     evaluation_paths = (
         EvaluationPathSandbox(Path(evaluation_root))
         if evaluation_root is not None
@@ -96,6 +104,7 @@ def create_app(
         application.state.embedding_backend = resolved_embedding_backend
         application.state.ocr_provider = ocr_provider
         application.state.evaluation_paths = evaluation_paths
+        application.state.llm_provider = resolved_llm_provider
         try:
             yield
         finally:
@@ -116,6 +125,7 @@ def create_app(
     application.state.embedding_backend = resolved_embedding_backend
     application.state.ocr_provider = ocr_provider
     application.state.evaluation_paths = evaluation_paths
+    application.state.llm_provider = resolved_llm_provider
 
     install_authentication_middleware(
         application,
@@ -166,6 +176,9 @@ def create_app(
             content={
                 "detail": "An internal server error occurred.",
                 "error_code": "INTERNAL_SERVER_ERROR",
+            },
+            headers={
+                "X-Request-ID": getattr(request.state, "request_id", "request-unavailable")
             },
         )
 

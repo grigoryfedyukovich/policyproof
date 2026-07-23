@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.11.0
+# Implementation status — checkpoint 0.11.2
 
 ## Enterprise identity and isolation
 
@@ -18,11 +18,12 @@
 
 ## Quality gates
 
-- 210 automated tests pass, including the Skill Verification corpus contracts.
-- Ruff and formatting pass.
-- mypy passes across 76 source files.
-- Full corpus integrity passes.
-- A 600-case stratified regression passes.
+- The repository collects 385 tests after the Phase-1 expansion.
+- All 164 new Phase-1 tests pass in the constrained workspace with a test-only Z3 import shim; 51 affected existing documentation, security, provider, and skill-corpus tests also pass.
+- Python bytecode compilation passes for `backend` and `tests`.
+- CI is configured to collect line and branch coverage and upload `coverage.xml`.
+- The complete solver-backed suite, Ruff, and mypy were not rerun here because `z3-solver`, Ruff, and mypy are unavailable from the configured package index. Earlier full-suite results remain historical evidence only.
+- Full corpus integrity and the 600-case regression remain historical evidence from the unchanged corpus checkpoint.
 
 ## Documentation and test hardening
 
@@ -62,3 +63,24 @@
 - Added 50 example skill packages, 5,000 synthetic traces, 15,000 translator outputs, and 1,200 regression vectors.
 - Added corpus manifests, JSON Schemas, tamper detection, replay, regression, CLI commands, and repository tests.
 - Solver compilation, persistence, review UI, and empirical studies remain deferred.
+
+## Checkpoint 0.11.1 live LLM API integration
+
+- Optional live access is explicitly enabled with `POLICYPROOF_LLM_PROVIDER=openai`; an API key alone does not activate outbound calls.
+- API credentials are read from the server environment into `SecretStr` and are absent from HTTP request schemas, logs, status output, and evidence bundles.
+- The adapter supports typed Responses parsing and a JSON-schema Chat Completions compatibility mode, with optional base URL and API-key header configuration.
+- Provider calls have bounded attempts, stable sanitized failure categories, request/response/usage metadata, and an exact TTL/LRU semantic cache.
+- Live translations remain bound to exact policy semantic hashes and pass deterministic intake before verification.
+- Live policy-unit proposals remain bound to exact documents and spans and are never published automatically.
+- Eleven new deterministic tests use fake clients and fixture providers. No live network/model-quality claim is made.
+
+
+## Checkpoint 0.11.2 Phase-1 test hardening
+
+- Refactored CLI parser construction and dispatch into independently testable functions without changing command behavior.
+- Added a complete 29-command parser/dispatch matrix plus argument, failure-gate, repository-close, and secret-presence tests.
+- Added direct missing-authentication coverage for every protected API operation and exact API-inventory/OpenAPI security contracts.
+- Added focused request-ID, authentication middleware, permission dependency, repository-factory, telemetry, and sanitized-exception tests.
+- Restricted accepted request IDs to printable ASCII and preserved the request ID on sanitized internal-error responses.
+- Corrected the API inventory from 77 to 81 operations, including the four live-LLM routes.
+- Added branch-coverage configuration and CI artifact publication.

@@ -30,6 +30,9 @@ from app.domain.api_models import (
     IsolatedVerificationRequest,
     LintRequest,
     LiveCertificationReplayRequest,
+    LiveEnsembleRequest,
+    LivePolicyUnitFormalizationRequest,
+    LiveTranslationRequest,
     PilotBenchmarkRunRequest,
     PolicyBuildCreateRequest,
     PolicySemanticDiffRequest,
@@ -101,9 +104,18 @@ from app.evaluation.live_certification import (
 from app.evaluation.paths import EvaluationPathError, EvaluationPathSandbox
 from app.evaluation.pilot import PilotBenchmarkReport, run_pilot_benchmark
 from app.llm.intake import TranslationIntakeError, parse_translation_output
-from app.llm.provider import FixtureStructuredOutputProvider
+from app.llm.provider import (
+    FixtureStructuredOutputProvider,
+    ProviderCallError,
+    ProviderResult,
+    StructuredOutputProvider,
+)
 from app.llm.schemas import PolicyUnitEnvelope
-from app.llm.services import AnswerRevisionService, ClaimTranslationService
+from app.llm.services import (
+    AnswerRevisionService,
+    ClaimTranslationService,
+    PolicyUnitFormalizationService,
+)
 from app.policy_builder.builds import BuildStatus, compose_build, submit_span_proposal
 from app.policy_builder.coverage import SourceCoverageReport, compute_source_coverage
 from app.policy_builder.diffing import PolicySemanticDiff, compare_policy_models
@@ -182,6 +194,83 @@ def _evaluation_paths(request: Request) -> EvaluationPathSandbox:
     return cast(EvaluationPathSandbox, sandbox)
 
 
+def _llm_provider(request: Request) -> StructuredOutputProvider:
+    provider = getattr(request.app.state, "llm_provider", None)
+    if provider is None:
+        raise HTTPException(
+            status_code=503,
+            detail="live LLM provider is disabled or not configured",
+        )
+    return cast(StructuredOutputProvider, provider)
+
+
+def _provider_result_payload(result: ProviderResult[Any]) -> dict[str, Any]:
+    return {
+        "provider": result.provider,
+        "model_name": result.model_name,
+        "response_id": result.response_id,
+        "request_id": result.request_id,
+        "usage": result.usage,
+        "metadata": result.metadata,
+    }
+
+
+def _validate_translator_ids(translator_ids: tuple[str, ...]) -> None:
+    if len(set(translator_ids)) != len(translator_ids):
+        raise HTTPException(status_code=422, detail="translator_ids must be unique")
+    if any(not value.strip() for value in translator_ids):
+        raise HTTPException(status_code=422, detail="translator_ids must not be blank")
+
+
+def _run_live_translations(
+    request: Request,
+    body: LiveTranslationRequest,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    _validate_translator_ids(body.translator_ids)
+    service = ClaimTranslationService(_llm_provider(request))
+    translations: list[dict[str, Any]] = []
+    raw_outputs: list[str] = []
+    for translator_id in body.translator_ids:
+        try:
+            result = service.translate(
+                text=body.text,
+                module=body.policy_model,
+                translator_id=translator_id,
+            )
+            accepted = parse_translation_output(result.raw_output, body.policy_model)
+            if accepted.envelope.translator_id != translator_id:
+                raise TranslationIntakeError(
+                    f"translator_id mismatch: expected {translator_id}, "
+                    f"got {accepted.envelope.translator_id}"
+                )
+        except ProviderCallError as error:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "message": "live structured-output provider failed",
+                    "reason": error.reason,
+                    "retryable": error.retryable,
+                },
+            ) from error
+        except (TranslationIntakeError, ValueError) as error:
+            raise HTTPException(
+                status_code=422,
+                detail=f"live translation failed deterministic intake: {error}",
+            ) from error
+        raw_outputs.append(result.raw_output)
+        translations.append(
+            {
+                "translator_id": translator_id,
+                "envelope": accepted.envelope.model_dump(mode="json"),
+                "canonical_claims": [
+                    claim.model_dump(mode="json") for claim in accepted.canonical_claims
+                ],
+                "provider_result": _provider_result_payload(result),
+            }
+        )
+    return translations, raw_outputs
+
+
 def _raise_evaluation_error(error: Exception, *, status_code: int = 422) -> NoReturn:
     if isinstance(error, (EvaluationPathError, FileNotFoundError, FileExistsError)):
         detail = "evaluation path is invalid or unavailable"
@@ -238,7 +327,72 @@ def health() -> dict[str, str]:
         "status": "ok",
         "dsl_version": "0.1",
         "application_version": __version__,
-        "checkpoint_version": "0.11.0",
+        "checkpoint_version": "0.11.2",
+    }
+
+
+@router.get(
+    "/llm/status",
+    dependencies=[Depends(require_permission(Permission.READ))],
+)
+def llm_status(request: Request) -> dict[str, Any]:
+    provider = getattr(request.app.state, "llm_provider", None)
+    if provider is None:
+        return {
+            "enabled": False,
+            "provider": None,
+            "model_name": None,
+            "api_mode": None,
+            "cache_enabled": False,
+            "credential_source": None,
+        }
+    base_provider = getattr(provider, "provider", provider)
+    provider_name = getattr(provider, "provider_name", None)
+    return {
+        "enabled": True,
+        "provider": provider_name,
+        "model_name": getattr(provider, "model_name", None),
+        "api_mode": getattr(base_provider, "api_mode", None),
+        "cache_enabled": hasattr(provider, "cache"),
+        "credential_source": (
+            "server_environment" if provider_name == "openai" else "injected_provider"
+        ),
+    }
+
+
+@router.post(
+    "/translations/live",
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
+def translate_live(body: LiveTranslationRequest, request: Request) -> dict[str, Any]:
+    translations, _ = _run_live_translations(request, body)
+    return {
+        "policy_model_id": body.policy_model.module_id,
+        "translations": translations,
+    }
+
+
+@router.post(
+    "/verifications/ensemble-live",
+    dependencies=[Depends(require_permission(Permission.VERIFY))],
+)
+def verify_ensemble_live(body: LiveEnsembleRequest, request: Request) -> dict[str, Any]:
+    translations, raw_outputs = _run_live_translations(request, body)
+    try:
+        verification = verify_translation_ensemble(
+            body.policy_model,
+            raw_outputs,
+            required_agreement=body.required_agreement,
+            timeout_ms=body.timeout_ms,
+            high_assurance=body.high_assurance,
+            secondary_timeout_ms=body.secondary_timeout_ms,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {
+        "policy_model_id": body.policy_model.module_id,
+        "translations": translations,
+        "verification": verification.model_dump(mode="json"),
     }
 
 
@@ -448,6 +602,76 @@ def get_document(document_id: str, request: Request) -> NormalizedDocument:
 @router.get("/schemas/policy-unit", dependencies=[Depends(require_permission(Permission.READ))])
 def policy_unit_schema() -> dict[str, Any]:
     return PolicyUnitEnvelope.model_json_schema()
+
+
+@router.post(
+    "/policy-units/formalize-live",
+    dependencies=[Depends(require_permission(Permission.EDIT_POLICY))],
+)
+def formalize_policy_unit_live(
+    body: LivePolicyUnitFormalizationRequest,
+    request: Request,
+) -> dict[str, Any]:
+    try:
+        document = _repo(request).get_document(body.document_id)
+    except StorageNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail=f"document not found: {body.document_id}",
+        ) from error
+
+    service = PolicyUnitFormalizationService(_llm_provider(request))
+    try:
+        result = service.propose(
+            document=document,
+            span_ids=list(body.span_ids),
+            proposal_id=body.proposal_id,
+            proposer_id=body.proposer_id,
+            base_module=body.base_policy_model,
+        )
+        envelope, diagnostics, provisional = diagnose_policy_unit(
+            result.raw_output,
+            document,
+            base_module=body.base_policy_model,
+        )
+        if envelope is not None:
+            if envelope.proposal_id != body.proposal_id:
+                raise ValueError(
+                    f"proposal_id mismatch: expected {body.proposal_id}, got {envelope.proposal_id}"
+                )
+            if envelope.proposer_id != body.proposer_id:
+                raise ValueError(
+                    f"proposer_id mismatch: expected {body.proposer_id}, got {envelope.proposer_id}"
+                )
+            if tuple(envelope.span_ids) != body.span_ids:
+                raise ValueError("span_ids mismatch between request and provider response")
+    except ProviderCallError as error:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "message": "live structured-output provider failed",
+                "reason": error.reason,
+                "retryable": error.retryable,
+            },
+        ) from error
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=f"live policy-unit proposal failed deterministic intake: {error}",
+        ) from error
+
+    accepted = envelope is not None and not any(
+        item.severity == DiagnosticSeverity.ERROR for item in diagnostics
+    )
+    return {
+        "accepted": accepted,
+        "proposal": None if envelope is None else envelope.model_dump(mode="json"),
+        "diagnostics": [item.model_dump(mode="json") for item in diagnostics],
+        "provisional_policy_model": (
+            None if provisional is None else provisional.model_dump(mode="json")
+        ),
+        "provider_result": _provider_result_payload(result),
+    }
 
 
 @router.post(

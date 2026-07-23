@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.11.2
+
+- Added 164 deterministic Phase-1 tests covering all 29 CLI command dispatch paths, every protected API operation's authentication boundary, middleware, permission dependencies, repository selection, telemetry, and request contracts.
+- Refactored CLI parser construction and dispatch into testable `build_parser`, `dispatch_cli`, and explicit-argv `main` functions.
+- Restricted client-supplied request IDs to printable ASCII and preserved request IDs on sanitized internal-error responses.
+- Corrected the documented API inventory from 77 to 81 operations and added exact route/inventory/OpenAPI security contracts.
+- Added branch-coverage configuration and CI upload of `coverage.xml` without introducing an unmeasured fail-under threshold.
+- The repository now collects 385 tests. The 164 new tests and 51 affected existing tests were rerun in the constrained environment; the complete solver suite was not rerun because `z3-solver` was unavailable.
+
+## 0.11.1
+
+- Added an optional OpenAI-compatible API-key structured-output provider adapted from the supplied ScheduleProof LLM terminal transport.
+- Added explicit live-provider opt-in, environment-only secret handling, Responses and Chat Completions modes, compatible-gateway settings, bounded retries, and sanitized failure categories.
+- Added exact prompt/payload/schema/model TTL/LRU caching with schema revalidation on cache hits.
+- Added live claim translation, redundant ensemble verification, and source-bound policy-unit formalization through API routes.
+- Added `llm-status`, `llm-translate`, and `llm-verify` CLI commands.
+- Added Docker/environment configuration, integration documentation, MIT attribution, and 11 deterministic fake-client/fixture-provider tests.
+- No external API key or live model call was used for checkpoint validation.
+
 ## 0.11.0
 
 - Added the pre-empirical Skill Verification domain model with 20 initial procedural rule kinds.
