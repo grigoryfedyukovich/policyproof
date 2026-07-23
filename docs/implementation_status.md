@@ -1,4 +1,4 @@
-# Implementation status — checkpoint 0.11.2
+# Implementation status — checkpoint 0.11.3
 
 ## Enterprise identity and isolation
 
@@ -18,11 +18,11 @@
 
 ## Quality gates
 
-- The repository collects 385 tests after the Phase-1 expansion.
-- All 164 new Phase-1 tests pass in the constrained workspace with a test-only Z3 import shim; 51 affected existing documentation, security, provider, and skill-corpus tests also pass.
+- The repository collects 527 tests after the Phase-2 expansion.
+- All 138 new local Phase-2 tests pass; four live PostgreSQL tests are collected and skip unless an explicitly disposable PostgreSQL test database is configured.
 - Python bytecode compilation passes for `backend` and `tests`.
-- CI is configured to collect line and branch coverage and upload `coverage.xml`.
-- The complete solver-backed suite, Ruff, and mypy were not rerun here because `z3-solver`, Ruff, and mypy are unavailable from the configured package index. Earlier full-suite results remain historical evidence only.
+- CI collects line and branch coverage, uploads `coverage.xml`, and runs the live PostgreSQL tests against PostgreSQL 16 in a dedicated job.
+- The complete solver-backed suite, Ruff, mypy, and live PostgreSQL job were not rerun in this constrained workspace because `z3-solver`, Ruff, mypy, and psycopg/PostgreSQL are unavailable. Earlier full-suite results remain historical evidence only.
 - Full corpus integrity and the 600-case regression remain historical evidence from the unchanged corpus checkpoint.
 
 ## Documentation and test hardening
@@ -44,7 +44,8 @@
 
 ## Explicit limitations
 
-- OIDC, PostgreSQL RLS, OCR, and learned embeddings were exercised with local contracts and fixtures, not live services.
+- OIDC, OCR, and learned embeddings were exercised with local contracts and fixtures, not live services.
+- Live PostgreSQL 16 migration, RLS, rollback, and concurrent-lease tests are implemented and mandatory in CI, but were not executable in this workspace.
 - Production PostgreSQL should use a connection pool with one connection per request.
 - OCR and learned-retrieval quality require target-domain evaluation.
 - Independent human benchmark collection and repeated live-model certification remain deployment activities.
@@ -84,3 +85,17 @@
 - Restricted accepted request IDs to printable ASCII and preserved the request ID on sanitized internal-error responses.
 - Corrected the API inventory from 77 to 81 operations, including the four live-LLM routes.
 - Added branch-coverage configuration and CI artifact publication.
+
+
+## Checkpoint 0.11.3 Phase-2 storage hardening
+
+- Added 142 storage-focused tests: 138 deterministic SQLite, tenancy, and PostgreSQL-adapter cases plus four live PostgreSQL integration cases.
+- Added focused matrices for documents, versions, review decisions, policy-test suites, resumable build jobs, evidence bundles, refinements, translation runs, resource ownership, and annotation lifecycle.
+- Added strict pagination and membership-role validation and strengthened persisted verification, refinement, and bundle identity checks.
+- Expired jobs that exhaust their attempt budget now move their parent build to `FAILED`.
+- Tenant audit listing includes tenant-level lifecycle events while excluding other tenants' resource events.
+- PostgreSQL migration execution now preserves quoted semicolons, comments, dollar-quoted functions, and procedural `DO` blocks.
+- PostgreSQL qmark translation preserves literal and commented question marks.
+- Generated resource ownership is pre-bound inside the tenant request transaction before forced-RLS protected inserts.
+- Corrected the annotation and adjudication RLS policy table names.
+- Added a PostgreSQL 16 CI service job for migration idempotence, forced-RLS isolation, rollback, and concurrent leasing.

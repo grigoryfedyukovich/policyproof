@@ -1,6 +1,6 @@
 # PolicyProof — source-bound neurosymbolic policy verification
 
-PolicyProof 0.11.2 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
+PolicyProof 0.11.3 is an executable research vertical slice for converting natural-language policies and claims into a reviewable typed DSL and verifying them with a symbolic solver.
 
 The trust boundary is explicit:
 
@@ -18,7 +18,7 @@ non-valid answer -> solver-grounded feedback -> closed revision proposal
 
 The LLM is not the logical authority. Provider output must conform to a closed Pydantic schema, bind to exact source spans or an exact policy semantic hash, pass deterministic validation, and then pass solver-backed verification.
 
-## Implemented through 0.11.2
+## Implemented through 0.11.3
 
 - Quantifier-free PolicyDSL for Boolean, integer, real, and enum expressions.
 - Exact rational normalization, typechecking, canonicalization, structured-English rendering, Z3 compilation, and SMT-LIB export.
@@ -77,8 +77,11 @@ The LLM is not the logical authority. Provider output must conform to a closed P
 - Manifest verification, JSON Schemas, replay provider, semantic fingerprints, corpus regression runner, and CLI workflows for Skill Verification assets.
 - Optional API-key-backed live structured-output transport adapted from the supplied ScheduleProof module, with explicit opt-in, bounded retries, exact semantic caching, sanitized failures, and no implicit fallback.
 - Live claim translation, redundant ensemble verification, and source-bound policy-unit formalization through API and CLI while retaining deterministic intake and solver authority.
-- Phase-1 test hardening adds 164 deterministic CLI, API-authentication, middleware, dependency, repository-factory, and request-contract cases, bringing collection to 385 tests.
-- CI now records branch coverage and uploads `coverage.xml`; the complete solver-backed suite still requires the normal environment with `z3-solver`.
+- Phase-1 test hardening adds 164 deterministic CLI, API-authentication, middleware, dependency, repository-factory, and request-contract cases.
+- Phase-2 storage hardening adds 142 SQLite, tenancy, PostgreSQL-adapter, and live PostgreSQL integration cases, bringing collection to 527 tests.
+- SQLite now validates pagination, membership roles, verification/refinement bindings, bundle immutability, expired-job terminal state, and tenant-level audit visibility.
+- PostgreSQL migration execution now preserves procedural blocks and quoted semicolons, pre-binds tenant-owned generated resources before RLS-protected inserts, and has a dedicated PostgreSQL 16 CI job.
+- CI records branch coverage and uploads `coverage.xml`; the complete solver-backed suite still requires the normal environment with `z3-solver`.
 
 ## Documentation
 

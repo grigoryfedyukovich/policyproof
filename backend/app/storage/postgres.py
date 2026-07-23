@@ -8,25 +8,247 @@ from pathlib import Path
 from typing import Any
 
 from app.policy_builder.builds import BuildStatus, SpanBuildJob, SpanJobStatus
-from app.storage.sqlite import SQLiteRepository, _utcnow
+from app.storage.sqlite import SQLiteRepository, StorageConflictError, _utcnow
 
 
 class PostgresUnavailableError(RuntimeError):
     pass
 
 
+def _replace_qmark_parameters(sql: str) -> str:
+    """Translate DB-API qmark placeholders without changing quoted SQL text."""
+
+    output: list[str] = []
+    index = 0
+    length = len(sql)
+    single_quote = False
+    double_quote = False
+    line_comment = False
+    block_comment_depth = 0
+    dollar_tag: str | None = None
+
+    while index < length:
+        if line_comment:
+            char = sql[index]
+            output.append(char)
+            index += 1
+            if char == "\n":
+                line_comment = False
+            continue
+
+        if block_comment_depth:
+            if sql.startswith("/*", index):
+                output.append("/*")
+                block_comment_depth += 1
+                index += 2
+            elif sql.startswith("*/", index):
+                output.append("*/")
+                block_comment_depth -= 1
+                index += 2
+            else:
+                output.append(sql[index])
+                index += 1
+            continue
+
+        if dollar_tag is not None:
+            if sql.startswith(dollar_tag, index):
+                output.append(dollar_tag)
+                index += len(dollar_tag)
+                dollar_tag = None
+            else:
+                output.append(sql[index])
+                index += 1
+            continue
+
+        char = sql[index]
+        if single_quote:
+            output.append(char)
+            index += 1
+            if char == "'":
+                if index < length and sql[index] == "'":
+                    output.append("'")
+                    index += 1
+                else:
+                    single_quote = False
+            continue
+
+        if double_quote:
+            output.append(char)
+            index += 1
+            if char == '"':
+                if index < length and sql[index] == '"':
+                    output.append('"')
+                    index += 1
+                else:
+                    double_quote = False
+            continue
+
+        if sql.startswith("--", index):
+            output.append("--")
+            line_comment = True
+            index += 2
+            continue
+        if sql.startswith("/*", index):
+            output.append("/*")
+            block_comment_depth = 1
+            index += 2
+            continue
+        if char == "'":
+            output.append(char)
+            single_quote = True
+            index += 1
+            continue
+        if char == '"':
+            output.append(char)
+            double_quote = True
+            index += 1
+            continue
+        if char == "$":
+            match = re.match(r"\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$", sql[index:])
+            if match is not None:
+                dollar_tag = match.group(0)
+                output.append(dollar_tag)
+                index += len(dollar_tag)
+                continue
+        if char == "?":
+            output.append("%s")
+            index += 1
+            continue
+
+        output.append(char)
+        index += 1
+
+    return "".join(output)
+
+
 def _translate_sql(sql: str) -> str:
-    translated = sql.replace("?", "%s")
-    if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", translated, flags=re.IGNORECASE):
+    translated = _replace_qmark_parameters(sql)
+    if re.match(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", translated, flags=re.IGNORECASE):
         translated = re.sub(
-            r"\bINSERT\s+OR\s+IGNORE\s+INTO\b",
-            "INSERT INTO",
+            r"^(\s*)INSERT\s+OR\s+IGNORE\s+INTO\b",
+            r"\1INSERT INTO",
             translated,
             count=1,
             flags=re.IGNORECASE,
         )
         translated = translated.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
     return translated
+
+
+def _split_postgres_statements(script: str) -> tuple[str, ...]:
+    """Split a PostgreSQL migration without breaking quoted or dollar-quoted bodies."""
+
+    statements: list[str] = []
+    buffer: list[str] = []
+    index = 0
+    length = len(script)
+    single_quote = False
+    double_quote = False
+    line_comment = False
+    block_comment_depth = 0
+    dollar_tag: str | None = None
+
+    while index < length:
+        if line_comment:
+            char = script[index]
+            buffer.append(char)
+            index += 1
+            if char == "\n":
+                line_comment = False
+            continue
+
+        if block_comment_depth:
+            if script.startswith("/*", index):
+                buffer.append("/*")
+                block_comment_depth += 1
+                index += 2
+            elif script.startswith("*/", index):
+                buffer.append("*/")
+                block_comment_depth -= 1
+                index += 2
+            else:
+                buffer.append(script[index])
+                index += 1
+            continue
+
+        if dollar_tag is not None:
+            if script.startswith(dollar_tag, index):
+                buffer.append(dollar_tag)
+                index += len(dollar_tag)
+                dollar_tag = None
+            else:
+                buffer.append(script[index])
+                index += 1
+            continue
+
+        char = script[index]
+
+        if single_quote:
+            buffer.append(char)
+            index += 1
+            if char == "'":
+                if index < length and script[index] == "'":
+                    buffer.append("'")
+                    index += 1
+                else:
+                    single_quote = False
+            continue
+
+        if double_quote:
+            buffer.append(char)
+            index += 1
+            if char == '"':
+                if index < length and script[index] == '"':
+                    buffer.append('"')
+                    index += 1
+                else:
+                    double_quote = False
+            continue
+
+        if script.startswith("--", index):
+            buffer.append("--")
+            line_comment = True
+            index += 2
+            continue
+        if script.startswith("/*", index):
+            buffer.append("/*")
+            block_comment_depth = 1
+            index += 2
+            continue
+        if char == "'":
+            buffer.append(char)
+            single_quote = True
+            index += 1
+            continue
+        if char == '"':
+            buffer.append(char)
+            double_quote = True
+            index += 1
+            continue
+        if char == "$":
+            match = re.match(r"\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$", script[index:])
+            if match is not None:
+                dollar_tag = match.group(0)
+                buffer.append(dollar_tag)
+                index += len(dollar_tag)
+                continue
+        if char == ";":
+            statement = "".join(buffer).strip()
+            if statement:
+                statements.append(statement)
+            buffer.clear()
+            index += 1
+            continue
+
+        buffer.append(char)
+        index += 1
+
+    if single_quote or double_quote or dollar_tag is not None or block_comment_depth:
+        raise ValueError("unterminated quoted or commented PostgreSQL migration")
+    statement = "".join(buffer).strip()
+    if statement:
+        statements.append(statement)
+    return tuple(statements)
 
 
 class _PsycopgCompatConnection:
@@ -43,9 +265,8 @@ class _PsycopgCompatConnection:
         return self.raw.executemany(_translate_sql(sql), params)
 
     def executescript(self, script: str) -> None:
-        for statement in (item.strip() for item in script.split(";")):
-            if statement:
-                self.raw.execute(statement)
+        for statement in _split_postgres_statements(script):
+            self.raw.execute(statement)
 
     def close(self) -> None:
         self.raw.close()
@@ -87,13 +308,19 @@ class PostgresRepository(SQLiteRepository):
         self._audit_chain_cache = None
         self._audit_verified_sequence = 0
         self._audit_verified_hash = None
+        self._request_tenant_id: str | None = None
         if auto_migrate:
             self._init_schema()
             with self._lock, self._connection:
                 self._backfill_annotation_label_columns_unlocked()
         # Direct repository operations are privileged maintenance operations.
         # Request handling overrides this transaction-locally with a tenant ID.
-        self._connection.execute("SELECT set_config('policyproof.bypass_rls', 'on', false)")
+        # Commit the session-level setting immediately so initialization never
+        # leaves the connection idle in a transaction.
+        with self._connection:
+            self._connection.execute(
+                "SELECT set_config('policyproof.bypass_rls', 'on', false)"
+            )
 
     def _init_schema(self) -> None:
         migration_root = Path(__file__).parent / "migrations" / "postgres"
@@ -126,15 +353,47 @@ class PostgresRepository(SQLiteRepository):
         if tenant_id is not None and not tenant_id.strip():
             raise ValueError("tenant_id cannot be blank")
         with self._lock, self._connection:
-            self._connection.execute(
-                "SELECT set_config('policyproof.tenant_id', ?, true)",
-                (tenant_id or "",),
-            )
-            self._connection.execute(
-                "SELECT set_config('policyproof.bypass_rls', ?, true)",
-                ("on" if bypass_rls else "off",),
-            )
-            yield
+            previous_tenant_id = getattr(self, "_request_tenant_id", None)
+            self._request_tenant_id = tenant_id
+            try:
+                self._connection.execute(
+                    "SELECT set_config('policyproof.tenant_id', ?, true)",
+                    (tenant_id or "",),
+                )
+                self._connection.execute(
+                    "SELECT set_config('policyproof.bypass_rls', ?, true)",
+                    ("on" if bypass_rls else "off",),
+                )
+                yield
+            finally:
+                self._request_tenant_id = previous_tenant_id
+
+    def _bind_generated_resource_unlocked(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+    ) -> None:
+        tenant_id = self._request_tenant_id
+        if tenant_id is None:
+            return
+        normalized_type = resource_type.strip().upper()
+        result = self._connection.execute(
+            """INSERT INTO resource_tenants
+               (resource_type, resource_id, tenant_id, created_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(resource_type, resource_id) DO NOTHING""",
+            (normalized_type, resource_id, tenant_id, _utcnow()),
+        )
+        if result.rowcount == 1:
+            return
+        row = self._connection.execute(
+            """SELECT tenant_id FROM resource_tenants
+               WHERE resource_type = ? AND resource_id = ?""",
+            (normalized_type, resource_id),
+        ).fetchone()
+        if row is None or str(row["tenant_id"]) != tenant_id:
+            raise StorageConflictError("resource is already owned by another tenant")
 
     def _append_audit_unlocked(
         self,
@@ -211,6 +470,19 @@ class PostgresRepository(SQLiteRepository):
                     now,
                     SpanJobStatus.LEASED.value,
                     now,
+                ),
+            )
+            self._connection.execute(
+                """UPDATE policy_builds
+                   SET status = ?, updated_at = ?
+                   WHERE build_id IN (
+                       SELECT DISTINCT build_id FROM policy_build_span_jobs WHERE status = ?
+                   ) AND status != ?""",
+                (
+                    BuildStatus.FAILED.value,
+                    now,
+                    SpanJobStatus.DEAD_LETTER.value,
+                    BuildStatus.FAILED.value,
                 ),
             )
             params: list[Any] = [

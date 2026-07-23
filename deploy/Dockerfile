@@ -10,7 +10,7 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY backend ./backend
 RUN python -m pip install --upgrade pip && \
-    python -m pip install '.[enterprise]'
+    python -m pip install '.[enterprise,llm]'
 
 USER policyproof
 EXPOSE 8000

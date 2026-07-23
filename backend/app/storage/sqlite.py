@@ -167,6 +167,22 @@ class SQLiteRepository:
         del tenant_id, bypass_rls
         yield
 
+    def _bind_generated_resource_unlocked(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+    ) -> None:
+        """Bind a generated root resource inside the current transaction.
+
+        SQLite uses the explicit ``TenantScopedRepository`` facade and therefore
+        does not need an internal pre-insert binding. PostgreSQL overrides this
+        hook so row-level-security ``WITH CHECK`` policies can see the tenant
+        binding before the protected root row is inserted.
+        """
+
+        del resource_type, resource_id
+
     def _init_schema(self) -> None:
         schema = """
         CREATE TABLE IF NOT EXISTS documents (
@@ -561,6 +577,9 @@ class SQLiteRepository:
         self, document: NormalizedDocument, *, actor: str = "SYSTEM"
     ) -> NormalizedDocument:
         with self._lock, self._connection:
+            self._bind_generated_resource_unlocked(
+                resource_type="DOCUMENT", resource_id=document.document_id
+            )
             existing = self._connection.execute(
                 "SELECT normalized_sha256 FROM documents WHERE document_id = ?",
                 (document.document_id,),
@@ -660,6 +679,8 @@ class SQLiteRepository:
         return StructuredDocument.model_validate_json(row["payload_json"])
 
     def list_documents(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        if limit < 1 or limit > 10_000:
+            raise ValueError("limit must be between 1 and 10000")
         with self._lock:
             rows = self._connection.execute(
                 """SELECT d.document_id, d.source_name, d.media_type, d.normalized_sha256,
@@ -726,6 +747,9 @@ class SQLiteRepository:
     ) -> str:
         """Insert a version inside an already-open repository transaction."""
         semantic_hash = module_semantic_hash(module)
+        self._bind_generated_resource_unlocked(
+            resource_type="POLICY_MODEL", resource_id=module.module_id
+        )
         self._connection.execute(
             "INSERT OR IGNORE INTO policy_models (model_id, created_at) VALUES (?, ?)",
             (module.module_id, _utcnow()),
@@ -746,6 +770,9 @@ class SQLiteRepository:
                 raise StorageConflictError("parent version belongs to a different policy model")
         version_id = f"pv_{uuid.uuid4().hex}"
         created_at = _utcnow()
+        self._bind_generated_resource_unlocked(
+            resource_type="POLICY_VERSION", resource_id=version_id
+        )
         self._connection.execute(
             """INSERT INTO policy_versions
                (version_id, model_id, version_number, status, semantic_hash, payload_json,
@@ -929,6 +956,9 @@ class SQLiteRepository:
             created_at=_utcnow(),
         )
         with self._lock, self._connection:
+            self._bind_generated_resource_unlocked(
+                resource_type="POLICY_TEST_SUITE", resource_id=suite.suite_id
+            )
             self._connection.execute(
                 """INSERT INTO policy_test_suites
                    (suite_id, version_id, name, mandatory, status, cases_json,
@@ -1292,6 +1322,12 @@ class SQLiteRepository:
         build_id = f"build_{uuid.uuid4().hex}"
         created_at = _utcnow()
         with self._lock, self._connection:
+            self._bind_generated_resource_unlocked(
+                resource_type="POLICY_MODEL", resource_id=model_id
+            )
+            self._bind_generated_resource_unlocked(
+                resource_type="POLICY_BUILD", resource_id=build_id
+            )
             self._connection.execute(
                 """INSERT INTO policy_builds
                    (build_id, model_id, document_id, base_version_id, status, actor,
@@ -1456,6 +1492,19 @@ class SQLiteRepository:
                     now,
                     SpanJobStatus.LEASED.value,
                     now,
+                ),
+            )
+            self._connection.execute(
+                """UPDATE policy_builds
+                   SET status = ?, updated_at = ?
+                   WHERE build_id IN (
+                       SELECT DISTINCT build_id FROM policy_build_span_jobs WHERE status = ?
+                   ) AND status != ?""",
+                (
+                    BuildStatus.FAILED.value,
+                    now,
+                    SpanJobStatus.DEAD_LETTER.value,
+                    BuildStatus.FAILED.value,
                 ),
             )
             parameters: list[Any] = [
@@ -1695,9 +1744,22 @@ class SQLiteRepository:
         result: VerificationResult,
         actor: str,
     ) -> StoredVerification:
+        expected_hash = module_semantic_hash(module)
+        if result.policy_model_id != module.module_id:
+            raise StorageConflictError("verification result does not match the supplied policy model")
+        if result.claim_id != claim.claim_id:
+            raise StorageConflictError("verification result does not match the supplied claim")
+        if result.policy_semantic_hash != expected_hash:
+            raise StorageConflictError("verification result policy hash does not match the module")
         verification_id = f"ver_{uuid.uuid4().hex}"
         created_at = _utcnow()
         with self._lock, self._connection:
+            self._bind_generated_resource_unlocked(
+                resource_type="POLICY_MODEL", resource_id=module.module_id
+            )
+            self._bind_generated_resource_unlocked(
+                resource_type="VERIFICATION", resource_id=verification_id
+            )
             self._connection.execute(
                 """INSERT INTO verifications
                    (verification_id, model_id, policy_semantic_hash, module_json,
@@ -1706,7 +1768,7 @@ class SQLiteRepository:
                 (
                     verification_id,
                     module.module_id,
-                    module_semantic_hash(module),
+                    expected_hash,
                     module.model_dump_json(),
                     claim.model_dump_json(),
                     result.model_dump_json(),
@@ -1750,6 +1812,13 @@ class SQLiteRepository:
         *,
         actor: str,
     ) -> VerificationBundle:
+        verification = self.get_verification(bundle.verification_id)
+        if bundle.policy_model != verification.module:
+            raise StorageConflictError("verification bundle policy model does not match the record")
+        if bundle.claim != verification.claim:
+            raise StorageConflictError("verification bundle claim does not match the record")
+        if bundle.result != verification.result:
+            raise StorageConflictError("verification bundle result does not match the record")
         bundle_id = f"vb_{bundle.bundle_hash[:24]}"
         with self._lock, self._connection:
             existing = self._connection.execute(
@@ -1813,11 +1882,21 @@ class SQLiteRepository:
     ) -> StoredRefinement:
         if result.policy_model_id != module.module_id:
             raise StorageConflictError("refinement result does not match the supplied policy model")
+        if result.question != question:
+            raise StorageConflictError("refinement result does not match the supplied question")
+        if result.original_answer != initial_answer:
+            raise StorageConflictError("refinement result does not match the supplied initial answer")
         refinement_id = f"ref_{uuid.uuid4().hex}"
         created_at = _utcnow()
         stored_result = result.model_copy(update={"refinement_id": refinement_id})
         policy_hash = module_semantic_hash(module)
         with self._lock, self._connection:
+            self._bind_generated_resource_unlocked(
+                resource_type="POLICY_MODEL", resource_id=module.module_id
+            )
+            self._bind_generated_resource_unlocked(
+                resource_type="REFINEMENT", resource_id=refinement_id
+            )
             self._connection.execute(
                 """INSERT INTO answer_refinements
                    (refinement_id, model_id, policy_semantic_hash, question, initial_answer,
@@ -1891,6 +1970,12 @@ class SQLiteRepository:
     ) -> str:
         run_id = f"tr_{uuid.uuid4().hex}"
         with self._lock, self._connection:
+            self._bind_generated_resource_unlocked(
+                resource_type="POLICY_MODEL", resource_id=model_id
+            )
+            self._bind_generated_resource_unlocked(
+                resource_type="TRANSLATION_RUN", resource_id=run_id
+            )
             self._connection.execute(
                 """INSERT INTO translation_runs
                    (run_id, model_id, policy_semantic_hash, provider, model_name,
@@ -1940,19 +2025,34 @@ class SQLiteRepository:
         }
 
     def list_audit_events_for_tenant(
-        self, *, tenant_id: str, limit: int = 100
+        self,
+        *,
+        tenant_id: str,
+        aggregate_id: str | None = None,
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         if limit < 1 or limit > 10_000:
             raise ValueError("limit must be between 1 and 10000")
+        aggregate_filter = ""
+        parameters: list[Any] = [tenant_id, tenant_id]
+        if aggregate_id is not None:
+            aggregate_filter = " AND a.aggregate_id = ?"
+            parameters.append(aggregate_id)
+        parameters.append(limit)
         with self._lock:
             rows = self._connection.execute(
-                """SELECT DISTINCT a.*
-                   FROM audit_events AS a
-                   INNER JOIN resource_tenants AS r ON r.resource_id = a.aggregate_id
-                   WHERE r.tenant_id = ?
-                   ORDER BY a.sequence DESC
-                   LIMIT ?""",
-                (tenant_id, limit),
+                f"""SELECT DISTINCT a.*
+                    FROM audit_events AS a
+                    LEFT JOIN resource_tenants AS r
+                      ON r.resource_id = a.aggregate_id
+                     AND r.resource_type = a.aggregate_type
+                    WHERE (
+                        (a.aggregate_type = 'TENANT' AND a.aggregate_id = ?)
+                        OR r.tenant_id = ?
+                    ){aggregate_filter}
+                    ORDER BY a.sequence DESC
+                    LIMIT ?""",
+                parameters,
             ).fetchall()
         return [self._audit_event_from_row(row) for row in rows]
 
@@ -1968,6 +2068,8 @@ class SQLiteRepository:
     def list_audit_events(
         self, *, aggregate_id: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
+        if limit < 1 or limit > 10_000:
+            raise ValueError("limit must be between 1 and 10000")
         query = "SELECT * FROM audit_events"
         params: list[Any] = []
         if aggregate_id is not None:
@@ -2130,7 +2232,11 @@ class SQLiteRepository:
         if not roles:
             raise ValueError("at least one role is required")
         now = _utcnow()
-        normalized_roles = tuple(sorted(dict.fromkeys(role.strip().upper() for role in roles)))
+        normalized_roles = tuple(
+            sorted(dict.fromkeys(role.strip().upper() for role in roles if role.strip()))
+        )
+        if not normalized_roles:
+            raise ValueError("at least one non-blank role is required")
         with self._lock, self._connection:
             tenant = self._connection.execute(
                 "SELECT tenant_id FROM tenants WHERE tenant_id = ?", (tenant_id,)
@@ -2380,6 +2486,9 @@ class SQLiteRepository:
         if len({item.case_id for item in cases}) != len(cases):
             raise ValueError("annotation project contains duplicate case IDs")
         with self._lock, self._connection:
+            self._bind_generated_resource_unlocked(
+                resource_type="ANNOTATION_PROJECT", resource_id=project.project_id
+            )
             existing = self._connection.execute(
                 "SELECT project_id FROM annotation_projects WHERE project_id = ?",
                 (project.project_id,),
@@ -2464,6 +2573,8 @@ class SQLiteRepository:
         return self._annotation_project_from_row(row)
 
     def list_annotation_projects(self, *, limit: int = 100) -> tuple[AnnotationProject, ...]:
+        if limit < 1 or limit > 10_000:
+            raise ValueError("limit must be between 1 and 10000")
         with self._lock:
             rows = self._connection.execute(
                 "SELECT * FROM annotation_projects ORDER BY created_at DESC LIMIT ?", (limit,)
@@ -2473,6 +2584,8 @@ class SQLiteRepository:
     def list_annotation_projects_for_ids(
         self, project_ids: tuple[str, ...], *, limit: int = 100
     ) -> tuple[AnnotationProject, ...]:
+        if limit < 1 or limit > 10_000:
+            raise ValueError("limit must be between 1 and 10000")
         if not project_ids:
             return ()
         placeholders = ",".join("?" for _ in project_ids)

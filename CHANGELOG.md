@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.3
+
+- Added 142 Phase-2 storage tests covering SQLite documents, versions, review decisions, test suites, resumable builds, evidence bundles, refinements, translation runs, tenant ownership, annotation lifecycle, PostgreSQL SQL translation, migration splitting, transaction scopes, and generated-resource binding.
+- Added four secret-free live PostgreSQL integration tests for migration idempotence, forced-RLS tenant isolation, transaction rollback, and concurrent `FOR UPDATE SKIP LOCKED` leasing.
+- Added a dedicated PostgreSQL 16 CI job with an explicitly disposable test database and destructive-reset guard.
+- Fixed PostgreSQL migration execution so semicolons inside strings, comments, dollar-quoted functions, and `DO` blocks are not split into invalid statements.
+- Fixed qmark placeholder translation so literal and commented question marks are preserved.
+- Fixed PostgreSQL initialization to commit its session-level maintenance setting instead of leaving the connection idle in a transaction.
+- Added request-scope pre-binding of generated resource ownership before forced-RLS inserts.
+- Corrected RLS policy targets for benchmark annotations and adjudications.
+- Hardened SQLite and tenant-scoped storage with pagination validation, nonblank membership roles, verification/refinement binding checks, immutable bundle binding, terminal build failure after exhausted leases, and tenant-level audit visibility.
+- Expanded collection from 385 to 527 tests.
+
 ## 0.11.2
 
 - Added 164 deterministic Phase-1 tests covering all 29 CLI command dispatch paths, every protected API operation's authentication boundary, middleware, permission dependencies, repository selection, telemetry, and request contracts.

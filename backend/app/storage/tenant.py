@@ -45,6 +45,8 @@ class TenantScopedRepository:
         return result
 
     def list_documents(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        if limit < 1 or limit > 10_000:
+            raise ValueError("limit must be between 1 and 10000")
         allowed = set(
             self.repository.list_tenant_resource_ids(
                 tenant_id=self.tenant_id, resource_type="DOCUMENT"
@@ -277,13 +279,16 @@ class TenantScopedRepository:
     def list_audit_events(
         self, *, aggregate_id: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
-        if aggregate_id is not None:
+        if aggregate_id is not None and aggregate_id != self.tenant_id:
             if not self.repository.tenant_owns_any_resource_id(
                 tenant_id=self.tenant_id, resource_id=aggregate_id
             ):
                 raise StorageNotFoundError(f"aggregate not found: {aggregate_id}")
-            return self.repository.list_audit_events(aggregate_id=aggregate_id, limit=limit)
-        return self.repository.list_audit_events_for_tenant(tenant_id=self.tenant_id, limit=limit)
+        return self.repository.list_audit_events_for_tenant(
+            tenant_id=self.tenant_id,
+            aggregate_id=aggregate_id,
+            limit=limit,
+        )
 
     def verify_audit_chain(self, *, force: bool = False, full: bool = False) -> bool:
         return self.repository.verify_audit_chain(force=force, full=full)

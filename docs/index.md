@@ -21,6 +21,7 @@ PolicyProof documentation is organized by purpose. `docs/spec.md` is the cumulat
 - [Checkpoint 0.11.0 report](checkpoint_0.11.0_report.md)
 - [Live LLM API integration](llm_api_integration.md)
 - [Checkpoint 0.11.1 report](checkpoint_0.11.1_report.md)
+- [Checkpoint 0.11.3 report](checkpoint_0.11.3_report.md)
 - [Checkpoint 0.11.2 report](checkpoint_0.11.2_report.md)
 - [Checkpoint 0.10.3 report](checkpoint_0.10.3_report.md)
 - [Cumulative specification](spec.md)

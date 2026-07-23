@@ -92,3 +92,16 @@ storage and solver matrices:
 No global `fail_under` threshold is set until the complete solver-enabled baseline is measured.
 New changes should preserve or increase total coverage, and trust-boundary changes should target
 at least 90% changed-line coverage.
+
+
+## Checkpoint 0.11.3 Phase-2 storage expansion
+
+The second coverage tranche deepens storage, tenancy, and PostgreSQL behavior:
+
+- SQLite tests cover transaction rollback, immutable IDs, lifecycle transitions, pagination, malformed persisted payloads, build leasing, evidence binding, and audit-chain behavior;
+- tenant tests cover ownership immutability, cross-tenant not-found semantics, role normalization, scoped model/build access, tenant audit visibility, and annotation assignment invariants;
+- PostgreSQL adapter tests cover safe qmark translation, migration statement splitting, nested transaction contexts, request-scope restoration, and RLS resource pre-binding;
+- a dedicated PostgreSQL 16 CI job resets an explicitly disposable test database and verifies migration idempotence, forced-RLS isolation, transaction rollback, and unique concurrent leasing;
+- destructive live database tests require both `POLICYPROOF_TEST_POSTGRES_DSN` and `POLICYPROOF_ALLOW_POSTGRES_TEST_RESET=1`, and refuse to reset a database whose name does not contain `test`.
+
+The repository now collects 527 tests. Four PostgreSQL tests are intentionally skipped outside the guarded live-integration environment.

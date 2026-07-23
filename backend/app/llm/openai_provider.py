@@ -26,10 +26,14 @@ def create_structured_output_provider_from_env() -> StructuredOutputProvider | N
             settings.api_key_header: settings.api_key.get_secret_value()
         }
 
-    provider = OpenAIResponsesStructuredProvider(
+    return OpenAIResponsesStructuredProvider(
         client=OpenAI(**client_kwargs),
         model_name=settings.model,
         reasoning_effort=settings.reasoning_effort,
+        api_mode=settings.api_mode,
+        max_attempts=settings.max_attempts,
+        retry_base_seconds=settings.retry_base_seconds,
+        cache_enabled=settings.cache_enabled,
+        cache_ttl_seconds=settings.cache_ttl_seconds,
+        cache_max_entries=settings.cache_max_entries,
     )
-    provider.api_mode = settings.api_mode
-    return provider

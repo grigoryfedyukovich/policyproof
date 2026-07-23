@@ -124,7 +124,12 @@ def test_tenant_audit_query_does_not_use_a_global_recent_window() -> None:
         scoped = TenantScopedRepository(repository, "a")
         events = scoped.list_audit_events(limit=10)
         assert any(item["event_type"] == "A_EVENT" for item in events)
-        assert all(item["aggregate_id"] == "doc-a" for item in events)
+        assert all(
+            (item["aggregate_type"], item["aggregate_id"])
+            in {("DOCUMENT", "doc-a"), ("TENANT", "a")}
+            for item in events
+        )
+        assert all(item["event_type"] != "B_EVENT" for item in events)
     finally:
         repository.close()
 

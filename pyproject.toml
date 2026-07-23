@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "policyproof"
-version = "0.11.2"
+version = "0.11.3"
 description = "Externally certifiable neurosymbolic policy formalization, verification, and certification platform"
 requires-python = ">=3.12"
 dependencies = [
@@ -63,6 +63,9 @@ where = ["backend"]
 pythonpath = ["backend"]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+  "postgres: requires a disposable live PostgreSQL database",
+]
 
 [tool.ruff]
 target-version = "py312"
