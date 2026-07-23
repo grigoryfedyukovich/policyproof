@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from starlette.requests import Request as StarletteRequest
 
+from app.api import routes as api_routes
+from app import main as app_main
 from app.main import create_app
 from app.observability.telemetry import current_request_id, metric_registry
 from app.security.auth import Permission, Principal, Role
@@ -359,3 +361,23 @@ def test_unhandled_exception_is_sanitized_and_measured() -> None:
         and counter["labels"]["status"] == "500"
         for counter in snapshot["counters"]
     )
+
+
+def test_create_app_uses_immutable_api_route_templates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert len(app_main._API_ROUTE_TEMPLATES) == 81
+    monkeypatch.setattr(api_routes.router, "routes", [])
+    application = create_app(db_path=":memory:")
+    try:
+        api_routes_for_app = [
+            route
+            for route in application.routes
+            if str(getattr(route, "path", "")).startswith("/api/")
+        ]
+        api_paths = {getattr(route, "path", None) for route in api_routes_for_app}
+        assert len(api_routes_for_app) == 81
+        assert "/api/health" in api_paths
+        assert "/api/audit-events" in api_paths
+    finally:
+        application.state.repository.close()

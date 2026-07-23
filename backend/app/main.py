@@ -7,11 +7,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.routing import APIRoute
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
 from app import __version__
-from app.api.routes import router
+from app.api.routes import router as api_router
 from app.documents.structure import OCRProvider
 from app.evaluation.paths import EvaluationPathSandbox
 from app.llm.openai_provider import create_structured_output_provider_from_env
@@ -35,6 +36,52 @@ from app.security.oidc import OIDCSettings, OIDCTokenVerifier
 from app.storage.factory import create_repository
 
 logger = logging.getLogger(__name__)
+
+# Capture the completed API route table in this module. Importing ``router`` above
+# only returns after ``app.api.routes`` has executed all decorators, so this
+# snapshot cannot be affected by later mutation of the exported router object.
+_API_ROUTE_TEMPLATES = tuple(
+    route for route in api_router.routes if isinstance(route, APIRoute)
+)
+
+
+def _install_api_routes(application: FastAPI) -> None:
+    """Re-register API operations from immutable endpoint definitions.
+
+    Extending a temporary router with existing ``APIRoute`` objects relies on
+    router-inclusion behavior that differs across supported FastAPI releases.
+    Registering each endpoint through the application's own router creates fresh
+    route objects with the correct dependency-overrides provider every time.
+    """
+    for route in _API_ROUTE_TEMPLATES:
+        application.router.add_api_route(
+            route.path,
+            route.endpoint,
+            response_model=route.response_model,
+            status_code=route.status_code,
+            tags=list(route.tags),
+            dependencies=list(route.dependencies),
+            summary=route.summary,
+            description=route.description,
+            response_description=route.response_description,
+            responses=dict(route.responses),
+            deprecated=route.deprecated,
+            methods=set(route.methods or ()),
+            operation_id=route.operation_id,
+            response_model_include=route.response_model_include,
+            response_model_exclude=route.response_model_exclude,
+            response_model_by_alias=route.response_model_by_alias,
+            response_model_exclude_unset=route.response_model_exclude_unset,
+            response_model_exclude_defaults=route.response_model_exclude_defaults,
+            response_model_exclude_none=route.response_model_exclude_none,
+            include_in_schema=route.include_in_schema,
+            response_class=route.response_class,
+            name=route.name,
+            route_class_override=type(route),
+            callbacks=list(route.callbacks),
+            openapi_extra=route.openapi_extra,
+            generate_unique_id_function=route.generate_unique_id_function,
+        )
 
 
 def create_app(
@@ -135,7 +182,7 @@ def create_app(
     # Registered last so request IDs and metrics wrap authentication rejections.
     install_observability_middleware(application)
 
-    application.include_router(router)
+    _install_api_routes(application)
 
     def custom_openapi() -> dict[str, object]:
         if application.openapi_schema is not None:
