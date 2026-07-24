@@ -262,7 +262,9 @@ class _PsycopgCompatConnection:
         return self.raw.execute(_translate_sql(sql), () if params is None else params)
 
     def executemany(self, sql: str, params: Any) -> Any:
-        return self.raw.executemany(_translate_sql(sql), params)
+        cursor = self.raw.cursor()
+        cursor.executemany(_translate_sql(sql), params)
+        return cursor
 
     def executescript(self, script: str) -> None:
         for statement in _split_postgres_statements(script):

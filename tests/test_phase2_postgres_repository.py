@@ -15,7 +15,6 @@ from app.storage.postgres import (
     _translate_sql,
 )
 from app.storage.sqlite import StorageConflictError, StorageNotFoundError
-
 from phase2_storage_support import make_document
 
 
@@ -41,6 +40,16 @@ class _Transaction:
         return False
 
 
+class _Cursor:
+    def __init__(self, events: list[tuple[str, Any]]) -> None:
+        self.events = events
+
+    def executemany(self, sql: str, params: Any) -> _Result:
+        values = tuple(params)
+        self.events.append((sql, values))
+        return _Result(rowcount=len(values))
+
+
 class _RawConnection:
     def __init__(self) -> None:
         self.events: list[tuple[str, Any]] = []
@@ -50,10 +59,8 @@ class _RawConnection:
         self.events.append((sql, params))
         return _Result()
 
-    def executemany(self, sql: str, params: Any) -> _Result:
-        values = tuple(params)
-        self.events.append((sql, values))
-        return _Result(rowcount=len(values))
+    def cursor(self) -> _Cursor:
+        return _Cursor(self.events)
 
     def transaction(self) -> _Transaction:
         return _Transaction(self.events)
