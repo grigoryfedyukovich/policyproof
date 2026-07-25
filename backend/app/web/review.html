@@ -258,9 +258,9 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         });
         const body = await response.json();
         if (!response.ok) throw new Error(JSON.stringify(body));
-        state.document = body;
-        renderSpans(body);
-        setStatus(byId("ingestStatus"), `${body.document_id}\n${body.spans.length} stable spans · SHA-256 ${body.normalized_sha256}`, "success");
+        state.document = body.document;
+        renderSpans(body.document);
+        setStatus(byId("ingestStatus"), `${body.document.document_id}\n${body.document.spans.length} stable spans · SHA-256 ${body.document.normalized_sha256}`, "success");
         byId("templateButton").disabled = false;
         byId("diagnoseButton").disabled = false;
         byId("createBuildButton").disabled = false;
