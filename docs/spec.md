@@ -1,6 +1,12 @@
 # PolicyProof: Neurosymbolic Policy Formalization and Verification
 
-**Status:** Proposed v0.1 product and engineering specification  
+**Status:** Foundational specification, cumulative through checkpoint 0.8.
+Sections 1-20 below are this document's original scope; they remain
+directionally accurate but are not all current in specific technical
+detail (see inline notes on §5 and §9). Checkpoints 0.9 onward are
+specified in sibling documents rather than merged back into this file --
+see §21-24 for pointers. For current implementation maturity rather than
+original intent, see `completion_assessment.md`.
 **Project type:** Research-grade platform with a production pilot path  
 **Working title:** PolicyProof  
 **Primary objective:** Convert natural-language policies and natural-language claims into a reviewable typed DSL, compile the DSL to formal logic, and return conservative, auditable verification results.
@@ -163,6 +169,13 @@ Hard rules:
    - exportable verification bundle.
 
 ### 5.2 Suggested deployment
+
+*(Original design intent below. Two specifics did not materialize this
+way: the review/annotation interface is server-rendered HTML with vanilla
+JS, not React/TypeScript, and there is no separate worker-queue
+technology -- builds use a SQL-backed lease/heartbeat/fail job model
+directly in the storage layer. For the current, implementation-accurate
+architecture and deployment modes, see `system_reference.md`.)*
 
 - Python 3.12, FastAPI, Pydantic v2.
 - PostgreSQL for project metadata and versioned models.
@@ -693,6 +706,15 @@ The revised answer is verified from scratch. Limit the loop to three iterations 
 ---
 
 ## 9. API contract
+
+*(This is the original v0.1 illustrative sketch -- 18 endpoints. The
+current API has 81 operations across a substantially different and larger
+surface: build/span-job lifecycle, live LLM formalization, translation and
+ensemble verification, annotation and certification, tenants, and more,
+none of which existed when this list was written. `docs/api_inventory.md`
+is the authoritative, current reference -- kept accurate by an automated
+test that fails if it drifts from the actual registered routes. Treat the
+list below as historical intent, not a current contract.)*
 
 ```text
 POST /api/documents
@@ -1452,3 +1474,19 @@ The reference container runs as a non-root user, uses a read-only root filesyste
 ## 20. Checkpoint 0.8 benchmark governance and provider certification
 
 The normative benchmark-package, annotation, adjudication, split-leakage, repeated-provider, and certification-artifact requirements are defined in `spec_0.8.0.md`. A local fixture package may exercise those mechanisms, but only independently adjudicated hidden-test data and actual live-provider runs can support external accuracy or soundness claims.
+
+## 22. Checkpoint 0.9 human evaluation and release governance
+
+The normative requirements for human-adjudicated benchmark splits, release attestation, and certification-drift gating are defined in `spec_0.9.0.md`. This addendum was never folded back into the numbered sections above; treat `spec_0.9.0.md` as authoritative for that scope rather than looking for it here.
+
+## 23. Checkpoint 0.10 enterprise operations and multi-tenancy
+
+The normative requirements for OIDC integration, enforced row-level security, isolated evaluation workers, and enterprise deployment posture are defined in `spec_0.10.0.md`, with supporting detail in `checkpoint_0.10_architecture.md` and `checkpoint_0.10_operations.md`. Section 19 above (checkpoint 0.6) covers the earlier, narrower tenancy and isolation design; `spec_0.10.0.md` supersedes it for enterprise deployments.
+
+## 24. Checkpoint 0.11 live LLM provider integration
+
+None of §5-9 above describe live LLM provider integration -- it did not exist when this document's normative sections were written. The current live provider (request-ID tracing, latency metadata, bounded retry, response caching, and structured failure categorization) is specified in `llm_api_integration.md`. `GET /api/llm/status` and `POST /api/policy-units/formalize-live` are the two operations most relevant to the workflows in §7-8; `docs/api_inventory.md` covers the rest.
+
+## 25. Skill Verification
+
+Skill Verification -- rule-kind semantics, trace/package referential integrity, and corpus/benchmark path sandboxing for the skill-verification evaluation surface (`app.skill_verification.*`) -- is a substantial subsystem with no mention anywhere in §1-20 above; it is not a refinement of an earlier section, but an addition. It is fully specified in `skill_verification_spec.md`, with delivery sequencing in `skill_verification_implementation_plan.md`.

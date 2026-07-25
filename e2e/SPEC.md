@@ -43,6 +43,14 @@ exist, not a side effect.
 - Cross-browser matrices. One engine (Chromium) is configured; adding
   Firefox/WebKit projects is a future, separately-scoped decision given the
   added CI time cost.
+- Live LLM formalization (`POST /api/policy-units/formalize-live`) and
+  mandatory-test-suite creation. `docs/local_review_workspace_tutorial.md`
+  confirms these are intentionally API/CLI-only steps performed alongside
+  `/review` (via `/docs`), never called by `review.html`'s own JS -- so
+  they're out of scope by definition, not merely because this environment
+  has no live OpenAI credential. `review-readiness-publish.spec.js`
+  satisfies both prerequisites the same way that tutorial does: direct API
+  calls as an arrange step, before exercising the actual page buttons.
 
 ## 3. Requirements → test mapping
 
@@ -126,6 +134,20 @@ calls an operator would make before ever opening the review workspace),
 then exercise the actual readiness/publish buttons through the browser for
 **act** and **assert**.
 
+### 4.5 The Reviewer and rationale fields are shared, not per-target
+
+`#reviewerId` and `#reviewRationale` are single inputs above the target
+list, not one pair per target -- whichever value they hold at the moment a
+decision button is clicked is what's submitted for that click, for
+whichever target it belongs to. `docs/local_review_workspace_tutorial.md`
+calls this out explicitly for the same reason it's worth noting here: it's
+easy to assume each review-target card has its own rationale field when it
+doesn't. This suite never changes either field from its default (both
+click every target's decision button in sequence, per §3 item 8), so it
+doesn't exercise per-target-distinct rationale text -- worth knowing if a
+future test needs to assert on a *specific* rationale being recorded for a
+*specific* target.
+
 ## 5. Non-functional requirements
 
 - **Determinism.** `fullyParallel: false`, `workers: 1` -- tests share
@@ -149,6 +171,17 @@ cross-referencing every assertion against the literal `review.html` /
 before they shipped, including one genuine product bug (`review.html`'s
 ingest handler broke the whole workspace on first use; see `README.md` for
 the full list).
+
+`docs/local_review_workspace_tutorial.md` -- a human-facing operator
+walkthrough written independently of this suite -- provided a further,
+independent check: every env var, permission name, enum value, endpoint
+shape, and error code it documents was cross-verified against the current
+codebase while updating it (see that doc's own revision for what needed
+fixing there, which was version-staleness and two precision issues, not
+anything contradicting this suite). Agreement between two independently
+authored artifacts checking the same surface is meaningfully stronger
+evidence than either alone, though it still doesn't substitute for the one
+real gap described next: an actual browser run.
 
 What that process could **not** do: run a real Chromium instance. The
 browser binary download host was outside the network allowlist of the
