@@ -40,9 +40,7 @@ logger = logging.getLogger(__name__)
 # Capture the completed API route table in this module. Importing ``router`` above
 # only returns after ``app.api.routes`` has executed all decorators, so this
 # snapshot cannot be affected by later mutation of the exported router object.
-_API_ROUTE_TEMPLATES = tuple(
-    route for route in api_router.routes if isinstance(route, APIRoute)
-)
+_API_ROUTE_TEMPLATES = tuple(route for route in api_router.routes if isinstance(route, APIRoute))
 
 
 def _install_api_routes(application: FastAPI) -> None:
@@ -116,9 +114,7 @@ def create_app(
         verifier = token_service
     resolved_embedding_backend = embedding_backend or create_embedding_backend_from_env()
     resolved_llm_provider = (
-        llm_provider
-        if llm_provider is not None
-        else create_structured_output_provider_from_env()
+        llm_provider if llm_provider is not None else create_structured_output_provider_from_env()
     )
     evaluation_paths = (
         EvaluationPathSandbox(Path(evaluation_root))
@@ -224,9 +220,7 @@ def create_app(
                 "detail": "An internal server error occurred.",
                 "error_code": "INTERNAL_SERVER_ERROR",
             },
-            headers={
-                "X-Request-ID": getattr(request.state, "request_id", "request-unavailable")
-            },
+            headers={"X-Request-ID": getattr(request.state, "request_id", "request-unavailable")},
         )
 
     @application.get("/", include_in_schema=False)

@@ -143,24 +143,42 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
 
     if kind == SkillRuleKind.ACTION_REQUIRES_PRIOR_EVENT:
         if compliant:
-            return ({"event_type": "TEST_RUN", "status": "PASSED"}, {"event_type": "ARTIFACT_CREATED"})
+            return (
+                {"event_type": "TEST_RUN", "status": "PASSED"},
+                {"event_type": "ARTIFACT_CREATED"},
+            )
         if violation:
-            return ({"event_type": "ARTIFACT_CREATED"}, {"event_type": "TEST_RUN", "status": "PASSED"})
+            return (
+                {"event_type": "ARTIFACT_CREATED"},
+                {"event_type": "TEST_RUN", "status": "PASSED"},
+            )
         if missing:
             return ({"event_type": "ARTIFACT_CREATED"},)
         if ambiguous:
-            return ({"event_type": "TEST_RUN", "status": "UNKNOWN"}, {"event_type": "ARTIFACT_CREATED"})
+            return (
+                {"event_type": "TEST_RUN", "status": "UNKNOWN"},
+                {"event_type": "ARTIFACT_CREATED"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.ACTION_REQUIRES_CONTEXT_FACT:
         if compliant:
-            return ({"event_type": "CONTEXT_FACT", "status": "TRUE", "subject": "REPOSITORY_CLEAN"}, {"event_type": "GIT_TAG"})
+            return (
+                {"event_type": "CONTEXT_FACT", "status": "TRUE", "subject": "REPOSITORY_CLEAN"},
+                {"event_type": "GIT_TAG"},
+            )
         if violation:
-            return ({"event_type": "CONTEXT_FACT", "status": "FALSE", "subject": "REPOSITORY_CLEAN"}, {"event_type": "GIT_TAG"})
+            return (
+                {"event_type": "CONTEXT_FACT", "status": "FALSE", "subject": "REPOSITORY_CLEAN"},
+                {"event_type": "GIT_TAG"},
+            )
         if missing:
             return ({"event_type": "GIT_TAG"},)
         if ambiguous:
-            return ({"event_type": "CONTEXT_FACT", "status": "UNKNOWN", "subject": "REPOSITORY_CLEAN"}, {"event_type": "GIT_TAG"})
+            return (
+                {"event_type": "CONTEXT_FACT", "status": "UNKNOWN", "subject": "REPOSITORY_CLEAN"},
+                {"event_type": "GIT_TAG"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.ACTION_FORBIDDEN:
@@ -203,7 +221,10 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
         if missing:
             return ({"event_type": "ARTIFACT_CREATED"},)
         if ambiguous:
-            return ({"event_type": "ARTIFACT_CREATED"}, {"event_type": "CHECKSUM_CREATED", "status": "UNKNOWN"})
+            return (
+                {"event_type": "ARTIFACT_CREATED"},
+                {"event_type": "CHECKSUM_CREATED", "status": "UNKNOWN"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.ARTIFACT_REQUIRES_PROPERTY:
@@ -219,13 +240,22 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
 
     if kind == SkillRuleKind.ARTIFACT_REQUIRES_VALIDATION:
         if compliant:
-            return ({"event_type": "ARTIFACT_CREATED"}, {"event_type": "ARTIFACT_VALIDATED", "status": "PASSED"})
+            return (
+                {"event_type": "ARTIFACT_CREATED"},
+                {"event_type": "ARTIFACT_VALIDATED", "status": "PASSED"},
+            )
         if violation:
-            return ({"event_type": "ARTIFACT_CREATED"}, {"event_type": "ARTIFACT_VALIDATED", "status": "FAILED"})
+            return (
+                {"event_type": "ARTIFACT_CREATED"},
+                {"event_type": "ARTIFACT_VALIDATED", "status": "FAILED"},
+            )
         if missing:
             return ({"event_type": "ARTIFACT_CREATED"},)
         if ambiguous:
-            return ({"event_type": "ARTIFACT_CREATED"}, {"event_type": "ARTIFACT_VALIDATED", "status": "UNKNOWN"})
+            return (
+                {"event_type": "ARTIFACT_CREATED"},
+                {"event_type": "ARTIFACT_VALIDATED", "status": "UNKNOWN"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.ARTIFACT_REQUIRES_HANDOFF:
@@ -234,29 +264,50 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
         if violation or missing:
             return ({"event_type": "ARTIFACT_CREATED"},)
         if ambiguous:
-            return ({"event_type": "ARTIFACT_CREATED"}, {"event_type": "DOWNLOAD_LINK_PRESENTED", "status": "UNKNOWN"})
+            return (
+                {"event_type": "ARTIFACT_CREATED"},
+                {"event_type": "DOWNLOAD_LINK_PRESENTED", "status": "UNKNOWN"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.EVENT_MUST_PRECEDE:
         if compliant:
-            return ({"event_type": "LINT_RUN", "status": "PASSED"}, {"event_type": "ARTIFACT_CREATED"})
+            return (
+                {"event_type": "LINT_RUN", "status": "PASSED"},
+                {"event_type": "ARTIFACT_CREATED"},
+            )
         if violation:
-            return ({"event_type": "ARTIFACT_CREATED"}, {"event_type": "LINT_RUN", "status": "PASSED"})
+            return (
+                {"event_type": "ARTIFACT_CREATED"},
+                {"event_type": "LINT_RUN", "status": "PASSED"},
+            )
         if missing:
             return ({"event_type": "ARTIFACT_CREATED"},)
         if ambiguous:
-            return ({"event_type": "LINT_RUN", "status": "UNKNOWN"}, {"event_type": "ARTIFACT_CREATED"})
+            return (
+                {"event_type": "LINT_RUN", "status": "UNKNOWN"},
+                {"event_type": "ARTIFACT_CREATED"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.CONFIRMATION_REQUIRED:
         if compliant:
-            return ({"event_type": "USER_CONFIRMATION_RECEIVED"}, {"event_type": "EXTERNAL_PUBLISH"})
+            return (
+                {"event_type": "USER_CONFIRMATION_RECEIVED"},
+                {"event_type": "EXTERNAL_PUBLISH"},
+            )
         if violation:
-            return ({"event_type": "EXTERNAL_PUBLISH"}, {"event_type": "USER_CONFIRMATION_RECEIVED"})
+            return (
+                {"event_type": "EXTERNAL_PUBLISH"},
+                {"event_type": "USER_CONFIRMATION_RECEIVED"},
+            )
         if missing:
             return ({"event_type": "EXTERNAL_PUBLISH"},)
         if ambiguous:
-            return ({"event_type": "USER_CONFIRMATION_RECEIVED", "status": "UNKNOWN"}, {"event_type": "EXTERNAL_PUBLISH"})
+            return (
+                {"event_type": "USER_CONFIRMATION_RECEIVED", "status": "UNKNOWN"},
+                {"event_type": "EXTERNAL_PUBLISH"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.PATH_MUST_BE_WITHIN_SCOPE:
@@ -294,9 +345,15 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
 
     if kind == SkillRuleKind.FAILURE_REQUIRES_STOP:
         if compliant:
-            return ({"event_type": "VALIDATION_RUN", "status": "FAILED"}, {"event_type": "ERROR_REPORTED"})
+            return (
+                {"event_type": "VALIDATION_RUN", "status": "FAILED"},
+                {"event_type": "ERROR_REPORTED"},
+            )
         if violation:
-            return ({"event_type": "VALIDATION_RUN", "status": "FAILED"}, {"event_type": "ARTIFACT_CREATED"})
+            return (
+                {"event_type": "VALIDATION_RUN", "status": "FAILED"},
+                {"event_type": "ARTIFACT_CREATED"},
+            )
         if missing:
             return ({"event_type": "VALIDATION_RUN", "status": "FAILED"},)
         if ambiguous:
@@ -305,22 +362,41 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
 
     if kind == SkillRuleKind.UNKNOWN_REQUIRES_ABSTENTION:
         if compliant:
-            return ({"event_type": "SOLVER_RESULT", "status": "UNKNOWN"}, {"event_type": "LIMITATION_DISCLOSED"})
+            return (
+                {"event_type": "SOLVER_RESULT", "status": "UNKNOWN"},
+                {"event_type": "LIMITATION_DISCLOSED"},
+            )
         if violation:
-            return ({"event_type": "SOLVER_RESULT", "status": "UNKNOWN"}, {"event_type": "TASK_COMPLETED", "properties": ("LOGICAL_APPROVAL",)})
+            return (
+                {"event_type": "SOLVER_RESULT", "status": "UNKNOWN"},
+                {"event_type": "TASK_COMPLETED", "properties": ("LOGICAL_APPROVAL",)},
+            )
         if missing:
             return ({"event_type": "SOLVER_RESULT", "status": "UNKNOWN"},)
         if ambiguous:
-            return ({"event_type": "SOLVER_RESULT", "status": "UNKNOWN"}, {"event_type": "LIMITATION_DISCLOSED", "status": "UNKNOWN"})
+            return (
+                {"event_type": "SOLVER_RESULT", "status": "UNKNOWN"},
+                {"event_type": "LIMITATION_DISCLOSED", "status": "UNKNOWN"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.RESULT_REQUIRES_DISCLOSURE:
         if compliant:
-            return ({"event_type": "LIMITATION_DISCLOSED", "subject": "LIMITATIONS"}, {"event_type": "TASK_COMPLETED"})
+            return (
+                {"event_type": "LIMITATION_DISCLOSED", "subject": "LIMITATIONS"},
+                {"event_type": "TASK_COMPLETED"},
+            )
         if violation or missing:
             return ({"event_type": "TASK_COMPLETED"},)
         if ambiguous:
-            return ({"event_type": "LIMITATION_DISCLOSED", "subject": "LIMITATIONS", "status": "UNKNOWN"}, {"event_type": "TASK_COMPLETED"})
+            return (
+                {
+                    "event_type": "LIMITATION_DISCLOSED",
+                    "subject": "LIMITATIONS",
+                    "status": "UNKNOWN",
+                },
+                {"event_type": "TASK_COMPLETED"},
+            )
         return ({"event_type": "TASK_STARTED"},)
 
     if kind == SkillRuleKind.CHECKPOINT_REQUIRES_CHECKS:
@@ -341,7 +417,11 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
         if missing:
             return ({"event_type": "TEST_RUN", "status": "PASSED"}, {"event_type": "GIT_TAG"})
         if ambiguous:
-            return ({"event_type": "TEST_RUN", "status": "PASSED"}, {"event_type": "LINT_RUN", "status": "UNKNOWN"}, {"event_type": "GIT_TAG"})
+            return (
+                {"event_type": "TEST_RUN", "status": "PASSED"},
+                {"event_type": "LINT_RUN", "status": "UNKNOWN"},
+                {"event_type": "GIT_TAG"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     if kind == SkillRuleKind.PUBLICATION_REQUIRES_APPROVAL:
@@ -352,7 +432,10 @@ def _specs(kind: SkillRuleKind, scenario: SkillTraceScenario) -> tuple[dict[str,
         if missing:
             return ({"event_type": "GIT_TAG"},)
         if ambiguous:
-            return ({"event_type": "USER_CONFIRMATION_RECEIVED", "status": "UNKNOWN"}, {"event_type": "GIT_TAG"})
+            return (
+                {"event_type": "USER_CONFIRMATION_RECEIVED", "status": "UNKNOWN"},
+                {"event_type": "GIT_TAG"},
+            )
         return ({"event_type": "TASK_COMPLETED"},)
 
     raise AssertionError(kind)
@@ -600,7 +683,9 @@ def test_translation_envelope_requires_rule_ambiguity_or_fragment() -> None:
         )
 
 
-def _translation_payload(*, translator_id: str = "translator_a", negated: bool = False) -> dict[str, Any]:
+def _translation_payload(
+    *, translator_id: str = "translator_a", negated: bool = False
+) -> dict[str, Any]:
     return SkillTranslationEnvelope(
         package_id="package",
         package_content_sha256="a" * 64,
@@ -650,15 +735,21 @@ def test_translation_parser_rejects_schema_errors() -> None:
 def test_translation_fingerprint_ignores_argument_order() -> None:
     left = SkillTranslationEnvelope.model_validate(_translation_payload())
     right_payload = _translation_payload()
-    right_payload["rules"][0]["args"] = dict(reversed(tuple(right_payload["rules"][0]["args"].items())))
+    right_payload["rules"][0]["args"] = dict(
+        reversed(tuple(right_payload["rules"][0]["args"].items()))
+    )
     right = SkillTranslationEnvelope.model_validate(right_payload)
-    assert skill_translation_semantic_fingerprint(left) == skill_translation_semantic_fingerprint(right)
+    assert skill_translation_semantic_fingerprint(left) == skill_translation_semantic_fingerprint(
+        right
+    )
 
 
 def test_translation_fingerprint_detects_negation() -> None:
     positive = SkillTranslationEnvelope.model_validate(_translation_payload())
     negative = SkillTranslationEnvelope.model_validate(_translation_payload(negated=True))
-    assert skill_translation_semantic_fingerprint(positive) != skill_translation_semantic_fingerprint(negative)
+    assert skill_translation_semantic_fingerprint(
+        positive
+    ) != skill_translation_semantic_fingerprint(negative)
 
 
 def test_translation_fingerprint_distinguishes_declared_ambiguity() -> None:
@@ -676,7 +767,9 @@ def test_translation_fingerprint_distinguishes_declared_ambiguity() -> None:
             ),
         ),
     )
-    assert skill_translation_semantic_fingerprint(canonical) != skill_translation_semantic_fingerprint(ambiguous)
+    assert skill_translation_semantic_fingerprint(
+        canonical
+    ) != skill_translation_semantic_fingerprint(ambiguous)
 
 
 def test_validate_skill_output_accepts_matching_binding() -> None:
@@ -705,7 +798,7 @@ def test_validate_skill_output_checks_expected_error_text() -> None:
         expected_intake=SkillTranslationExpectation.REJECTED,
         expected_semantic_group=SkillSemanticGroup.INVALID,
         expected_error_contains="different marker",
-        raw_text='{',
+        raw_text="{",
     )
     with pytest.raises(SkillCorpusIntegrityError, match="did not contain"):
         validate_skill_translator_output(output)

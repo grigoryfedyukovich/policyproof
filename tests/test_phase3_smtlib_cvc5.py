@@ -152,7 +152,10 @@ def test_verification_query_rejects_unknown_kind(
     [
         ("(check-sat)\n", "(set-logic ALL)\n(check-sat)\n"),
         ("(set-logic QF_LIA)\n(check-sat)\n", "(set-logic QF_LIA)\n(check-sat)\n"),
-        ("; (set-logic in comment)\n(check-sat)", "(set-logic ALL)\n; (set-logic in comment)\n(check-sat)"),
+        (
+            "; (set-logic in comment)\n(check-sat)",
+            "(set-logic ALL)\n; (set-logic in comment)\n(check-sat)",
+        ),
     ],
 )
 def test_with_explicit_logic(source: str, expected: str) -> None:

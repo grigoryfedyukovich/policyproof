@@ -518,7 +518,9 @@ def test_benchmark_manifest_hash_is_self_consistent() -> None:
 
 def _rewrite_benchmark_manifest(root: Path, manifest: BenchmarkPackageManifest) -> None:
     draft = manifest.model_copy(update={"content_sha256": "0" * 64})
-    final = draft.model_copy(update={"content_sha256": _sha256_json(_canonical_manifest_payload(draft))})
+    final = draft.model_copy(
+        update={"content_sha256": _sha256_json(_canonical_manifest_payload(draft))}
+    )
     (root / "manifest.json").write_text(final.model_dump_json(indent=2), encoding="utf-8")
 
 
@@ -653,10 +655,14 @@ def test_skill_corpus_store_rejects_output_package_trace_mismatch(
 ) -> None:
     root = _copy_tree(micro_skill_root, tmp_path / "skill")
     payload = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    packages_descriptor = next(item for item in payload["files"] if item["record_type"] == "packages")
+    packages_descriptor = next(
+        item for item in payload["files"] if item["record_type"] == "packages"
+    )
     packages = [
         json.loads(line)
-        for line in (root / packages_descriptor["relative_path"]).read_text(encoding="utf-8").splitlines()
+        for line in (root / packages_descriptor["relative_path"])
+        .read_text(encoding="utf-8")
+        .splitlines()
         if line
     ]
     other_package = packages[1]["package_id"]

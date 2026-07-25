@@ -106,9 +106,7 @@ def _response(value: str = "ok") -> object:
 
 def _translation(translator_id: str) -> TranslationEnvelope:
     module = park_policy()
-    claim = demo_claims()["valid"].model_copy(
-        update={"claim_id": f"{translator_id}_claim"}
-    )
+    claim = demo_claims()["valid"].model_copy(update={"claim_id": f"{translator_id}_claim"})
     return TranslationEnvelope(
         claims=[claim],
         translator_id=translator_id,

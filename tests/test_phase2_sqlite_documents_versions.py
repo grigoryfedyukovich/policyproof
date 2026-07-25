@@ -117,8 +117,7 @@ def test_list_documents_honors_order_and_limit(
 
     monkeypatch.setattr(sqlite_module, "_utcnow", deterministic_now)
     documents = [
-        make_document(f"Rule {index}.", source_name=f"policy-{index}.txt")
-        for index in range(3)
+        make_document(f"Rule {index}.", source_name=f"policy-{index}.txt") for index in range(3)
     ]
     for document in documents:
         repository.save_document(document)

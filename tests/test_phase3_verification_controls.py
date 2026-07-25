@@ -60,7 +60,9 @@ def install_control_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def query(status: object, *, model: object | None = None, core: list[str] | None = None) -> QueryResult:
+def query(
+    status: object, *, model: object | None = None, core: list[str] | None = None
+) -> QueryResult:
     return QueryResult(status=status, model=model, core_rule_ids=core or [])
 
 
@@ -296,9 +298,7 @@ def test_sat_without_both_models_is_internal_error(
 ) -> None:
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
-    iterator = iter(
-        [query(SAT), query(SAT, model=true_model), query(SAT, model=false_model)]
-    )
+    iterator = iter([query(SAT), query(SAT, model=true_model), query(SAT, model=false_model)])
     monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
     result = verification.verify_claim(module, claim, compiled=compiled)
     assert result.finding == Finding.INTERNAL_VALIDATION_ERROR
@@ -344,7 +344,9 @@ def test_bad_witness_is_internal_error(
     monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
     monkeypatch.setattr(verification, "decode_model", lambda *args: {"p": True, "c": True})
     validations = iter(validation_results)
-    monkeypatch.setattr(verification, "_validate_witness", lambda *args, **kwargs: next(validations))
+    monkeypatch.setattr(
+        verification, "_validate_witness", lambda *args, **kwargs: next(validations)
+    )
     result = verification.verify_claim(module, claim, compiled=compiled)
     assert result.finding == Finding.INTERNAL_VALIDATION_ERROR
     assert message in (result.error or "")
@@ -402,7 +404,9 @@ def test_validate_witness_converts_unexpected_evaluator_error(
 ) -> None:
     module, claim, _ = module_claim_compiled
     monkeypatch.setattr(verification, "get_assignment_failures", lambda *args: [])
-    monkeypatch.setattr(verification, "evaluate", lambda *args: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(
+        verification, "evaluate", lambda *args: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
     valid, detail = _validate_witness(
         module,
         claim.premise,

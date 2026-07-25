@@ -42,9 +42,7 @@ def make_module(
     document = make_document()
     span = document.spans[0]
     source_ref = SourceRef(span_id=span.span_id, start=0, end=len(span.text))
-    declaration_status = (
-        DeclarationStatus.PUBLISHED if publishable else DeclarationStatus.DRAFT
-    )
+    declaration_status = DeclarationStatus.PUBLISHED if publishable else DeclarationStatus.DRAFT
     rule_status = ReviewStatus.PUBLISHED if publishable else ReviewStatus.DRAFT
     return PolicyModule(
         module_id=module_id,

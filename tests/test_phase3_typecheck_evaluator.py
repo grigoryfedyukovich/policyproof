@@ -174,9 +174,7 @@ def test_infer_sort_rejects_invalid_expressions(expr: Expr, message: str) -> Non
         ),
     ],
 )
-def test_type_environment_rejects_invalid_declarations(
-    declarations: tuple, message: str
-) -> None:
+def test_type_environment_rejects_invalid_declarations(declarations: tuple, message: str) -> None:
     with pytest.raises(DSLValidationError, match=message):
         TypeEnvironment.from_module(logic_module(declarations=declarations))
 
@@ -308,14 +306,16 @@ def test_infer_sort_enforces_depth_limit() -> None:
         ),
         (
             logic_module(
-                rules=(Rule(rule_id="r", name="r", guard=Expr.integer(1), assertion=Expr.boolean(True)),)
+                rules=(
+                    Rule(
+                        rule_id="r", name="r", guard=Expr.integer(1), assertion=Expr.boolean(True)
+                    ),
+                )
             ),
             "requires Bool",
         ),
         (
-            logic_module(
-                rules=(Rule(rule_id="r", name="r", assertion=Expr.integer(1)),)
-            ),
+            logic_module(rules=(Rule(rule_id="r", name="r", assertion=Expr.integer(1)),)),
             "requires Bool",
         ),
     ],
@@ -387,7 +387,9 @@ def publishable_module() -> PolicyModule:
         ),
         (
             lambda m: m.model_copy(
-                update={"rules": (m.rules[0].model_copy(update={"review_status": ReviewStatus.DRAFT}),)}
+                update={
+                    "rules": (m.rules[0].model_copy(update={"review_status": ReviewStatus.DRAFT}),)
+                }
             ),
             "still DRAFT",
         ),

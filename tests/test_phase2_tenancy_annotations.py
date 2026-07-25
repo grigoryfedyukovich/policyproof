@@ -391,9 +391,7 @@ def test_tenant_audit_includes_tenant_and_owned_resource_events(
     event_types = {event["event_type"] for event in events}
     assert "TENANT_CREATED" in event_types
     assert "DOCUMENT_INGESTED" in event_types
-    assert all(
-        event["aggregate_id"] in {"tenant-a", document.document_id} for event in events
-    )
+    assert all(event["aggregate_id"] in {"tenant-a", document.document_id} for event in events)
     assert repository.tenant_owns_any_resource_id(
         tenant_id="tenant-a",
         resource_id=document.document_id,
@@ -441,13 +439,10 @@ def test_tenant_audit_joins_resource_type_and_id(repository: SQLiteRepository) -
             payload={},
         )
 
-    tenant_a_events = _scoped(repository, "tenant-a").list_audit_events(
-        aggregate_id="shared-id"
-    )
+    tenant_a_events = _scoped(repository, "tenant-a").list_audit_events(aggregate_id="shared-id")
     assert [event["event_type"] for event in tenant_a_events] == ["A_DOCUMENT_EVENT"]
     assert "B_MODEL_EVENT" not in {
-        event["event_type"]
-        for event in _scoped(repository, "tenant-a").list_audit_events(limit=50)
+        event["event_type"] for event in _scoped(repository, "tenant-a").list_audit_events(limit=50)
     }
 
 
@@ -517,11 +512,14 @@ def test_annotation_status_transition_matrix_and_seal_gate(
         AnnotationProjectStatus.ACTIVE,
         actor="admin",
     )
-    assert repository.set_annotation_project_status(
-        project.project_id,
-        AnnotationProjectStatus.ACTIVE,
-        actor="admin",
-    ) == active
+    assert (
+        repository.set_annotation_project_status(
+            project.project_id,
+            AnnotationProjectStatus.ACTIVE,
+            actor="admin",
+        )
+        == active
+    )
     frozen = repository.set_annotation_project_status(
         project.project_id,
         AnnotationProjectStatus.FROZEN,
@@ -533,11 +531,14 @@ def test_annotation_status_transition_matrix_and_seal_gate(
             AnnotationProjectStatus.SEALED,
             actor="admin",
         )
-    assert repository.set_annotation_project_status(
-        project.project_id,
-        AnnotationProjectStatus.ACTIVE,
-        actor="admin",
-    ).status == AnnotationProjectStatus.ACTIVE
+    assert (
+        repository.set_annotation_project_status(
+            project.project_id,
+            AnnotationProjectStatus.ACTIVE,
+            actor="admin",
+        ).status
+        == AnnotationProjectStatus.ACTIVE
+    )
     assert frozen.status == AnnotationProjectStatus.FROZEN
 
 
@@ -568,17 +569,23 @@ def test_assignment_is_idempotent_and_split_filter_can_exhaust(
         actor="reviewer",
     )
     assert first is not None
-    assert repository.claim_annotation_assignment(
-        project_id=project.project_id,
-        annotator_id="reviewer",
-        actor="reviewer",
-    ) == first
-    assert repository.claim_annotation_assignment(
-        project_id=project.project_id,
-        annotator_id="other",
-        split="DEVELOPMENT",
-        actor="other",
-    ) is None
+    assert (
+        repository.claim_annotation_assignment(
+            project_id=project.project_id,
+            annotator_id="reviewer",
+            actor="reviewer",
+        )
+        == first
+    )
+    assert (
+        repository.claim_annotation_assignment(
+            project_id=project.project_id,
+            annotator_id="other",
+            split="DEVELOPMENT",
+            actor="other",
+        )
+        is None
+    )
 
 
 def test_annotation_submission_binding_and_fixture_guards(repository: SQLiteRepository) -> None:
@@ -610,11 +617,14 @@ def test_annotation_submission_binding_and_fixture_guards(repository: SQLiteRepo
         )
 
     accepted = _annotation(assignment)
-    assert repository.submit_case_annotation(
-        assignment_id=assignment.assignment_id,
-        annotation=accepted,
-        actor="reviewer",
-    ) == accepted
+    assert (
+        repository.submit_case_annotation(
+            assignment_id=assignment.assignment_id,
+            annotation=accepted,
+            actor="reviewer",
+        )
+        == accepted
+    )
     assert repository.get_annotation_assignment(assignment.assignment_id).status == (
         AnnotationAssignmentStatus.COMPLETED
     )

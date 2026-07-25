@@ -393,7 +393,9 @@ EXPECTED_COMMANDS = {
 def test_build_parser_registers_every_supported_command() -> None:
     parser = cli.build_parser()
     subparser_action = next(
-        action for action in parser._actions if action.dest == "command"  # noqa: SLF001
+        action
+        for action in parser._actions
+        if action.dest == "command"  # noqa: SLF001
     )
     assert set(subparser_action.choices) == EXPECTED_COMMANDS
 

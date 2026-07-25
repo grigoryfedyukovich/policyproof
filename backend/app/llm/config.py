@@ -70,9 +70,7 @@ class LLMSettings(BaseModel):
             raise ValueError("OPENAI_MODEL must not be blank")
         if self.base_url is not None and not self.base_url.startswith(("https://", "http://")):
             raise ValueError("OPENAI_BASE_URL must use http:// or https://")
-        if self.api_key_header is not None and not _HEADER_NAME.fullmatch(
-            self.api_key_header
-        ):
+        if self.api_key_header is not None and not _HEADER_NAME.fullmatch(self.api_key_header):
             raise ValueError("OPENAI_API_KEY_HEADER must be a valid HTTP header name")
         if self.provider == "openai" and self.api_key is None:
             raise ValueError("OPENAI_API_KEY is required when POLICYPROOF_LLM_PROVIDER=openai")

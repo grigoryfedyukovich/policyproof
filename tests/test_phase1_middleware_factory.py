@@ -324,7 +324,8 @@ def test_observability_middleware_preserves_valid_request_id_and_resets_context(
     snapshot = metric_registry.snapshot()
     assert any(
         counter["name"] == "policyproof_http_requests"
-        and counter["labels"] == {
+        and counter["labels"]
+        == {
             "method": "GET",
             "route": "/context-check",
             "status": "200",

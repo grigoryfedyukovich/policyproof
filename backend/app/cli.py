@@ -1078,7 +1078,6 @@ def dispatch_cli(args: argparse.Namespace) -> None:
         verify_release_attestation_cli(args.attestation, secret_env=args.secret_env)
 
 
-
 def main(argv: Sequence[str] | None = None) -> None:
     parser = build_parser()
     dispatch_cli(parser.parse_args(argv))

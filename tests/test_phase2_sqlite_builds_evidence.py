@@ -558,16 +558,22 @@ def test_symbol_embeddings_upsert_and_filter(repository: SQLiteRepository) -> No
         vector=(0.5, 0.5),
     )
 
-    assert repository.save_symbol_embeddings(
-        model_id="model-a",
-        policy_semantic_hash="a" * 64,
-        records=(first, other),
-    ) == 2
-    assert repository.save_symbol_embeddings(
-        model_id="model-a",
-        policy_semantic_hash="a" * 64,
-        records=(replacement,),
-    ) == 1
+    assert (
+        repository.save_symbol_embeddings(
+            model_id="model-a",
+            policy_semantic_hash="a" * 64,
+            records=(first, other),
+        )
+        == 2
+    )
+    assert (
+        repository.save_symbol_embeddings(
+            model_id="model-a",
+            policy_semantic_hash="a" * 64,
+            records=(replacement,),
+        )
+        == 1
+    )
 
     loaded = repository.load_symbol_embeddings(
         model_id="model-a",
@@ -586,11 +592,14 @@ def test_symbol_embeddings_upsert_and_filter(repository: SQLiteRepository) -> No
             "vector": (1.0, 0.0),
         },
     )
-    assert repository.load_symbol_embeddings(
-        model_id="model-a",
-        policy_semantic_hash="b" * 64,
-        embedding_model="fixture-v1",
-    ) == ()
+    assert (
+        repository.load_symbol_embeddings(
+            model_id="model-a",
+            policy_semantic_hash="b" * 64,
+            embedding_model="fixture-v1",
+        )
+        == ()
+    )
 
 
 def test_audit_chain_head_tracks_latest_event(repository: SQLiteRepository) -> None:

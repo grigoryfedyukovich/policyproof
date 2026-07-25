@@ -1746,7 +1746,9 @@ class SQLiteRepository:
     ) -> StoredVerification:
         expected_hash = module_semantic_hash(module)
         if result.policy_model_id != module.module_id:
-            raise StorageConflictError("verification result does not match the supplied policy model")
+            raise StorageConflictError(
+                "verification result does not match the supplied policy model"
+            )
         if result.claim_id != claim.claim_id:
             raise StorageConflictError("verification result does not match the supplied claim")
         if result.policy_semantic_hash != expected_hash:
@@ -1885,7 +1887,9 @@ class SQLiteRepository:
         if result.question != question:
             raise StorageConflictError("refinement result does not match the supplied question")
         if result.original_answer != initial_answer:
-            raise StorageConflictError("refinement result does not match the supplied initial answer")
+            raise StorageConflictError(
+                "refinement result does not match the supplied initial answer"
+            )
         refinement_id = f"ref_{uuid.uuid4().hex}"
         created_at = _utcnow()
         stored_result = result.model_copy(update={"refinement_id": refinement_id})
