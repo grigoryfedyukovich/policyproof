@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
@@ -11,6 +11,20 @@ _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&\'*+.^_`|~-]+$")
 
 class LLMConfigurationError(RuntimeError):
     """Stable configuration failure for optional live LLM access."""
+
+
+def _parse_literal_env[T: str](name: str, default: str, allowed: tuple[T, ...]) -> T:
+    """Read an environment variable and validate it against a fixed literal set.
+
+    Raises ``LLMConfigurationError`` with a clear message for unrecognized
+    values instead of surfacing an opaque Pydantic ``ValidationError`` from
+    deep inside model construction.
+    """
+    value = os.getenv(name, default).strip().casefold()
+    if value not in allowed:
+        allowed_display = ", ".join(sorted(allowed))
+        raise LLMConfigurationError(f"{name} must be one of {{{allowed_display}}}; got {value!r}")
+    return cast(T, value)
 
 
 class LLMSettings(BaseModel):
@@ -39,15 +53,21 @@ class LLMSettings(BaseModel):
     @classmethod
     def from_env(cls) -> LLMSettings:
         return cls(
-            provider=os.getenv("POLICYPROOF_LLM_PROVIDER", "disabled").strip().casefold(),
+            provider=_parse_literal_env(
+                "POLICYPROOF_LLM_PROVIDER", "disabled", ("disabled", "openai")
+            ),
             api_key=(SecretStr(value) if (value := os.getenv("OPENAI_API_KEY")) else None),
             model=os.getenv("OPENAI_MODEL", "gpt-5.6").strip(),
             base_url=os.getenv("OPENAI_BASE_URL") or None,
             api_key_header=os.getenv("OPENAI_API_KEY_HEADER") or None,
-            api_mode=os.getenv("OPENAI_API_MODE", "responses").strip().casefold(),
+            api_mode=_parse_literal_env(
+                "OPENAI_API_MODE", "responses", ("responses", "chat_completions")
+            ),
             timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "12")),
             max_attempts=int(os.getenv("OPENAI_MAX_ATTEMPTS", "2")),
-            reasoning_effort=os.getenv("OPENAI_REASONING_EFFORT", "low").strip().casefold(),
+            reasoning_effort=_parse_literal_env(
+                "OPENAI_REASONING_EFFORT", "low", ("minimal", "low", "medium", "high")
+            ),
             cache_enabled=os.getenv("POLICYPROOF_LLM_CACHE_ENABLED", "true").strip().casefold()
             in {"1", "true", "yes", "on"},
             cache_max_entries=int(os.getenv("POLICYPROOF_LLM_CACHE_MAX_ENTRIES", "512")),

@@ -76,7 +76,7 @@ def _install_api_routes(application: FastAPI) -> None:
             response_class=route.response_class,
             name=route.name,
             route_class_override=type(route),
-            callbacks=list(route.callbacks),
+            callbacks=list(route.callbacks or []),
             openapi_extra=route.openapi_extra,
             generate_unique_id_function=route.generate_unique_id_function,
         )
