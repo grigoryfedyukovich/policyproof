@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
@@ -12,8 +11,6 @@ from app.storage.sqlite import (
     StorageConflictError,
     StorageNotFoundError,
 )
-from app.verifier.models import Finding
-
 from phase2_storage_support import (
     make_bundle,
     make_claim,

@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from app import cli
 from app.evaluation.annotation_ops import AnnotationProjectStatus
 from app.evaluation.governance import BenchmarkSplit

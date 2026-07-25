@@ -6,13 +6,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
-
 from app.documents.normalization import normalize_document
 from app.examples import park_policy
 from app.main import app as default_app
 from app.main import create_app
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 
 
 def _api_operations(application: Any) -> tuple[tuple[str, str], ...]:

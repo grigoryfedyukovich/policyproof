@@ -3,7 +3,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-
 from app.compiler.z3_compiler import CompiledPolicy, Z3Context
 from app.dsl.ast import BOOL, Claim, Expr, PolicyModule, SymbolDecl
 from app.dsl.hashes import module_semantic_hash
@@ -12,7 +11,6 @@ from app.solvers.cvc5_runner import RecheckStatus, SecondarySolverRecheck
 from app.verifier import verification
 from app.verifier.models import Evidence, Finding
 from app.verifier.verification import QueryResult, _internal_error, _unknown, _validate_witness
-
 
 SAT = object()
 UNSAT = object()

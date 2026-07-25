@@ -2,22 +2,19 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Iterator
-from typing import Any
 
 import pytest
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.testclient import TestClient
-from starlette.requests import Request as StarletteRequest
-
-from app.api import routes as api_routes
 from app import main as app_main
+from app.api import routes as api_routes
 from app.main import create_app
 from app.observability.telemetry import current_request_id, metric_registry
 from app.security.auth import Permission, Principal, Role
 from app.security.dependencies import require_permission
 from app.security.middleware import _rejection, _request_id
 from app.storage import factory
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from starlette.requests import Request as StarletteRequest
 
 
 def _request(headers: list[tuple[bytes, bytes]] | None = None) -> StarletteRequest:

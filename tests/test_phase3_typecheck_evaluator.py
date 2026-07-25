@@ -3,8 +3,6 @@ from __future__ import annotations
 from fractions import Fraction
 
 import pytest
-from pydantic import ValidationError
-
 from app.compiler.evaluator import (
     EvaluationError,
     evaluate,
@@ -41,6 +39,7 @@ from app.dsl.typecheck import (
     validate_expression_complexity,
     validate_module,
 )
+from pydantic import ValidationError
 
 
 def binary(op: ExprOp, left: Expr, right: Expr) -> Expr:

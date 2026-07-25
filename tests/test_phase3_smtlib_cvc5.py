@@ -4,7 +4,6 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-
 from app.compiler import smtlib_compiler
 from app.compiler.smtlib_compiler import (
     VerificationQueryKind,
@@ -17,7 +16,7 @@ from app.solvers.cvc5_runner import CVC5Rechecker, RecheckStatus, _with_explicit
 
 
 class RecordingSolver:
-    instances: list["RecordingSolver"] = []
+    instances: list[RecordingSolver] = []
 
     def __init__(self) -> None:
         self.add_calls: list[tuple[object, ...]] = []

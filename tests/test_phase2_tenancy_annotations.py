@@ -22,7 +22,6 @@ from app.storage.sqlite import (
 from app.storage.tenant import TenantScopedRepository
 from app.verifier.alignment import AlignmentStatus
 from app.verifier.models import Finding
-
 from phase2_storage_support import (
     make_annotation_project,
     make_benchmark_cases,
