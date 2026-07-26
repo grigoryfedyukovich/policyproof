@@ -305,7 +305,7 @@ class PostgresRepository(SQLiteRepository):
             ) from error
         self.path = dsn
         self._lock = threading.RLock()
-        raw = psycopg.connect(dsn, row_factory=dict_row)
+        raw = psycopg.connect(dsn, row_factory=dict_row, connect_timeout=10)
         self._connection = _PsycopgCompatConnection(raw)  # type: ignore[assignment]
         self._audit_chain_cache = None
         self._audit_verified_sequence = 0
@@ -320,7 +320,9 @@ class PostgresRepository(SQLiteRepository):
         # Commit the session-level setting immediately so initialization never
         # leaves the connection idle in a transaction.
         with self._connection:
-            self._connection.execute("SELECT set_config('policyproof.bypass_rls', 'on', false)")
+            self._connection.execute(
+                "SELECT set_config('policyproof.bypass_rls', 'on', false)"
+            )
 
     def _init_schema(self) -> None:
         migration_root = Path(__file__).parent / "migrations" / "postgres"

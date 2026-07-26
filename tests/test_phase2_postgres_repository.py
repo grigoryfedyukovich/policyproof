@@ -73,24 +73,12 @@ class _RawConnection:
     ("sql", "expected"),
     [
         ("SELECT * FROM items WHERE id = ?", "SELECT * FROM items WHERE id = %s"),
-        (
-            "SELECT '?' AS literal, value FROM items WHERE id = ?",
-            "SELECT '?' AS literal, value FROM items WHERE id = %s",
-        ),
+        ("SELECT '?' AS literal, value FROM items WHERE id = ?", "SELECT '?' AS literal, value FROM items WHERE id = %s"),
         ('SELECT "?" FROM items WHERE id = ?', 'SELECT "?" FROM items WHERE id = %s'),
-        (
-            "SELECT $$?$$, value FROM items WHERE id = ?",
-            "SELECT $$?$$, value FROM items WHERE id = %s",
-        ),
-        (
-            "SELECT $body$?$body$, value FROM items WHERE id = ?",
-            "SELECT $body$?$body$, value FROM items WHERE id = %s",
-        ),
+        ("SELECT $$?$$, value FROM items WHERE id = ?", "SELECT $$?$$, value FROM items WHERE id = %s"),
+        ("SELECT $body$?$body$, value FROM items WHERE id = ?", "SELECT $body$?$body$, value FROM items WHERE id = %s"),
         ("SELECT 1 -- ?\nWHERE value = ?", "SELECT 1 -- ?\nWHERE value = %s"),
-        (
-            "SELECT /* ? */ value FROM items WHERE id = ?",
-            "SELECT /* ? */ value FROM items WHERE id = %s",
-        ),
+        ("SELECT /* ? */ value FROM items WHERE id = ?", "SELECT /* ? */ value FROM items WHERE id = %s"),
         (
             "INSERT OR IGNORE INTO items (id, value) VALUES (?, ?);",
             "INSERT INTO items (id, value) VALUES (%s, %s) ON CONFLICT DO NOTHING",
@@ -168,9 +156,7 @@ def test_packaged_migrations_split_without_breaking_procedural_blocks() -> None:
     }
     rls_statements = statements["0003_tenant_rls.sql"]
     assert any("DO $$" in statement and "FOR item IN" in statement for statement in rls_statements)
-    assert any(
-        "CREATE OR REPLACE FUNCTION policyproof_owns" in statement for statement in rls_statements
-    )
+    assert any("CREATE OR REPLACE FUNCTION policyproof_owns" in statement for statement in rls_statements)
     assert all(statement.strip() for values in statements.values() for statement in values)
 
 
@@ -346,7 +332,7 @@ def _live_postgres_dsn() -> str:
 def live_postgres_repository() -> Iterator[PostgresRepository]:
     dsn = _live_postgres_dsn()
     psycopg = pytest.importorskip("psycopg")
-    with psycopg.connect(dsn, autocommit=True) as connection:
+    with psycopg.connect(dsn, autocommit=True, connect_timeout=10) as connection:
         database_name = connection.execute("SELECT current_database()").fetchone()[0]
         if "test" not in str(database_name).lower():
             pytest.fail("refusing to reset a PostgreSQL database whose name lacks 'test'")
@@ -395,9 +381,7 @@ def _install_rls_test_role(repository: PostgresRepository) -> str:
             END $$"""
         )
         raw.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
-        raw.execute(
-            f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}"
-        )
+        raw.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")
         raw.execute(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {role}")
         raw.execute(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO {role}")
     return role
@@ -497,6 +481,7 @@ def test_live_postgres_concurrent_lease_returns_one_unique_job(
                 executor.map(
                     lambda pair: lease(*pair),
                     ((first, "worker-a"), (second, "worker-b")),
+                    timeout=15,
                 )
             )
     finally:
