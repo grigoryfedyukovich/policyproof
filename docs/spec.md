@@ -1481,7 +1481,7 @@ The normative requirements for human-adjudicated benchmark splits, release attes
 
 ## 23. Checkpoint 0.10 enterprise operations and multi-tenancy
 
-The normative requirements for OIDC integration, enforced row-level security, isolated evaluation workers, and enterprise deployment posture are defined in `spec_0.10.0.md`, with supporting detail in `checkpoint_0.10_architecture.md` and `checkpoint_0.10_operations.md`. Section 19 above (checkpoint 0.6) covers the earlier, narrower tenancy and isolation design; `spec_0.10.0.md` supersedes it for enterprise deployments.
+The normative requirements for OIDC integration, enforced row-level security, isolated evaluation workers, and enterprise deployment posture are defined in `spec_0.10.0.md`. Section 19 above (checkpoint 0.6) covers the earlier, narrower tenancy and isolation design; `spec_0.10.0.md` supersedes it for enterprise deployments.
 
 ## 24. Checkpoint 0.11 live LLM provider integration
 
@@ -1489,4 +1489,4 @@ None of §5-9 above describe live LLM provider integration -- it did not exist w
 
 ## 25. Skill Verification
 
-Skill Verification -- rule-kind semantics, trace/package referential integrity, and corpus/benchmark path sandboxing for the skill-verification evaluation surface (`app.skill_verification.*`) -- is a substantial subsystem with no mention anywhere in §1-20 above; it is not a refinement of an earlier section, but an addition. It is fully specified in `skill_verification_spec.md`, with delivery sequencing in `skill_verification_implementation_plan.md`.
+Skill Verification -- rule-kind semantics, trace/package referential integrity, and corpus/benchmark path sandboxing for the skill-verification evaluation surface (`app.skill_verification.*`) -- is a substantial subsystem with no mention anywhere in §1-20 above; it is not a refinement of an earlier section, but an addition. It is fully specified in `skill_verification_spec.md`. The implementation plan that sequenced its delivery has been removed now that the subsystem it planned is shipped and tested (`app/skill_verification/*.py`, `tests/test_phase4_skill_semantics_integrity.py`).

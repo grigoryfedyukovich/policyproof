@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Removed 36 historical documentation files from `docs/`: 33 per-checkpoint report/architecture/operations/review-remediation files (0.2 through 0.11.5), the 0.11.5 migration notes, `implementation_status.md`, and `skill_verification_implementation_plan.md` (a delivery plan for a subsystem that has since shipped and is fully tested). `docs/index.md` was rewritten to match -- all now-dead links removed, and three previously-unlinked-but-current docs added (`policyproof_spec_0.5.0.md`, `local_review_workspace_tutorial.md`, `policyproof_vs_arc_analysis.md`). `git log` remains the record of the removed history; nothing here was normatively load-bearing, per `tests/test_checkpoint_0101_docs.py::test_required_completion_documents_exist_and_are_nontrivial`, which enumerates the 8 docs considered required and was used as the basis for what to keep.
+
 ## 0.11.5
 
 - Added 220 deterministic Phase-4 tests covering policy corpus integrity, benchmark governance, annotation and adjudication models, live-certification drift, release attestations, all 20 Skill Verification rule kinds, execution-trace integrity, and SkillDSL translator binding.
@@ -9,7 +13,7 @@
 - Strengthened Skill Verification corpus referential integrity across packages, traces, translator outputs, deterministic vectors, translator identity, and target rules.
 - Corrected stale runtime-version assertions in legacy API checkpoint tests.
 - Expanded collection from 689 to 909 tests.
-- Reconciled the LLM provider subsystem with a branch that had independently re-implemented checkpoint 0.11.1: adopted request-ID tracing, per-call latency metadata, client-level request timeouts, disabled SDK-level auto-retry (retry is application-level only), a generic `CachingStructuredOutputProvider` decorator, and `LLMSettings` validation (header-name format, `base_url` scheme, required key when enabled). Retained this branch's more robust immutable API-route (re-)installation in `create_app`. See `docs/checkpoint_0.11.5_migration_notes.md`.
+- Reconciled the LLM provider subsystem with a branch that had independently re-implemented checkpoint 0.11.1: adopted request-ID tracing, per-call latency metadata, client-level request timeouts, disabled SDK-level auto-retry (retry is application-level only), a generic `CachingStructuredOutputProvider` decorator, and `LLMSettings` validation (header-name format, `base_url` scheme, required key when enabled). Retained this branch's more robust immutable API-route (re-)installation in `create_app`.
 
 ## 0.11.4
 

@@ -142,7 +142,7 @@ policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
   --secret "$POLICYPROOF_AUTH_SECRET"
 ```
 
-Enterprise identity, RLS, OCR, and embedding operations are in `docs/checkpoint_0.10_operations.md`; benchmark governance is specified in `docs/spec_0.8.0.md`; blind human evaluation and release attestation are specified in `docs/spec_0.9.0.md`.
+Enterprise identity, RLS, OCR, and embedding operations are specified in `docs/spec_0.10.0.md`; benchmark governance is specified in `docs/spec_0.8.0.md`; blind human evaluation and release attestation are specified in `docs/spec_0.9.0.md`.
 
 For optional live structured-output calls:
 
@@ -202,7 +202,7 @@ The repository includes a deterministic pre-empirical corpus under `evals/skill_
 - 1,200 deterministic verification vectors;
 - all 20 initial SkillDSL rule kinds.
 
-These assets test engineering contracts and do not establish live-model or real-agent performance. The normative design and phased implementation plan are in `docs/skill_verification_spec.md` and `docs/skill_verification_implementation_plan.md`.
+These assets test engineering contracts and do not establish live-model or real-agent performance. The normative design is in `docs/skill_verification_spec.md`; the phased implementation plan that delivered it has been removed now that the subsystem is shipped and tested.
 
 ```bash
 policyproof verify-skill-corpus evals/skill_corpus
