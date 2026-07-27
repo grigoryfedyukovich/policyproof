@@ -222,126 +222,18 @@ Expected results:
 - source-span cards below the button;
 - the template, diagnostics, and build controls become enabled.
 
-Record:
-
-```text
-document_id
-span_id
-```
-
-You need both for the live formalization request.
+The page keeps track of the document ID and every span ID for you now --
+you don't need to copy them down by hand for the button-based flow in Part D
+below. They're only worth recording if you plan to use the raw `/docs`
+endpoint directly instead (see the "Using `/docs` directly" box in Part D).
 
 Do not use the generated skeleton as a real proposal. It intentionally contains a blocking ambiguity.
 
 ---
 
-# Part D — Generate a proposal with the live LLM
+# Part D — Create the build, then generate a proposal with the live LLM
 
-## 10. Open the live formalization endpoint
-
-In `/docs`, find:
-
-```text
-POST /api/policy-units/formalize-live
-```
-
-Click **Try it out**.
-
-Use the exact document and span IDs shown in section 1:
-
-```json
-{
-  "document_id": "doc_REPLACE_ME",
-  "span_ids": [
-    "span_REPLACE_ME"
-  ],
-  "proposal_id": "proposal_sample_001",
-  "proposer_id": "reviewer@example.com",
-  "base_policy_model": null
-}
-```
-
-Click **Execute**.
-
-## 11. Interpret the response
-
-A successful response has this general shape:
-
-```json
-{
-  "accepted": true,
-  "proposal": {
-    "schema_version": "0.2",
-    "proposal_id": "proposal_sample_001",
-    "proposer_id": "reviewer@example.com",
-    "document_id": "doc_...",
-    "span_ids": ["span_..."],
-    "declarations": [],
-    "rules": [],
-    "ambiguities": [],
-    "unsupported_fragments": []
-  },
-  "diagnostics": [],
-  "provisional_policy_model": {},
-  "provider_result": {}
-}
-```
-
-Copy only the object under:
-
-```text
-proposal
-```
-
-Do not copy the complete response object containing:
-
-```text
-accepted
-diagnostics
-provisional_policy_model
-provider_result
-```
-
-## 12. Paste the proposal into section 2
-
-Replace `{}` in **PolicyUnitEnvelope JSON** with the copied proposal object.
-
-Click:
-
-```text
-Run deterministic diagnostics
-```
-
-The desired result is:
-
-```text
-Accepted: no blocking diagnostics.
-```
-
-The source span should also be highlighted according to the proposal's provenance ranges.
-
-### When diagnostics reject the proposal
-
-Do not proceed until blocking errors are resolved.
-
-Common causes:
-
-- incorrect `document_id`;
-- the proposal omits the current `span_id`;
-- a source range extends beyond the span;
-- an undeclared symbol is referenced;
-- arithmetic types are incompatible;
-- the proposal contains a blocking ambiguity;
-- the proposal contains an unsupported fragment;
-- declarations are duplicated or incompatible.
-
-The LLM output is only a proposal. Deterministic validation decides whether it enters the build.
-
----
-
-# Part E — Create and complete the build
-
-## 13. Create the persisted build
+## 10. Create the persisted build
 
 In section 3, use:
 
@@ -368,11 +260,109 @@ Expected output:
 - a build ID such as `build_...`;
 - one job per source span;
 - every job initially marked `PENDING`;
-- the proposal-submission button becomes enabled.
+- **Generate proposal with live LLM** and **Submit proposal to first pending span** both become enabled.
 
 Record the build ID.
 
-## 14. Submit the accepted proposal
+## 11. Generate a proposal with the live LLM
+
+Click:
+
+```text
+Generate proposal with live LLM
+```
+
+This calls `POST /api/policy-units/formalize-live` for you, using the
+document ID and the first pending job's span ID automatically -- there's
+nothing to copy or paste. If the provider accepts the result, the
+**PolicyUnitEnvelope JSON** box in section 2 is filled in automatically and
+the status turns green: *"Live proposal accepted -- review it below, then
+submit it to this span."*
+
+The button does not submit anything on its own. Read what's in the box
+first. The LLM's output is a proposal, never solver authority -- a human
+still decides whether it goes any further, the same as if you'd pasted it in
+by hand.
+
+### Using `/docs` directly instead
+
+You don't need this for the normal walkthrough, but it's useful if you want
+to see the raw request and response, or to script this step. In `/docs`,
+find `POST /api/policy-units/formalize-live`, click **Try it out**, and use
+the document ID and span ID you recorded in Part C:
+
+```json
+{
+  "document_id": "doc_REPLACE_ME",
+  "span_ids": [
+    "span_REPLACE_ME"
+  ],
+  "proposal_id": "proposal_sample_001",
+  "proposer_id": "reviewer@example.com",
+  "base_policy_model": null
+}
+```
+
+Click **Execute**. A successful response has this general shape:
+
+```json
+{
+  "accepted": true,
+  "proposal": {
+    "schema_version": "0.2",
+    "proposal_id": "proposal_sample_001",
+    "proposer_id": "reviewer@example.com",
+    "document_id": "doc_...",
+    "span_ids": ["span_..."],
+    "declarations": [],
+    "rules": [],
+    "ambiguities": [],
+    "unsupported_fragments": []
+  },
+  "diagnostics": [],
+  "provisional_policy_model": {},
+  "provider_result": {}
+}
+```
+
+Copy only the object under `proposal` into the **PolicyUnitEnvelope JSON**
+box in section 2 -- not the complete response containing `accepted`,
+`diagnostics`, `provisional_policy_model`, and `provider_result`.
+
+## 12. When the proposal isn't accepted
+
+Whichever path you used, run:
+
+```text
+Run deterministic diagnostics
+```
+
+The desired result is:
+
+```text
+Accepted: no blocking diagnostics.
+```
+
+The source span should also be highlighted according to the proposal's provenance ranges.
+
+Do not proceed until blocking errors are resolved. Common causes:
+
+- incorrect `document_id`;
+- the proposal omits the current `span_id`;
+- a source range extends beyond the span;
+- an undeclared symbol is referenced;
+- arithmetic types are incompatible;
+- the proposal contains a blocking ambiguity;
+- the proposal contains an unsupported fragment;
+- declarations are duplicated or incompatible.
+
+The LLM output is only a proposal. Deterministic validation decides whether it enters the build.
+
+---
+
+# Part E — Submit and complete the build
+
+## 13. Submit the accepted proposal
 
 Ensure that the proposal currently shown in section 2 belongs to the first non-accepted span.
 
@@ -396,23 +386,17 @@ REPAIR_REQUIRED
 
 the common cause is that the proposal's `span_ids` did not include the exact job span.
 
-## 15. Repeat for every remaining span
+## 14. Repeat for every remaining span
 
 For each remaining job:
 
-1. Copy the pending job's `span_id`.
-2. Call `POST /api/policy-units/formalize-live`.
-3. Use a unique proposal ID:
-
-```text
-proposal_sample_002
-proposal_sample_003
-```
-
-4. Paste only the returned `proposal`.
-5. Run deterministic diagnostics.
-6. Confirm acceptance.
-7. Click **Submit proposal to first pending span**.
+1. Click **Generate proposal with live LLM** again -- it automatically
+   targets whichever span is still pending, so there's nothing to copy
+   between spans either. (Using `/docs` instead, give each call a unique
+   proposal ID, e.g. `proposal_sample_002`, `proposal_sample_003`, and copy
+   only the returned `proposal` into section 2 as before.)
+2. Run deterministic diagnostics and confirm acceptance.
+3. Click **Submit proposal to first pending span**.
 
 When all jobs are accepted, the build should become:
 
@@ -426,7 +410,7 @@ The **Compose accepted units** button then becomes enabled.
 
 # Part F — Compose the policy
 
-## 16. Compose accepted units
+## 15. Compose accepted units
 
 Click:
 
@@ -510,7 +494,7 @@ Proceed only after the build returns:
 COMPOSED
 ```
 
-## 17. Create the draft version
+## 16. Create the draft version
 
 Click:
 
@@ -532,7 +516,7 @@ Copy and retain that ID.
 
 # Part G — Review every target
 
-## 18. Load the version
+## 17. Load the version
 
 Click:
 
@@ -546,7 +530,7 @@ The page displays review targets for:
 - rules;
 - other reviewable declarations, when present.
 
-## 19. Review each target
+## 18. Review each target
 
 Before recording any decision, set the two fields above the target list:
 
@@ -616,7 +600,7 @@ if [[ -n "${POLICYPROOF_TOKEN:-}" ]]; then
 fi
 ```
 
-## 20. Retrieve the policy model
+## 19. Retrieve the policy model
 
 ```bash
 curl -fsS "${AUTH[@]}" \
@@ -632,7 +616,7 @@ jq '.version.policy_model' \
   > /tmp/policyproof-model.json
 ```
 
-## 21. Generate deterministic rule tests
+## 20. Generate deterministic rule tests
 
 Create the request:
 
@@ -675,7 +659,7 @@ The desired result includes:
 }
 ```
 
-## 22. Create an active mandatory suite
+## 21. Create an active mandatory suite
 
 Extract the generated test cases:
 
@@ -718,7 +702,7 @@ SUITE_ID="$(jq -r '.suite_id' /tmp/policyproof-suite.json)"
 echo "$SUITE_ID"
 ```
 
-## 23. Execute the suite
+## 22. Execute the suite
 
 ```bash
 curl -fsS "${AUTH[@]}" \
@@ -763,7 +747,7 @@ The suite-level result must be:
 
 # Part I — Evaluate readiness and publish
 
-## 24. Return to the review page
+## 23. Return to the review page
 
 Click:
 
@@ -792,7 +776,7 @@ Blocking issues: 0
 
 When ready, the publish button becomes enabled.
 
-## 25. Publish
+## 24. Publish
 
 Click:
 
@@ -812,7 +796,7 @@ The publish button becomes disabled again because the version is immutable.
 
 # Part J — Verify the published result
 
-## 26. List versions
+## 25. List versions
 
 ```bash
 curl -fsS "${AUTH[@]}" \
@@ -834,7 +818,7 @@ Expected status:
 }
 ```
 
-## 27. Verify the audit chain
+## 26. Verify the audit chain
 
 ```bash
 curl -fsS "${AUTH[@]}" \

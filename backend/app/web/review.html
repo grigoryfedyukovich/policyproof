@@ -97,6 +97,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       </div>
       <div class="row">
         <button type="button" id="createBuildButton" disabled>Create resumable build</button>
+        <button type="button" id="generateLiveButton" class="secondary" disabled>Generate proposal with live LLM</button>
         <button type="button" id="submitSpanButton" class="secondary" disabled>Submit proposal to first pending span</button>
       </div>
       <div class="row">
@@ -168,6 +169,7 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
       setStatus(byId("buildStatus"), `${build.build_id}\nStatus: ${build.status}`,
         build.status === "COMPOSED" ? "success" : build.status === "REVIEW_REQUIRED" ? "error" : "");
       byId("submitSpanButton").disabled = !build.jobs.some(job => job.status !== "ACCEPTED");
+      byId("generateLiveButton").disabled = !build.jobs.some(job => job.status !== "ACCEPTED");
       byId("composeButton").disabled = build.status !== "READY_TO_COMPOSE";
       byId("createVersionButton").disabled = !build.composition || build.status === "REVIEW_REQUIRED";
       if (build.composition) {
@@ -319,6 +321,47 @@ Seniors older than 65 receive a 40% discount.</textarea></label>
         if (!response.ok) throw new Error(JSON.stringify(body));
         renderBuild(body);
       } catch (error) { setStatus(byId("buildStatus"), String(error), "error"); }
+    });
+
+    byId("generateLiveButton").addEventListener("click", async () => {
+      if (!state.build) return;
+      const job = state.build.jobs.find(item => item.status !== "ACCEPTED");
+      if (!job) return;
+      setStatus(byId("buildStatus"), "Calling the configured live LLM provider…");
+      const diagnosticsContainer = byId("diagnostics");
+      diagnosticsContainer.innerHTML = "";
+      try {
+        const response = await apiFetch("/api/policy-units/formalize-live", {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify({
+            document_id: state.document.document_id,
+            span_ids: [job.span_id],
+            proposal_id: `proposal_live_${job.span_id}_${Date.now()}`,
+            proposer_id: byId("buildActor").value,
+            base_policy_model: null
+          })
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(JSON.stringify(body));
+        for (const diagnostic of body.diagnostics ?? []) {
+          const item = document.createElement("div");
+          item.className = `diagnostic ${diagnostic.severity}`;
+          const hint = diagnostic.suggested_action ? `<div style="margin-top:4px">${diagnostic.suggested_action}</div>` : "";
+          item.innerHTML = `<strong>${diagnostic.code}</strong> · <code>${diagnostic.path}</code><div>${diagnostic.message}</div>${hint}`;
+          diagnosticsContainer.appendChild(item);
+        }
+        if (body.accepted && body.proposal) {
+          // Fills the box below for you to review -- it does not submit on
+          // its own. The LLM's output is a proposal, never solver authority
+          // (see ADR-001): a human still decides whether to send it on.
+          byId("proposalText").value = JSON.stringify(body.proposal, null, 2);
+          setStatus(byId("buildStatus"), "Live proposal accepted -- review it below, then submit it to this span.", "success");
+        } else {
+          setStatus(byId("buildStatus"), "The live provider's proposal was not accepted -- see diagnostics below. The proposal box was left unchanged.", "error");
+        }
+      } catch (error) {
+        setStatus(byId("buildStatus"), String(error), "error");
+      }
     });
 
     byId("submitSpanButton").addEventListener("click", async () => {
