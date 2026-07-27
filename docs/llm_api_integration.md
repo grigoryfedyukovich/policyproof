@@ -51,6 +51,8 @@ export OPENAI_API_KEY_HEADER='api-key'
 
 Store keys in an environment injector or secret manager. Do not place them in policy documents, request bodies, source control, logs, or verification bundles.
 
+PolicyProof auto-loads a local `.env` file from the current working directory when the CLI or app starts, so you can keep these values out of your shell profile. Restart the process after editing the file.
+
 ## Status
 
 ```bash

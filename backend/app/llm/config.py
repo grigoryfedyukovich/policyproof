@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from typing import Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -11,6 +12,20 @@ _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&\'*+.^_`|~-]+$")
 
 class LLMConfigurationError(RuntimeError):
     """Stable configuration failure for optional live LLM access."""
+
+
+def _load_env_file(path: Path) -> None:
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip())
+
+
+_load_env_file(Path.cwd() / ".env")
 
 
 def _parse_literal_env[T: str](name: str, default: str, allowed: tuple[T, ...]) -> T:

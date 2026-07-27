@@ -520,6 +520,13 @@ Recommended order:
 11. deployment configuration.
 12. backup, restore, and migration drills.
 
+### Local live-provider configuration
+
+- When a repository ships a checked-in `.env.example`, keep the real `.env` local and untracked.
+- Prefer startup code that loads the local `.env` before app state is constructed, while still letting explicit shell exports override file values.
+- If one OpenAI-compatible gateway rejects a structured-output parameter set with a `gateway_request`-style failure, compare the exact request shape before changing credentials or model names.
+- Preserve JSON validation and deterministic intake even when the provider falls back to a less opinionated chat-completions path.
+
 Security-sensitive endpoints must declare permissions explicitly at the route level. Avoid path-string permission inference.
 
 For server-side file operations, use a configured sandbox root and reject:

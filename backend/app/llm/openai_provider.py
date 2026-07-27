@@ -53,6 +53,12 @@ def _is_transient(error: Exception) -> bool:
     return isinstance(error, (TimeoutError, ConnectionError, OSError))
 
 
+def _is_gateway_request_error(error: Exception) -> bool:
+    status = getattr(error, "status_code", None)
+    message = str(error).casefold()
+    return status == 400 or "invalid_request" in message or "unsupported parameter" in message
+
+
 class OpenAIAPIKeyStructuredProvider:
     """OpenAI-compatible API-key provider adapted from ScheduleProof's transport.
 
@@ -132,26 +138,41 @@ class OpenAIAPIKeyStructuredProvider:
             **payload,
             "output_schema": schema.model_json_schema(),
         }
+
+        def parse_response(response: object) -> tuple[T, object]:
+            choices = getattr(response, "choices", None)
+            if not choices:
+                raise ValueError("Chat Completions returned no choices")
+            content = getattr(getattr(choices[0], "message", None), "content", None)
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("Chat Completions returned empty JSON")
+            return schema.model_validate_json(content), response
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {
+                "role": "user",
+                "content": json.dumps(chat_payload, ensure_ascii=False),
+            },
+        ]
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model_name,
+                messages=messages,
+                response_format={"type": "json_object"},
+                max_completion_tokens=max_output_tokens,
+                extra_headers=self._headers(request_id),
+            )
+            return parse_response(response)
+        except Exception as error:
+            if not _is_gateway_request_error(error):
+                raise
         response = self.client.chat.completions.create(
             model=self.model_name,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "user",
-                    "content": json.dumps(chat_payload, ensure_ascii=False),
-                },
-            ],
-            response_format={"type": "json_object"},
-            max_completion_tokens=max_output_tokens,
+            messages=messages,
             extra_headers=self._headers(request_id),
         )
-        choices = getattr(response, "choices", None)
-        if not choices:
-            raise ValueError("Chat Completions returned no choices")
-        content = getattr(getattr(choices[0], "message", None), "content", None)
-        if not isinstance(content, str) or not content.strip():
-            raise ValueError("Chat Completions returned empty JSON")
-        return schema.model_validate_json(content), response
+        return parse_response(response)
 
     def generate(
         self,

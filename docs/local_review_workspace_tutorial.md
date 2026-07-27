@@ -88,6 +88,8 @@ Do not put the API key into:
 
 The server reads the key from its environment.
 
+PolicyProof also auto-loads a local `.env` file from the current working directory at startup, so restarting the app or CLI is enough after editing it.
+
 ## 6. Start PolicyProof
 
 ```bash

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import importlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -9,6 +11,7 @@ from app.documents.normalization import normalize_document
 from app.dsl.ast import SourceRef, UnsupportedFragment
 from app.dsl.hashes import module_semantic_hash
 from app.examples import demo_claims, park_policy
+from app.llm import config as llm_config
 from app.llm.cache import CachingStructuredOutputProvider
 from app.llm.config import LLMSettings
 from app.llm.openai_provider import OpenAIAPIKeyStructuredProvider, create_openai_provider
@@ -47,6 +50,28 @@ class FakeChatCompletions:
 
     def create(self, **kwargs: Any) -> object:
         self.calls.append(kwargs)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))],
+            model="chat-model",
+            id="chat-response",
+            _request_id="chat-request",
+            usage={"input_tokens": 10, "output_tokens": 4},
+        )
+
+
+class GatewayRejectingChatCompletions:
+    def __init__(self, content: str) -> None:
+        self.content = content
+        self.calls: list[dict[str, Any]] = []
+        self._failed_once = False
+
+    def create(self, **kwargs: Any) -> object:
+        self.calls.append(kwargs)
+        if not self._failed_once:
+            self._failed_once = True
+            error = RuntimeError("unsupported parameter: response_format")
+            error.status_code = 400  # type: ignore[attr-defined]
+            raise error
         return SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))],
             model="chat-model",
@@ -138,6 +163,42 @@ def test_llm_settings_are_explicit_opt_in_and_secret_safe(monkeypatch: pytest.Mo
     assert secret not in configured.model_dump_json()
 
 
+def test_llm_settings_auto_loads_local_env_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "\n".join(
+            [
+                "POLICYPROOF_LLM_PROVIDER=openai",
+                "OPENAI_API_KEY=sk-local-env",
+                "OPENAI_MODEL=gpt-test-local",
+                "OPENAI_API_MODE=chat_completions",
+                "POLICYPROOF_LLM_CACHE_ENABLED=false",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    for name in (
+        "POLICYPROOF_LLM_PROVIDER",
+        "OPENAI_API_KEY",
+        "OPENAI_MODEL",
+        "OPENAI_API_MODE",
+        "POLICYPROOF_LLM_CACHE_ENABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    reloaded = importlib.reload(llm_config)
+    settings = reloaded.LLMSettings.from_env()
+    assert settings.enabled
+    assert settings.api_key_value == "sk-local-env"
+    assert settings.model == "gpt-test-local"
+    assert settings.api_mode == "chat_completions"
+    assert settings.cache_enabled is False
+
+
 def test_responses_mode_uses_typed_parse_and_metadata() -> None:
     responses = FakeResponses([_response()])
     client = SimpleNamespace(responses=responses)
@@ -186,6 +247,29 @@ def test_chat_mode_supplies_schema_and_validates_json() -> None:
     request_payload = json.loads(chat.calls[0]["messages"][1]["content"])
     assert request_payload["output_schema"] == TinyEnvelope.model_json_schema()
     assert chat.calls[0]["response_format"] == {"type": "json_object"}
+
+
+def test_chat_mode_falls_back_when_gateway_rejects_structured_parameters() -> None:
+    chat = GatewayRejectingChatCompletions(TinyEnvelope(value="fallback-ok").model_dump_json())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=client,
+        model_name="test-model",
+        api_mode="chat_completions",
+        max_attempts=1,
+        sleep=lambda _: None,
+    )
+    result = provider.generate(
+        schema=TinyEnvelope,
+        system_prompt="Return JSON.",
+        payload={"input": "hello"},
+        max_output_tokens=100,
+    )
+    assert result.parsed.value == "fallback-ok"
+    assert len(chat.calls) == 2
+    assert "response_format" in chat.calls[0]
+    assert "response_format" not in chat.calls[1]
+    assert "max_completion_tokens" not in chat.calls[1]
 
 
 def test_provider_retries_one_transient_failure() -> None:
