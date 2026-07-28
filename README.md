@@ -153,6 +153,14 @@ export OPENAI_MODEL='gpt-5.6'
 policyproof llm-status
 ```
 
+Or, against a local model with no API key, via [Ollama](https://ollama.com):
+
+```bash
+export POLICYPROOF_LLM_PROVIDER=ollama
+ollama serve
+policyproof llm-status
+```
+
 See [`docs/llm_api_integration.md`](docs/llm_api_integration.md). The key is read only from the server environment; live output still passes the existing typed intake and solver pipeline.
 
 ## Local synthetic corpus

@@ -42,17 +42,27 @@ def _parse_literal_env[T: str](name: str, default: str, allowed: tuple[T, ...]) 
     return cast(T, value)
 
 
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
+DEFAULT_OLLAMA_MODEL = "llama3.1"
+DEFAULT_OLLAMA_API_KEY = "ollama"
+
+
 class LLMSettings(BaseModel):
     """Environment-backed settings for the live structured-output provider.
 
     Live access is deliberately opt-in. Merely having an API key in the process
     environment does not enable outbound model calls; deployments must also set
-    ``POLICYPROOF_LLM_PROVIDER=openai``.
+    ``POLICYPROOF_LLM_PROVIDER=openai`` or ``POLICYPROOF_LLM_PROVIDER=ollama``.
+
+    ``ollama`` targets a local Ollama instance through its OpenAI-compatible
+    ``/v1`` surface (chat completions only; Ollama does not implement the
+    Responses API), mirroring the ``--ollama`` mode of the reference LLM
+    terminal module. No real API key is required for this provider.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    provider: Literal["disabled", "openai"] = "disabled"
+    provider: Literal["disabled", "openai", "ollama"] = "disabled"
     api_key: SecretStr | None = None
     model: str = "gpt-5.6"
     base_url: str | None = None
@@ -67,16 +77,29 @@ class LLMSettings(BaseModel):
 
     @classmethod
     def from_env(cls) -> LLMSettings:
+        provider: Literal["disabled", "openai", "ollama"] = _parse_literal_env(
+            "POLICYPROOF_LLM_PROVIDER", "disabled", ("disabled", "openai", "ollama")
+        )
+        api_key: SecretStr | None
+        default_api_mode: Literal["responses", "chat_completions"]
+        if provider == "ollama":
+            api_key = SecretStr(os.getenv("OLLAMA_API_KEY", DEFAULT_OLLAMA_API_KEY))
+            model = os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL).strip()
+            base_url: str | None = os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL)
+            default_api_mode = "chat_completions"
+        else:
+            api_key = SecretStr(value) if (value := os.getenv("OPENAI_API_KEY")) else None
+            model = os.getenv("OPENAI_MODEL", "gpt-5.6").strip()
+            base_url = os.getenv("OPENAI_BASE_URL") or None
+            default_api_mode = "responses"
         return cls(
-            provider=_parse_literal_env(
-                "POLICYPROOF_LLM_PROVIDER", "disabled", ("disabled", "openai")
-            ),
-            api_key=(SecretStr(value) if (value := os.getenv("OPENAI_API_KEY")) else None),
-            model=os.getenv("OPENAI_MODEL", "gpt-5.6").strip(),
-            base_url=os.getenv("OPENAI_BASE_URL") or None,
+            provider=provider,
+            api_key=api_key,
+            model=model,
+            base_url=base_url,
             api_key_header=os.getenv("OPENAI_API_KEY_HEADER") or None,
             api_mode=_parse_literal_env(
-                "OPENAI_API_MODE", "responses", ("responses", "chat_completions")
+                "OPENAI_API_MODE", default_api_mode, ("responses", "chat_completions")
             ),
             timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "12")),
             max_attempts=int(os.getenv("OPENAI_MAX_ATTEMPTS", "2")),
@@ -95,16 +118,18 @@ class LLMSettings(BaseModel):
 
     @property
     def api_key_value(self) -> str:
-        if self.api_key is None:
-            raise LLMConfigurationError("OPENAI_API_KEY is required for the OpenAI provider")
-        return self.api_key.get_secret_value()
+        if self.api_key is not None:
+            return self.api_key.get_secret_value()
+        if self.provider == "ollama":
+            return DEFAULT_OLLAMA_API_KEY
+        raise LLMConfigurationError("OPENAI_API_KEY is required for the OpenAI provider")
 
     @model_validator(mode="after")
     def validate_live_configuration(self) -> LLMSettings:
         if not self.model:
-            raise ValueError("OPENAI_MODEL must not be blank")
+            raise ValueError("model must not be blank")
         if self.base_url is not None and not self.base_url.startswith(("https://", "http://")):
-            raise ValueError("OPENAI_BASE_URL must use http:// or https://")
+            raise ValueError("base_url must use http:// or https://")
         if self.api_key_header is not None and not _HEADER_NAME.fullmatch(self.api_key_header):
             raise ValueError("OPENAI_API_KEY_HEADER must be a valid HTTP header name")
         if self.provider == "openai" and self.api_key is None:

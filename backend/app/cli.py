@@ -163,7 +163,7 @@ def llm_translate_cli(
     provider = create_structured_output_provider_from_env()
     if provider is None:
         raise SystemExit(
-            "live LLM provider is disabled; set POLICYPROOF_LLM_PROVIDER=openai and OPENAI_API_KEY"
+            "live LLM provider is disabled; set POLICYPROOF_LLM_PROVIDER=openai (with OPENAI_API_KEY) or =ollama (with a local Ollama instance running)"
         )
     module = _load_policy_module(policy_model_path)
     service = ClaimTranslationService(provider)
@@ -203,7 +203,7 @@ def llm_verify_cli(
     provider = create_structured_output_provider_from_env()
     if provider is None:
         raise SystemExit(
-            "live LLM provider is disabled; set POLICYPROOF_LLM_PROVIDER=openai and OPENAI_API_KEY"
+            "live LLM provider is disabled; set POLICYPROOF_LLM_PROVIDER=openai (with OPENAI_API_KEY) or =ollama (with a local Ollama instance running)"
         )
     module = _load_policy_module(policy_model_path)
     service = ClaimTranslationService(provider)

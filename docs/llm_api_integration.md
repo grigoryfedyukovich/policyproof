@@ -6,7 +6,7 @@ PolicyProof can call an OpenAI-compatible structured-output endpoint for three t
 - redundant translation followed by solver-backed ensemble verification;
 - source-bound policy-unit formalization.
 
-The integration adapts the transport, retry, metadata, cache, and compatible-gateway patterns from the supplied ScheduleProof LLM terminal module. PolicyProof retains its own closed schemas, semantic-hash bindings, source provenance, deterministic intake, and solver authority.
+Two providers are supported: `openai` (OpenAI or a compatible hosted gateway) and `ollama` (a local Ollama instance, reached through its own OpenAI-compatible surface). The integration adapts the transport, retry, metadata, cache, compatible-gateway, and local-provider patterns from the supplied ScheduleProof LLM terminal module. PolicyProof retains its own closed schemas, semantic-hash bindings, source provenance, deterministic intake, and solver authority.
 
 ## Install
 
@@ -52,6 +52,27 @@ export OPENAI_API_KEY_HEADER='api-key'
 Store keys in an environment injector or secret manager. Do not place them in policy documents, request bodies, source control, logs, or verification bundles.
 
 PolicyProof auto-loads a local `.env` file from the current working directory when the CLI or app starts, so you can keep these values out of your shell profile. Restart the process after editing the file.
+
+### Local models via Ollama
+
+`ollama` is a separate, opt-in provider for a locally running [Ollama](https://ollama.com) instance, reached through its OpenAI-compatible `/v1` surface. This mirrors the `--ollama` mode of the reference LLM terminal module. No real API key is required or sent anywhere:
+
+```bash
+export POLICYPROOF_LLM_PROVIDER=ollama
+ollama serve   # if not already running
+```
+
+Optional settings (shown with their defaults):
+
+```bash
+export OLLAMA_MODEL='llama3.1'
+export OLLAMA_BASE_URL='http://localhost:11434/v1'
+export OLLAMA_API_KEY='ollama'   # placeholder; Ollama does not check it
+```
+
+`OPENAI_TIMEOUT_SECONDS`, `OPENAI_MAX_ATTEMPTS`, `OPENAI_REASONING_EFFORT`, and the `POLICYPROOF_LLM_CACHE_*` settings apply to `ollama` the same way they apply to `openai`. `OPENAI_API_MODE` defaults to `chat_completions` for `ollama` (Ollama does not implement the Responses API); set it explicitly only if a given Ollama version adds Responses-API support.
+
+`policyproof llm-status` and `GET /api/llm/status` report `"provider": "ollama"` and `"credential_source": "server_environment"` once this is active.
 
 ## Status
 

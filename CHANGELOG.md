@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added a local `ollama` LLM provider (`POLICYPROOF_LLM_PROVIDER=ollama`), reached through Ollama's OpenAI-compatible `/v1` surface with no real API key required, mirroring the `--ollama` mode of the reference LLM terminal module. Defaults to `OLLAMA_MODEL=llama3.1`, `OLLAMA_BASE_URL=http://localhost:11434/v1`, and `chat_completions` API mode (Ollama does not implement the Responses API); the existing timeout, retry, cache, and reasoning-effort settings are shared with `openai`. `create_structured_output_provider_from_env`, `GET /api/llm/status`, and `policyproof llm-status` all recognize it.
 - Removed 36 historical documentation files from `docs/`: 33 per-checkpoint report/architecture/operations/review-remediation files (0.2 through 0.11.5), the 0.11.5 migration notes, `implementation_status.md`, and `skill_verification_implementation_plan.md` (a delivery plan for a subsystem that has since shipped and is fully tested). `docs/index.md` was rewritten to match -- all now-dead links removed, and three previously-unlinked-but-current docs added (`policyproof_spec_0.5.0.md`, `local_review_workspace_tutorial.md`, `policyproof_vs_arc_analysis.md`). `git log` remains the record of the removed history; nothing here was normatively load-bearing, per `tests/test_checkpoint_0101_docs.py::test_required_completion_documents_exist_and_are_nontrivial`, which enumerates the 8 docs considered required and was used as the basis for what to keep.
 
 ## 0.11.5

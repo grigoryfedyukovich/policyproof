@@ -14,7 +14,12 @@ from app.examples import demo_claims, park_policy
 from app.llm import config as llm_config
 from app.llm.cache import CachingStructuredOutputProvider
 from app.llm.config import LLMSettings
-from app.llm.openai_provider import OpenAIAPIKeyStructuredProvider, create_openai_provider
+from app.llm.ollama_provider import OllamaStructuredProvider, create_ollama_provider
+from app.llm.openai_provider import (
+    OpenAIAPIKeyStructuredProvider,
+    create_openai_provider,
+    create_structured_output_provider_from_env,
+)
 from app.llm.provider import (
     FixtureStructuredOutputProvider,
     ProviderCallError,
@@ -197,6 +202,94 @@ def test_llm_settings_auto_loads_local_env_file(
     assert settings.model == "gpt-test-local"
     assert settings.api_mode == "chat_completions"
     assert settings.cache_enabled is False
+
+
+def test_ollama_settings_from_env_require_no_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "POLICYPROOF_LLM_PROVIDER",
+        "OPENAI_API_KEY",
+        "OLLAMA_API_KEY",
+        "OLLAMA_MODEL",
+        "OLLAMA_BASE_URL",
+        "OPENAI_API_MODE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "ollama")
+
+    settings = LLMSettings.from_env()
+    assert settings.enabled
+    assert settings.provider == "ollama"
+    assert settings.model == "llama3.1"
+    assert settings.base_url == "http://localhost:11434/v1"
+    assert settings.api_mode == "chat_completions"
+    assert settings.api_key_value == "ollama"
+
+
+def test_ollama_settings_from_env_honor_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_MODEL", "mistral")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://localhost:9999/v1")
+    monkeypatch.setenv("OLLAMA_API_KEY", "local-secret")
+
+    settings = LLMSettings.from_env()
+    assert settings.model == "mistral"
+    assert settings.base_url == "http://localhost:9999/v1"
+    assert settings.api_key_value == "local-secret"
+    assert "local-secret" not in repr(settings)
+
+
+def test_ollama_factory_can_use_injected_client_without_importing_sdk() -> None:
+    settings = LLMSettings(
+        provider="ollama",
+        model="llama3.1",
+        api_mode="chat_completions",
+        cache_enabled=False,
+    )
+    chat = FakeChatCompletions(TinyEnvelope(value="local-ok").model_dump_json())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = create_ollama_provider(settings, client=client)
+    assert isinstance(provider, OllamaStructuredProvider)
+    result = provider.generate(
+        schema=TinyEnvelope,
+        system_prompt="prompt",
+        payload={},
+        max_output_tokens=10,
+    )
+    assert result.parsed.value == "local-ok"
+    assert result.provider == "ollama"
+
+
+def test_ollama_factory_rejects_mismatched_provider() -> None:
+    settings = LLMSettings(provider="openai", api_key="secret", model="test-model")
+    with pytest.raises(Exception, match="provider=ollama"):
+        create_ollama_provider(settings)
+
+
+def test_structured_output_provider_from_env_dispatches_to_ollama(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+    provider = create_structured_output_provider_from_env()
+    assert provider is not None
+    base_provider = getattr(provider, "provider", provider)
+    assert isinstance(base_provider, OllamaStructuredProvider)
+
+
+def test_llm_status_reports_ollama_as_server_environment_credential() -> None:
+    app = create_app(
+        db_path=":memory:",
+        auth_required=False,
+        llm_provider=OllamaStructuredProvider(
+            client=SimpleNamespace(),
+            model_name="llama3.1",
+        ),
+    )
+    with TestClient(app) as client:
+        status = client.get("/api/llm/status").json()
+    assert status["enabled"] is True
+    assert status["provider"] == "ollama"
+    assert status["credential_source"] == "server_environment"
 
 
 def test_responses_mode_uses_typed_parse_and_metadata() -> None:

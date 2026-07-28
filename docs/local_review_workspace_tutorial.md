@@ -78,6 +78,8 @@ export OPENAI_TIMEOUT_SECONDS=30
 export OPENAI_MAX_ATTEMPTS=2
 ```
 
+To review against a local model instead, with no API key, run `ollama serve` and set `POLICYPROOF_LLM_PROVIDER=ollama` (see `docs/llm_api_integration.md`).
+
 Do not put the API key into:
 
 - the review page;

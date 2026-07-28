@@ -286,4 +286,8 @@ def create_structured_output_provider_from_env() -> StructuredOutputProvider | N
     settings = LLMSettings.from_env()
     if not settings.enabled:
         return None
+    if settings.provider == "ollama":
+        from app.llm.ollama_provider import create_ollama_provider
+
+        return create_ollama_provider(settings)
     return create_openai_provider(settings)
