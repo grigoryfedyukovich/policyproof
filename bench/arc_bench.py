@@ -93,167 +93,544 @@ RECOMMENDED_MODELS = ["qwen2.5:14b", "qwen2.5:32b"]
 WEAK_MODEL_PATTERNS = ["coder"]
 WEAK_SIZE_THRESHOLD_B = 10  # models smaller than ~10B are unreliable on this schema
 
-# ── bench-local system prompt ─────────────────────────────────────────────────
-# This replaces the terse 5-line POLICY_UNIT_PROMPT from services.py.
-# It explicitly shows every valid Expr op and two concrete examples so that
-# models which lack schema-following instincts can still pattern-match correctly.
+# ── DSL prompt card (generated from app.dsl.ast) ──────────────────────────────
+# Production LLM calls inject the full Pydantic JSON schema (~8k chars), which
+# confuses local models. The bench uses a human-readable card instead — but the
+# card is *generated* from the live AST (ExprOp, model_fields, SortKind) so it
+# cannot drift from ast.py the way a hand-copied string would.
 #
-# IMPORTANT: this prompt is used for a RAW API call (no output_schema injection).
-# The provider's _chat_generate() appends a full 8,000-char Pydantic JSON schema
-# to the user payload as "output_schema", which contradicts this human-readable
-# prompt and confuses local models. We bypass that entirely — see _raw_formalize().
-BENCH_POLICY_UNIT_PROMPT = """\
-You translate policy text into a PolicyUnitEnvelope JSON object.
+# Narrative framing and worked examples stay hand-written; structural inventory
+# (ops, field shapes, declaration/rule fields) is rendered at call time.
 
-TOP-LEVEL STRUCTURE — return exactly this shape (copy proposal_id, proposer_id,
-document_id, span_ids verbatim from the input; fill declarations and rules):
+# Ops local models often invent that are NOT in ExprOp.
+_HALLUCINATED_OPS = (
+    "len", "list", "in", "iff-then", "if-true", "if",
+    "contains", "all", "any", "exists", "forall",
+)
+
+# Example JSON shapes for each op group — values are illustrative only.
+_EXPR_EXAMPLES: dict[str, list[str]] = {
+    "ref":     ['{"op": "ref",  "symbol_id": "<symbol_id>"}'],
+    "bool":    [
+        '{"op": "bool", "bool_value": true}',
+        '{"op": "bool", "bool_value": false}',
+    ],
+    "int":     ['{"op": "int",  "int_value": 42}'],
+    "real":    ['{"op": "real", "real_value": {"numerator": 3, "denominator": 4}}'],
+    "enum":    ['{"op": "enum", "enum_id": "<eid>", "enum_member": "<member>"}'],
+    "not":     ['{"op": "not",     "arg": <Expr>}'],
+    "and":     ['{"op": "and",     "args": [<Expr>, <Expr>, ...]}   ← args must be non-empty'],
+    "or":      ['{"op": "or",      "args": [<Expr>, <Expr>, ...]}   ← args must be non-empty'],
+    "implies": ['{"op": "implies", "antecedent": <Expr>, "consequent": <Expr>}'],
+    "eq":      ['{"op": "eq",  "left": <Expr>, "right": <Expr>}'],
+    "ne":      ['{"op": "ne",  "left": <Expr>, "right": <Expr>}'],
+    "lt":      ['{"op": "lt",  "left": <Expr>, "right": <Expr>}'],
+    "le":      ['{"op": "le",  "left": <Expr>, "right": <Expr>}'],
+    "gt":      ['{"op": "gt",  "left": <Expr>, "right": <Expr>}'],
+    "ge":      ['{"op": "ge",  "left": <Expr>, "right": <Expr>}'],
+    "add":     ['{"op": "add", "args": [<Expr>, <Expr>, ...]}   ← variadic, non-empty'],
+    "sub":     ['{"op": "sub", "left": <Expr>, "right": <Expr>}'],
+    "mul":     ['{"op": "mul", "args": [<Expr>, <Expr>, ...]}   ← variadic, non-empty'],
+    "div":     ['{"op": "div", "left": <Expr>, "right": <Expr>}'],
+}
+
+
+def _load_ast_types() -> dict[str, Any]:
+    """Import DSL types from the live package (same source the validator uses)."""
+    from app.dsl.ast import (  # noqa: PLC0415
+        Ambiguity,
+        EnumDecl,
+        Expr,
+        ExprOp,
+        Rule,
+        SortKind,
+        SourceRef,
+        SymbolDecl,
+        UnsupportedFragment,
+    )
+    return {
+        "Ambiguity": Ambiguity,
+        "EnumDecl": EnumDecl,
+        "Expr": Expr,
+        "ExprOp": ExprOp,
+        "Rule": Rule,
+        "SortKind": SortKind,
+        "SourceRef": SourceRef,
+        "SymbolDecl": SymbolDecl,
+        "UnsupportedFragment": UnsupportedFragment,
+    }
+
+
+def _expr_op_groups(ExprOp: Any) -> dict[str, list[Any]]:
+    """Classify ops the same way Expr.operation_shape does.
+
+    Returns ordered groups for the prompt card. Any ExprOp member that is not
+    classified is collected under "unclassified" so schema drift is visible.
+    """
+    unary = {ExprOp.NOT}
+    variadic = {ExprOp.AND, ExprOp.OR, ExprOp.ADD, ExprOp.MUL}
+    binary = {
+        ExprOp.EQ, ExprOp.NE, ExprOp.LT, ExprOp.LE,
+        ExprOp.GT, ExprOp.GE, ExprOp.SUB, ExprOp.DIV,
+    }
+    literals = {ExprOp.REF, ExprOp.BOOL, ExprOp.INT, ExprOp.REAL, ExprOp.ENUM}
+    logical = {ExprOp.NOT, ExprOp.AND, ExprOp.OR, ExprOp.IMPLIES}
+    comparison = {ExprOp.EQ, ExprOp.NE, ExprOp.LT, ExprOp.LE, ExprOp.GT, ExprOp.GE}
+    arithmetic = {ExprOp.ADD, ExprOp.SUB, ExprOp.MUL, ExprOp.DIV}
+
+    classified = unary | variadic | binary | literals | {ExprOp.IMPLIES}
+    all_ops = set(ExprOp)
+    unclassified = sorted(all_ops - classified, key=lambda o: o.value)
+
+    def ordered(ops: set[Any]) -> list[Any]:
+        return sorted(ops, key=lambda o: list(ExprOp).index(o))
+
+    return {
+        "literals": ordered(literals),
+        "logical": ordered(logical),
+        "comparison": ordered(comparison),
+        "arithmetic": ordered(arithmetic),
+        "unclassified": unclassified,
+        "unary": unary,
+        "variadic": variadic,
+        "binary": binary,
+    }
+
+
+def render_expr_nodes_card(*, symbol_id_placeholder: str = "<declared symbol_id>") -> str:
+    """Human-readable EXPR NODES section derived from ExprOp + operation_shape."""
+    types = _load_ast_types()
+    ExprOp = types["ExprOp"]
+    groups = _expr_op_groups(ExprOp)
+
+    lines: list[str] = [
+        "═══════════════════════════════════════════════════════════════",
+        "EXPR NODES (closed set from the DSL — use EXACTLY these ops and fields)",
+        "═══════════════════════════════════════════════════════════════",
+        "Every value is an Expr object with an \"op\" field. Never place raw JSON",
+        "values (true, false, 0, 42) directly — always wrap them in the",
+        "corresponding Expr. Each op uses EXACTLY the fields shown.",
+        "",
+    ]
+
+    section_titles = [
+        ("literals", "── Literals ──"),
+        ("logical", "── Logical ──"),
+        ("comparison", "── Comparison (left/right both required) ──"),
+        ("arithmetic", "── Arithmetic ──"),
+    ]
+    for key, title in section_titles:
+        lines.append(title)
+        for op in groups[key]:
+            examples = _EXPR_EXAMPLES.get(op.value)
+            if examples is None:
+                # Fallback: emit a generic shape so new ops are still documented.
+                lines.append(f'  {{"op": "{op.value}", ...}}   ← see Expr.operation_shape')
+                continue
+            for ex in examples:
+                # Specialize the ref placeholder when the caller asks for vocabulary ids.
+                if op.value == "ref" and symbol_id_placeholder != "<declared symbol_id>":
+                    ex = ex.replace("<symbol_id>", symbol_id_placeholder)
+                elif op.value == "ref":
+                    ex = ex.replace("<symbol_id>", "<declared symbol_id>")
+                lines.append(f"  {ex}")
+        lines.append("")
+
+    if groups["unclassified"]:
+        lines.append("── Unclassified (present in ExprOp but not grouped — update renderer) ──")
+        for op in groups["unclassified"]:
+            lines.append(f'  {{"op": "{op.value}", ...}}')
+        lines.append("")
+
+    # Forbidden = common hallucinations minus anything that actually exists.
+    live_ops = {op.value for op in ExprOp}
+    forbidden = [name for name in _HALLUCINATED_OPS if name not in live_ops]
+    lines.append("FORBIDDEN — these ops do not exist in the schema:")
+    lines.append("  " + "  ".join(forbidden))
+
+    return "\n".join(lines)
+
+
+def _field_required(model: Any, name: str) -> bool:
+    field = model.model_fields[name]
+    # Pydantic v2: required if no default and not default_factory.
+    return field.is_required()
+
+
+def _field_inventory(model: Any, *, skip: frozenset[str] = frozenset()) -> str:
+    """Compact required/optional field list from a Pydantic model."""
+    required: list[str] = []
+    optional: list[str] = []
+    for name, field in model.model_fields.items():
+        if name in skip:
+            continue
+        if field.is_required():
+            required.append(name)
+        else:
+            optional.append(name)
+    parts: list[str] = []
+    if required:
+        parts.append("required: " + ", ".join(required))
+    if optional:
+        parts.append("optional: " + ", ".join(optional))
+    return "; ".join(parts) if parts else "(no fields)"
+
+
+def render_declarations_card() -> str:
+    types = _load_ast_types()
+    SymbolDecl = types["SymbolDecl"]
+    EnumDecl = types["EnumDecl"]
+    SortKind = types["SortKind"]
+
+    sort_lines = []
+    for kind in SortKind:
+        if kind.value == "Enum":
+            sort_lines.append(
+                '  {"kind": "Enum", "enum_id": "AgeClass"}   — named enum (must declare the EnumDecl too)'
+            )
+        else:
+            label = {
+                "Bool": "true/false",
+                "Int": "integer",
+                "Real": "rational number",
+            }.get(kind.value, kind.value)
+            sort_lines.append(f'  {{"kind": "{kind.value}"}}                          — {label}')
+
+    sym_req = _field_required(SymbolDecl, "description")
+    desc_note = (
+        '"description" is REQUIRED (non-empty string).'
+        if sym_req
+        else '"description" is optional.'
+    )
+
+    return "\n".join([
+        "═══════════════════════════════════════════════════════════════",
+        "DECLARATIONS",
+        "═══════════════════════════════════════════════════════════════",
+        "Declare every symbol and enum type you use in rules.",
+        "Every symbol referenced by a rule MUST appear in declarations.",
+        "Do not invent \"alias\" decls — only kind \"symbol\" and \"enum\".",
+        "",
+        "Always declare BOTH:",
+        "  • condition symbols (inputs: consent, age, status, …)",
+        "  • at least one outcome/action symbol (the permission or result the",
+        "    policy decides — e.g. may_change_surname, may_apply).",
+        "A module with only condition symbols and no action symbol is incomplete.",
+        "",
+        "── SymbolDecl ──",
+        f'A typed variable. "kind" is always "symbol". {desc_note}',
+        f"Fields ({_field_inventory(SymbolDecl, skip=frozenset({'kind', 'status', 'aliases'}))}):",
+        "  {",
+        '    "kind":        "symbol",',
+        '    "symbol_id":   "has_consent",',
+        '    "name":        "Has consent",',
+        '    "sort":        {"kind": "Bool"},',
+        '    "description": "Whether all parties with parental responsibility have consented.",',
+        '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 45}]',
+        "  }",
+        "",
+        "Sort options (Sort.kind values from the DSL):",
+        *sort_lines,
+        "",
+        "Optional bounds for Int or Real symbols (stringified numbers):",
+        '  "bounds": {"minimum": "0", "maximum": "150"}   — both optional; omit if no bound',
+        "",
+        "── EnumDecl ──",
+        'A named set of values. "kind" is always "enum".',
+        "Members must be non-empty and unique. Declare this BEFORE any SymbolDecl that uses it.",
+        f"Fields ({_field_inventory(EnumDecl, skip=frozenset({'kind'}))}):",
+        "  {",
+        '    "kind":      "enum",',
+        '    "enum_id":   "AgeClass",',
+        '    "name":      "Age class",',
+        '    "members":   ["ADULT", "MINOR", "SENIOR"],',
+        '    "provenance": [{"span_id": "<span_id>", "start": 0, "end": 20}]',
+        "  }",
+    ])
+
+
+def render_rule_card() -> str:
+    types = _load_ast_types()
+    Rule = types["Rule"]
+    return "\n".join([
+        "═══════════════════════════════════════════════════════════════",
+        "RULES",
+        "═══════════════════════════════════════════════════════════════",
+        f"Fields ({_field_inventory(Rule, skip=frozenset({'review_status', 'author'}))}):",
+        "  {",
+        '    "rule_id":    "r-001",',
+        '    "name":       "Human-readable name",',
+        '    "guard":      <Expr>,        ← activation condition; use {"op":"bool","bool_value":true} if always active',
+        '    "exceptions": [ <Expr>, ...],  ← omit or use [] if no exceptions',
+        '    "assertion":  <Expr>,        ← the logical claim this rule makes',
+        '    "provenance": [{"span_id": "<span_id>", "start": 0, "end": 100}]',
+        "  }",
+        "",
+        "The most common assertion shape is implies:",
+        '  IF <antecedent> THEN <consequent>  →  {"op":"implies","antecedent":<Expr>,"consequent":<Expr>}',
+        "",
+        "OUTCOME SYMBOL (mandatory):",
+        "  The policy regulates some action or permission (e.g. may_change_surname,",
+        "  may_apply, discount_applies). You MUST:",
+        "  1. Declare that action as a Bool SymbolDecl.",
+        "  2. Use a ref to that symbol as the consequent of at least one rule.",
+        "  Do NOT use a bare bool literal as the sole consequent of the only rule",
+        "  (e.g. NOT consent IMPLIES false). That names no governed action and the",
+        "  pipeline cannot verify anything.",
+        "  Prefer positive permission form:",
+        "    has_consent  →  may_change_surname",
+        "    NOT has_consent → may_apply_to_court   (when the text says so)",
+    ])
+
+
+def render_ambiguity_card() -> str:
+    types = _load_ast_types()
+    Ambiguity = types["Ambiguity"]
+    return "\n".join([
+        "═══════════════════════════════════════════════════════════════",
+        "AMBIGUITIES (prefer empty unless the text is genuinely ambiguous)",
+        "═══════════════════════════════════════════════════════════════",
+        f"Fields ({_field_inventory(Ambiguity)}):",
+        "  {",
+        '    "ambiguity_id": "a-001",',
+        '    "message":      "<what is unclear>",',
+        '    "blocking":     true,',
+        '    "provenance":   [{"span_id": "<span_id>", "start": 0, "end": 20}]',
+        "  }",
+    ])
+
+
+def render_unsupported_fragment_card() -> str:
+    types = _load_ast_types()
+    UnsupportedFragment = types["UnsupportedFragment"]
+    return "\n".join([
+        "═══════════════════════════════════════════════════════════════",
+        "UNSUPPORTED FRAGMENTS",
+        "═══════════════════════════════════════════════════════════════",
+        "If part of the text cannot be expressed in this schema",
+        "(e.g. quantifiers, procedural steps, free-text references to forms),",
+        "put it here instead of omitting it or inventing operators:",
+        f"Fields ({_field_inventory(UnsupportedFragment, skip=frozenset({'provenance'}))}):",
+        '  {"text": "<verbatim text>", "reason": "<why it cannot be expressed>"}',
+        "",
+        'NOT "fragment" — the field name is "text". Do not invent ops outside the',
+        "Expr set above; put untranslatable text here instead.",
+    ])
+
+
+def render_provenance_card() -> str:
+    return "\n".join([
+        "═══════════════════════════════════════════════════════════════",
+        "PROVENANCE",
+        "═══════════════════════════════════════════════════════════════",
+        "Every SymbolDecl, EnumDecl, and Rule SHOULD carry a provenance list",
+        "pointing back to the span they came from. Use the span_id supplied in",
+        "the input.",
+        '  "provenance": [{"span_id": "<span_id from input>", "start": <int>, "end": <int>}]',
+        "start/end are character offsets within the span text (0-indexed, end >= start).",
+    ])
+
+
+_POLICY_UNIT_WORKED_EXAMPLE = """\
+═══════════════════════════════════════════════════════════════
+PERMISSION PATTERN (consent → action) — preferred shape
+═══════════════════════════════════════════════════════════════
+Policy text: "You need consent of everyone with parental responsibility
+before changing the child's surname. If you cannot get consent, ask the
+court (form C2)."
+
+Declarations must include BOTH a condition and an outcome:
+  has_consent : Bool
+  may_change_surname : Bool          ← outcome (consequent in a rule)
+  may_apply_to_court : Bool          ← alternative path when text allows it
+
+Correct rules (outcome symbols as consequents):
+  has_consent        → may_change_surname
+  NOT has_consent    → may_apply_to_court
+
+WRONG (do not do this — no outcome symbol, pipeline will abort):
+  NOT has_consent → false
+  (a bare bool consequent names no governed action)
+
+Procedural form references (e.g. "use form C2") go in unsupported_fragments.
+
+═══════════════════════════════════════════════════════════════
+WORKED EXAMPLE (full JSON)
+═══════════════════════════════════════════════════════════════
+Policy text: "Seniors (age over 65) may apply for a 40% discount.
+              If a discount applies, a $10 processing fee is charged."
 
 {
   "schema_version": "0.2",
-  "proposal_id":   "<copy from input>",
-  "proposer_id":   "<copy from input>",
-  "document_id":   "<copy from input>",
-  "span_ids":      ["<copy from input>"],
-  "declarations":  [ ... ],
-  "rules":         [ ... ],
-  "ambiguities":   [],
+  "proposal_id":  "<copy>",
+  "proposer_id":  "<copy>",
+  "document_id":  "<copy>",
+  "span_ids":     ["<copy>"],
+  "declarations": [
+    {
+      "kind": "symbol", "symbol_id": "age",
+      "name": "Age", "sort": {"kind": "Int"},
+      "bounds": {"minimum": "0", "maximum": "150"},
+      "description": "Applicant age in years.",
+      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 30}]
+    },
+    {
+      "kind": "symbol", "symbol_id": "is_senior",
+      "name": "Is senior", "sort": {"kind": "Bool"},
+      "description": "Whether the applicant qualifies as a senior (age > 65).",
+      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 30}]
+    },
+    {
+      "kind": "symbol", "symbol_id": "discount_applies",
+      "name": "Discount applies", "sort": {"kind": "Bool"},
+      "description": "Whether a discount is granted.",
+      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 50}]
+    },
+    {
+      "kind": "symbol", "symbol_id": "processing_fee",
+      "name": "Processing fee", "sort": {"kind": "Real"},
+      "description": "Flat fee charged when a discount applies.",
+      "provenance": [{"span_id": "<span_id>", "start": 51, "end": 110}]
+    }
+  ],
+  "rules": [
+    {
+      "rule_id": "r-001", "name": "Senior eligibility",
+      "guard": {"op": "bool", "bool_value": true},
+      "assertion": {
+        "op": "implies",
+        "antecedent": {"op": "gt", "left": {"op": "ref", "symbol_id": "age"},
+                                   "right": {"op": "int", "int_value": 65}},
+        "consequent": {"op": "ref", "symbol_id": "is_senior"}
+      },
+      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 30}]
+    },
+    {
+      "rule_id": "r-002", "name": "Senior discount",
+      "guard": {"op": "bool", "bool_value": true},
+      "assertion": {
+        "op": "implies",
+        "antecedent": {"op": "ref", "symbol_id": "is_senior"},
+        "consequent": {"op": "ref", "symbol_id": "discount_applies"}
+      },
+      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 50}]
+    },
+    {
+      "rule_id": "r-003", "name": "Processing fee when discount applies",
+      "guard": {"op": "bool", "bool_value": true},
+      "assertion": {
+        "op": "implies",
+        "antecedent": {"op": "ref", "symbol_id": "discount_applies"},
+        "consequent": {
+          "op": "eq",
+          "left":  {"op": "ref", "symbol_id": "processing_fee"},
+          "right": {"op": "real", "real_value": {"numerator": 10, "denominator": 1}}
+        }
+      },
+      "provenance": [{"span_id": "<span_id>", "start": 51, "end": 110}]
+    }
+  ],
+  "ambiguities": [],
   "unsupported_fragments": []
 }
-
-DECLARATIONS — one object per boolean variable or enum you need:
-  {"symbol_id": "has_consent",  "name": "Has consent",  "sort": {"kind": "Bool"}, "description": "..."}
-  {"symbol_id": "age_class",    "name": "Age class",    "sort": {"kind": "Enum", "enum_id": "AgeClass"}, "description": "..."}
-
-CRITICAL — use snake_case for ALL field names, never camelCase:
-  ✓  proposal_id  rule_id  span_id  symbol_id  bool_value  enum_id  enum_member
-  ✗  proposalId   ruleId   spanId   symbolId   boolValue   enumId   enumMember
-
-EXPR NODES — every value in rules.guard and rules.assertion must be an Expr
-object with an "op" field.  Never place raw JSON values (true, false, 0, 42)
-directly in rule fields — wrap them in an Expr instead.
-
-Each Expr uses exactly the fields shown for its op and no others:
-
-  {"op": "ref",     "symbol_id": "<id>"}
-  {"op": "bool",    "bool_value": true}
-  {"op": "bool",    "bool_value": false}
-  {"op": "int",     "int_value": 42}
-  {"op": "real",    "real_value": {"numerator": 3, "denominator": 4}}
-  {"op": "enum",    "enum_id": "<eid>", "enum_member": "<member>"}
-  {"op": "not",     "arg": <Expr>}
-  {"op": "and",     "args": [<Expr>, <Expr>, ...]}
-  {"op": "or",      "args": [<Expr>, <Expr>, ...]}
-  {"op": "implies", "antecedent": <Expr>, "consequent": <Expr>}
-  {"op": "eq",      "left": <Expr>, "right": <Expr>}
-  {"op": "ne",      "left": <Expr>, "right": <Expr>}
-  {"op": "lt",      "left": <Expr>, "right": <Expr>}
-  {"op": "le",      "left": <Expr>, "right": <Expr>}
-  {"op": "gt",      "left": <Expr>, "right": <Expr>}
-  {"op": "ge",      "left": <Expr>, "right": <Expr>}
-  {"op": "add",     "args": [<Expr>, <Expr>, ...]}
-  {"op": "sub",     "left": <Expr>, "right": <Expr>}
-  {"op": "mul",     "args": [<Expr>, <Expr>, ...]}
-  {"op": "div",     "left": <Expr>, "right": <Expr>}
-
-FORBIDDEN (do not use): len, list, in, iff-then, if-true, if, contains, all, any, exists
-
-EXAMPLE — rule "IF consent_given OR court_approved THEN can_change_surname":
-{
-  "rule_id": "r-001",
-  "name": "Surname change authorisation",
-  "guard": {"op": "bool", "bool_value": true},
-  "assertion": {
-    "op": "implies",
-    "antecedent": {
-      "op": "or",
-      "args": [
-        {"op": "ref", "symbol_id": "consent_given"},
-        {"op": "ref", "symbol_id": "court_approved"}
-      ]
-    },
-    "consequent": {"op": "ref", "symbol_id": "can_change_surname"}
-  },
-  "provenance": [{"span_id": "<span_id>", "start": 0, "end": 100}]
-}
-
-EXAMPLE — rule "IF age >= 18 THEN is_adult":
-{
-  "rule_id": "r-002",
-  "name": "Adult age requirement",
-  "guard": {"op": "bool", "bool_value": true},
-  "assertion": {
-    "op": "implies",
-    "antecedent": {
-      "op": "ge",
-      "left": {"op": "ref", "symbol_id": "age"},
-      "right": {"op": "int", "int_value": 18}
-    },
-    "consequent": {"op": "ref", "symbol_id": "is_adult"}
-  },
-  "provenance": [{"span_id": "<span_id>", "start": 0, "end": 50}]
-}
-
-unsupported_fragments items use this shape — "text" not "fragment":
-  {"text": "<verbatim text that could not be expressed>", "reason": "<why>"}
-
-If you cannot express something in this schema, put it in unsupported_fragments.
-Return ONLY the JSON object — no prose, no markdown fences.\
-"""
-
-# ── bench-local translation prompt ───────────────────────────────────────────
-# Replaces CLAIM_TRANSLATOR_PROMPT for the raw bypass call.
-# Shows the model exactly which fields to echo back and how to structure claims.
-BENCH_PREMISE_PROMPT = """\
-You translate a natural-language scenario into a single Expr JSON object
-representing the facts it establishes — the PREMISE side of an entailment
-check. You are not asked what the scenario proves; a separate, already-
-determined "outcome_symbol" in the input names what is being checked. Do
-not reference outcome_symbol's value (true or false) anywhere in your
-output — it is given only so you know which topic is relevant.
-
-TOP-LEVEL STRUCTURE — return exactly this shape (copy translator_id,
-policy_model_id, policy_semantic_hash verbatim from the input):
-
-{
-  "schema_version": "0.2",
-  "translator_id":        "<copy from input>",
-  "policy_model_id":      "<copy from input>",
-  "policy_semantic_hash": "<copy from input>",
-  "premise":               <Expr>,
-  "ambiguities":           [],
-  "unsupported_fragments": []
-}
-
-PREMISE — a single Expr using only symbols from policy_vocabulary in the
-input (use their exact symbol_id values). It should assert whatever the
-scenario states about those symbols, and nothing else — do not guess at
-facts the scenario does not mention. Use {"op": "bool", "bool_value": true}
-if the scenario establishes none of the vocabulary's symbols.
-
-EXPR NODES:
-
-  {"op": "ref",     "symbol_id": "<id from policy_vocabulary>"}
-  {"op": "bool",    "bool_value": true}
-  {"op": "bool",    "bool_value": false}
-  {"op": "not",     "arg": <Expr>}
-  {"op": "and",     "args": [<Expr>, <Expr>, ...]}
-  {"op": "or",      "args": [<Expr>, <Expr>, ...]}
-  {"op": "eq",      "left": <Expr>, "right": <Expr>}
-
-CRITICAL — use snake_case for ALL field names, never camelCase.
-Use only symbol_ids that appear in policy_vocabulary.symbols. Never use
-outcome_symbol's name inside the premise itself — it is the thing being
-checked, not a fact to assert.
-If part of the scenario cannot be expressed in the policy vocabulary, put
-it in unsupported_fragments — do NOT invent new symbol IDs.
-
-unsupported_fragments items use this shape — "text" not "fragment":
-  {"text": "<verbatim text>", "reason": "<why it cannot be expressed>"}
-
-Return ONLY the JSON object — no prose, no markdown fences.\
 """
 
 
+def build_policy_unit_prompt() -> str:
+    """Formalize prompt: narrative frame + AST-generated structural cards."""
+    return "\n".join([
+        "You translate policy text into a PolicyUnitEnvelope JSON object.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "TOP-LEVEL STRUCTURE",
+        "═══════════════════════════════════════════════════════════════",
+        "Return exactly this shape. Copy proposal_id, proposer_id, document_id,",
+        "span_ids verbatim from the input. Fill declarations, rules, ambiguities,",
+        "and unsupported_fragments from the policy text.",
+        "",
+        "{",
+        '  "schema_version":      "0.2",',
+        '  "proposal_id":         "<copy from input>",',
+        '  "proposer_id":         "<copy from input>",',
+        '  "document_id":         "<copy from input>",',
+        '  "span_ids":            ["<copy from input>"],',
+        '  "declarations":        [ ...EnumDecl or SymbolDecl... ],',
+        '  "rules":               [ ...Rule... ],',
+        '  "ambiguities":         [],',
+        '  "unsupported_fragments": []',
+        "}",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "CRITICAL — FIELD NAMING",
+        "═══════════════════════════════════════════════════════════════",
+        "Use snake_case for ALL field names. Never camelCase.",
+        "  ✓  proposal_id  rule_id  span_id  symbol_id  enum_id  bool_value",
+        "     int_value  real_value  enum_member  antecedent  consequent",
+        "  ✗  proposalId  ruleId  spanId  symbolId  enumId  boolValue",
+        "",
+        render_declarations_card(),
+        "",
+        render_rule_card(),
+        "",
+        render_expr_nodes_card(),
+        "",
+        render_provenance_card(),
+        "",
+        render_ambiguity_card(),
+        "",
+        render_unsupported_fragment_card(),
+        "",
+        _POLICY_UNIT_WORKED_EXAMPLE.rstrip(),
+        "",
+        "Return ONLY the JSON object — no prose, no markdown fences.",
+    ])
+
+
+def build_premise_prompt() -> str:
+    """Translate prompt: narrative frame + AST-generated Expr card."""
+    return "\n".join([
+        "You translate a natural-language scenario into a single Expr JSON object",
+        "representing the facts it establishes — the PREMISE side of an entailment",
+        "check. You are not asked what the scenario proves; a separate, already-",
+        'determined "outcome_symbol" in the input names what is being checked. Do',
+        "not reference outcome_symbol's value (true or false) anywhere in your",
+        "output — it is given only so you know which topic is relevant.",
+        "",
+        "TOP-LEVEL STRUCTURE — return exactly this shape (copy translator_id,",
+        "policy_model_id, policy_semantic_hash verbatim from the input):",
+        "",
+        "{",
+        '  "schema_version": "0.2",',
+        '  "translator_id":        "<copy from input>",',
+        '  "policy_model_id":      "<copy from input>",',
+        '  "policy_semantic_hash": "<copy from input>",',
+        '  "premise":               <Expr>,',
+        '  "ambiguities":           [],',
+        '  "unsupported_fragments": []',
+        "}",
+        "",
+        "PREMISE — a single Expr using only symbols from policy_vocabulary in the",
+        "input (use their exact symbol_id values). It should assert whatever the",
+        "scenario states about those symbols, and nothing else — do not guess at",
+        'facts the scenario does not mention. Use {"op": "bool", "bool_value": true}',
+        "if the scenario establishes none of the vocabulary's symbols.",
+        "",
+        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>"),
+        "",
+        "CRITICAL — use snake_case for ALL field names, never camelCase.",
+        "Use only symbol_ids that appear in policy_vocabulary.symbols. Never use",
+        "outcome_symbol's name inside the premise itself — it is the thing being",
+        "checked, not a fact to assert.",
+        "If part of the scenario cannot be expressed in the policy vocabulary, put",
+        "it in unsupported_fragments — do NOT invent new symbol IDs.",
+        "",
+        render_unsupported_fragment_card(),
+        "",
+        "Return ONLY the JSON object — no prose, no markdown fences.",
+    ])
+
+
+# ── .env loader ───────────────────────────────────────────────────────────────
 # ── .env loader ───────────────────────────────────────────────────────────────
 
 def _load_env_file(path: Path) -> None:
@@ -439,30 +816,37 @@ def _raw_call(
 ) -> str:
     """Make a raw chat completions call and return the response content string.
 
-    Prints the request and response to the terminal (mirrors _TraceRecorder)
-    and saves them to run_dir when provided.
+    Sends a SINGLE user message: instructions (system_prompt) followed by
+    'INPUT:' and the JSON payload. This is identical to what you would paste
+    into a fresh model manually for comparison.
+
+    Prints the request and response to the terminal and saves them to
+    run_dir when provided.
     """
     call_counter[0] += 1
     n = call_counter[0]
     user_json = json.dumps(user_payload, ensure_ascii=False)
 
+    # Combine instructions and payload into one user message —
+    # identical to what you would paste into a fresh model manually.
+    combined = f"{system_prompt}\n\nINPUT:\n{user_json}"
+
     # ── print request ──────────────────────────────────────────────────────
     subheader(f"LLM request #{n} — {trace_label} (raw, no output_schema)")
-    field("Model", model)
-    field("System prompt", f"{len(system_prompt)} chars")
-    field("User payload", f"{len(user_json)} chars")
+    field("Model",   model)
+    field("Message", f"{len(combined)} chars (instructions + INPUT combined)")
     print()
-    print("  ── system prompt (exact) ──")
+    print("  ── message (exact) ──")
     wrap_print(system_prompt, width=76)
     print()
-    print("  ── user payload (exact) ──")
+    print("  INPUT:")
     for line in user_json.splitlines():
         print(f"  {line}")
 
     if run_dir is not None:
         (run_dir / f"{n:02d}-{trace_label}-request.json").write_text(
             json.dumps({"call": n, "phase": trace_label, "model": model,
-                        "system_prompt": system_prompt, "user_payload": user_payload},
+                        "combined_message": combined, "user_payload": user_payload},
                        indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
@@ -471,8 +855,7 @@ def _raw_call(
     response = client.chat.completions.create(
         model=model,
         messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user",   "content": user_json},
+            {"role": "user", "content": combined},
         ],
         response_format={"type": "json_object"},
         timeout=timeout,
@@ -502,11 +885,59 @@ def _raw_call(
     return content
 
 
+# Common field-name aliases models invent for Expr nodes. Keys are wrong names;
+# values are the canonical AST field. Applied recursively before validation.
+_EXPR_FIELD_ALIASES: dict[str, str] = {
+    # unary (not)
+    "expr": "arg",
+    "operand": "arg",
+    "argument": "arg",
+    "child": "arg",
+    # binary / comparison
+    "lhs": "left",
+    "rhs": "right",
+    # implies
+    "if": "antecedent",
+    "then": "consequent",
+    "premise": "antecedent",  # only remap when op is implies (handled below)
+    "conclusion": "consequent",
+}
+
+
+def _normalize_expr_dict(node: Any) -> None:
+    """Recursively patch Expr-shaped dicts to match ast.Expr field names."""
+    if not isinstance(node, dict):
+        return
+    op = node.get("op")
+
+    # Rename known alias keys → canonical, without clobbering an existing field.
+    for alias, canonical in _EXPR_FIELD_ALIASES.items():
+        if alias not in node or canonical in node:
+            continue
+        # "premise"/"conclusion" are only implies aliases; skip for other ops
+        # and for top-level envelope fields (those live outside Expr trees).
+        if alias in ("premise", "conclusion") and op != "implies":
+            continue
+        if alias in ("if", "then") and op != "implies":
+            continue
+        node[canonical] = node.pop(alias)
+
+    # Recurse into nested Expr slots and args lists.
+    for key in ("arg", "left", "right", "antecedent", "consequent"):
+        if key in node:
+            _normalize_expr_dict(node[key])
+    args = node.get("args")
+    if isinstance(args, list):
+        for item in args:
+            _normalize_expr_dict(item)
+
+
 def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, Any]:
     """Patch known model quirks in-place before Pydantic validation.
 
     - unsupported_fragments: model sometimes uses "fragment" instead of "text"
     - claims: model sometimes omits the required "source_text" field
+    - Expr nodes: model sometimes uses expr/operand/lhs/rhs instead of arg/left/right
     """
     for uf in raw.get("unsupported_fragments", []):
         if "fragment" in uf and "text" not in uf:
@@ -514,6 +945,22 @@ def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, An
     for claim in raw.get("claims", []):
         if "source_text" not in claim or not claim["source_text"]:
             claim["source_text"] = fallback_text
+        _normalize_expr_dict(claim.get("premise"))
+        _normalize_expr_dict(claim.get("conclusion"))
+
+    # Formalize envelope: walk every Expr under rules.
+    for rule in raw.get("rules", []):
+        if not isinstance(rule, dict):
+            continue
+        _normalize_expr_dict(rule.get("guard"))
+        _normalize_expr_dict(rule.get("assertion"))
+        for exc in rule.get("exceptions") or []:
+            _normalize_expr_dict(exc)
+
+    # Translate envelope: single premise Expr.
+    if "premise" in raw:
+        _normalize_expr_dict(raw["premise"])
+
     return raw
 
 
@@ -597,7 +1044,7 @@ def _raw_formalize(
     content = _raw_call(
         raw_client,
         model=model,
-        system_prompt=BENCH_POLICY_UNIT_PROMPT,
+        system_prompt=build_policy_unit_prompt(),
         user_payload=user_payload,
         timeout=timeout,
         trace_label="formalize",
@@ -673,7 +1120,7 @@ def _raw_translate(
     content = _raw_call(
         raw_client,
         model=model,
-        system_prompt=BENCH_PREMISE_PROMPT,
+        system_prompt=build_premise_prompt(),
         user_payload=user_payload,
         timeout=timeout,
         trace_label="translate",
@@ -687,9 +1134,7 @@ def _raw_translate(
         err(f"Translation response is not valid JSON: {exc}")
         raise
 
-    for uf in raw_dict.get("unsupported_fragments", []):
-        if "fragment" in uf and "text" not in uf:
-            uf["text"] = uf.pop("fragment")
+    _normalize_raw(raw_dict)
     content = json.dumps(raw_dict, ensure_ascii=False)
 
     try:
@@ -956,9 +1401,8 @@ def main() -> None:
     print("  Translating …")
 
     translator_id = "arc_bench_t0"
-
     try:
-        premise_result = _raw_translate(
+        premise_envelope = _raw_translate(
             raw_client=raw_client,
             model=settings.model,
             timeout=settings.timeout_seconds,
@@ -973,123 +1417,86 @@ def main() -> None:
         err(f"Translation failed: {exc}")
         sys.exit(1)
 
-    for amb in premise_result.ambiguities:
-        warn(f"Ambiguity: {amb}")
-    for uf in premise_result.unsupported_fragments:
-        warn(f"Unsupported: {uf.get('text', uf)} — {uf.get('reason', '')}")
+    for uf in premise_envelope.unsupported_fragments:
+        warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
 
-    # The script — not the model — supplies the conclusion, using the
-    # structurally-derived outcome symbol from Phase 1.
+    # Build the single claim: premise from Phase 2, conclusion = outcome symbol
+    # from Phase 1 graph analysis.  The answer is never seen by the pipeline.
+    premise_expr   = premise_envelope.premise
+    conclusion_expr = Expr(op=ExprOp.REF, symbol_id=outcome_symbol)
+
     claim = Claim(
-        claim_id="c-001",
-        premise=premise_result.premise,
-        conclusion=Expr(op=ExprOp.REF, symbol_id=outcome_symbol),
-        source_text=scenario_text,
+        claim_id    = "c-001",
+        premise     = premise_expr,
+        conclusion  = conclusion_expr,
+        source_text = scenario_text,
     )
-    claims = [claim]
 
     ok("1 claim produced")
-    name_map = {
-        d.symbol_id: d.name
-        for d in module.declarations
-        if isinstance(d, SymbolDecl)
-    }
     print()
-    field("  Claim",      claim.claim_id)
-    field("  Premise",    render_expr(claim.premise,    name_map=name_map))
-    field("  Conclusion", render_expr(claim.conclusion, name_map=name_map))
+    field("Claim",      claim.claim_id)
+    field("Premise",    render_expr(claim.premise,     {}))
+    field("Conclusion", render_expr(claim.conclusion,  {}))
 
     # ── PHASE 3 — Verify claims → Findings ───────────────────────────────────
     header("PHASE 3 — Verify claims → Findings")
+    print()
 
-    results = []
-    for claim in claims:
-        result = verify_claim(module, claim, timeout_ms=args.solver_timeout_ms)
-        results.append(result)
+    result = verify_claim(
+        claim  = claim,
+        module = module,
+        timeout_ms = args.solver_timeout_ms,
+    )
 
-        finding = result.finding
-        colour = {
-            Finding.VALID:                      "32",
-            Finding.INVALID:                    "31",
-            Finding.SATISFIABLE_BUT_NOT_ENTAILED: "33",
-            Finding.IMPOSSIBLE_PREMISES:        "35",
-            Finding.NO_TRANSLATION:             "90",
-            Finding.TRANSLATION_AMBIGUOUS:      "90",
-            Finding.TOO_COMPLEX:                "90",
-            Finding.SOLVER_UNKNOWN:             "90",
-            Finding.POLICY_MODEL_INVALID:       "31",
-            Finding.INTERNAL_VALIDATION_ERROR:  "31",
-        }.get(finding, "0")
+    field("  Claim",   claim.claim_id)
+    field("Finding",  result.finding.value)
 
-        print()
-        field("  Claim",   claim.claim_id)
-        print(f"  {'Finding':<14}: {_c(finding.value, colour)}")
-
+    if result.evidence:
         ev = result.evidence
         if ev.sufficient_rule_ids:
-            print(f"  {'Rules':<14}: {', '.join(ev.sufficient_rule_ids)}")
+            field("Rules", ", ".join(ev.sufficient_rule_ids))
         if ev.supports_conclusion:
-            print(f"  {'Satisfying':<14}:")
+            field("Satisfying", "")
             for k, v in ev.supports_conclusion.items():
                 print(f"    {k} = {v}")
         if ev.refutes_conclusion:
-            print(f"  {'Counter-ex':<14}:")
+            field("Counter-ex", "")
             for k, v in ev.refutes_conclusion.items():
                 print(f"    {k} = {v}")
-        if result.error:
-            warn(f"Solver note: {result.error}")
 
     # ── Summary ───────────────────────────────────────────────────────────────
-    # VALID is the only finding that means "the solver proved yes." INVALID
-    # means "the solver proved no." Every other finding (SATISFIABLE_BUT_NOT_
-    # ENTAILED, IMPOSSIBLE_PREMISES, NO_TRANSLATION, TRANSLATION_AMBIGUOUS,
-    # TOO_COMPLEX, SOLVER_UNKNOWN, POLICY_MODEL_INVALID, INTERNAL_VALIDATION_
-    # ERROR) is an abstain — the solver did not commit either way.
-    finding = results[0].finding
-    if finding == Finding.VALID:
-        verdict, verdict_label = "yes", _c("PASS", "32")
-    elif finding == Finding.INVALID:
-        verdict, verdict_label = "no", _c("FAIL", "31")
-    else:
-        verdict, verdict_label = "abstain", _c("DEFERRED", "33")
-
     print()
     print(_c(SEPARATOR, "90"))
-    print(f"  {verdict_label}  verdict: {verdict}  —  item {args.item}")
 
-    ground_truth: str | None = None
-    if item.get("not_answerable"):
-        ground_truth = None
-    elif answers:
-        ans_text, _cond = answers[min(args.answer_index, len(answers) - 1)]
-        normalized = ans_text.strip().lower()
-        if normalized.startswith("yes"):
-            ground_truth = "yes"
-        elif normalized.startswith("no"):
-            ground_truth = "no"
+    ground_truth = ""
+    if answers and not item.get("not_answerable"):
+        ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
 
-    if ground_truth is None:
-        warn("Ground-truth answer is not a plain yes/no — skipping scoring.")
+    is_valid = result.finding == Finding.VALID
+
+    if is_valid:
+        verdict_str = "PASS"
+        verdict_color = "32"
     else:
-        # Only PASS(yes)+no and FAIL(no)+yes are active wrong commitments
-        # (soundness violations, per the ARc paper's terminology). Abstaining
-        # is always safe: it costs recall, never soundness.
-        if verdict == "yes" and ground_truth == "yes":
-            classification = _c("TRUE POSITIVE", "32")
-        elif verdict == "yes" and ground_truth == "no":
-            classification = _c("FALSE POSITIVE — soundness violation", "31")
-        elif verdict == "no" and ground_truth == "no":
-            classification = _c("TRUE NEGATIVE", "32")
-        elif verdict == "no" and ground_truth == "yes":
-            classification = _c("FALSE NEGATIVE — soundness violation", "31")
-        elif ground_truth == "yes":
-            classification = _c("FALSE NEGATIVE — abstained, not unsound", "33")
+        verdict_str = "DEFERRED"
+        verdict_color = "33"
+
+    print(_c(f"  {verdict_str}  verdict: {'yes' if is_valid else 'abstain'}  —  item {args.item}", verdict_color))
+
+    if ground_truth:
+        print(f"  Ground truth: {ground_truth}", end="   →   ")
+        if is_valid and ground_truth == "yes":
+            print(_c("TRUE POSITIVE — correct approval", "32"))
+        elif is_valid and ground_truth == "no":
+            print(_c("FALSE POSITIVE — incorrect approval (unsound!)", "31"))
+        elif not is_valid and ground_truth == "yes":
+            print(_c("FALSE NEGATIVE — abstained, not unsound", "33"))
+        elif not is_valid and ground_truth == "no":
+            print(_c("TRUE NEGATIVE — correctly deferred", "32"))
         else:
-            classification = _c("TRUE NEGATIVE — abstained", "33")
-        print(f"  Ground truth: {ground_truth}   →   {classification}")
+            print(f"ground truth '{ground_truth}' — not a simple yes/no")
 
     print(_c(SEPARATOR, "90"))
-    print()
 
 
 if __name__ == "__main__":
