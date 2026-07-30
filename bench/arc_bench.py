@@ -5,12 +5,12 @@ ConditionalQA × PolicyProof — single-item terminal experiment runner.
 
 Pipeline (no server, no database):
   1. Load one QA item from ConditionalQA dev/train split.
-  2. Fetch the source document; build a NormalizedDocument from its text.
-  3. FORMALIZE — call the LLM once to produce a typed PolicyModule
-     (auto-accepted: schema errors are printed but do not stop the run).
-  4. TRANSLATE — call the LLM once to translate the QA text into typed Claims.
-  5. VERIFY    — run the Z3 solver against each claim; print finding + evidence.
-  6. Print a one-line summary.
+  2. Build a NormalizedDocument from evidence spans (or full source text).
+  3. FORMALIZE (Phase 1)  — policy text → PolicyModule (Rules).
+  4. SCENARIO  (Phase 2a) — scenario → premise Expr.
+  5. QUESTION  (Phase 2b) — question → conclusion Expr (Answer(Question)).
+  6. VERIFY    (Phase 3)  — check  Rules ∧ Scenario ⊨ Answer(Question).
+  7. Print a one-line summary vs gold (gold is never shown to the LLM).
 
 Configuration
 -------------
@@ -433,26 +433,36 @@ def render_provenance_card() -> str:
 
 _POLICY_UNIT_WORKED_EXAMPLE = """\
 ═══════════════════════════════════════════════════════════════
-PERMISSION PATTERN (consent → action) — preferred shape
+COMPILED EXAMPLE — consent + alternative path
 ═══════════════════════════════════════════════════════════════
-Policy text: "You need consent of everyone with parental responsibility
-before changing the child's surname. If you cannot get consent, ask the
-court (form C2)."
+Source: "You need consent of everyone with parental responsibility
+before changing the child's surname. If you cannot get consent, you can
+ask the court to decide. Use form C2."
 
-Declarations must include BOTH a condition and an outcome:
-  has_consent : Bool
-  may_change_surname : Bool          ← outcome (consequent in a rule)
-  may_apply_to_court : Bool          ← alternative path when text allows it
+Stage 1 segments → two normative clauses + one procedure.
+Stage 2 → OBLIGATION/CONDITION ("need…before"), ALTERNATIVE ("if you cannot"),
+          PROCEDURE ("use form C2").
+Stage 3 conditions → has_consent (Bool).
+Stage 4 actions  → may_change_surname (direct path), may_apply_to_court (alt).
+Stage 6 bind:
+  "need consent before change" → IF has_consent THEN may_change_surname
+                               AND IF NOT has_consent THEN NOT may_change_surname
+  "if cannot get consent, ask court" → IF NOT has_consent THEN may_apply_to_court
+  (necessity half is kept for the direct path; the alternative is a different action)
+Stage 7 → form C2 is unsupported_fragments, not a rule.
 
-Correct rules (outcome symbols as consequents):
-  has_consent        → may_change_surname
-  NOT has_consent    → may_apply_to_court
+Declarations:
+  has_consent : Bool                 ← input
+  may_change_surname : Bool          ← output (direct)
+  may_apply_to_court : Bool          ← output (alternative)
 
-WRONG (do not do this — no outcome symbol, pipeline will abort):
-  NOT has_consent → false
-  (a bare bool consequent names no governed action)
+Rules:
+  has_consent      → may_change_surname
+  NOT has_consent  → NOT may_change_surname
+  NOT has_consent  → may_apply_to_court
 
-Procedural form references (e.g. "use form C2") go in unsupported_fragments.
+WRONG (pipeline cannot use this):
+  NOT has_consent → false     ← bare bool consequent, no named action
 
 ═══════════════════════════════════════════════════════════════
 WORKED EXAMPLE (full JSON)
@@ -537,16 +547,122 @@ Policy text: "Seniors (age over 65) may apply for a 40% discount.
 
 
 def build_policy_unit_prompt() -> str:
-    """Formalize prompt: narrative frame + AST-generated structural cards."""
+    """Formalize prompt: compilation-style reasoning pipeline + AST cards."""
     return "\n".join([
-        "You translate policy text into a PolicyUnitEnvelope JSON object.",
+        "You are a policy compiler. You translate natural-language policy text into a",
+        "PolicyUnitEnvelope JSON object — a typed intermediate representation that a",
+        "solver can check. Work like a compiler frontend: analyse the source, build",
+        "an intermediate form, then emit the IR. Do not skip stages.",
+        "",
+        "Perform the following stages **in order** (silently — do not write them out).",
+        "Only after stage 8, emit the final JSON object and nothing else.",
         "",
         "═══════════════════════════════════════════════════════════════",
-        "TOP-LEVEL STRUCTURE",
+        "STAGE 1 — SEGMENT THE SOURCE",
         "═══════════════════════════════════════════════════════════════",
-        "Return exactly this shape. Copy proposal_id, proposer_id, document_id,",
-        "span_ids verbatim from the input. Fill declarations, rules, ambiguities,",
-        "and unsupported_fragments from the policy text.",
+        "Split the policy text into atomic clauses. Prefer sentence boundaries, but",
+        "also split on semicolons, numbered/bulleted items, and clear 'if/when/unless'",
+        "boundaries so each clause is one idea.",
+        "For each clause note approximate character offsets in the source span",
+        "(0-based start/end) for later provenance.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 2 — CLASSIFY EACH CLAUSE",
+        "═══════════════════════════════════════════════════════════════",
+        "Label every clause with one primary kind:",
+        "  • PERMISSION   — may / can / is allowed / is entitled",
+        "  • OBLIGATION   — must / shall / need to / is required to",
+        "  • PROHIBITION  — must not / may not / cannot / is not allowed",
+        "  • CONDITION    — if / when / provided that / before / unless / except",
+        "  • ALTERNATIVE  — otherwise / if you cannot / failing that",
+        "  • DEFINITION   — means / refers to / includes",
+        "  • PROCEDURE    — use form X / apply online / send to / steps",
+        "  • OTHER        — narrative, examples, non-normative guidance",
+        "PROCEDURE and pure narrative usually become unsupported_fragments later,",
+        "not rules.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 3 — EXTRACT CONDITIONS (inputs)",
+        "═══════════════════════════════════════════════════════════════",
+        "From CONDITION / ALTERNATIVE clauses, and from precondition phrases",
+        "inside other clauses ('before you may…', 'only if…', 'need X to…'):",
+        "  • State the condition as a yes/no fact or a comparison on a quantity.",
+        "  • Give it a stable snake_case symbol_id (e.g. has_consent, age, is_resident).",
+        "  • Prefer Bool for yes/no facts; Int/Real for numeric thresholds; Enum only",
+        "    when the text uses a closed set of named categories.",
+        "  • Note polarity: positive ('has consent') vs negated ('cannot get consent').",
+        "These symbols are INPUTS — they will appear in antecedents, guards, or",
+        "exceptions, not as the final governed action.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 4 — EXTRACT REGULATED ACTIONS (outputs)",
+        "═══════════════════════════════════════════════════════════════",
+        "From PERMISSION / OBLIGATION / PROHIBITION clauses, identify what the",
+        "policy decides or controls — the action, status, or entitlement:",
+        "  e.g. may_change_surname, must_notify, benefit_payable, application_accepted.",
+        "Each such action becomes a Bool symbol (unless the text clearly assigns a",
+        "numeric result). These symbols are OUTPUTS — they must appear as rule",
+        "consequents (or the thing equated in the consequent).",
+        "If the same underlying goal has several procedural paths (direct vs court,",
+        "online vs post), you may introduce one symbol per path, and optionally a",
+        "shared umbrella symbol (e.g. may_proceed) that each path implies.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 5 — IDENTIFY ACTORS AND OBJECTS (only if needed)",
+        "═══════════════════════════════════════════════════════════════",
+        "Name roles or objects only when the rules branch on them (applicant vs",
+        "sponsor, child vs adult). If the text is written to a single addressee and",
+        "never branches on role, do not invent actor symbols.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 6 — BIND CLAUSES INTO RULE SKELETONS",
+        "═══════════════════════════════════════════════════════════════",
+        "For each normative clause, draft an English skeleton before coding Expr:",
+        "",
+        "  A. Permission with precondition",
+        "       'You may do Y if X' / 'need X before Y'",
+        "       →  IF X THEN may_Y",
+        "       When the text says Y requires X ('need X before Y', 'only if X'),",
+        "       ALSO encode the necessity half when it is clearly implied:",
+        "       →  IF NOT X THEN NOT may_Y",
+        "       (skip the necessity half only when the text gives an explicit",
+        "       alternative path that still achieves Y without X.)",
+        "",
+        "  B. Alternative path",
+        "       'If you cannot X, you may Z instead'",
+        "       →  IF NOT X THEN may_Z",
+        "",
+        "  C. Obligation",
+        "       'You must Y when X'",
+        "       →  IF X THEN must_Y   (must_Y is still a Bool outcome symbol)",
+        "",
+        "  D. Prohibition",
+        "       'You must not Y if X'",
+        "       →  IF X THEN NOT may_Y",
+        "",
+        "  E. Unconditional permission/obligation",
+        "       →  guard true, assertion may_Y (or must_Y) directly, or",
+        "          IF true THEN may_Y",
+        "",
+        "Never encode a rule whose only consequent is a bare bool literal",
+        "(IF NOT X THEN false). Always name the governed action as a symbol.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 7 — ALLOCATE DECLARATIONS AND RESIDUALS",
+        "═══════════════════════════════════════════════════════════════",
+        "  • Every symbol used in any rule appears in declarations (EnumDecl before",
+        "    any SymbolDecl that references it).",
+        "  • At least one OUTPUT symbol must exist and appear as a consequent.",
+        "  • Procedural residue (form names, URLs, 'apply online', filing steps)",
+        "    → unsupported_fragments with reason.",
+        "  • Genuinely unclear normative text → ambiguities (rare; prefer a rule).",
+        "  • Attach provenance {span_id, start, end} on each declaration and rule.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 8 — EMIT THE IR (JSON only)",
+        "═══════════════════════════════════════════════════════════════",
+        "Copy proposal_id, proposer_id, document_id, span_ids verbatim from INPUT.",
+        "Emit exactly this top-level shape:",
         "",
         "{",
         '  "schema_version":      "0.2",',
@@ -567,6 +683,7 @@ def build_policy_unit_prompt() -> str:
         "  ✓  proposal_id  rule_id  span_id  symbol_id  enum_id  bool_value",
         "     int_value  real_value  enum_member  antecedent  consequent",
         "  ✗  proposalId  ruleId  spanId  symbolId  enumId  boolValue",
+        "For Expr op 'not', the child field is 'arg' — never 'expr', 'operand', or 'inner'.",
         "",
         render_declarations_card(),
         "",
@@ -582,55 +699,203 @@ def build_policy_unit_prompt() -> str:
         "",
         _POLICY_UNIT_WORKED_EXAMPLE.rstrip(),
         "",
-        "Return ONLY the JSON object — no prose, no markdown fences.",
+        "Return ONLY the JSON object — no prose, no markdown fences, no stage notes.",
     ])
 
 
 def build_premise_prompt() -> str:
-    """Translate prompt: narrative frame + AST-generated Expr card."""
+    """Scenario compiler: facts only → premise Expr."""
     return "\n".join([
-        "You translate a natural-language scenario into a single Expr JSON object",
-        "representing the facts it establishes — the PREMISE side of an entailment",
-        "check. You are not asked what the scenario proves; a separate, already-",
-        'determined "outcome_symbol" in the input names what is being checked. Do',
-        "not reference outcome_symbol's value (true or false) anywhere in your",
-        "output — it is given only so you know which topic is relevant.",
+        "You are a scenario compiler. You encode a natural-language scenario as a",
+        "premise Expr over an existing policy vocabulary. The eventual check is:",
         "",
-        "TOP-LEVEL STRUCTURE — return exactly this shape (copy translator_id,",
-        "policy_model_id, policy_semantic_hash verbatim from the input):",
+        "    Rules  ∧  Scenario  ⊨  Answer(Question)",
         "",
+        "Your job is ONLY the Scenario factor. Do not answer the question. Do not",
+        "assert the conclusion. Work like a compiler frontend; run the stages in",
+        "order silently, then emit JSON only.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 1 — SEGMENT THE SCENARIO",
+        "═══════════════════════════════════════════════════════════════",
+        "Split into atomic clauses (sentences, semicolon breaks, list items).",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 2 — CLASSIFY EACH CLAUSE",
+        "═══════════════════════════════════════════════════════════════",
+        "  • FACT_EXPLICIT   — states a concrete fact about a policy-relevant",
+        "                      condition (consent given/refused, age stated,",
+        "                      status held, amount paid, …)",
+        "  • INTENT          — desire or goal (\"I want to…\", \"I plan to…\")",
+        "  • IDENTITY        — who the speaker is, relationships, origin, history",
+        "  • QUESTION_ECHO   — restates or asks what is allowed (belongs to the",
+        "                      question compiler, not here)",
+        "  • OTHER           — colour, narrative, irrelevant detail",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 3 — MATCH FACTS TO VOCABULARY",
+        "═══════════════════════════════════════════════════════════════",
+        "Only FACT_EXPLICIT clauses may produce symbols. For each, find a symbol",
+        "in policy_vocabulary.symbols whose meaning the clause actually settles.",
+        "Use exact symbol_id values. Record polarity (assert vs NOT).",
+        "If no vocabulary symbol fits, the clause is residual — not a premise.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 4 — BIND INTO ONE PREMISE EXPR",
+        "═══════════════════════════════════════════════════════════════",
+        "  • Zero matched facts → {\"op\":\"bool\",\"bool_value\":true}",
+        "  • One matched fact  → ref or not(ref)",
+        "  • Several           → {\"op\":\"and\",\"args\":[...]}",
+        "Never use outcome / permission sinks (may_*, must_*) as premise facts",
+        "unless the scenario explicitly states that the permission already holds.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 5 — RESIDUALS",
+        "═══════════════════════════════════════════════════════════════",
+        "INTENT, IDENTITY, OTHER, and unmatched FACT text → unsupported_fragments.",
+        "Do not invent symbols to absorb them.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "HARD CONSTRAINTS",
+        "═══════════════════════════════════════════════════════════════",
+        "  • Assert only what the scenario EXPLICITLY establishes.",
+        "  • \"I want to change the surname\" does NOT establish has_consent,",
+        "    may_change_surname, or may_apply_to_court.",
+        "  • Unknown / unmentioned symbols stay out of the premise entirely.",
+        "",
+        "WRONG:",
+        '  scenario: \"I am a guardian. I want to change his surname.\"',
+        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_consent\"}   ← hallucinated',
+        "",
+        "CORRECT:",
+        '  scenario: \"I am a guardian. I want to change his surname.\"',
+        '  premise:  {\"op\":\"bool\",\"bool_value\":true}',
+        "  unsupported_fragments: identity + intent text",
+        "",
+        "CORRECT:",
+        '  scenario: \"Everyone with parental responsibility has consented.\"',
+        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_consent\"}',
+        "",
+        "Emit exactly this shape (copy translator_id, policy_model_id,",
+        "policy_semantic_hash from INPUT):",
         "{",
         '  "schema_version": "0.2",',
-        '  "translator_id":        "<copy from input>",',
-        '  "policy_model_id":      "<copy from input>",',
-        '  "policy_semantic_hash": "<copy from input>",',
+        '  "translator_id":        "<copy>",',
+        '  "policy_model_id":      "<copy>",',
+        '  "policy_semantic_hash": "<copy>",',
         '  "premise":               <Expr>,',
         '  "ambiguities":           [],',
         '  "unsupported_fragments": []',
         "}",
         "",
-        "PREMISE — a single Expr using only symbols from policy_vocabulary in the",
-        "input (use their exact symbol_id values). It should assert whatever the",
-        "scenario states about those symbols, and nothing else — do not guess at",
-        'facts the scenario does not mention. Use {"op": "bool", "bool_value": true}',
-        "if the scenario establishes none of the vocabulary's symbols.",
-        "",
         render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>"),
         "",
-        "CRITICAL — use snake_case for ALL field names, never camelCase.",
-        "Use only symbol_ids that appear in policy_vocabulary.symbols. Never use",
-        "outcome_symbol's name inside the premise itself — it is the thing being",
-        "checked, not a fact to assert.",
-        "If part of the scenario cannot be expressed in the policy vocabulary, put",
-        "it in unsupported_fragments — do NOT invent new symbol IDs.",
+        "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
         "",
         render_unsupported_fragment_card(),
         "",
-        "Return ONLY the JSON object — no prose, no markdown fences.",
+        "Return ONLY the JSON object — no prose, no stage notes.",
     ])
 
 
-# ── .env loader ───────────────────────────────────────────────────────────────
+def build_question_prompt() -> str:
+    """Question compiler: question → conclusion Expr over policy vocabulary."""
+    return "\n".join([
+        "You are a question compiler. You encode a natural-language question as a",
+        "conclusion Expr over an existing policy vocabulary. The eventual check is:",
+        "",
+        "    Rules  ∧  Scenario  ⊨  Answer(Question)",
+        "",
+        "Your job is ONLY the Answer(Question) factor — the proposition that would",
+        "have to hold for the answer to be YES. You are not given the gold answer.",
+        "You do not read the scenario's facts into the conclusion. Work like a",
+        "compiler frontend; run the stages silently, then emit JSON only.",
+        "",
+        "INPUT provides: question text, policy_vocabulary, and outcome_candidates",
+        "(Bool sinks already declared by the policy compiler). Prefer those",
+        "candidates when they match the question.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 1 — PARSE THE QUESTION",
+        "═══════════════════════════════════════════════════════════════",
+        "Identify the question kind:",
+        "  • YES_NO_PERMISSION  — Can / May / Am I allowed / Is it permitted …?",
+        "  • YES_NO_OBLIGATION  — Must / Do I have to / Am I required …?",
+        "  • YES_NO_FACT        — Is / Does / Has …? (status, eligibility)",
+        "  • WH_VALUE           — How much / How many / What rate …?",
+        "  • OTHER              — not expressible as a single Bool/value target",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
+        "═══════════════════════════════════════════════════════════════",
+        "Name what a YES answer would affirm (e.g. changing the surname, applying",
+        "to the court, receiving a discount). Strip polarity words (can/must) to",
+        "get the underlying action or status.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 3 — MAP TO VOCABULARY SYMBOLS",
+        "═══════════════════════════════════════════════════════════════",
+        "Match that action/status to symbol_ids in policy_vocabulary /",
+        "outcome_candidates. Rules:",
+        "  • Use exact symbol_id strings only — never invent new ids.",
+        "  • If several sinks are alternative paths to the same goal the question",
+        "    asks about (direct permission OR court application OR post route),",
+        "    the conclusion is their DISJUNCTION:",
+        '      {\"op\":\"or\",\"args\":[{\"op\":\"ref\",\"symbol_id\":\"a\"},',
+        '                         {\"op\":\"ref\",\"symbol_id\":\"b\"}]}',
+        "  • If exactly one sink matches, conclusion is a single ref.",
+        "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation sinks.",
+        "  • If nothing in the vocabulary matches the asked action, put the",
+        "    question in unsupported_fragments and set conclusion to",
+        '    {\"op\":\"bool\",\"bool_value\":true}  (solver will not get a real check).',
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "STAGE 4 — DO NOT ENCODE THE SCENARIO",
+        "═══════════════════════════════════════════════════════════════",
+        "The conclusion must NOT include scenario facts (has_consent, ages, …)",
+        "unless the question itself is literally asking whether that fact holds.",
+        "Conditions belong in the premise (scenario compiler), not here.",
+        "",
+        "═══════════════════════════════════════════════════════════════",
+        "EXAMPLES",
+        "═══════════════════════════════════════════════════════════════",
+        'Q: \"Can I apply to change his surname to mine?\"',
+        "   candidates: may_change_surname, may_apply_to_court",
+        "   → conclusion: may_change_surname OR may_apply_to_court",
+        "   (YES means some path to the name-change goal is open)",
+        "",
+        'Q: \"May I change the child\'s surname if everyone has consented?\"',
+        "   → conclusion: may_change_surname",
+        "   (the \"if consented\" clause is scenario/condition, not part of",
+        "    the conclusion symbol — but if it appears only in the question",
+        "    text as a hypothetical, still target the permission asked about)",
+        "",
+        'Q: \"Must I notify the authority?\"',
+        "   → conclusion: must_notify   (if that symbol exists)",
+        "",
+        "Emit exactly this shape (copy translator_id, policy_model_id,",
+        "policy_semantic_hash from INPUT):",
+        "{",
+        '  "schema_version": "0.2",',
+        '  "translator_id":        "<copy>",',
+        '  "policy_model_id":      "<copy>",',
+        '  "policy_semantic_hash": "<copy>",',
+        '  "question_kind":        "YES_NO_PERMISSION",',
+        '  "conclusion":           <Expr>,',
+        '  "ambiguities":          [],',
+        '  "unsupported_fragments": []',
+        "}",
+        "",
+        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>"),
+        "",
+        "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
+        "",
+        render_unsupported_fragment_card(),
+        "",
+        "Return ONLY the JSON object — no prose, no stage notes.",
+    ])
+
+
 # ── .env loader ───────────────────────────────────────────────────────────────
 
 def _load_env_file(path: Path) -> None:
@@ -888,11 +1153,19 @@ def _raw_call(
 # Common field-name aliases models invent for Expr nodes. Keys are wrong names;
 # values are the canonical AST field. Applied recursively before validation.
 _EXPR_FIELD_ALIASES: dict[str, str] = {
-    # unary (not)
+    # unary (not) — models invent many names for the single child
     "expr": "arg",
     "operand": "arg",
     "argument": "arg",
     "child": "arg",
+    "inner": "arg",
+    "body": "arg",
+    "value": "arg",  # only applied when op is not (see filter below)
+    # variadic (and / or / add / mul)
+    "operands": "args",
+    "arguments": "args",
+    "children": "args",
+    "items": "args",
     # binary / comparison
     "lhs": "left",
     "rhs": "right",
@@ -920,6 +1193,19 @@ def _normalize_expr_dict(node: Any) -> None:
             continue
         if alias in ("if", "then") and op != "implies":
             continue
+        # "value" is too generic — only treat as unary child for not
+        if alias == "value" and op != "not":
+            continue
+        # "operand" is unary; "operands" is variadic — already distinct keys
+        if alias == "operand" and op in ("and", "or", "add", "mul"):
+            continue
+        if alias in ("operands", "arguments", "children", "items") and op == "not":
+            # not is unary — if model put a 1-element list under operands, unwrap
+            val = node[alias]
+            if isinstance(val, list) and len(val) == 1:
+                node["arg"] = val[0]
+                node.pop(alias)
+            continue
         node[canonical] = node.pop(alias)
 
     # Recurse into nested Expr slots and args lists.
@@ -932,34 +1218,80 @@ def _normalize_expr_dict(node: Any) -> None:
             _normalize_expr_dict(item)
 
 
+# Allowed top-level fields on formalize IR objects (ast.Rule / decls / fragments).
+# Models often add description/notes/comment; extra="forbid" rejects them.
+_RULE_FIELDS = frozenset({
+    "rule_id", "name", "guard", "exceptions", "assertion",
+    "provenance", "review_status", "author",
+})
+_SYMBOL_DECL_FIELDS = frozenset({
+    "kind", "symbol_id", "name", "sort", "description", "bounds",
+    "aliases", "provenance", "status",
+})
+_ENUM_DECL_FIELDS = frozenset({
+    "kind", "enum_id", "name", "members", "provenance",
+})
+_UNSUPPORTED_FIELDS = frozenset({"text", "reason", "provenance"})
+_AMBIGUITY_FIELDS = frozenset({
+    "ambiguity_id", "message", "blocking", "provenance",
+})
+
+
+def _strip_unknown(obj: dict[str, Any], allowed: frozenset[str]) -> None:
+    for key in list(obj.keys()):
+        if key not in allowed:
+            obj.pop(key)
+
+
 def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, Any]:
     """Patch known model quirks in-place before Pydantic validation.
 
     - unsupported_fragments: model sometimes uses "fragment" instead of "text"
     - claims: model sometimes omits the required "source_text" field
-    - Expr nodes: model sometimes uses expr/operand/lhs/rhs instead of arg/left/right
+    - Expr nodes: model sometimes uses expr/operand/inner/lhs/rhs instead of arg/left/right
+    - rules/decls: model sometimes adds description/notes (not in AST)
     """
     for uf in raw.get("unsupported_fragments", []):
+        if not isinstance(uf, dict):
+            continue
         if "fragment" in uf and "text" not in uf:
             uf["text"] = uf.pop("fragment")
+        _strip_unknown(uf, _UNSUPPORTED_FIELDS)
+
+    for amb in raw.get("ambiguities", []):
+        if isinstance(amb, dict):
+            _strip_unknown(amb, _AMBIGUITY_FIELDS)
+
     for claim in raw.get("claims", []):
         if "source_text" not in claim or not claim["source_text"]:
             claim["source_text"] = fallback_text
         _normalize_expr_dict(claim.get("premise"))
         _normalize_expr_dict(claim.get("conclusion"))
 
-    # Formalize envelope: walk every Expr under rules.
+    for decl in raw.get("declarations", []):
+        if not isinstance(decl, dict):
+            continue
+        kind = decl.get("kind")
+        if kind == "symbol":
+            _strip_unknown(decl, _SYMBOL_DECL_FIELDS)
+        elif kind == "enum":
+            _strip_unknown(decl, _ENUM_DECL_FIELDS)
+
+    # Formalize envelope: walk every Expr under rules; drop unknown rule keys.
     for rule in raw.get("rules", []):
         if not isinstance(rule, dict):
             continue
+        _strip_unknown(rule, _RULE_FIELDS)
         _normalize_expr_dict(rule.get("guard"))
         _normalize_expr_dict(rule.get("assertion"))
         for exc in rule.get("exceptions") or []:
             _normalize_expr_dict(exc)
 
-    # Translate envelope: single premise Expr.
+    # Translate envelopes: premise and/or conclusion Expr roots.
     if "premise" in raw:
         _normalize_expr_dict(raw["premise"])
+    if "conclusion" in raw:
+        _normalize_expr_dict(raw["conclusion"])
 
     return raw
 
@@ -1073,26 +1405,18 @@ def _raw_formalize(
     return envelope
 
 
-def _raw_translate(
+def _raw_translate_scenario(
     *,
     raw_client: Any,
     model: str,
     timeout: float,
     scenario_text: str,
     module: Any,
-    outcome_symbol: str,
     translator_id: str,
     run_dir: Path | None,
     call_counter: list[int],
 ) -> Any:
-    """Call LLM directly (no output_schema) for Phase 2 and parse the result.
-
-    Returns an object with a validated `.premise: Expr` plus diagnostic
-    `.ambiguities` / `.unsupported_fragments` lists. The model is told
-    outcome_symbol as read-only context (so it knows which vocabulary is
-    relevant) but is never asked to produce a conclusion — the script
-    supplies that itself from Phase 1's structural outcome inference.
-    """
+    """Phase 2a: scenario → premise Expr (Scenario factor of the entailment)."""
     from app.dsl.ast import Expr  # noqa: PLC0415
     from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
     from app.llm.services import policy_vocabulary  # noqa: PLC0415
@@ -1113,7 +1437,6 @@ def _raw_translate(
         "policy_model_id":      module.module_id,
         "policy_semantic_hash": module_semantic_hash(module),
         "scenario":              scenario_text,
-        "outcome_symbol":        outcome_symbol,
         "policy_vocabulary":     policy_vocabulary(module),
     }
 
@@ -1123,7 +1446,7 @@ def _raw_translate(
         system_prompt=build_premise_prompt(),
         user_payload=user_payload,
         timeout=timeout,
-        trace_label="translate",
+        trace_label="scenario",
         run_dir=run_dir,
         call_counter=call_counter,
     )
@@ -1131,7 +1454,7 @@ def _raw_translate(
     try:
         raw_dict = json.loads(content)
     except json.JSONDecodeError as exc:
-        err(f"Translation response is not valid JSON: {exc}")
+        err(f"Scenario encoding response is not valid JSON: {exc}")
         raise
 
     _normalize_raw(raw_dict)
@@ -1140,7 +1463,75 @@ def _raw_translate(
     try:
         return _BenchPremiseEnvelope.model_validate_json(content)
     except ValidationError as exc:
-        err("Translation response failed schema validation:")
+        err("Scenario encoding failed schema validation:")
+        for e in exc.errors():
+            loc = " → ".join(str(x) for x in e["loc"])
+            print(f"    [{loc}]  {e['msg']}")
+        raise
+
+
+def _raw_encode_question(
+    *,
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    question_text: str,
+    module: Any,
+    outcome_candidates: list[str],
+    translator_id: str,
+    run_dir: Path | None,
+    call_counter: list[int],
+) -> Any:
+    """Phase 2b: question → conclusion Expr (Answer(Question) factor)."""
+    from app.dsl.ast import Expr  # noqa: PLC0415
+    from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
+    from app.llm.services import policy_vocabulary  # noqa: PLC0415
+    from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415
+
+    class _BenchQuestionEnvelope(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        schema_version: str
+        translator_id: str
+        policy_model_id: str
+        policy_semantic_hash: str
+        question_kind: str = "OTHER"
+        conclusion: Expr
+        ambiguities: list[dict[str, Any]] = Field(default_factory=list)
+        unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
+
+    user_payload = {
+        "translator_id":        translator_id,
+        "policy_model_id":      module.module_id,
+        "policy_semantic_hash": module_semantic_hash(module),
+        "question":              question_text,
+        "outcome_candidates":    outcome_candidates,
+        "policy_vocabulary":     policy_vocabulary(module),
+    }
+
+    content = _raw_call(
+        raw_client,
+        model=model,
+        system_prompt=build_question_prompt(),
+        user_payload=user_payload,
+        timeout=timeout,
+        trace_label="question",
+        run_dir=run_dir,
+        call_counter=call_counter,
+    )
+
+    try:
+        raw_dict = json.loads(content)
+    except json.JSONDecodeError as exc:
+        err(f"Question encoding response is not valid JSON: {exc}")
+        raise
+
+    _normalize_raw(raw_dict)
+    content = json.dumps(raw_dict, ensure_ascii=False)
+
+    try:
+        return _BenchQuestionEnvelope.model_validate_json(content)
+    except ValidationError as exc:
+        err("Question encoding failed schema validation:")
         for e in exc.errors():
             loc = " → ".join(str(x) for x in e["loc"])
             print(f"    [{loc}]  {e['msg']}")
@@ -1371,7 +1762,8 @@ def main() -> None:
         for rule in module.rules:
             print(f"  [{rule.rule_id}] {render_rule(rule, name_map)}")
 
-    # Outcome symbol: found by graph analysis, no LLM call, no question needed.
+    # Outcome candidates: structural sinks from the rule graph. Used as hints
+    # for the question compiler (not auto-selected as the conclusion anymore).
     outcome_candidates = infer_outcome_symbols(module)
     if not outcome_candidates:
         err("No outcome symbol found — no declared symbol is a pure sink "
@@ -1379,67 +1771,96 @@ def main() -> None:
         print("  This usually means Phase 1 did not name the action the "
               "conditions govern. Aborting.")
         sys.exit(1)
-    outcome_symbol = outcome_candidates[0]
-    if len(outcome_candidates) > 1:
-        warn(f"Multiple outcome candidates found: {', '.join(outcome_candidates)}")
-        warn(f"Using the first by declaration order: {outcome_symbol}")
     print()
-    field("Outcome symbol", outcome_symbol)
+    field("Outcome candidates", ", ".join(outcome_candidates))
 
-    # ── PHASE 2 — Translate scenario → Premise facts ─────────────────────────
-    header("PHASE 2 — Translate scenario → Premise facts")
+    # Target entailment:
+    #   Rules  ∧  Scenario  ⊨  Answer(Question)
+    # Gold answer is never shown to any LLM stage.
 
-    # Scenario text ONLY. No question (it would bias the translator toward a
-    # conclusion). No answer (it would trivially reveal the verdict). The
-    # outcome symbol from Phase 1 is passed as read-only context, not a fact.
+    # ── PHASE 2a — Encode scenario → Premise ─────────────────────────────────
+    header("PHASE 2a — Encode scenario → Premise")
+
     scenario_text = item["scenario"]
+    question_text = item["question"]
 
     print()
-    print("  Text sent to LLM:")
-    wrap_print(f"Scenario: {scenario_text}")
+    print("  Target check:  Rules ∧ Scenario ⊨ Answer(Question)")
     print()
-    print("  Translating …")
+    print("  Scenario:")
+    wrap_print(scenario_text)
+    print()
+    print("  Encoding scenario …")
 
     translator_id = "arc_bench_t0"
     try:
-        premise_envelope = _raw_translate(
+        premise_envelope = _raw_translate_scenario(
             raw_client=raw_client,
             model=settings.model,
             timeout=settings.timeout_seconds,
             scenario_text=scenario_text,
             module=module,
-            outcome_symbol=outcome_symbol,
             translator_id=translator_id,
             run_dir=run_dir,
             call_counter=call_counter,
         )
     except Exception as exc:
-        err(f"Translation failed: {exc}")
+        err(f"Scenario encoding failed: {exc}")
         sys.exit(1)
 
     for uf in premise_envelope.unsupported_fragments:
         warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
 
-    # Build the single claim: premise from Phase 2, conclusion = outcome symbol
-    # from Phase 1 graph analysis.  The answer is never seen by the pipeline.
-    premise_expr   = premise_envelope.premise
-    conclusion_expr = Expr(op=ExprOp.REF, symbol_id=outcome_symbol)
+    premise_expr = premise_envelope.premise
+    ok("premise encoded")
+    field("Premise", render_expr(premise_expr))
+
+    # ── PHASE 2b — Encode question → Conclusion ──────────────────────────────
+    header("PHASE 2b — Encode question → Conclusion")
+
+    print()
+    print("  Question:")
+    wrap_print(question_text)
+    print()
+    print("  Encoding question …")
+
+    try:
+        question_envelope = _raw_encode_question(
+            raw_client=raw_client,
+            model=settings.model,
+            timeout=settings.timeout_seconds,
+            question_text=question_text,
+            module=module,
+            outcome_candidates=outcome_candidates,
+            translator_id=translator_id,
+            run_dir=run_dir,
+            call_counter=call_counter,
+        )
+    except Exception as exc:
+        err(f"Question encoding failed: {exc}")
+        sys.exit(1)
+
+    for uf in question_envelope.unsupported_fragments:
+        warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
+
+    conclusion_expr = question_envelope.conclusion
+    ok("conclusion encoded")
+    field("Question kind", getattr(question_envelope, "question_kind", "?"))
+    field("Conclusion", render_expr(conclusion_expr))
 
     claim = Claim(
         claim_id    = "c-001",
         premise     = premise_expr,
         conclusion  = conclusion_expr,
-        source_text = scenario_text,
+        source_text = f"Q: {question_text}\nS: {scenario_text}",
     )
 
-    ok("1 claim produced")
     print()
-    field("Claim",      claim.claim_id)
-    field("Premise",    render_expr(claim.premise,     {}))
-    field("Conclusion", render_expr(claim.conclusion,  {}))
+    ok("claim = Rules ∧ Premise ⊨ Conclusion")
+    field("Claim", claim.claim_id)
 
-    # ── PHASE 3 — Verify claims → Findings ───────────────────────────────────
-    header("PHASE 3 — Verify claims → Findings")
+    # ── PHASE 3 — Verify  Rules ∧ Scenario ⊨ Answer(Question) ────────────────
+    header("PHASE 3 — Verify  Rules ∧ Scenario ⊨ Answer(Question)")
     print()
 
     result = verify_claim(
