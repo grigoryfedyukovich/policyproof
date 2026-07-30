@@ -1,12 +1,19 @@
 # PolicyProof: Neurosymbolic Policy Formalization and Verification
 
-**Status:** Foundational specification, cumulative through checkpoint 0.8.
-Sections 1-20 below are this document's original scope; they remain
-directionally accurate but are not all current in specific technical
-detail (see inline notes on §5 and §9). Checkpoints 0.9 onward are
-specified in sibling documents rather than merged back into this file --
-see §21-24 for pointers. For current implementation maturity rather than
-original intent, see `completion_assessment.md`.
+**Status:** Cumulative normative product specification through checkpoint 0.11.5.
+Sections 1–20 are the original foundational design. Later sections fold in
+checkpoint addenda that previously lived in sibling files
+(`policyproof_spec_0.5.0.md`, `spec_0.6.0.md`–`spec_0.10.0.md`) and the five
+accepted architecture decision records. Specialized subsystem contracts that
+remain separate because of size and audience are:
+
+- `synthetic_corpus_spec.md` — local synthetic query/output corpus file contract
+- `llm_api_integration.md` — live OpenAI-compatible / Ollama structured-output transport
+- `skill_verification_spec.md` — Skill Verification domain, traces, and corpus
+
+For implementation maturity and remaining evidence gaps, see
+`completion_assessment.md` and `roadmap_to_1.0.md`.
+
 **Project type:** Research-grade platform with a production pilot path  
 **Working title:** PolicyProof  
 **Primary objective:** Convert natural-language policies and natural-language claims into a reviewable typed DSL, compile the DSL to formal logic, and return conservative, auditable verification results.
@@ -117,6 +124,49 @@ Hard rules:
 - A model's self-reported confidence is never used.
 
 ---
+
+## 4A. Architecture decisions (accepted)
+
+These records are normative. They constrain every later design choice in this
+specification.
+
+### ADR-001 — LLM output is a proposal, never solver authority
+
+LLM output must conform to a closed structured schema, reference only supplied
+vocabulary, bind to exact source spans or a policy semantic hash, and pass
+deterministic validation before it can influence a solver. The model cannot
+emit executable code or solver syntax as an authority. Probabilistic translation
+errors become review, ambiguity, or rejection states rather than logical
+approvals.
+
+### ADR-002 — Canonical typed AST is the normative DSL
+
+The canonical JSON/Pydantic AST is the normative representation. Structured
+English and SMT-LIB are deterministic projections. This avoids parsing
+arbitrary generated syntax and supports stable hashing, validation, UI editing,
+solver compilation, and evidence replay from one source of truth.
+
+### ADR-003 — Conservative verdict precedence
+
+Impossible premises are detected before invalidity or validity. Ambiguity,
+unsupported language, excessive complexity, solver uncertainty, and
+independent-check discrepancies never become `VALID`. This intentionally trades
+recall for low false-positive approval risk.
+
+### ADR-004 — Published policy versions are immutable
+
+A published policy model is content-identified and cannot be edited in place.
+Corrections create a child version with a semantic diff and new review/test
+evidence. Historical verification bundles remain replayable; silent policy
+drift is forbidden.
+
+### ADR-005 — Synthetic evidence is segregated from empirical claims
+
+Generated queries, fixture annotations, and replay providers are engineering
+tests. They cannot support claims about live-model accuracy, real-domain
+soundness, or independent human agreement. Artifact metadata and release gates
+preserve this distinction explicitly.
+
 
 ## 5. Core architecture
 
@@ -1224,24 +1274,34 @@ The domain SME is not optional. Policy ambiguity and exception handling are core
 
 ## 21. Recommended strategic order
 
-1. **Formalize the semantics of the DSL.**
-2. **Prove the logic kernel with tests.**
-3. **Create a vetted policy model manually through the DSL.**
-4. **Build the verifier against that trusted model.**
-5. **Add LLM-assisted policy creation.**
-6. **Add redundant translation and semantic confidence.**
-7. **Measure soundness before optimizing recall.**
-8. **Only then generalize to additional domains.**
+1. Formalize the semantics of the DSL.
+2. Prove the logic kernel with tests.
+3. Create a vetted policy model manually through the DSL.
+4. Build the verifier against that trusted model.
+5. Add LLM-assisted policy creation.
+6. Add redundant translation and semantic confidence.
+7. Measure soundness before optimizing recall.
+8. Only then generalize to additional domains.
 
-The first milestone should be a trusted DSL-to-solver vertical slice, not a sophisticated prompt. The most important product asset will be the versioned, vetted policy model and its test suite; the LLM translation layer can improve over time without changing the logical trust boundary.
+The first milestone is a trusted DSL-to-solver vertical slice, not a sophisticated
+prompt. The most important product asset is the versioned, vetted policy model
+and its test suite; the LLM translation layer can improve without changing the
+logical trust boundary.
 
 ---
 
-## 14. Local synthetic query and structured-output corpus
+## 22. Local synthetic query and structured-output corpus
 
-Before live-model certification, PolicyProof maintains a versioned local corpus of deterministic natural-language queries and simulated structured outputs. The baseline corpus contains 6,000 queries and 18,000 translator outputs across six invented domains.
+Before live-model certification, PolicyProof maintains a versioned local corpus
+of deterministic natural-language queries and simulated structured outputs. The
+baseline corpus contains 6,000 queries and 18,000 translator outputs across six
+invented domains.
 
-The corpus is part of the engineering trust boundary, not a benchmark claim. It covers clean single- and multi-claim translation, semantically equivalent AST variations, translator disagreement, declared ambiguity, unsupported content, stale hashes, unknown symbols, schema violations, malformed JSON, duplicate claim IDs, prompt-injection pressure, and partial translator failure.
+The corpus is part of the engineering trust boundary, not a benchmark claim. It
+covers clean single- and multi-claim translation, semantically equivalent AST
+variations, translator disagreement, declared ambiguity, unsupported content,
+stale hashes, unknown symbols, schema violations, malformed JSON, duplicate
+claim IDs, prompt-injection pressure, and partial translator failure.
 
 Required properties:
 
@@ -1255,238 +1315,460 @@ Required properties:
 - a replay provider exercises the same structured-output service protocol as a live model;
 - generated data is never reported as evidence of live-model accuracy.
 
-The normative file contract, category matrix, test requirements, leakage controls, and generation commands are defined in [`synthetic_corpus_spec.md`](synthetic_corpus_spec.md).
+The normative file contract, category matrix, test requirements, leakage
+controls, and generation commands are defined in
+[`synthetic_corpus_spec.md`](synthetic_corpus_spec.md).
 
 ---
 
-## 18. Checkpoint 0.4 executable reliability contracts
+## 23. Executable reliability contracts (checkpoint 0.4 lineage)
 
-### 18.1 Alias declarations
+### 23.1 Secondary-solver high-assurance mode
 
-An `AliasDecl` is reviewable policy vocabulary, not a solver declaration:
+Accepted `VALID` findings MAY be replayed through an optional secondary solver
+(cvc5) when high-assurance mode is enabled. Secondary evidence is typed.
+Disagreement or unknown outcomes from the secondary solver MUST NOT collapse
+into logical approval; they surface as internal validation failure or
+`SOLVER_UNKNOWN` according to the independent-check policy.
 
-```json
-{
-  "kind": "alias",
-  "alias_id": "alias_funds_on_hand",
-  "name": "funds on hand",
-  "target_symbol_id": "available_budget",
-  "description": "Common customer wording for the available budget",
-  "provenance": [{"span_id": "span_42", "start": 10, "end": 23}],
-  "status": "REVIEWED"
-}
-```
+### 23.2 Answer refinement
 
-Requirements:
+A bounded refinement loop may revise a non-valid answer using solver-grounded
+feedback. Each revision MUST:
 
-- the target must be an existing `SymbolDecl`;
-- declaration IDs and normalized names remain globally unique;
-- one normalized alias may resolve to only one target symbol;
-- expressions continue to use the target `symbol_id`;
-- alias declarations create no SMT constants or constraints;
-- publication requires provenance and a non-draft status.
+- reject newly introduced factual claims unsupported by the source answer;
+- re-translate through the full structured-output intake path;
+- re-verify from scratch against the published policy;
+- stop on valid result, repeated answer, repeated logic, unsupported addition,
+  or iteration limit.
 
-### 18.2 High-assurance validity recheck
+Refinement histories and audit events are persisted.
 
-High-assurance mode applies only after the primary engine reaches `VALID` and independently reproduces the Z3 unsat core. It exports the exact `M AND P AND NOT C` SMT-LIB query and replays it through cvc5.
+### 23.3 Alias declarations and coverage
 
-```text
-cvc5 UNSAT       -> VALID with secondary-solver evidence
-cvc5 SAT         -> INTERNAL_VALIDATION_ERROR
-cvc5 UNKNOWN     -> SOLVER_UNKNOWN when high assurance is required
-cvc5 unavailable -> SOLVER_UNKNOWN when high assurance is required
-parser/runtime error -> INTERNAL_VALIDATION_ERROR
-```
+`AliasDecl` is a first-class vocabulary declaration. Deterministic
+source-coverage accounting and semantic policy-version diffs with
+regression-claim transitions are required for publication readiness.
 
-The evidence records solver name, version, query kind, raw result, elapsed time, and typed status. Optional background rechecks may preserve a primary `VALID` result when the second solver is unavailable, but a positive disagreement may never be ignored.
+### 23.4 Evaluation gates
 
-### 18.3 Answer revision schema
+Wilson 95% confidence intervals and conservative evaluation release gates apply
+to synthetic and live evaluation reports. Binary false-positive `VALID` counts
+remain the primary soundness gate.
 
-```json
-{
-  "schema_version": "0.4",
-  "revision_id": "rev_1",
-  "reviser_id": "answer_reviser",
-  "revised_answer": "The answer depends on whether credits are used...",
-  "change_summary": ["Added the missing condition identified by the witnesses."],
-  "unsupported_additions": [],
-  "no_change_reason": null
-}
-```
+---
 
-The reviser receives only:
+## 24. Structured authoring and publication (checkpoint 0.5 lineage)
 
-- question, original answer, and current answer;
-- finding type per aligned claim;
-- small sufficient rule IDs and deterministic rule renderings;
-- witness differences for under-specified claims;
-- source excerpts for cited rules when available;
-- explicit instructions not to invent facts.
+Checkpoint 0.5 turns the verification kernel into a source-to-publication
+workflow while preserving the trust boundary.
 
-The reviser never receives authority to mark an answer valid. Every revision is translated by the full independent translator ensemble and verified from scratch.
-
-### 18.4 Refinement stopping rules
-
-Interactive refinement permits at most three revisions; research mode permits at most ten. The loop terminates when:
-
-- all aligned claims receive independently validated `VALID` findings;
-- the answer text hash repeats;
-- the normalized logical-translation fingerprint repeats;
-- the reviser declares an unsupported addition;
-- translation or provider execution fails;
-- `IMPOSSIBLE_PREMISES`, `POLICY_MODEL_INVALID`, `TOO_COMPLEX`, `SOLVER_UNKNOWN`, `INTERNAL_VALIDATION_ERROR`, or unsupported policy vocabulary requires manual review;
-- the iteration limit is reached.
-
-A non-valid result is never rewritten into an approval without a new complete verification run.
-
-### 18.5 Source coverage accounting
-
-For every normalized source span, the system tracks non-whitespace characters covered by:
+### 24.1 End-to-end lifecycle
 
 ```text
-formalized declarations or rules
-blocking/non-blocking ambiguity records
-unsupported-fragment records
-unaccounted gaps
+source payload
+  -> bounded extraction
+  -> normalized document and stable spans
+  -> section/table/reference structure
+  -> explicit extraction gaps
+  -> persisted span jobs
+  -> leased provider-driven formalization
+  -> deterministic intake and repair diagnostics
+  -> composition and merge review
+  -> draft policy version
+  -> target-level human decisions
+  -> persisted mandatory tests
+  -> publication-readiness assessment
+  -> immutable published policy version
 ```
 
-The default review gate requires:
+### 24.2 Supported source formats
 
-- the document ID to be bound to the policy module;
-- no unknown span IDs in provenance;
-- at least 95% of meaningful source characters to be accounted for.
+**Plain text.** Unicode NFKC, canonical newlines, trailing-space removal, and
+deterministic blank-block normalization. Produces heading, paragraph, list,
+table-row, and code-block source spans.
 
-Coverage is a review-completeness measure, not proof that the formalization is semantically correct.
+**Markdown.** Processed without executing embedded content. Extracts heading
+hierarchy, pipe tables and cell-relative ranges, section references, local
+anchors, footnote markers, and unresolved-reference / malformed-table gaps.
 
-### 18.6 Semantic version difference tests
+**Text-native PDF.** Base64 payload, `pypdf` extraction, byte and page bounds.
+Records page text, page-to-offset ranges, empty pages, extraction exceptions as
+non-silent gaps, and source-byte metadata. Scanned pages are never treated as
+complete without OCR (see §29).
 
-A policy diff reports added, removed, and semantically changed declaration and rule IDs. It may also execute a stable regression-claim suite against both versions and report any finding transition, for example:
+### 24.3 Structured document contract
 
-```text
-VALID -> INVALID
-VALID -> SATISFIABLE_BUT_NOT_ENTAILED
-non-VALID -> VALID
-```
+`StructuredDocument` carries normalized text, hierarchical sections, stable
+spans with content hashes, tables/cells, cross-references, page ranges, and
+explicit extraction gaps. Structure round-trips through persistence.
 
-Any transition to `VALID` is a safety-sensitive expansion and should require explicit reviewer approval.
+### 24.4 Resumable builds and workers
 
-### 18.7 Evaluation confidence and certification gate
+Policy builds create span-level jobs with atomic leases, heartbeats, bounded
+retries, and dead-letter handling after exhausted attempts. Provider-driven
+workers submit proposals through deterministic policy-unit intake. Lease
+duration is bounded (5–3,600 seconds). Provider errors are truncated before
+persistence.
 
-Evaluation reports include Wilson 95% confidence intervals for soundness, false-positive rate, recall, and accuracy. The default research certification gate requires:
+### 24.5 Review, tests, and publication gates
 
-- the 95% lower bound for soundness to be at least 0.99;
-- zero observed false positives;
-- zero `INTERNAL_VALIDATION_ERROR`, `POLICY_MODEL_INVALID`, or `SOLVER_UNKNOWN` outcomes.
+Persisted target-level review decisions record accountable reviewer identity and
+rationale with latest-decision semantics. Policy-test suites and runs are
+persisted; mandatory suites may block publication. Publication-readiness
+combines typechecking, lint, source coverage, human review, and test status.
+Publication rechecks current database state under a transaction. Published
+versions are immutable (ADR-004).
 
-Synthetic fixture-corpus success is reported separately and cannot satisfy the live or human-authored certification gate.
+### 24.6 Translation certification
 
-## 19 Operational deployment, tenancy, and isolation (checkpoint 0.6)
+Repeated-run translation certification grades normalized claim semantics rather
+than raw JSON identity.
 
-### 19.1 Authentication and membership
+### 24.7 Security bounds for ingestion
 
-Every required-mode API request must present a signed bearer token containing `iss`, `sub`, `tenant_id`, `roles`, `iat`, `exp`, and `jti`. Signature verification uses HMAC-SHA256 with constant-time comparison. Required-mode secrets contain at least 32 bytes, token lifetime is bounded to 24 hours, and issuer and timestamps are checked with a bounded clock-skew allowance.
+PDF bytes and page counts are bounded. Password-protected PDFs are rejected.
+No PDF scripts, attachments, forms, or external links are executed. Review
+decisions are append-only and audit-chained. Test runs bind to a specific
+policy version.
 
-A valid token is necessary but not sufficient. The server loads the active persisted membership for `sub` and `tenant_id`. The token's roles must be a subset of the membership roles. Disabled users, absent memberships, invalid persisted roles, expired tokens, and role escalation are rejected before routing.
+---
 
-The built-in token service is replaceable by an OIDC gateway as long as the same normalized principal contract reaches PolicyProof.
+## 25. Operations, tenancy, and isolation (checkpoint 0.6 lineage)
 
-### 19.2 RBAC
+### 25.1 Security invariants
 
-Permissions are closed enums and roles are explicit permission sets:
+1. Every authenticated request has one user and one tenant.
+2. Token roles must be a subset of the user's active persisted membership roles.
+3. Every persisted root resource has one immutable tenant binding.
+4. A tenant-scoped repository must check ownership before every read or mutation.
+5. Cross-tenant identifiers produce not-found responses, not permission oracles.
+6. Request-body actor/reviewer/runner/creator strings are never authoritative when authentication is active.
+7. Publication requires `PUBLISH_POLICY` in addition to semantic gates.
+8. Worker lease endpoints require `RUN_WORKER`.
 
-```text
-VIEWER     -> READ
-VERIFIER   -> READ, VERIFY
-EDITOR     -> READ, VERIFY, EDIT_POLICY
-REVIEWER   -> READ, VERIFY, EDIT_POLICY, REVIEW_POLICY
-PUBLISHER  -> READ, VERIFY, EDIT_POLICY, REVIEW_POLICY,
-              PUBLISH_POLICY, VIEW_AUDIT
-WORKER     -> READ, RUN_WORKER
-ADMIN      -> all permissions for its own tenant
-```
+### 25.2 Token contract (HMAC mode)
 
-Publication, review, worker leasing, tenant administration, and verification are separately authorized. Request-body `actor`, `reviewer`, `runner`, and `created_by` fields are compatibility inputs only; the persisted actor is the authenticated principal.
+Required claims: `iss`, `sub`, `tenant_id`, `roles`, `iat`, `exp`, and `jti`.
+Built-in service uses HMAC-SHA256 and constant-time comparison. Required-mode
+secrets must contain at least 32 bytes. Maximum lifetime is 24 hours. Revoked
+JTIs are rejected before route execution; revocations are persisted and
+auditable.
 
-### 19.3 Tenant isolation
+### 25.3 Repository and tenant resources
 
-Each persisted root resource has one immutable `(resource_type, resource_id) -> tenant_id` binding. The tenant-scoped repository verifies bindings before reads and mutations and applies bindings immediately after successful root-resource creation. Covered resources include documents, policy models and versions, builds and jobs, test suites, verifications and bundles, refinements, translation runs, and symbol indexes.
+`create_repository()` selects SQLite or PostgreSQL. Both support the complete
+domain repository methods. PostgreSQL transactions commit or roll back without
+closing the shared connection. Atomic queue leasing uses `FOR UPDATE SKIP LOCKED`.
 
-Cross-tenant access returns not-found semantics. Tenant administrators can manage users and memberships only for their own tenant. New-tenant provisioning is a control-plane/bootstrap operation rather than an ordinary tenant API operation.
+Bindings cover documents, policy models, policy versions, builds, span jobs,
+test suites, verifications, bundles, refinements, and translation runs.
+Bindings cannot be reassigned across tenants.
 
-### 19.4 Repository selection and PostgreSQL
+### 25.4 Isolated execution
 
-`create_repository()` selects SQLite for local paths/URLs and PostgreSQL for `postgres://` or `postgresql://` URLs. PostgreSQL supplies the complete repository contract through a DB-API compatibility layer and packaged idempotent migrations.
+Child tasks receive only serialized typed inputs or a trusted provider adapter.
+The supervisor terminates timed-out children, joins them, surfaces typed
+timeouts, and records duration/outcome metrics. Child exceptions must not
+expose tracebacks through public API responses.
 
-PostgreSQL-specific concurrency rules:
+### 25.5 Symbol retrieval
 
-- build-job leases use `FOR UPDATE SKIP LOCKED`;
-- the global audit hash chain uses a transaction-scoped advisory lock;
-- policy-version number allocation uses a per-model transaction-scoped advisory lock;
-- nested repository transactions use savepoints and never close the shared connection;
-- migration application is transactional and recorded in `schema_migrations`.
+An embedding backend returns fixed-dimension vectors and a stable model ID.
+Stored vectors are keyed by model ID, policy semantic hash, symbol ID, and
+embedding model. Search combines cosine similarity with deterministic lexical
+overlap. Merge previews are read-only and enumerate affected rule and alias IDs.
 
-SQLite remains the deterministic single-process development backend.
+### 25.6 Telemetry and authorization surface
 
-### 19.5 Isolated solver and provider execution
+Metrics use a bounded label vocabulary. User text, source text, claims, tokens,
+arbitrary IDs, and provider outputs must not appear as metric labels.
+Authorization is declared at the route level with explicit permission
+dependencies; path-string permission inference is forbidden. Metrics and audit
+endpoints require `VIEW_METRICS` / `VIEW_AUDIT` when authentication is enabled.
 
-High-risk or potentially unbounded work can execute in spawned child processes. The supervisor enforces:
+### 25.7 Compiled-policy reuse
 
-- a wall-clock deadline;
-- a CPU-time limit;
-- a writable-heap limit on supported POSIX systems;
-- forced terminate, join, and final kill if required;
-- typed timeout, crash, and provider/solver failure outcomes;
-- no public child traceback exposure;
-- outcome and duration metrics.
+A `CompiledPolicy` carries the policy semantic hash. Verification, alignment,
+generated tests, and evaluation SHOULD reuse a compiled instance when the hash
+matches. Mismatched compiled policies MUST be rejected.
 
-Serialized Pydantic inputs cross the solver boundary. Structured-provider outputs are parsed against the requested schema inside the child before returning to the parent.
+---
 
-### 19.6 Embedding-backed symbol retrieval
+## 26. Pilot benchmark and exact-finding evaluation (checkpoint 0.7 lineage)
 
-Embedding backends expose a stable model ID, fixed dimensions, and batch embedding operation. The deterministic offline backend uses signed feature hashing over normalized token unigrams and adjacent token pairs. Production semantic models may replace it without changing the index contract.
+### 26.1 Exact finding evaluation
 
-Stored vectors are keyed by policy model ID, policy semantic hash, symbol ID, and embedding model. Search combines cosine similarity and lexical overlap. Candidate ordering is deterministic for equal scores. Merge preview is read-only and reports sort compatibility, all affected rules and aliases, overlapping names, and warnings before a merge decision is committed.
+Binary `VALID` detection metrics remain required for guardrail soundness. An
+evaluation report MUST additionally contain:
 
-### 19.7 Telemetry and privacy
+- exact finding accuracy;
+- expected and actual counts by finding;
+- per-finding accuracy;
+- a finding confusion matrix;
+- a Wilson 95% confidence interval for exact accuracy.
 
-Every request receives an `X-Request-ID`. Metrics use a bounded label vocabulary and expose Prometheus text at `/metrics`. Operation events include operation, status, duration, request/trace IDs, and non-content metadata.
+The default release gate requires zero false-positive `VALID` decisions, a 95%
+soundness lower bound of at least 0.99, exact finding accuracy of at least
+0.95, and no internal or unknown findings.
 
-The following are forbidden as metric labels: policy text, source excerpts, questions, answers, claims, tokens, provider outputs, arbitrary user-generated strings, and unbounded resource IDs.
+### 26.2 PolicyLogicBench pilot manifest
 
-### 19.8 Deployment baseline
+The local pilot benchmark is a content-addressed selection from the
+deterministic synthetic corpus. Its manifest MUST bind to the SHA-256 of the
+source corpus manifest and record benchmark/generator versions, case and
+gold-claim counts, counts by domain/kind/finding, stable case IDs and expected
+alignment statuses, and a canonical content SHA-256.
 
-The reference container runs as a non-root user, uses a read-only root filesystem, drops Linux capabilities, enables `no-new-privileges`, and uses PostgreSQL health checks. Secrets are supplied through the deployment secret manager or environment injection and are never committed to the repository.
+The pilot runner MUST verify corpus integrity, manifest binding, structured
+output intake expectations, alignment status, and exact solver findings.
+Reports MUST be serializable and replayable without an LLM or network access.
 
-### 19.9 Acceptance criteria
+### 26.3 Scope of claims
 
-- tampered and expired tokens are rejected;
-- insufficient permissions and role escalation are rejected;
-- one tenant cannot enumerate or read another tenant's resources;
-- resource ownership cannot be rebound;
-- authenticated identity controls audit attribution;
-- PostgreSQL SQL translation and conflict behavior are deterministic;
-- concurrent PostgreSQL leases use row locking and skip already leased rows;
-- symbol embeddings round-trip and search deterministically;
-- merge previews enumerate impacted rules;
-- isolated solver and provider results remain schema-valid;
-- all previous checkpoint tests and local corpus regression remain green.
+Passing the local pilot gate demonstrates deterministic engineering regression
+over synthetic fixtures. It MUST NOT be represented as evidence of live-model
+translation accuracy, real-policy coverage, or production soundness.
 
-## 20. Checkpoint 0.8 benchmark governance and provider certification
+---
 
-The normative benchmark-package, annotation, adjudication, split-leakage, repeated-provider, and certification-artifact requirements are defined in `spec_0.8.0.md`. A local fixture package may exercise those mechanisms, but only independently adjudicated hidden-test data and actual live-provider runs can support external accuracy or soundness claims.
+## 27. Benchmark governance and provider certification (checkpoint 0.8 lineage)
 
-## 22. Checkpoint 0.9 human evaluation and release governance
+### 27.1 Benchmark package
 
-The normative requirements for human-adjudicated benchmark splits, release attestation, and certification-drift gating are defined in `spec_0.9.0.md`. This addendum was never folded back into the numbered sections above; treat `spec_0.9.0.md` as authoritative for that scope rather than looking for it here.
+A content-addressed benchmark-governance package carries explicit development,
+validation, and test splits; double-annotation consensus; disagreement
+detection; adjudication records; reviewer confidence; evidence notes;
+source/license metadata; and fixture-vs-human provenance.
 
-## 23. Checkpoint 0.10 enterprise operations and multi-tenancy
+Source-corpus manifest binding, exact query-hash binding, deterministic
+duplicate-group split assignment, cross-split leakage analysis, and tamper
+detection are required. Exact cross-split duplicates fail the package. Near
+duplicates are surfaced for human review and may become release blockers under
+stricter domain policy.
 
-The normative requirements for OIDC integration, enforced row-level security, isolated evaluation workers, and enterprise deployment posture are defined in `spec_0.10.0.md`. Section 19 above (checkpoint 0.6) covers the earlier, narrower tenancy and isolation design; `spec_0.10.0.md` supersedes it for enterprise deployments.
+### 27.2 Hidden-test handling
 
-## 24. Checkpoint 0.11 live LLM provider integration
+Live-model prompt development MUST use only development data. Threshold
+selection MAY use validation data. Final certification MUST run on the sealed
+test split. Deployment tooling SHOULD support a public package with test labels
+withheld and a separate protected label package.
 
-None of §5-9 above describe live LLM provider integration -- it did not exist when this document's normative sections were written. The current live provider (request-ID tracing, latency metadata, bounded retry, response caching, and structured failure categorization) is specified in `llm_api_integration.md`. `GET /api/llm/status` and `POST /api/policy-units/formalize-live` are the two operations most relevant to the workflows in §7-8; `docs/api_inventory.md` covers the rest.
+### 27.3 Repeated provider certification
 
-## 25. Skill Verification
+A certification run executes three independent translator calls per case and
+repeats the ensemble at least three times unless a stricter plan is configured.
+Every call records provider and model, response/request IDs when available,
+prompt and schema versions, translator ID, latency and numeric usage, raw
+structured output when retention policy permits, policy-hash and translator-ID
+binding status, and canonical semantic fingerprint / gold-semantic match.
 
-Skill Verification -- rule-kind semantics, trace/package referential integrity, and corpus/benchmark path sandboxing for the skill-verification evaluation surface (`app.skill_verification.*`) -- is a substantial subsystem with no mention anywhere in §1-20 above; it is not a refinement of an earlier section, but an addition. It is fully specified in `skill_verification_spec.md`. The implementation plan that sequenced its delivery has been removed now that the subsystem it planned is shipped and tested (`app/skill_verification/*.py`, `tests/test_phase4_skill_semantics_integrity.py`).
+Every repetition runs the standard intake, semantic-alignment, and
+solver-verification pipeline. The run reports parse, semantic-match,
+alignment-match, exact-finding, and stable-case rates, plus false-positive
+`VALID` decisions and latency percentiles.
+
+### 27.4 Certification artifact and default gate
+
+The complete certification run is an immutable artifact with a canonical
+SHA-256 over all fields except the hash itself. The artifact MUST verify before
+publication or comparison.
+
+Default gate:
+
+- parse rate = 1.0;
+- semantic-match rate ≥ 0.99;
+- alignment-match rate ≥ 0.99;
+- exact-finding match rate ≥ 0.99;
+- stable-case rate ≥ 0.99;
+- zero false-positive `VALID` results.
+
+A model, prompt, schema, policy, provider, or benchmark-package change
+invalidates the previous certification.
+
+### 27.5 Local fixture package
+
+`evals/adjudicated/v0.1` contains 1,200 case references and 2,400 deterministic
+fixture annotations derived from the synthetic corpus. It tests governance,
+integrity, leakage, and certification mechanics. It is not independently
+human-adjudicated and does not establish external validity.
+
+### 27.6 Required operational claims
+
+A passing local replay establishes only deterministic regression of the
+implementation. Claims about a live LLM require actual network-provider calls.
+Claims about real-domain soundness require independently adjudicated, held-out,
+naturally occurring cases and confidence intervals over repeated live runs.
+
+---
+
+## 28. Human evaluation and release governance (checkpoint 0.9 lineage)
+
+### 28.1 Annotation projects
+
+An annotation project MUST bind immutably to one benchmark manifest SHA-256,
+one source-corpus manifest SHA-256, the imported benchmark case records, a
+required number of distinct annotators per case, and the tenant/operator that
+created the project.
+
+Lifecycle states: `DRAFT`, `ACTIVE`, `FROZEN`, `SEALED`.
+
+- Only `ACTIVE` projects accept assignments and annotations.
+- `FROZEN` projects accept adjudication but no new ordinary annotations.
+- A project MUST NOT become `SEALED` while any case is unresolved.
+- A sealed project is immutable.
+
+### 28.2 Blind assignment
+
+Assignment selection MUST:
+
+- never assign the same case twice to one annotator;
+- cap open and completed assignments at the project annotation requirement;
+- distribute first-pass work across under-annotated cases before second reviews;
+- return an existing open assignment before allocating additional work;
+- support split-restricted assignment without revealing test labels.
+
+The annotator case view MUST contain the query, policy model, source metadata,
+and case tags. It MUST NOT contain fixture labels, prior annotations,
+adjudication outcomes, expected findings, or expected alignment status.
+
+### 28.3 Annotation intake
+
+Every submitted annotation MUST be bound to an open assignment and the
+authenticated annotator. The server rejects mismatched annotator or case IDs,
+repeated submissions, fixture annotations through the human workflow, and
+annotations against inactive projects. Non-accepted dispositions cannot carry
+logical findings.
+
+### 28.4 Consensus and adjudication
+
+A case reaches consensus only when the configured number of distinct annotators
+agree on disposition and, for accepted cases, on alignment and solver findings.
+Disagreement enters an adjudication queue. An adjudication MUST be made by a
+separate accountable adjudicator, reference at least two known annotation IDs
+from the same project and case, and record a rationale and final disposition.
+
+### 28.5 Exported benchmark package
+
+A frozen or sealed project MAY export a content-addressed human-evaluation
+package that preserves fixture provenance and source-corpus binding. Export is
+deterministic and hash-verified.
+
+### 28.6 Certification drift
+
+Baseline/candidate certification comparison reports improved, regressed, and
+unchanged cases with case-level regression reasons. New false-positive `VALID`
+results are blocking.
+
+### 28.7 Release attestation
+
+HMAC-signed release attestations bind project ID, benchmark content hash,
+certification run identity and content hash, provider, model, prompt version,
+issuer, issued-at time, and deduplicated claims. Secrets MUST contain at least
+32 bytes. Tampering or secret mismatch MUST fail verification.
+
+---
+
+## 29. Enterprise identity, RLS, OCR, and embeddings (checkpoint 0.10 lineage)
+
+### 29.1 OIDC authentication
+
+OIDC mode validates asymmetric JWTs (signature schemes only; `alg=none` and
+symmetric algorithms rejected) against configured issuer and audience. JWKS
+retrieval uses HTTPS, bounded timeouts, and a bounded cache; a static JWKS
+provider exists for tests and air-gapped installs. Role claims MAY be nested and
+MAY use a configured prefix. Unknown external roles are ignored; a token with
+no recognized PolicyProof role is rejected. Token roles remain a subset of the
+active persisted tenant membership. Clock handling is deterministic; parsed
+JWKS keys are cached.
+
+### 29.2 Database tenant context and RLS
+
+Each authenticated request MUST establish one transaction-local PostgreSQL
+tenant context before membership lookup and keep it active for the full
+request. The repository exposes `request_scope(tenant_id, bypass_rls=False)`.
+SQLite continues to enforce tenancy through `TenantScopedRepository`.
+
+PostgreSQL migrations MUST define stable current-tenant and bypass helpers,
+enable and force RLS on tenant-owned tables, bind first-class resources through
+`resource_tenants`, bind child records through their owning document/build/
+version/verification/suite/annotation project, filter audit events by tenant
+ownership, and preserve an explicit privileged maintenance path. RLS is defense
+in depth and does not replace application authorization.
+
+### 29.3 Hybrid PDF and OCR
+
+Text-native PDF extraction retains page ranges and SHOULD retain visual text
+fragments with page number and bounding box. Empty or unextractable pages MAY
+be sent to an injected OCR provider. OCR output MUST contain page number,
+recognized text, aggregate confidence, provider/model identity, and optional
+visual fragments. OCR below the configured confidence threshold remains
+blocking and MUST NOT enter the normalized document. Failures and empty pages
+are explicit extraction gaps. Successful mixed extraction is labeled
+`PDF_HYBRID`. The core repository ships only an OCR protocol and deterministic
+fixture provider.
+
+### 29.4 Learned embedding provider
+
+A production embedding adapter MUST use a strict OpenAI-compatible endpoint,
+batch requests, validate response shape and dimensions, normalize vectors, and
+select the model from environment configuration. When unavailable, PolicyProof
+uses the deterministic hash embedder and MUST label it as an offline fallback
+rather than a semantic model.
+
+### 29.5 Retrieval certification
+
+Embedding changes MUST be evaluated on source-bound retrieval cases. Reports
+include top-1 accuracy, recall@k, MRR, provider model and dimensions,
+case-level rankings, configured thresholds, and a content SHA-256. A learned
+embedding model MUST NOT be a release dependency without a passing,
+independently reviewed retrieval report for the target domain.
+
+### 29.6 Configuration
+
+OIDC mode uses `POLICYPROOF_AUTH_REQUIRED`, `POLICYPROOF_AUTH_MODE=oidc`,
+issuer, audience, JWKS URL, tenant/roles claim paths, and optional role prefix.
+Learned embeddings use endpoint, API key, model, and dimensions environment
+variables. Secrets MUST come from the deployment secret manager and MUST NOT be
+logged, persisted in audit payloads, or returned to the browser.
+
+### 29.7 Non-claims
+
+Bundled OIDC keys, OCR pages, and embedding responses are test fixtures unless
+a deployment records live integration evidence. The implementation does not
+establish OCR accuracy, semantic-retrieval quality, or production RLS behavior
+until those components are integration-tested in the deployment environment.
+
+---
+
+## 30. Live LLM provider integration (checkpoint 0.11 lineage)
+
+Live structured-output transport (OpenAI-compatible and Ollama), request-ID
+tracing, latency metadata, bounded retry, semantic caching, sanitized failure
+categories, and CLI/API surfaces for live translation, ensemble verification,
+and policy-unit formalization are specified in
+[`llm_api_integration.md`](llm_api_integration.md). Live output still passes
+deterministic intake and solver authority; the provider is never the logical
+authority (ADR-001).
+
+---
+
+## 31. Skill Verification
+
+Skill Verification — rule-kind semantics, integrity-protected execution traces,
+conservative findings, strict translator intake, corpus integrity, and path
+sandboxing for `app.skill_verification.*` — is specified in
+[`skill_verification_spec.md`](skill_verification_spec.md). Synthetic skill
+corpus assets are engineering regression fixtures, not live-agent performance
+claims (ADR-005).
+
+---
+
+## 32. Document maintenance
+
+Historical per-checkpoint report, architecture, operations, and
+review-remediation files were removed from `docs/`; `git log` is the archive.
+Checkpoint addenda that previously lived as `policyproof_spec_0.5.0.md` and
+`spec_0.6.0.md`–`spec_0.10.0.md`, and ADR records under `docs/adr/`, are merged
+into this file. Specialized corpus, LLM transport, and Skill Verification
+contracts remain separate documents listed in the status header.

@@ -1,6 +1,12 @@
 # PolicyProof documentation map
 
-PolicyProof documentation is organized by purpose. `docs/spec.md` is the cumulative normative product specification -- current through checkpoint 0.8 in its own numbered sections, with pointers to the sibling specifications below for everything since. This map was pruned to the current specification and forward-looking material; historical per-checkpoint reports and completed implementation plans have been removed rather than kept as an archive -- `git log` is the record of that history if it's ever needed.
+PolicyProof documentation is organized by purpose. `docs/spec.md` is the
+cumulative normative product specification through checkpoint 0.11.5. Checkpoint
+addenda that previously lived as sibling files and the five accepted
+architecture decision records are merged into that document. Historical
+per-checkpoint reports and completed implementation plans were removed rather
+than kept as an archive — `git log` is the record of that history if it is ever
+needed.
 
 ## Start here
 
@@ -16,19 +22,11 @@ PolicyProof documentation is organized by purpose. `docs/spec.md` is the cumulat
 
 ## Normative specifications
 
-`spec.md` is the entry point. Everything below it either fills a gap `spec.md` never covered (0.5) or extends it for a checkpoint whose addendum was never merged back in (0.6 onward) -- see `spec.md`'s own header and closing sections for exactly which.
-
-- [Cumulative specification](spec.md)
-- [Checkpoint 0.5 structured authoring and publication](policyproof_spec_0.5.0.md)
-- [Checkpoint 0.6 operations and multi-tenancy](spec_0.6.0.md)
-- [Checkpoint 0.7 pilot benchmark](spec_0.7.0.md)
-- [Checkpoint 0.8 benchmark governance](spec_0.8.0.md)
-- [Checkpoint 0.9 human evaluation and release governance](spec_0.9.0.md)
-- [Checkpoint 0.10 enterprise specification](spec_0.10.0.md)
-- [Live LLM API integration](llm_api_integration.md)
-- [Skill Verification specification](skill_verification_spec.md)
-- [Synthetic corpus specification](synthetic_corpus_spec.md)
-- [Compact external specification](external_spec.md)
+- [Cumulative specification](spec.md) — product design, trust boundary, ADRs (§4A), and checkpoint lineages through 0.11.5 (§22–31)
+- [Live LLM API integration](llm_api_integration.md) — OpenAI-compatible / Ollama structured-output transport
+- [Skill Verification specification](skill_verification_spec.md) — skill packages, traces, rule kinds, corpus
+- [Synthetic corpus specification](synthetic_corpus_spec.md) — local query/output corpus file contract
+- [Compact external specification](external_spec.md) — shorter product-facing surface
 
 ## Guides
 
@@ -37,14 +35,6 @@ PolicyProof documentation is organized by purpose. `docs/spec.md` is the cumulat
 ## Supporting analysis
 
 - [PolicyProof vs. the ARc paper](policyproof_vs_arc_analysis.md): a claim-by-claim comparison against AWS's "A Neurosymbolic Approach to Natural Language Formalization and Verification," verified against both the paper text and the current codebase.
-
-## Architecture decisions
-
-- [ADR-001: LLM output is a proposal, never solver authority](adr/001-llm-proposal-boundary.md)
-- [ADR-002: Canonical typed AST is the normative DSL](adr/002-canonical-typed-ast.md)
-- [ADR-003: Conservative verdict precedence](adr/003-conservative-verdicts.md)
-- [ADR-004: Published policy versions are immutable](adr/004-immutable-policy-versions.md)
-- [ADR-005: Synthetic evidence is segregated from empirical claims](adr/005-evidence-segregation.md)
 
 ## Other
 

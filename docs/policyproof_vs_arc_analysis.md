@@ -561,7 +561,7 @@ The paper has LLMs write SMT-LIB directly. PolicyProof introduces a fully specif
 typed DSL (`dsl/ast.py`) with a Pydantic schema. LLMs are only allowed to **propose**
 objects that conform to this schema; raw SMT-LIB is generated deterministically by the
 compiler (`compiler/z3_compiler.py`, `compiler/smtlib_compiler.py`), never by the LLM.
-This is an explicit trust-boundary decision captured in ADR `docs/adr/001-llm-proposal-boundary.md`.
+This is an explicit trust-boundary decision captured in ADR-001 in `docs/spec.md` §4A.
 
 ### 3.2 Optional cvc5 high-assurance replay
 

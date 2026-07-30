@@ -3,9 +3,7 @@
 Status: **implemented** (35/35 tests written; not yet executed against a
 real browser -- see "Verification status" below).
 Owner surface: `e2e/`.
-Source of this requirement: `docs/checkpoint_0.11.5_migration_notes.md` §
-Phase 5, itself carried over from the unit-test coverage audit that
-identified `backend/app/web/*.html` as having **zero automated browser
+Source of this requirement: the unit-test coverage audit that identified `backend/app/web/*.html` as having **zero automated browser
 coverage**.
 
 ## 1. Purpose

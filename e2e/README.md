@@ -5,7 +5,7 @@ its current verification status. This file covers how to run it.
 
 Playwright tests for `backend/app/web/review.html` and `backend/app/web/annotate.html`
 -- the only two pages served by the backend, and the subject of Phase 5 in
-`docs/checkpoint_0.11.5_migration_notes.md`'s coverage plan (there was
+the coverage plan that motivated browser tests (there was
 previously no automated browser coverage at all).
 
 ## Running locally
