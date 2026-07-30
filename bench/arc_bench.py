@@ -65,7 +65,6 @@ import textwrap
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -204,41 +203,34 @@ Return ONLY the JSON object — no prose, no markdown fences.\
 # ── bench-local translation prompt ───────────────────────────────────────────
 # Replaces CLAIM_TRANSLATOR_PROMPT for the raw bypass call.
 # Shows the model exactly which fields to echo back and how to structure claims.
-BENCH_TRANSLATION_PROMPT = """\
-You translate a natural-language question-answer pair into a TranslationEnvelope JSON object.
+BENCH_PREMISE_PROMPT = """\
+You translate a natural-language scenario into a single Expr JSON object
+representing the facts it establishes — the PREMISE side of an entailment
+check. You are not asked what the scenario proves; a separate, already-
+determined "outcome_symbol" in the input names what is being checked. Do
+not reference outcome_symbol's value (true or false) anywhere in your
+output — it is given only so you know which topic is relevant.
 
-TOP-LEVEL STRUCTURE — return exactly this shape (copy translator_id, policy_model_id,
-policy_semantic_hash verbatim from the input):
+TOP-LEVEL STRUCTURE — return exactly this shape (copy translator_id,
+policy_model_id, policy_semantic_hash verbatim from the input):
 
 {
   "schema_version": "0.2",
   "translator_id":        "<copy from input>",
   "policy_model_id":      "<copy from input>",
   "policy_semantic_hash": "<copy from input>",
-  "claims": [ ... ],
-  "ambiguities":          [],
+  "premise":               <Expr>,
+  "ambiguities":           [],
   "unsupported_fragments": []
 }
 
-CLAIMS — each claim is a premise-conclusion pair using only symbols from
-policy_vocabulary in the input.  Use their exact symbol_id values.
+PREMISE — a single Expr using only symbols from policy_vocabulary in the
+input (use their exact symbol_id values). It should assert whatever the
+scenario states about those symbols, and nothing else — do not guess at
+facts the scenario does not mention. Use {"op": "bool", "bool_value": true}
+if the scenario establishes none of the vocabulary's symbols.
 
-{
-  "claim_id":    "c-001",
-  "premise":     <Expr>,
-  "conclusion":  <Expr>,
-  "source_text": "<the verbatim text this claim was derived from>"
-}
-
-IMPORTANT: every claim MUST include "source_text" — copy the relevant sentence
-or phrase from the input text that the claim represents.
-
-The premise captures the conditions/context stated in th
-e question or scenario.
-The conclusion captures what the answer asserts.
-Use {"op": "bool", "bool_value": true} as premise when there are no conditions.
-
-EXPR NODES — same rules as formalization:
+EXPR NODES:
 
   {"op": "ref",     "symbol_id": "<id from policy_vocabulary>"}
   {"op": "bool",    "bool_value": true}
@@ -246,13 +238,14 @@ EXPR NODES — same rules as formalization:
   {"op": "not",     "arg": <Expr>}
   {"op": "and",     "args": [<Expr>, <Expr>, ...]}
   {"op": "or",      "args": [<Expr>, <Expr>, ...]}
-  {"op": "implies", "antecedent": <Expr>, "consequent": <Expr>}
   {"op": "eq",      "left": <Expr>, "right": <Expr>}
 
 CRITICAL — use snake_case for ALL field names, never camelCase.
-Use only symbol_ids that appear in policy_vocabulary.symbols.
-If the answer cannot be expressed in the policy vocabulary, put it in
-unsupported_fragments — do NOT invent new symbol IDs.
+Use only symbol_ids that appear in policy_vocabulary.symbols. Never use
+outcome_symbol's name inside the premise itself — it is the thing being
+checked, not a fact to assert.
+If part of the scenario cannot be expressed in the policy vocabulary, put
+it in unsupported_fragments — do NOT invent new symbol IDs.
 
 unsupported_fragments items use this shape — "text" not "fragment":
   {"text": "<verbatim text>", "reason": "<why it cannot be expressed>"}
@@ -427,18 +420,10 @@ def _warn_if_weak_model(model: str) -> None:
 # SDK client directly so only our prompts reach the model.
 
 def _extract_raw_client(provider: Any) -> Any:
-    """Unwrap caching/tracing layers and return the underlying OpenAI client."""
+    """Unwrap a caching layer if present and return the underlying OpenAI client."""
     from app.llm.cache import CachingStructuredOutputProvider  # noqa: PLC0415
-    target = provider.provider if isinstance(provider, CachingStructuredOutputProvider) else provider
-    # Unwrap tracing proxy if present
-    client = target.client
-    completions = getattr(getattr(client, "chat", None), "completions", None)
-    if hasattr(completions, "_inner"):
-        # TracingCompletions wrapper — get the real inner completions
-        return SimpleNamespace(
-            chat=SimpleNamespace(completions=completions._inner),
-        )
-    return client
+    target: Any = provider.provider if isinstance(provider, CachingStructuredOutputProvider) else provider
+    return target.client
 
 
 def _raw_call(
@@ -532,6 +517,59 @@ def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, An
     return raw
 
 
+# ── outcome-symbol inference (structural, no LLM) ───────────────────────────────
+#
+# A rule's guard/exceptions/antecedent are inputs; its consequent is an output.
+# Because these are distinct, typed fields on the Expr AST — not just positions
+# in a free-form logic string — the "thing this policy governs" can be found by
+# graph analysis alone: collect every symbol ever used as an output, drop any
+# that are *also* used as an input somewhere, and what's left are sinks.
+
+def _collect_symbol_ids(expr: Any) -> set[str]:
+    """Recursively collect every symbol_id referenced anywhere in an Expr tree."""
+    if expr is None:
+        return set()
+    ids: set[str] = set()
+    if expr.symbol_id:
+        ids.add(expr.symbol_id)
+    for sub in (expr.arg, expr.left, expr.right, expr.antecedent, expr.consequent):
+        ids |= _collect_symbol_ids(sub)
+    for sub in expr.args:
+        ids |= _collect_symbol_ids(sub)
+    return ids
+
+
+def infer_outcome_symbols(module: Any) -> list[str]:
+    """Find candidate outcome symbols: sinks in the rule dependency graph.
+
+    A symbol is a sink if it is ever used as a rule's consequent (output) and
+    never used as a guard, exception, or antecedent (input) anywhere in the
+    module. No LLM call — pure structural analysis over the typed AST.
+    """
+    consequent_ids: set[str] = set()
+    input_ids: set[str] = set()
+
+    for rule in module.rules:
+        input_ids |= _collect_symbol_ids(rule.guard)
+        for exc in rule.exceptions:
+            input_ids |= _collect_symbol_ids(exc)
+        if rule.assertion.op.value == "implies":
+            input_ids |= _collect_symbol_ids(rule.assertion.antecedent)
+            consequent_ids |= _collect_symbol_ids(rule.assertion.consequent)
+        else:
+            # No explicit antecedent/consequent split (e.g. a bare "and" or
+            # "ref" assertion) — everything it touches is output, gated only
+            # by the rule's guard, which was already collected above.
+            consequent_ids |= _collect_symbol_ids(rule.assertion)
+
+    sinks = consequent_ids - input_ids
+    # Preserve declaration order for determinism ("the first one" per spec).
+    declared_order = [
+        d.symbol_id for d in module.declarations if getattr(d, "symbol_id", None)
+    ]
+    return [s for s in declared_order if s in sinks]
+
+
 def _raw_formalize(
     *,
     raw_client: Any,
@@ -593,30 +631,49 @@ def _raw_translate(
     raw_client: Any,
     model: str,
     timeout: float,
-    qa_text: str,
+    scenario_text: str,
     module: Any,
+    outcome_symbol: str,
     translator_id: str,
     run_dir: Path | None,
     call_counter: list[int],
 ) -> Any:
-    """Call LLM directly (no output_schema) for Phase 2 and parse the result."""
+    """Call LLM directly (no output_schema) for Phase 2 and parse the result.
+
+    Returns an object with a validated `.premise: Expr` plus diagnostic
+    `.ambiguities` / `.unsupported_fragments` lists. The model is told
+    outcome_symbol as read-only context (so it knows which vocabulary is
+    relevant) but is never asked to produce a conclusion — the script
+    supplies that itself from Phase 1's structural outcome inference.
+    """
+    from app.dsl.ast import Expr  # noqa: PLC0415
     from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
-    from app.llm.schemas import TranslationEnvelope  # noqa: PLC0415
     from app.llm.services import policy_vocabulary  # noqa: PLC0415
-    from pydantic import ValidationError  # noqa: PLC0415
+    from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415
+
+    class _BenchPremiseEnvelope(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        schema_version: str
+        translator_id: str
+        policy_model_id: str
+        policy_semantic_hash: str
+        premise: Expr
+        ambiguities: list[dict[str, Any]] = Field(default_factory=list)
+        unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
     user_payload = {
         "translator_id":        translator_id,
         "policy_model_id":      module.module_id,
         "policy_semantic_hash": module_semantic_hash(module),
-        "text":                 qa_text,
-        "policy_vocabulary":    policy_vocabulary(module),
+        "scenario":              scenario_text,
+        "outcome_symbol":        outcome_symbol,
+        "policy_vocabulary":     policy_vocabulary(module),
     }
 
     content = _raw_call(
         raw_client,
         model=model,
-        system_prompt=BENCH_TRANSLATION_PROMPT,
+        system_prompt=BENCH_PREMISE_PROMPT,
         user_payload=user_payload,
         timeout=timeout,
         trace_label="translate",
@@ -624,25 +681,25 @@ def _raw_translate(
         call_counter=call_counter,
     )
 
-    # Normalize before validation: patch 'fragment'→'text' and fill missing source_text
     try:
         raw_dict = json.loads(content)
     except json.JSONDecodeError as exc:
         err(f"Translation response is not valid JSON: {exc}")
         raise
-    _normalize_raw(raw_dict, fallback_text=qa_text)
+
+    for uf in raw_dict.get("unsupported_fragments", []):
+        if "fragment" in uf and "text" not in uf:
+            uf["text"] = uf.pop("fragment")
     content = json.dumps(raw_dict, ensure_ascii=False)
 
     try:
-        envelope = TranslationEnvelope.model_validate_json(content)
+        return _BenchPremiseEnvelope.model_validate_json(content)
     except ValidationError as exc:
         err("Translation response failed schema validation:")
         for e in exc.errors():
             loc = " → ".join(str(x) for x in e["loc"])
             print(f"    [{loc}]  {e['msg']}")
         raise
-
-    return envelope
 
 
 # ── env checks ────────────────────────────────────────────────────────────────
@@ -702,10 +759,9 @@ def main() -> None:
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
         from app.documents.normalization import normalize_document
-        from app.dsl.ast import SymbolDecl
+        from app.dsl.ast import Claim, Expr, ExprOp, SymbolDecl
         from app.dsl.renderer import render_expr, render_rule
         from app.llm.config import LLMConfigurationError, LLMSettings
-        from app.llm.intake import TranslationIntakeError, parse_translation_output
         from app.llm.ollama_provider import create_ollama_provider
         from app.policy_builder.intake import DiagnosticSeverity, diagnose_policy_unit
         from app.verifier.models import Finding
@@ -870,40 +926,45 @@ def main() -> None:
         for rule in module.rules:
             print(f"  [{rule.rule_id}] {render_rule(rule, name_map)}")
 
-    # ── PHASE 2 — Translate QA → Claims ──────────────────────────────────────
-    header("PHASE 2 — Translate QA → Claims")
+    # Outcome symbol: found by graph analysis, no LLM call, no question needed.
+    outcome_candidates = infer_outcome_symbols(module)
+    if not outcome_candidates:
+        err("No outcome symbol found — no declared symbol is a pure sink "
+            "(used as a rule consequent but never as a guard/antecedent).")
+        print("  This usually means Phase 1 did not name the action the "
+              "conditions govern. Aborting.")
+        sys.exit(1)
+    outcome_symbol = outcome_candidates[0]
+    if len(outcome_candidates) > 1:
+        warn(f"Multiple outcome candidates found: {', '.join(outcome_candidates)}")
+        warn(f"Using the first by declaration order: {outcome_symbol}")
+    print()
+    field("Outcome symbol", outcome_symbol)
 
-    # Build QA text WITHOUT conditions — conditions are what the solver verifies,
-    # not something to pre-feed as part of the answer.
-    if item.get("not_answerable"):
-        qa_text = (
-            f"Scenario: {item['scenario']}\n"
-            f"Question: {item['question']}\n"
-            "Answer: This question cannot be answered from the source text."
-        )
-    else:
-        ans_text, _ = answers[min(args.answer_index, len(answers) - 1)]
-        qa_text = (
-            f"Scenario: {item['scenario']}\n"
-            f"Question: {item['question']}\n"
-            f"Answer: {ans_text}"
-        )
+    # ── PHASE 2 — Translate scenario → Premise facts ─────────────────────────
+    header("PHASE 2 — Translate scenario → Premise facts")
+
+    # Scenario text ONLY. No question (it would bias the translator toward a
+    # conclusion). No answer (it would trivially reveal the verdict). The
+    # outcome symbol from Phase 1 is passed as read-only context, not a fact.
+    scenario_text = item["scenario"]
 
     print()
     print("  Text sent to LLM:")
-    wrap_print(qa_text)
+    wrap_print(f"Scenario: {scenario_text}")
     print()
     print("  Translating …")
 
     translator_id = "arc_bench_t0"
 
     try:
-        translation_envelope = _raw_translate(
+        premise_result = _raw_translate(
             raw_client=raw_client,
             model=settings.model,
             timeout=settings.timeout_seconds,
-            qa_text=qa_text,
+            scenario_text=scenario_text,
             module=module,
+            outcome_symbol=outcome_symbol,
             translator_id=translator_id,
             run_dir=run_dir,
             call_counter=call_counter,
@@ -912,30 +973,31 @@ def main() -> None:
         err(f"Translation failed: {exc}")
         sys.exit(1)
 
-    raw_translation_json = translation_envelope.model_dump_json()
-    try:
-        accepted = parse_translation_output(raw_translation_json, module)
-    except TranslationIntakeError as exc:
-        err(f"Translation intake failed: {exc}")
-        sys.exit(1)
+    for amb in premise_result.ambiguities:
+        warn(f"Ambiguity: {amb}")
+    for uf in premise_result.unsupported_fragments:
+        warn(f"Unsupported: {uf.get('text', uf)} — {uf.get('reason', '')}")
 
-    claims = accepted.canonical_claims
-    if not claims:
-        warn("LLM produced no claims — the QA text may not be expressible "
-             "in the policy vocabulary.")
-        sys.exit(0)
+    # The script — not the model — supplies the conclusion, using the
+    # structurally-derived outcome symbol from Phase 1.
+    claim = Claim(
+        claim_id="c-001",
+        premise=premise_result.premise,
+        conclusion=Expr(op=ExprOp.REF, symbol_id=outcome_symbol),
+        source_text=scenario_text,
+    )
+    claims = [claim]
 
-    ok(f"{len(claims)} claim(s) produced")
+    ok("1 claim produced")
     name_map = {
         d.symbol_id: d.name
         for d in module.declarations
         if isinstance(d, SymbolDecl)
     }
-    for claim in claims:
-        print()
-        field("  Claim",      claim.claim_id)
-        field("  Premise",    render_expr(claim.premise,    name_map=name_map))
-        field("  Conclusion", render_expr(claim.conclusion, name_map=name_map))
+    print()
+    field("  Claim",      claim.claim_id)
+    field("  Premise",    render_expr(claim.premise,    name_map=name_map))
+    field("  Conclusion", render_expr(claim.conclusion, name_map=name_map))
 
     # ── PHASE 3 — Verify claims → Findings ───────────────────────────────────
     header("PHASE 3 — Verify claims → Findings")
@@ -978,12 +1040,54 @@ def main() -> None:
             warn(f"Solver note: {result.error}")
 
     # ── Summary ───────────────────────────────────────────────────────────────
+    # VALID is the only finding that means "the solver proved yes." INVALID
+    # means "the solver proved no." Every other finding (SATISFIABLE_BUT_NOT_
+    # ENTAILED, IMPOSSIBLE_PREMISES, NO_TRANSLATION, TRANSLATION_AMBIGUOUS,
+    # TOO_COMPLEX, SOLVER_UNKNOWN, POLICY_MODEL_INVALID, INTERNAL_VALIDATION_
+    # ERROR) is an abstain — the solver did not commit either way.
+    finding = results[0].finding
+    if finding == Finding.VALID:
+        verdict, verdict_label = "yes", _c("PASS", "32")
+    elif finding == Finding.INVALID:
+        verdict, verdict_label = "no", _c("FAIL", "31")
+    else:
+        verdict, verdict_label = "abstain", _c("DEFERRED", "33")
+
     print()
     print(_c(SEPARATOR, "90"))
-    valid_count = sum(1 for r in results if r.finding == Finding.VALID)
-    total       = len(results)
-    label       = _c("PASS", "32") if valid_count > 0 else _c("DEFERRED", "33")
-    print(f"  {label}  {valid_count}/{total} claim(s) VALID  —  item {args.item}")
+    print(f"  {verdict_label}  verdict: {verdict}  —  item {args.item}")
+
+    ground_truth: str | None = None
+    if item.get("not_answerable"):
+        ground_truth = None
+    elif answers:
+        ans_text, _cond = answers[min(args.answer_index, len(answers) - 1)]
+        normalized = ans_text.strip().lower()
+        if normalized.startswith("yes"):
+            ground_truth = "yes"
+        elif normalized.startswith("no"):
+            ground_truth = "no"
+
+    if ground_truth is None:
+        warn("Ground-truth answer is not a plain yes/no — skipping scoring.")
+    else:
+        # Only PASS(yes)+no and FAIL(no)+yes are active wrong commitments
+        # (soundness violations, per the ARc paper's terminology). Abstaining
+        # is always safe: it costs recall, never soundness.
+        if verdict == "yes" and ground_truth == "yes":
+            classification = _c("TRUE POSITIVE", "32")
+        elif verdict == "yes" and ground_truth == "no":
+            classification = _c("FALSE POSITIVE — soundness violation", "31")
+        elif verdict == "no" and ground_truth == "no":
+            classification = _c("TRUE NEGATIVE", "32")
+        elif verdict == "no" and ground_truth == "yes":
+            classification = _c("FALSE NEGATIVE — soundness violation", "31")
+        elif ground_truth == "yes":
+            classification = _c("FALSE NEGATIVE — abstained, not unsound", "33")
+        else:
+            classification = _c("TRUE NEGATIVE — abstained", "33")
+        print(f"  Ground truth: {ground_truth}   →   {classification}")
+
     print(_c(SEPARATOR, "90"))
     print()
 
