@@ -150,7 +150,19 @@ def test_openapi_declares_bearer_security_for_all_protected_operations() -> None
         application.state.repository.close()
 
 
-def test_read_only_operational_routes_succeed_in_local_mode() -> None:
+def test_read_only_operational_routes_succeed_in_local_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This test asserts the LLM provider is disabled -- that must hold
+    # regardless of whatever POLICYPROOF_LLM_PROVIDER happens to be set to
+    # in the developer's own environment or repo-root .env (e.g. left over
+    # from running bench/arc_bench.py against Ollama). LLMSettings.from_env()
+    # reads real process environment, and app.llm.config's own .env auto-load
+    # uses os.environ.setdefault, so once set it stays set for the rest of
+    # the pytest session -- this test must not depend on session ordering or
+    # ambient state to get "disabled".
+    monkeypatch.delenv("POLICYPROOF_LLM_PROVIDER", raising=False)
+
     application = create_app(auth_required=False)
     with TestClient(application) as client:
         session = client.get("/api/session")
