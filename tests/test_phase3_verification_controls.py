@@ -56,7 +56,7 @@ def install_control_fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         verification,
         "compile_expr",
-        lambda expr, context: "P" if expr.symbol_id == "p" else "C",
+        lambda expr, context, **kwargs: "P" if expr.symbol_id == "p" else "C",
     )
 
 
@@ -405,7 +405,9 @@ def test_validate_witness_converts_unexpected_evaluator_error(
     module, claim, _ = module_claim_compiled
     monkeypatch.setattr(verification, "get_assignment_failures", lambda *args: [])
     monkeypatch.setattr(
-        verification, "evaluate", lambda *args: (_ for _ in ()).throw(RuntimeError("boom"))
+        verification,
+        "evaluate",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
     )
     valid, detail = _validate_witness(
         module,

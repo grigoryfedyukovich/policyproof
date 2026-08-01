@@ -58,6 +58,10 @@ def render_expr(
         )
     if expr.op == ExprOp.ENUM:
         return f"{expr.enum_id}.{expr.enum_member}"
+    if expr.op == ExprOp.FORALL:
+        return f"FOR ALL members OF {expr.group_id}: {expr.attribute}"
+    if expr.op == ExprOp.EXISTS:
+        return f"EXISTS a member OF {expr.group_id}: {expr.attribute}"
     if expr.op == ExprOp.NOT:
         text = f"NOT {render_expr(expr.arg, PRECEDENCE[expr.op], name_map)}"
     elif expr.op in {ExprOp.AND, ExprOp.OR, ExprOp.ADD, ExprOp.MUL}:
@@ -120,6 +124,9 @@ def render_module(module: PolicyModule) -> str:
             declarations.append(
                 f'ALIAS {item.alias_id} "{item.name}" -> {item.target_symbol_id}{suffix}'
             )
+        elif item.kind == "group":
+            attrs = ", ".join(item.attributes)
+            declarations.append(f"GROUP {item.group_id} {{{attrs}}}  # {item.name}")
     rules = "\n\n".join(render_rule(rule, name_map) for rule in module.rules)
     return (
         f"MODULE {module.module_id}\n" + "\n".join(declarations) + ("\n\n" + rules if rules else "")

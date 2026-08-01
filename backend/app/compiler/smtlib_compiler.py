@@ -32,8 +32,15 @@ def verification_query_to_smt2(
     compiled: CompiledPolicy | None = None,
 ) -> str:
     compiled_policy = compiled or compile_policy(module)
-    premise = compile_expr(canonicalize_expr(claim.premise), compiled_policy.context)
-    conclusion = compile_expr(canonicalize_expr(claim.conclusion), compiled_policy.context)
+    gi_by_id = {inst.group_id: inst for inst in claim.group_instantiations}
+    premise = compile_expr(
+        canonicalize_expr(claim.premise), compiled_policy.context, group_instantiations=gi_by_id
+    )
+    conclusion = compile_expr(
+        canonicalize_expr(claim.conclusion),
+        compiled_policy.context,
+        group_instantiations=gi_by_id,
+    )
     solver = z3.Solver()
     solver.add(compiled_policy.base_constraints)
     solver.add(compiled_policy.rule_constraints)

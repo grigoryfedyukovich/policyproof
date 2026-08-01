@@ -123,7 +123,7 @@ def test_verification_query_to_smt2_kind_matrix(
     module, claim = module_and_claim
     compiled_exprs: list[Expr] = []
 
-    def fake_compile(expr: Expr, _context: object) -> str:
+    def fake_compile(expr: Expr, _context: object, **_kwargs: object) -> str:
         compiled_exprs.append(expr)
         return "PREMISE" if len(compiled_exprs) == 1 else "CONCLUSION"
 
@@ -141,7 +141,9 @@ def test_verification_query_rejects_unknown_kind(
 ) -> None:
     install_fake_z3(monkeypatch)
     module, claim = module_and_claim
-    monkeypatch.setattr(smtlib_compiler, "compile_expr", lambda expr, context: str(expr.op))
+    monkeypatch.setattr(
+        smtlib_compiler, "compile_expr", lambda expr, context, **kwargs: str(expr.op)
+    )
     monkeypatch.setattr(smtlib_compiler, "canonicalize_expr", lambda expr: expr)
     with pytest.raises(ValueError, match="unsupported verification query kind"):
         verification_query_to_smt2(module, claim, "BOGUS", compiled=fake_compiled)  # type: ignore[arg-type]

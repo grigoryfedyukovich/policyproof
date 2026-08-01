@@ -146,7 +146,37 @@ class AliasDecl(FrozenModel):
     status: DeclarationStatus = DeclarationStatus.DRAFT
 
 
-Declaration = EnumDecl | SymbolDecl | AliasDecl
+class GroupDecl(FrozenModel):
+    """A scenario-bounded collection of individuals sharing boolean attributes.
+
+    Formalization declares *that* a policy quantifies over some role (e.g.
+    "everyone who has parental responsibility") without knowing how many such
+    people exist in any given scenario -- that count, and each member's
+    attribute values, are supplied later and separately, per scenario, via
+    GroupInstantiation (see Claim.group_instantiations). This keeps forall/
+    exists fully decidable by construction: at solve time each expands to a
+    finite conjunction/disjunction over however many members that scenario's
+    instantiation actually supplies, never an unbounded SMT quantifier.
+    """
+
+    kind: Literal["group"] = "group"
+    group_id: str
+    name: str
+    attributes: tuple[str, ...]
+    description: str = ""
+    provenance: tuple[SourceRef, ...] = ()
+    status: DeclarationStatus = DeclarationStatus.DRAFT
+
+    @model_validator(mode="after")
+    def attributes_valid(self) -> GroupDecl:
+        if not self.attributes:
+            raise ValueError("group must declare at least one attribute")
+        if len(set(self.attributes)) != len(self.attributes):
+            raise ValueError("group attributes must be unique")
+        return self
+
+
+Declaration = EnumDecl | SymbolDecl | AliasDecl | GroupDecl
 
 
 class ExprOp(StrEnum):
@@ -169,6 +199,8 @@ class ExprOp(StrEnum):
     SUB = "sub"
     MUL = "mul"
     DIV = "div"
+    FORALL = "forall"
+    EXISTS = "exists"
 
 
 class Expr(FrozenModel):
@@ -185,6 +217,8 @@ class Expr(FrozenModel):
     real_value: Rational | None = None
     enum_id: str | None = None
     enum_member: str | None = None
+    group_id: str | None = None
+    attribute: str | None = None
     arg: Expr | None = None
     args: tuple[Expr, ...] = ()
     left: Expr | None = None
@@ -213,6 +247,8 @@ class Expr(FrozenModel):
             "real_value": self.real_value,
             "enum_id": self.enum_id,
             "enum_member": self.enum_member,
+            "group_id": self.group_id,
+            "attribute": self.attribute,
         }
         if self.op == ExprOp.REF:
             self._require(self.symbol_id is not None, "ref requires symbol_id")
@@ -240,6 +276,11 @@ class Expr(FrozenModel):
                 self.antecedent is not None and self.consequent is not None,
                 "implies requires antecedent and consequent",
             )
+        elif self.op in (ExprOp.FORALL, ExprOp.EXISTS):
+            self._require(
+                bool(self.group_id and self.attribute),
+                f"{self.op} requires group_id and attribute",
+            )
 
         allowed: dict[ExprOp, set[str]] = {
             ExprOp.REF: {"symbol_id"},
@@ -253,6 +294,8 @@ class Expr(FrozenModel):
             ExprOp.ADD: {"args"},
             ExprOp.MUL: {"args"},
             ExprOp.IMPLIES: {"antecedent", "consequent"},
+            ExprOp.FORALL: {"group_id", "attribute"},
+            ExprOp.EXISTS: {"group_id", "attribute"},
             **{op: {"left", "right"} for op in binary},
         }
         populated = {name for name, value in scalar_fields.items() if value is not None}
@@ -293,6 +336,14 @@ class Expr(FrozenModel):
     @classmethod
     def enum_value(cls, enum_id: str, member: str) -> Expr:
         return cls(op=ExprOp.ENUM, enum_id=enum_id, enum_member=member)
+
+    @classmethod
+    def forall(cls, group_id: str, attribute: str) -> Expr:
+        return cls(op=ExprOp.FORALL, group_id=group_id, attribute=attribute)
+
+    @classmethod
+    def exists(cls, group_id: str, attribute: str) -> Expr:
+        return cls(op=ExprOp.EXISTS, group_id=group_id, attribute=attribute)
 
 
 class ReviewStatus(StrEnum):
@@ -396,6 +447,51 @@ class PolicyModule(FrozenModel):
         return dict(value)
 
 
+class GroupMember(FrozenModel):
+    """One scenario-specific member of a declared group.
+
+    ``values`` gives known attribute truth values for this member as
+    (attribute_name, value) pairs; an attribute the group declares but this
+    member's values omit is unknown for this member -- it compiles to an
+    unconstrained (free) boolean, exactly like an ordinary symbol the premise
+    never mentions. This mirrors the existing "silence means free variable,
+    not false" semantics rather than introducing a new one.
+    """
+
+    member_id: str
+    values: tuple[tuple[str, bool], ...] = ()
+
+    @model_validator(mode="after")
+    def values_valid(self) -> GroupMember:
+        attrs = [name for name, _ in self.values]
+        if len(set(attrs)) != len(attrs):
+            raise ValueError(f"member {self.member_id} has duplicate attribute values")
+        return self
+
+
+class GroupInstantiation(FrozenModel):
+    """Scenario-specific membership for one declared GroupDecl.
+
+    Established by scenario/claim translation, never by policy formalization
+    -- the same is-a-fact-about-*this*-scenario boundary that already
+    separates Claim.premise from PolicyModule. An empty ``members`` tuple is
+    a deliberate, meaningful claim ("this scenario has zero such people"),
+    distinct from omitting a GroupInstantiation for a group entirely (which
+    means cardinality is simply unknown, and is a validation error at solve
+    time if that group is actually referenced by the claim).
+    """
+
+    group_id: str
+    members: tuple[GroupMember, ...] = ()
+
+    @model_validator(mode="after")
+    def members_valid(self) -> GroupInstantiation:
+        ids = [m.member_id for m in self.members]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"group {self.group_id} has duplicate member_id values")
+        return self
+
+
 class Claim(FrozenModel):
     claim_id: str
     premise: Expr
@@ -403,6 +499,14 @@ class Claim(FrozenModel):
     source_text: str
     source_spans: tuple[SourceRef, ...] = ()
     unsupported_fragments: tuple[UnsupportedFragment, ...] = ()
+    group_instantiations: tuple[GroupInstantiation, ...] = ()
+
+    @model_validator(mode="after")
+    def group_instantiations_valid(self) -> Claim:
+        gids = [gi.group_id for gi in self.group_instantiations]
+        if len(set(gids)) != len(gids):
+            raise ValueError("duplicate group_id in group_instantiations")
+        return self
 
 
 class ClaimBatch(FrozenModel):

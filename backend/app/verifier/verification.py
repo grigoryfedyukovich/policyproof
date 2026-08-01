@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import z3
 
 from app.compiler.evaluator import EvaluationError, evaluate, get_assignment_failures
-from app.compiler.z3_compiler import CompiledPolicy, compile_expr, compile_policy, decode_model
-from app.dsl.ast import Claim, Expr, PolicyModule
+from app.compiler.z3_compiler import (
+    CompiledPolicy,
+    compile_expr,
+    compile_policy,
+    decode_group_assignments,
+    decode_model,
+)
+from app.dsl.ast import Claim, Expr, GroupInstantiation, PolicyModule
 from app.dsl.canonicalize import canonicalize_expr
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import (
@@ -16,6 +23,7 @@ from app.dsl.typecheck import (
     DSLValidationError,
     validate_claim,
     validate_claim_expressions,
+    validate_group_instantiations,
 )
 from app.solvers.cvc5_runner import (
     CVC5Rechecker,
@@ -97,7 +105,7 @@ def verify_claim(
     policy_hash = module_semantic_hash(module)
     try:
         if compiled is None:
-            env = validate_claim(module, claim.premise, claim.conclusion)
+            env = validate_claim(module, claim.premise, claim.conclusion, claim.group_instantiations)
             compiled_policy = compile_policy(module, env=env)
         else:
             if compiled.semantic_hash != policy_hash:
@@ -108,6 +116,12 @@ def verify_claim(
                 claim.premise,
                 claim.conclusion,
                 compiled.env,
+            )
+            validate_group_instantiations(
+                claim.premise,
+                claim.conclusion,
+                compiled.env,
+                claim.group_instantiations,
             )
             compiled_policy = compiled
         premise = canonicalize_expr(claim.premise)
@@ -133,8 +147,9 @@ def verify_claim(
             error=str(error),
         )
 
-    p = compile_expr(premise, compiled_policy.context)
-    c = compile_expr(conclusion, compiled_policy.context)
+    gi_by_id = {inst.group_id: inst for inst in claim.group_instantiations}
+    p = compile_expr(premise, compiled_policy.context, group_instantiations=gi_by_id)
+    c = compile_expr(conclusion, compiled_policy.context, group_instantiations=gi_by_id)
     q_p = _query(compiled_policy, [p], timeout_ms)
     statuses = {"premises": str(q_p.status)}
     if q_p.status == z3.unknown:
@@ -282,12 +297,22 @@ def verify_claim(
 
     true_assignment = decode_model(compiled_policy, q_true.model)
     false_assignment = decode_model(compiled_policy, q_false.model)
+    if gi_by_id:
+        true_assignment = {
+            **true_assignment,
+            **decode_group_assignments(gi_by_id, compiled_policy.env.groups, q_true.model),
+        }
+        false_assignment = {
+            **false_assignment,
+            **decode_group_assignments(gi_by_id, compiled_policy.env.groups, q_false.model),
+        }
     valid_true, true_error = _validate_witness(
         module,
         premise,
         conclusion,
         true_assignment,
         expected_conclusion=True,
+        group_instantiations=gi_by_id,
     )
     valid_false, false_error = _validate_witness(
         module,
@@ -295,6 +320,7 @@ def verify_claim(
         conclusion,
         false_assignment,
         expected_conclusion=False,
+        group_instantiations=gi_by_id,
     )
     evidence = Evidence(
         supports_conclusion=true_assignment,
@@ -346,13 +372,16 @@ def _validate_witness(
     assignment: dict[str, Any],
     *,
     expected_conclusion: bool,
+    group_instantiations: Mapping[str, GroupInstantiation] | None = None,
 ) -> tuple[bool, str | None]:
     failures = get_assignment_failures(module, assignment)
     if failures:
         return False, ", ".join(failures)
     try:
-        premise_value = bool(evaluate(premise, assignment))
-        conclusion_value = bool(evaluate(conclusion, assignment))
+        premise_value = bool(evaluate(premise, assignment, group_instantiations=group_instantiations))
+        conclusion_value = bool(
+            evaluate(conclusion, assignment, group_instantiations=group_instantiations)
+        )
         if not premise_value:
             return False, "witness does not satisfy the premise"
         if conclusion_value is not expected_conclusion:

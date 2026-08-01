@@ -142,7 +142,7 @@ policyproof issue-token "$POLICYPROOF_DATABASE_URL" \
   --secret "$POLICYPROOF_AUTH_SECRET"
 ```
 
-Enterprise identity, RLS, OCR, embedding operations, benchmark governance, blind human evaluation, and release attestation are specified in the cumulative product specification (`docs/spec.md`, §§27–29).
+Enterprise identity, RLS, OCR, and embedding operations are specified in `docs/spec_0.10.0.md`; benchmark governance is specified in `docs/spec_0.8.0.md`; blind human evaluation and release attestation are specified in `docs/spec_0.9.0.md`.
 
 For optional live structured-output calls:
 

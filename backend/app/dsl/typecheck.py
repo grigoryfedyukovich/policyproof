@@ -14,6 +14,8 @@ from app.dsl.ast import (
     EnumDecl,
     Expr,
     ExprOp,
+    GroupDecl,
+    GroupInstantiation,
     PolicyModule,
     ReviewStatus,
     Rule,
@@ -25,6 +27,7 @@ from app.dsl.ast import (
 MAX_EXPRESSION_DEPTH = 64
 MAX_EXPRESSION_NODES = 10_000
 MAX_ARITHMETIC_DEGREE = 4
+MAX_GROUP_MEMBERS = 64
 
 
 class DSLValidationError(ValueError):
@@ -40,11 +43,13 @@ class TypeEnvironment:
     symbols: Mapping[str, SymbolDecl]
     enums: Mapping[str, EnumDecl]
     aliases: Mapping[str, str]
+    groups: Mapping[str, GroupDecl]
 
     @classmethod
     def from_module(cls, module: PolicyModule) -> TypeEnvironment:
         symbols: dict[str, SymbolDecl] = {}
         enums: dict[str, EnumDecl] = {}
+        groups: dict[str, GroupDecl] = {}
         alias_declarations: list[AliasDecl] = []
         declaration_ids: set[str] = set()
         names: set[str] = set()
@@ -54,6 +59,8 @@ class TypeEnvironment:
                 identifier = declaration.enum_id
             elif isinstance(declaration, SymbolDecl):
                 identifier = declaration.symbol_id
+            elif isinstance(declaration, GroupDecl):
+                identifier = declaration.group_id
             else:
                 identifier = declaration.alias_id
             if identifier in declaration_ids:
@@ -71,6 +78,8 @@ class TypeEnvironment:
                 enums[declaration.enum_id] = declaration
             elif isinstance(declaration, SymbolDecl):
                 symbols[declaration.symbol_id] = declaration
+            elif isinstance(declaration, GroupDecl):
+                groups[declaration.group_id] = declaration
             else:
                 alias_declarations.append(declaration)
 
@@ -102,6 +111,7 @@ class TypeEnvironment:
             symbols=MappingProxyType(symbols),
             enums=MappingProxyType(enums),
             aliases=MappingProxyType(aliases),
+            groups=MappingProxyType(groups),
         )
 
 
@@ -250,6 +260,15 @@ def infer_sort(
         if expr.right.op == ExprOp.REAL and expr.right.real_value.as_fraction() == 0:
             raise DSLValidationError("static division by zero")
         return REAL
+    if expr.op in {ExprOp.FORALL, ExprOp.EXISTS}:
+        group = env.groups.get(expr.group_id or "")
+        if group is None:
+            raise DSLValidationError(f"unknown group: {expr.group_id}")
+        if expr.attribute not in group.attributes:
+            raise DSLValidationError(
+                f"unknown attribute {expr.attribute!r} for group {group.group_id}"
+            )
+        return BOOL
     raise DSLValidationError(f"unsupported operation: {expr.op}")
 
 
@@ -258,14 +277,29 @@ def _expect(actual: Sort, expected: Sort, op: ExprOp) -> None:
         raise DSLValidationError(f"{op} requires {expected.kind}, got {actual.kind}")
 
 
+def _reject_group_refs(expr: Expr, context: str) -> None:
+    if expr.group_id:
+        raise DSLValidationError(
+            f"{context} cannot use forall/exists: rules are compiled once and "
+            "reused across many claims, but a group's cardinality is only "
+            "known per-claim (via Claim.group_instantiations). Move this "
+            "quantifier into the claim's premise or conclusion instead."
+        )
+    for child in _children(expr):
+        _reject_group_refs(child, context)
+
+
 def validate_rule(rule: Rule, env: TypeEnvironment) -> None:
     validate_expression_complexity(rule.guard, env)
     _expect(infer_sort(rule.guard, env), BOOL, ExprOp.IMPLIES)
+    _reject_group_refs(rule.guard, f"rule {rule.rule_id} guard")
     for exception in rule.exceptions:
         validate_expression_complexity(exception, env)
         _expect(infer_sort(exception, env), BOOL, ExprOp.NOT)
+        _reject_group_refs(exception, f"rule {rule.rule_id} exception")
     validate_expression_complexity(rule.assertion, env)
     _expect(infer_sort(rule.assertion, env), BOOL, ExprOp.IMPLIES)
+    _reject_group_refs(rule.assertion, f"rule {rule.rule_id} assertion")
 
 
 def validate_module(module: PolicyModule, *, require_publishable: bool = False) -> TypeEnvironment:
@@ -300,18 +334,21 @@ def validate_module(module: PolicyModule, *, require_publishable: bool = False) 
                     identifier = declaration.enum_id
                 elif isinstance(declaration, SymbolDecl):
                     identifier = declaration.symbol_id
+                elif isinstance(declaration, GroupDecl):
+                    identifier = declaration.group_id
                 else:
                     identifier = declaration.alias_id
                 raise DSLValidationError(f"published declaration {identifier} requires provenance")
             if (
-                isinstance(declaration, (SymbolDecl, AliasDecl))
+                isinstance(declaration, (SymbolDecl, AliasDecl, GroupDecl))
                 and declaration.status == DeclarationStatus.DRAFT
             ):
-                identifier = (
-                    declaration.symbol_id
-                    if isinstance(declaration, SymbolDecl)
-                    else declaration.alias_id
-                )
+                if isinstance(declaration, SymbolDecl):
+                    identifier = declaration.symbol_id
+                elif isinstance(declaration, GroupDecl):
+                    identifier = declaration.group_id
+                else:
+                    identifier = declaration.alias_id
                 raise DSLValidationError(f"published declaration {identifier} is still DRAFT")
         for rule in module.rules:
             if not rule.provenance:
@@ -336,7 +373,57 @@ def validate_claim_expressions(
     _expect(infer_sort(conclusion, env), BOOL, ExprOp.AND)
 
 
-def validate_claim(module: PolicyModule, premise: Expr, conclusion: Expr) -> TypeEnvironment:
+def _collect_group_refs(expr: Expr) -> set[str]:
+    """Recursively collect every group_id referenced via forall/exists."""
+    refs: set[str] = {expr.group_id} if expr.group_id else set()
+    for child in _children(expr):
+        refs |= _collect_group_refs(child)
+    return refs
+
+
+def validate_group_instantiations(
+    premise: Expr,
+    conclusion: Expr,
+    env: TypeEnvironment,
+    group_instantiations: tuple[GroupInstantiation, ...],
+) -> None:
+    """Every group forall/exists reference must have a matching instantiation.
+
+    Cardinality is never assumed -- omitting an instantiation for a group a
+    claim actually quantifies over is a validation error, not an implicit
+    "zero members" or "unknown, treat as vacuously true" default.
+    """
+    referenced = _collect_group_refs(premise) | _collect_group_refs(conclusion)
+    supplied = {gi.group_id: gi for gi in group_instantiations}
+    for group_id in referenced:
+        if group_id not in supplied:
+            raise DSLValidationError(
+                f"group {group_id} is referenced but has no GroupInstantiation "
+                "-- cardinality for this scenario is unknown"
+            )
+        group = env.groups[group_id]
+        instantiation = supplied[group_id]
+        if len(instantiation.members) > MAX_GROUP_MEMBERS:
+            raise DSLComplexityError(
+                f"group {group_id} instantiation exceeds max members "
+                f"{MAX_GROUP_MEMBERS}: {len(instantiation.members)}"
+            )
+        for member in instantiation.members:
+            for attr_name, _ in member.values:
+                if attr_name not in group.attributes:
+                    raise DSLValidationError(
+                        f"member {member.member_id} of group {group_id} has a "
+                        f"value for undeclared attribute {attr_name!r}"
+                    )
+
+
+def validate_claim(
+    module: PolicyModule,
+    premise: Expr,
+    conclusion: Expr,
+    group_instantiations: tuple[GroupInstantiation, ...] = (),
+) -> TypeEnvironment:
     env = validate_module(module)
     validate_claim_expressions(premise, conclusion, env)
+    validate_group_instantiations(premise, conclusion, env, group_instantiations)
     return env

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.dsl.ast import AliasDecl, EnumDecl, PolicyModule, Rule, SymbolDecl
+from app.dsl.ast import AliasDecl, EnumDecl, GroupDecl, PolicyModule, Rule, SymbolDecl
 from app.dsl.canonicalize import canonicalize_rule, semantic_hash
 
 
-def _declaration_payload(item: EnumDecl | SymbolDecl | AliasDecl) -> dict[str, Any]:
+def _declaration_payload(item: EnumDecl | SymbolDecl | AliasDecl | GroupDecl) -> dict[str, Any]:
     payload = item.model_dump(
         mode="json",
         exclude_none=True,
@@ -18,13 +18,22 @@ def _declaration_payload(item: EnumDecl | SymbolDecl | AliasDecl) -> dict[str, A
         payload["members"] = sorted(payload["members"])
     elif isinstance(item, SymbolDecl):
         payload["aliases"] = sorted(payload.get("aliases", []), key=str.casefold)
+    elif isinstance(item, GroupDecl):
+        # Attribute order is likewise non-semantic -- forall/exists reference
+        # attributes by name, never by position.
+        payload["attributes"] = sorted(payload["attributes"])
     return payload
 
 
 def _declaration_key(payload: dict[str, Any]) -> tuple[str, str]:
     return (
         str(payload["kind"]),
-        str(payload.get("enum_id") or payload.get("symbol_id") or payload.get("alias_id")),
+        str(
+            payload.get("enum_id")
+            or payload.get("symbol_id")
+            or payload.get("group_id")
+            or payload.get("alias_id")
+        ),
     )
 
 

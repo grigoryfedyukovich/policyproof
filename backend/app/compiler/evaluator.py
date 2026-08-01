@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from fractions import Fraction
 from typing import Any
 
-from app.dsl.ast import Expr, ExprOp, PolicyModule, Rule, SortKind, SymbolDecl
+from app.dsl.ast import Expr, ExprOp, GroupInstantiation, PolicyModule, Rule, SortKind, SymbolDecl
 
 
 class EvaluationError(ValueError):
     pass
 
 
-def evaluate(expr: Expr, assignment: dict[str, Any]) -> Any:
+def evaluate(
+    expr: Expr,
+    assignment: dict[str, Any],
+    *,
+    group_instantiations: Mapping[str, GroupInstantiation] | None = None,
+) -> Any:
+    gi = group_instantiations or {}
     if expr.op == ExprOp.REF:
         if expr.symbol_id not in assignment:
             raise EvaluationError(f"missing assignment for {expr.symbol_id}")
@@ -24,15 +31,19 @@ def evaluate(expr: Expr, assignment: dict[str, Any]) -> Any:
     if expr.op == ExprOp.ENUM:
         return expr.enum_member
     if expr.op == ExprOp.NOT:
-        return not bool(evaluate(expr.arg, assignment))
+        return not bool(evaluate(expr.arg, assignment, group_instantiations=gi))
     if expr.op == ExprOp.AND:
-        return all(bool(evaluate(arg, assignment)) for arg in expr.args)
-    if expr.op == ExprOp.OR:
-        return any(bool(evaluate(arg, assignment)) for arg in expr.args)
-    if expr.op == ExprOp.IMPLIES:
-        return (not bool(evaluate(expr.antecedent, assignment))) or bool(
-            evaluate(expr.consequent, assignment)
+        return all(
+            bool(evaluate(arg, assignment, group_instantiations=gi)) for arg in expr.args
         )
+    if expr.op == ExprOp.OR:
+        return any(
+            bool(evaluate(arg, assignment, group_instantiations=gi)) for arg in expr.args
+        )
+    if expr.op == ExprOp.IMPLIES:
+        return (
+            not bool(evaluate(expr.antecedent, assignment, group_instantiations=gi))
+        ) or bool(evaluate(expr.consequent, assignment, group_instantiations=gi))
     if expr.op in {
         ExprOp.EQ,
         ExprOp.NE,
@@ -43,8 +54,8 @@ def evaluate(expr: Expr, assignment: dict[str, Any]) -> Any:
         ExprOp.SUB,
         ExprOp.DIV,
     }:
-        left = evaluate(expr.left, assignment)
-        right = evaluate(expr.right, assignment)
+        left = evaluate(expr.left, assignment, group_instantiations=gi)
+        right = evaluate(expr.right, assignment, group_instantiations=gi)
         if expr.op == ExprOp.EQ:
             return left == right
         if expr.op == ExprOp.NE:
@@ -67,16 +78,45 @@ def evaluate(expr: Expr, assignment: dict[str, Any]) -> Any:
             else left / right
         )
     if expr.op == ExprOp.ADD:
-        return sum((evaluate(arg, assignment) for arg in expr.args), start=0)
+        return sum(
+            (evaluate(arg, assignment, group_instantiations=gi) for arg in expr.args), start=0
+        )
     if expr.op == ExprOp.MUL:
-        values = [evaluate(arg, assignment) for arg in expr.args]
+        values = [evaluate(arg, assignment, group_instantiations=gi) for arg in expr.args]
         result: int | Fraction = (
             Fraction(1, 1) if any(isinstance(value, Fraction) for value in values) else 1
         )
         for value in values:
             result *= value
         return result
+    if expr.op in (ExprOp.FORALL, ExprOp.EXISTS):
+        return _evaluate_quantifier(expr, assignment, gi)
     raise EvaluationError(f"unsupported op {expr.op}")
+
+
+def _evaluate_quantifier(
+    expr: Expr,
+    assignment: dict[str, Any],
+    gi: Mapping[str, GroupInstantiation],
+) -> bool:
+    instantiation = gi.get(expr.group_id or "")
+    if instantiation is None:
+        raise EvaluationError(f"no GroupInstantiation supplied for group {expr.group_id!r}")
+
+    member_values: list[bool] = []
+    for member in instantiation.members:
+        known = dict(member.values)
+        if expr.attribute in known:
+            member_values.append(known[expr.attribute])
+        else:
+            key = f"__group__{expr.group_id}__{member.member_id}__{expr.attribute}"
+            if key not in assignment:
+                raise EvaluationError(f"missing witness assignment for {key}")
+            member_values.append(bool(assignment[key]))
+
+    if expr.op == ExprOp.FORALL:
+        return all(member_values)
+    return any(member_values)
 
 
 def evaluate_rule(rule: Rule, assignment: dict[str, Any]) -> bool:

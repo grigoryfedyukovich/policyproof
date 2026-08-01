@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
 import z3
 
-from app.dsl.ast import Expr, ExprOp, PolicyModule, SortKind, SymbolDecl
+from app.dsl.ast import (
+    Expr,
+    ExprOp,
+    GroupDecl,
+    GroupInstantiation,
+    PolicyModule,
+    SortKind,
+    SymbolDecl,
+)
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import TypeEnvironment, validate_module
 
@@ -129,7 +138,21 @@ def _as_real(value: z3.ArithRef) -> z3.ArithRef:
     return z3.ToReal(value) if value.sort() == z3.IntSort() else value
 
 
-def compile_expr(expr: Expr, context: Z3Context) -> z3.ExprRef:
+def compile_expr(
+    expr: Expr,
+    context: Z3Context,
+    *,
+    group_instantiations: Mapping[str, GroupInstantiation] | None = None,
+) -> z3.ExprRef:
+    """Compile one Expr to a Z3 term.
+
+    group_instantiations is only ever needed for forall/exists, which never
+    appear inside a compiled module's rules (validate_rule forbids it there)
+    -- only in a claim's premise/conclusion, compiled per-verification. It is
+    threaded through recursively so a forall/exists nested inside e.g. an
+    `and` still resolves correctly.
+    """
+    gi = group_instantiations or {}
     if expr.op == ExprOp.REF:
         return context.symbols[expr.symbol_id]
     if expr.op == ExprOp.BOOL:
@@ -141,15 +164,15 @@ def compile_expr(expr: Expr, context: Z3Context) -> z3.ExprRef:
     if expr.op == ExprOp.ENUM:
         return z3.IntVal(context.enums[expr.enum_id][expr.enum_member])
     if expr.op == ExprOp.NOT:
-        return z3.Not(compile_expr(expr.arg, context))
+        return z3.Not(compile_expr(expr.arg, context, group_instantiations=gi))
     if expr.op == ExprOp.AND:
-        return z3.And([compile_expr(arg, context) for arg in expr.args])
+        return z3.And([compile_expr(arg, context, group_instantiations=gi) for arg in expr.args])
     if expr.op == ExprOp.OR:
-        return z3.Or([compile_expr(arg, context) for arg in expr.args])
+        return z3.Or([compile_expr(arg, context, group_instantiations=gi) for arg in expr.args])
     if expr.op == ExprOp.IMPLIES:
         return z3.Implies(
-            compile_expr(expr.antecedent, context),
-            compile_expr(expr.consequent, context),
+            compile_expr(expr.antecedent, context, group_instantiations=gi),
+            compile_expr(expr.consequent, context, group_instantiations=gi),
         )
     if expr.op in {
         ExprOp.EQ,
@@ -161,8 +184,8 @@ def compile_expr(expr: Expr, context: Z3Context) -> z3.ExprRef:
         ExprOp.SUB,
         ExprOp.DIV,
     }:
-        left = compile_expr(expr.left, context)
-        right = compile_expr(expr.right, context)
+        left = compile_expr(expr.left, context, group_instantiations=gi)
+        right = compile_expr(expr.right, context, group_instantiations=gi)
         if expr.op == ExprOp.EQ:
             return left == right
         if expr.op == ExprOp.NE:
@@ -182,15 +205,74 @@ def compile_expr(expr: Expr, context: Z3Context) -> z3.ExprRef:
         # independent Fraction-based evaluator.
         return _as_real(left) / _as_real(right)
     if expr.op == ExprOp.ADD:
-        return z3.Sum([compile_expr(arg, context) for arg in expr.args])
+        return z3.Sum([compile_expr(arg, context, group_instantiations=gi) for arg in expr.args])
     if expr.op == ExprOp.MUL:
-        args = [compile_expr(arg, context) for arg in expr.args]
+        args = [compile_expr(arg, context, group_instantiations=gi) for arg in expr.args]
         is_real = any(arg.sort() == z3.RealSort() for arg in args)
         result: z3.ArithRef = z3.RealVal(1) if is_real else z3.IntVal(1)
         for arg in args:
             result = result * arg
         return result
+    if expr.op in (ExprOp.FORALL, ExprOp.EXISTS):
+        return _compile_quantifier(expr, gi)
     raise ValueError(f"unsupported op {expr.op}")
+
+
+def _compile_quantifier(expr: Expr, gi: Mapping[str, GroupInstantiation]) -> z3.BoolRef:
+    instantiation = gi.get(expr.group_id or "")
+    if instantiation is None:
+        # validate_group_instantiations already rejects this before compilation
+        # is ever reached; this is a defensive backstop, not the primary check.
+        raise ValueError(f"no GroupInstantiation supplied for group {expr.group_id!r}")
+
+    member_terms: list[z3.BoolRef] = []
+    for member in instantiation.members:
+        known = dict(member.values)
+        if expr.attribute in known:
+            member_terms.append(z3.BoolVal(known[expr.attribute]))
+        else:
+            # Unknown for this member: a genuinely free variable, named by
+            # (group, member, attribute) so repeated references to the same
+            # unknown -- e.g. once in the premise, once in the conclusion --
+            # resolve to the identical Z3 variable rather than independent
+            # fresh ones.
+            member_terms.append(
+                z3.Bool(f"__group__{expr.group_id}__{member.member_id}__{expr.attribute}")
+            )
+
+    if expr.op == ExprOp.FORALL:
+        # Universally quantifying over zero members is vacuously true.
+        return z3.And(member_terms) if member_terms else z3.BoolVal(True)
+    # Existentially quantifying over zero members is vacuously false: no
+    # witness can exist.
+    return z3.Or(member_terms) if member_terms else z3.BoolVal(False)
+
+
+def decode_group_assignments(
+    group_instantiations: Mapping[str, GroupInstantiation],
+    groups: Mapping[str, GroupDecl],
+    model: z3.ModelRef,
+) -> dict[str, bool]:
+    """Decode the synthetic per-member Bool variables _compile_quantifier
+    created for unknown group-member attributes, so the independent evaluator
+    can see what Z3 chose for them. Known attribute values need no entry here
+    -- the evaluator reads those directly off the GroupInstantiation, exactly
+    as the compiler does; this only covers the genuinely free variables.
+    """
+    decoded: dict[str, bool] = {}
+    for group_id, instantiation in group_instantiations.items():
+        group = groups.get(group_id)
+        if group is None:
+            continue
+        for member in instantiation.members:
+            known_attrs = {name for name, _ in member.values}
+            for attribute in group.attributes:
+                if attribute in known_attrs:
+                    continue
+                key = f"__group__{group_id}__{member.member_id}__{attribute}"
+                value = model.eval(z3.Bool(key), model_completion=True)
+                decoded[key] = z3.is_true(value)
+    return decoded
 
 
 def decode_model(compiled: CompiledPolicy, model: z3.ModelRef) -> dict[str, Any]:

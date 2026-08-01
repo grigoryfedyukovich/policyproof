@@ -15,6 +15,7 @@ from app.dsl.ast import (
     EnumDecl,
     Expr,
     ExprOp,
+    GroupDecl,
     PolicyModule,
     Rule,
     SymbolDecl,
@@ -248,6 +249,8 @@ def compose_policy_units(
             identifier = declaration.enum_id
         elif isinstance(declaration, SymbolDecl):
             identifier = declaration.symbol_id
+        elif isinstance(declaration, GroupDecl):
+            identifier = declaration.group_id
         else:
             identifier = declaration.alias_id
         previous = by_id.get(identifier)
@@ -473,4 +476,6 @@ def _declaration_sort_key(declaration: Declaration) -> tuple[str, str]:
         return "enum", declaration.enum_id
     if isinstance(declaration, SymbolDecl):
         return "symbol", declaration.symbol_id
+    if isinstance(declaration, GroupDecl):
+        return "group", declaration.group_id
     return "alias", declaration.alias_id

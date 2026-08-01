@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-from app.dsl.ast import AliasDecl, Claim, EnumDecl, PolicyModule, SymbolDecl
+from app.dsl.ast import AliasDecl, Claim, EnumDecl, GroupDecl, PolicyModule, SymbolDecl
 from app.dsl.canonicalize import canonicalize_rule, semantic_hash
 from app.dsl.hashes import module_semantic_hash
 from app.verifier.models import Finding
@@ -32,20 +32,24 @@ class PolicySemanticDiff(BaseModel):
     claim_finding_changes: tuple[ClaimFindingChange, ...] = ()
 
 
-def _declaration_id(item: EnumDecl | SymbolDecl | AliasDecl) -> str:
+def _declaration_id(item: EnumDecl | SymbolDecl | AliasDecl | GroupDecl) -> str:
     if isinstance(item, EnumDecl):
         return item.enum_id
     if isinstance(item, SymbolDecl):
         return item.symbol_id
+    if isinstance(item, GroupDecl):
+        return item.group_id
     return item.alias_id
 
 
-def _declaration_semantics(item: EnumDecl | SymbolDecl | AliasDecl) -> str:
+def _declaration_semantics(item: EnumDecl | SymbolDecl | AliasDecl | GroupDecl) -> str:
     payload = item.model_dump(mode="json", exclude={"provenance", "status"})
     if isinstance(item, EnumDecl):
         payload["members"] = sorted(payload["members"])
     elif isinstance(item, SymbolDecl):
         payload["aliases"] = sorted(payload.get("aliases", []), key=str.casefold)
+    elif isinstance(item, GroupDecl):
+        payload["attributes"] = sorted(payload["attributes"])
     return semantic_hash(payload)
 
 
