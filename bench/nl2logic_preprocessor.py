@@ -134,7 +134,36 @@ def split_sentences(text: str) -> List[str]:
             s = s.replace(k, v)
         return re.sub(r"\s+", " ", s).strip()
 
-    return [_restore(s) for s in sentences if len(s.strip()) > 8]
+    restored = [_restore(s) for s in sentences if len(s.strip()) > 8]
+    return _split_mid_conditionals(restored)
+
+
+def _split_mid_conditionals(sentences: List[str]) -> List[str]:
+    """Further cut sentences that glued a new conditional onto a prior clause.
+
+    Common in evidence-span joins, e.g.
+      "... changing the child's surname If you cannot get consent, you can..."
+    Also splits a trailing independent sentence after a period that the
+    primary splitter missed.
+    """
+    out: List[str] = []
+    # Split *before* a mid-string capitalised If/When/Unless that starts a
+    # fresh conditional (preceded by a word char, not already sentence-initial).
+    mid_if = re.compile(
+        r"(?<=[a-zA-Z0-9)'\"])\s+"
+        r"(?=(?:If|When|Unless|Should|Where)\b\s+(?:you|the|a|an|it|they|he|she|we)\b)",
+    )
+    for s in sentences:
+        parts = mid_if.split(s)
+        # re.split with a zero-width lookahead keeps the If… on the next part
+        # but our pattern uses lookahead so the connector stays with the next
+        # piece — actually the pattern is lookbehind + whitespace + lookahead,
+        # so split removes the whitespace and keeps "If you…" on the right.
+        for part in parts:
+            part = part.strip()
+            if len(part) > 8:
+                out.append(part)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +457,27 @@ def build_modal_if_disjunctive(m: re.Match, surface: str, depth: int) -> Node:
     )
 
 
+def build_need_before(m: re.Match, surface: str, depth: int) -> Node:
+    """'You need / You'll need to X before you Y' → X → Y.
+
+    Regulatory English often states a precondition with 'need … before …'
+    rather than an explicit 'if'. Treat the need-clause as antecedent and the
+    action after 'before' as consequent so the tree is an implication the
+    composer can turn into a rule.
+    """
+    ant, cons = _clean(m.group(1)), _clean(m.group(2))
+    if not ant or not cons or len(ant.split()) < 2 or len(cons.split()) < 2:
+        return Node("atomic", surface)
+    return Node(
+        type="implication",
+        surface=surface,
+        children=[analyse(ant, depth + 1), analyse(cons, depth + 1)],
+        connectors=["need", "before"],
+        recipe="({0}) → ({1})",
+        meta={"pattern": "need_before"},
+    )
+
+
 # ---------- pattern table (order matters) ----------
 
 # Shared subject/modal alternation used by both modal_if variants: matches
@@ -464,6 +514,18 @@ _PATTERNS: List[Tuple[str, re.Pattern, Callable]] = [
          r"(?i)^if\b\s+(.+)\s+(you\s+(?:must|may|might|can|could|should|will|shall|"
          r"do|does|don't|do not|cannot|can't|need|have to|has to)\b.+)$", re.S),
      build_if_bare),
+
+    # "You'll need to X before you Y" / "You need X before Y"
+    # Must come before only_if / modal_if so 'before' is not left atomic.
+    ("need_before",
+     re.compile(
+         r"(?i)^((?:you(?:'ll| will)?\s+)?need(?:s|ed)?(?:\s+to)?\s+.+?)"
+         r"\s+before\s+"
+         r"((?:you\s+)?(?:make|do|can|may|might|must|apply|change|get|take|"
+         r"decide|register|claim|sell|buy|leave|start|stop)\b.+)$",
+         re.S,
+     ),
+     build_need_before),
 
     # Specific multi-word connectives are checked BEFORE the generic
     # "modal_if" pattern below. Previously modal_if ran first and its broad

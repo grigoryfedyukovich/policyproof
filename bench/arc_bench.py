@@ -856,9 +856,13 @@ def build_question_prompt() -> str:
         '                         {\"op\":\"ref\",\"symbol_id\":\"b\"}]}',
         "  • If exactly one sink matches, conclusion is a single ref.",
         "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation sinks.",
-        "  • If nothing in the vocabulary matches the asked action, put the",
-        "    question in unsupported_fragments and set conclusion to",
-        '    {\"op\":\"bool\",\"bool_value\":true}  (solver will not get a real check).',
+        "  • If nothing in the vocabulary matches the asked action:",
+        "      – put the question in unsupported_fragments with a reason,",
+        '      – set "matched": false,',
+        '      – set conclusion to {"op":"bool","bool_value":false}',
+        "        (placeholder only — the harness will ABSTAIN, not run a real",
+        "         entailment check). NEVER use bool true as a fallback: bool true",
+        "         is always entailed and produces false PASS results.",
         "",
         "═══════════════════════════════════════════════════════════════",
         "STAGE 4 — DO NOT ENCODE THE SCENARIO",
@@ -892,6 +896,7 @@ def build_question_prompt() -> str:
         '  "policy_model_id":      "<copy>",',
         '  "policy_semantic_hash": "<copy>",',
         '  "question_kind":        "YES_NO_PERMISSION",',
+        '  "matched":              true,',
         '  "conclusion":           <Expr>,',
         '  "ambiguities":          [],',
         '  "unsupported_fragments": []',
@@ -1439,6 +1444,10 @@ def build_atom_prompt() -> str:
         "  • A permission / obligation clause → Bool outcome SymbolDecl + expr = ref",
         "    to that symbol (positive). Use not(ref) only when the clause itself is",
         "    negative (\"must not\", \"cannot\").",
+        "  • A self-contained conditional in ONE clause (\"need X before Y\",",
+        "    \"if X then Y\", \"you may Y if X\") → declare BOTH the condition and the",
+        "    outcome symbols, and set expr to an implies node. Do NOT reduce such a",
+        "    clause to a lone condition ref.",
         "  • A pure procedure (form names, \"apply online\", filing steps) →",
         '    expr=null and unsupported={text, reason}.',
         "  • Use snake_case field names. For op 'not' the child field is 'arg'.",
@@ -1535,6 +1544,24 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
     }
 
 
+def _looks_like_outcome_symbol(symbol_id: str) -> bool:
+    """Heuristic: is this symbol a permission/obligation sink, not an input fact?"""
+    sid = (symbol_id or "").lower()
+    if not sid:
+        return False
+    prefixes = (
+        "may_", "must_", "can_", "should_", "shall_",
+        "is_eligible", "is_entitled", "is_permitted", "is_allowed",
+        "permitted_", "allowed_", "eligible_", "entitled_",
+        "benefit_", "discount_", "payable_", "application_accepted",
+    )
+    if any(sid.startswith(p) for p in prefixes):
+        return True
+    # common non-prefix outcome shapes
+    needles = ("_permitted", "_allowed", "_eligible", "_entitled", "may_", "must_")
+    return any(n in sid for n in needles)
+
+
 def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
     """Deduplicate SymbolDecl/EnumDecl by symbol_id / enum_id (first wins)."""
     seen: set[str] = set()
@@ -1598,6 +1625,10 @@ def _compose_envelope_from_trees(
                     return {"op": "or", "args": child_exprs}
                 if node.type == "conjunction":
                     return {"op": "and", "args": child_exprs}
+                if node.type == "list":
+                    # colon-list under a consequent: prefer the specific
+                    # example item (last) over a generic head phrase
+                    return child_exprs[-1]
                 if node.type == "exception":
                     # ¬({1}) → ({0}) handled at root; nested rare
                     return child_exprs[0]
@@ -1669,20 +1700,26 @@ def _compose_envelope_from_trees(
                 "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
             })
         elif isinstance(expr, dict) and expr.get("op") == "ref":
-            # lone permission atom with no antecedent — keep as unconditional rule
-            rule_n += 1
-            rules.append({
-                "rule_id": f"r-{rule_n:03d}",
-                "name": t.surface[:80],
-                "guard": {"op": "bool", "bool_value": True},
-                "assertion": {
-                    "op": "implies",
-                    "antecedent": {"op": "bool", "bool_value": True},
-                    "consequent": expr,
-                },
-                "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
-            })
-        # else: pure unsupported / condition-only leaf — declarations kept for merge
+            # Lone ref: only promote to an unconditional rule when the symbol
+            # looks like an *outcome* (permission/obligation). Condition inputs
+            # (has_consent, age, …) must NOT become TRUE → has_consent — that
+            # forces the input as a fact and poisons Phase 2/3.
+            sid = str(expr.get("symbol_id") or "")
+            if _looks_like_outcome_symbol(sid):
+                rule_n += 1
+                rules.append({
+                    "rule_id": f"r-{rule_n:03d}",
+                    "name": t.surface[:80],
+                    "guard": {"op": "bool", "bool_value": True},
+                    "assertion": {
+                        "op": "implies",
+                        "antecedent": {"op": "bool", "bool_value": True},
+                        "consequent": expr,
+                    },
+                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+                })
+            # else: condition-only leaf — keep declaration, emit no rule
+        # else: pure unsupported / non-rule expr — declarations kept for merge
 
     # Flatten unsupported that may lack required fields
     clean_uf = []
@@ -1944,6 +1981,7 @@ def _raw_encode_question(
         policy_model_id: str
         policy_semantic_hash: str
         question_kind: str = "OTHER"
+        matched: bool = True
         conclusion: Expr
         ambiguities: list[dict[str, Any]] = Field(default_factory=list)
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
@@ -2343,7 +2381,51 @@ def main() -> None:
     conclusion_expr = question_envelope.conclusion
     ok("conclusion encoded")
     field("Question kind", getattr(question_envelope, "question_kind", "?"))
+    field("Matched", str(getattr(question_envelope, "matched", True)))
     field("Conclusion", render_expr(conclusion_expr))
+
+    # P0 guard: never verify a tautological / unmatched conclusion.
+    # bool true is always entailed → false PASS; unmatched means the vocabulary
+    # has no symbol for the asked action (usually a broken Phase 1).
+    def _is_tautology_true(expr: Any) -> bool:
+        try:
+            return (
+                getattr(expr, "op", None) is not None
+                and str(getattr(expr, "op", "")).endswith("bool")
+                and getattr(expr, "bool_value", None) is True
+            ) or (
+                isinstance(expr, dict)
+                and expr.get("op") == "bool"
+                and expr.get("bool_value") is True
+            )
+        except Exception:
+            return False
+
+    # ExprOp may be an enum — compare by value
+    op_val = getattr(getattr(conclusion_expr, "op", None), "value",
+                     getattr(conclusion_expr, "op", None))
+    is_bool_true = (
+        op_val in ("bool", "BOOL")
+        and getattr(conclusion_expr, "bool_value", None) is True
+    )
+    question_matched = bool(getattr(question_envelope, "matched", True))
+    if not question_matched or is_bool_true:
+        err(
+            "Question encoding produced no usable conclusion "
+            f"(matched={question_matched}, tautology_true={is_bool_true}). "
+            "Abstaining — will not treat Rules ⊨ TRUE as a PASS."
+        )
+        print()
+        print(_c(SEPARATOR, "90"))
+        ground_truth = ""
+        if answers and not item.get("not_answerable"):
+            ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        print(_c(f"  DEFERRED  verdict: abstain  —  item {args.item}", "33"))
+        if ground_truth:
+            print(f"  Ground truth: {ground_truth}   →   "
+                  f"{'FALSE NEGATIVE — abstained, not unsound' if ground_truth == 'yes' else 'compatible with no/unknown'}")
+        print(_c(SEPARATOR, "90"))
+        sys.exit(0)
 
     claim = Claim(
         claim_id    = "c-001",
