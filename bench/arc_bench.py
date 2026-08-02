@@ -7,6 +7,12 @@ Pipeline (no server, no database):
   1. Load one QA item from ConditionalQA dev/train split.
   2. Build a NormalizedDocument from evidence spans (or full source text).
   3. FORMALIZE (Phase 1)  — policy text → PolicyModule (Rules).
+       Modes (CLI --formalize-mode):
+         monolithic  — one LLM call on the whole evidence block (default)
+         preprocess  — NL→logic tree split, one LLM call per atomic clause,
+                       deterministic composition into a PolicyUnitEnvelope
+       Optional --formalize-repair: after either mode, send the original
+       paragraph + composed JSON back to the LLM for validate/repair.
   4. SCENARIO  (Phase 2a) — scenario → premise Expr.
   5. QUESTION  (Phase 2b) — question → conclusion Expr (Answer(Question)).
   6. VERIFY    (Phase 3)  — check  Rules ∧ Scenario ⊨ Answer(Question).
@@ -75,6 +81,11 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _BACKEND = _REPO_ROOT / "backend"
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
+# Allow importing nl2logic_preprocessor from the same directory as this script
+# (bench/) or from artifacts/ during local experiments.
+_BENCH_DIR = Path(__file__).resolve().parent
+if str(_BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(_BENCH_DIR))
 
 # ── constants ─────────────────────────────────────────────────────────────────
 SEPARATOR = "─" * 72
@@ -1405,6 +1416,444 @@ def _raw_formalize(
     return envelope
 
 
+
+# ── Phase 1 formalize modes: preprocess (multi-query) + optional repair ───────
+
+def build_atom_prompt() -> str:
+    """Prompt for a single atomic clause produced by the NL→logic preprocessor."""
+    return "\n".join([
+        "You formalize ONE atomic English clause into a tiny JSON fragment used as a",
+        "leaf in a larger policy IR. Do not invent surrounding rules. Do not expand",
+        "the clause into a multi-rule policy — only this clause.",
+        "",
+        "Return exactly this shape:",
+        "{",
+        '  "declarations": [ ...SymbolDecl... ],',
+        '  "expr": <Expr or null>,',
+        '  "unsupported": null | {"text": "<clause>", "reason": "<why>"}',
+        "}",
+        "",
+        "Guidance:",
+        "  • A condition / fact clause → Bool (or Int/Real) SymbolDecl + expr = ref",
+        "    or a comparison Expr.",
+        "  • A permission / obligation clause → Bool outcome SymbolDecl + expr = ref",
+        "    to that symbol (positive). Use not(ref) only when the clause itself is",
+        "    negative (\"must not\", \"cannot\").",
+        "  • A pure procedure (form names, \"apply online\", filing steps) →",
+        '    expr=null and unsupported={text, reason}.',
+        "  • Use snake_case field names. For op 'not' the child field is 'arg'.",
+        "  • symbol_id values must be stable snake_case identifiers.",
+        "",
+        "SymbolDecl example:",
+        '  {"kind":"symbol","symbol_id":"has_consent","name":"Has consent",',
+        '   "sort":{"kind":"Bool"},"description":"Whether consent was obtained."}',
+        "",
+        "Expr examples:",
+        '  {"op":"ref","symbol_id":"has_consent"}',
+        '  {"op":"not","arg":{"op":"ref","symbol_id":"has_consent"}}',
+        '  {"op":"gt","left":{"op":"ref","symbol_id":"age"},',
+        '             "right":{"op":"int","int_value":65}}',
+        "",
+        render_expr_nodes_card(symbol_id_placeholder="<declared symbol_id>"),
+        "",
+        "Return ONLY the JSON object — no prose, no markdown fences.",
+    ])
+
+
+def build_repair_prompt() -> str:
+    """Prompt for optional validate/repair pass over a composed PolicyUnit."""
+    return "\n".join([
+        "You are a policy-IR repairer. You receive:",
+        "  1. the original policy paragraph, and",
+        "  2. a candidate PolicyUnitEnvelope JSON produced by an automated pipeline.",
+        "",
+        "Tasks (in order):",
+        "  • Check that every normative claim in the paragraph is reflected by a rule.",
+        "  • Check that procedural residue (forms, URLs, filing steps) is in",
+        "    unsupported_fragments, not forced into rules.",
+        "  • Check Expr field names (snake_case; 'not' uses 'arg').",
+        "  • Merge duplicate symbols that clearly mean the same thing.",
+        "  • Ensure at least one outcome/action symbol appears as a rule consequent.",
+        "  • Do NOT invent facts absent from the paragraph.",
+        "  • Keep proposal_id, proposer_id, document_id, span_ids unchanged.",
+        "",
+        "Return the repaired PolicyUnitEnvelope JSON only (same top-level shape).",
+        "If the candidate is already faithful, return it unchanged.",
+        "",
+        "Top-level shape:",
+        "{",
+        '  "schema_version": "0.2",',
+        '  "proposal_id": "...", "proposer_id": "...", "document_id": "...",',
+        '  "span_ids": [...],',
+        '  "declarations": [...], "rules": [...],',
+        '  "ambiguities": [], "unsupported_fragments": []',
+        "}",
+        "",
+        render_expr_nodes_card(),
+        "",
+        "Return ONLY the JSON object — no prose, no markdown fences.",
+    ])
+
+
+def _import_preprocessor():
+    """Import nl2logic_preprocessor from bench/ or adjacent paths."""
+    try:
+        from nl2logic_preprocessor import (  # type: ignore
+            process_text,
+            trees_to_llm_jobs,
+            reconstruct,
+            Node,
+        )
+        return process_text, trees_to_llm_jobs, reconstruct, Node
+    except ImportError as exc:
+        raise ImportError(
+            "nl2logic_preprocessor.py not found on sys.path. "
+            "Place it next to arc_bench.py (bench/) or on PYTHONPATH."
+        ) from exc
+
+
+def _parse_atom_response(content: str) -> dict[str, Any]:
+    """Parse and lightly normalize one atom-formalization JSON response."""
+    raw = json.loads(content)
+    if not isinstance(raw, dict):
+        raise ValueError("atom response is not a JSON object")
+    _normalize_raw(raw)
+    decls = raw.get("declarations") or []
+    if not isinstance(decls, list):
+        decls = []
+    expr = raw.get("expr")
+    if isinstance(expr, dict):
+        _normalize_expr_dict(expr)
+    unsupported = raw.get("unsupported")
+    if isinstance(unsupported, dict):
+        if "fragment" in unsupported and "text" not in unsupported:
+            unsupported["text"] = unsupported.pop("fragment")
+    return {
+        "declarations": decls,
+        "expr": expr if isinstance(expr, dict) else None,
+        "unsupported": unsupported if isinstance(unsupported, dict) else None,
+    }
+
+
+def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
+    """Deduplicate SymbolDecl/EnumDecl by symbol_id / enum_id (first wins)."""
+    seen: set[str] = set()
+    out: list[dict] = []
+    for decls in decl_lists:
+        for d in decls:
+            if not isinstance(d, dict):
+                continue
+            key = d.get("symbol_id") or d.get("enum_id") or json.dumps(d, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(d)
+    # EnumDecl before SymbolDecl that might reference them
+    enums = [d for d in out if d.get("kind") == "enum"]
+    symbols = [d for d in out if d.get("kind") != "enum"]
+    return enums + symbols
+
+
+def _compose_envelope_from_trees(
+    *,
+    trees: list[Any],
+    answers: dict[str, dict[str, Any]],
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+) -> dict[str, Any]:
+    """Deterministically assemble a PolicyUnitEnvelope dict from tree + leaf answers."""
+    all_decl_lists: list[list[dict]] = []
+    rules: list[dict] = []
+    unsupported: list[dict] = []
+    rule_n = 0
+
+    def leaf_answer(t_idx: int, path: str) -> dict[str, Any]:
+        key = f"s{t_idx}_{path}"
+        return answers.get(key) or {"declarations": [], "expr": None, "unsupported": None}
+
+    for t_idx, tree in enumerate(trees):
+        t = tree
+        if t.type == "implication" and len(t.children) >= 2:
+            # children[0]=antecedent, children[1]=consequent (recipe ({0})→({1}))
+            a0 = leaf_answer(t_idx, "0") if t.children[0].is_leaf() else None
+            a1 = leaf_answer(t_idx, "1") if t.children[1].is_leaf() else None
+            # If children are compound, gather nested leaf answers via recipe walk
+            def gather_expr(node: Any, path: str) -> dict | None:
+                if node.is_leaf():
+                    ans = leaf_answer(t_idx, path)
+                    all_decl_lists.append(ans.get("declarations") or [])
+                    if ans.get("unsupported"):
+                        unsupported.append(ans["unsupported"])
+                    return ans.get("expr")
+                # compound: for disjunction/conjunction under antecedent
+                child_exprs = []
+                for i, ch in enumerate(node.children):
+                    e = gather_expr(ch, f"{path}.{i}" if path else str(i))
+                    if e is not None:
+                        child_exprs.append(e)
+                if not child_exprs:
+                    return None
+                if node.type == "disjunction":
+                    return {"op": "or", "args": child_exprs}
+                if node.type == "conjunction":
+                    return {"op": "and", "args": child_exprs}
+                if node.type == "exception":
+                    # ¬({1}) → ({0}) handled at root; nested rare
+                    return child_exprs[0]
+                return child_exprs[0]
+
+            ant = gather_expr(t.children[0], "0")
+            cons = gather_expr(t.children[1], "1")
+            if ant is not None and cons is not None:
+                rule_n += 1
+                rules.append({
+                    "rule_id": f"r-{rule_n:03d}",
+                    "name": t.surface[:80],
+                    "guard": {"op": "bool", "bool_value": True},
+                    "assertion": {
+                        "op": "implies",
+                        "antecedent": ant,
+                        "consequent": cons,
+                    },
+                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+                })
+            continue
+
+        if t.type == "exception" and len(t.children) >= 2:
+            # recipe ¬({1}) → ({0})
+            def gather_expr2(node: Any, path: str) -> dict | None:
+                if node.is_leaf():
+                    ans = leaf_answer(t_idx, path)
+                    all_decl_lists.append(ans.get("declarations") or [])
+                    if ans.get("unsupported"):
+                        unsupported.append(ans["unsupported"])
+                    return ans.get("expr")
+                child_exprs = []
+                for i, ch in enumerate(node.children):
+                    e = gather_expr2(ch, f"{path}.{i}" if path else str(i))
+                    if e is not None:
+                        child_exprs.append(e)
+                return child_exprs[0] if child_exprs else None
+
+            main = gather_expr2(t.children[0], "0")
+            exc = gather_expr2(t.children[1], "1")
+            if main is not None and exc is not None:
+                rule_n += 1
+                rules.append({
+                    "rule_id": f"r-{rule_n:03d}",
+                    "name": t.surface[:80],
+                    "guard": {"op": "bool", "bool_value": True},
+                    "assertion": {
+                        "op": "implies",
+                        "antecedent": {"op": "not", "arg": exc},
+                        "consequent": main,
+                    },
+                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+                })
+            continue
+
+        # atomic / list / other top-level: one leaf at path ""
+        ans = leaf_answer(t_idx, "")
+        all_decl_lists.append(ans.get("declarations") or [])
+        if ans.get("unsupported"):
+            unsupported.append(ans["unsupported"])
+        expr = ans.get("expr")
+        if isinstance(expr, dict) and expr.get("op") == "implies":
+            rule_n += 1
+            rules.append({
+                "rule_id": f"r-{rule_n:03d}",
+                "name": t.surface[:80],
+                "guard": {"op": "bool", "bool_value": True},
+                "assertion": expr,
+                "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+            })
+        elif isinstance(expr, dict) and expr.get("op") == "ref":
+            # lone permission atom with no antecedent — keep as unconditional rule
+            rule_n += 1
+            rules.append({
+                "rule_id": f"r-{rule_n:03d}",
+                "name": t.surface[:80],
+                "guard": {"op": "bool", "bool_value": True},
+                "assertion": {
+                    "op": "implies",
+                    "antecedent": {"op": "bool", "bool_value": True},
+                    "consequent": expr,
+                },
+                "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+            })
+        # else: pure unsupported / condition-only leaf — declarations kept for merge
+
+    # Flatten unsupported that may lack required fields
+    clean_uf = []
+    for uf in unsupported:
+        if not isinstance(uf, dict):
+            continue
+        text = uf.get("text") or ""
+        reason = uf.get("reason") or "untranslatable"
+        if text:
+            clean_uf.append({"text": text, "reason": reason})
+
+    return {
+        "schema_version": "0.2",
+        "proposal_id": proposal_id,
+        "proposer_id": "arc_bench",
+        "document_id": document_id,
+        "span_ids": [span_id],
+        "declarations": _merge_declarations(all_decl_lists),
+        "rules": rules,
+        "ambiguities": [],
+        "unsupported_fragments": clean_uf,
+    }
+
+
+def _raw_formalize_preprocess(
+    *,
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    evidence_text: str,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    run_dir: Path | None,
+    call_counter: list[int],
+) -> Any:
+    """Phase 1 preprocess mode: split → per-clause LLM → compose envelope."""
+    from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    process_text, trees_to_llm_jobs, _reconstruct, _Node = _import_preprocessor()
+
+    trees = process_text(evidence_text)
+    jobs = trees_to_llm_jobs(trees)
+
+    print()
+    field("Preprocess trees", str(len(trees)))
+    field("Atomic LLM jobs", str(len(jobs)))
+    for i, t in enumerate(trees):
+        print(f"    [{i}] {t.type:12s}  {t.surface[:90]}")
+    print()
+
+    if run_dir is not None:
+        (run_dir / "preprocess_trees.json").write_text(
+            json.dumps([t.to_dict() for t in trees], indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (run_dir / "preprocess_jobs.json").write_text(
+            json.dumps(jobs, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    answers: dict[str, dict[str, Any]] = {}
+    atom_prompt = build_atom_prompt()
+
+    for job in jobs:
+        payload = {
+            "clause": job["clause"],
+            "parent_type": job.get("parent_type") or "",
+            "sentence_index": job.get("sentence_index"),
+            "path": job.get("path"),
+        }
+        content = _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=atom_prompt,
+            user_payload=payload,
+            timeout=timeout,
+            trace_label=f"atom_{job['id']}",
+            run_dir=run_dir,
+            call_counter=call_counter,
+        )
+        try:
+            answers[job["id"]] = _parse_atom_response(content)
+        except Exception as exc:
+            warn(f"Atom {job['id']} parse failed ({exc}); treating as unsupported")
+            answers[job["id"]] = {
+                "declarations": [],
+                "expr": None,
+                "unsupported": {
+                    "text": job["clause"],
+                    "reason": f"atom formalization failed: {exc}",
+                },
+            }
+
+    composed = _compose_envelope_from_trees(
+        trees=trees,
+        answers=answers,
+        proposal_id=proposal_id,
+        document_id=document_id,
+        span_id=span_id,
+    )
+    _normalize_raw(composed)
+
+    if run_dir is not None:
+        (run_dir / "preprocess_composed.json").write_text(
+            json.dumps(composed, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    content = json.dumps(composed, ensure_ascii=False)
+    try:
+        return PolicyUnitEnvelope.model_validate_json(content)
+    except ValidationError as exc:
+        err("Composed formalization failed schema validation:")
+        for e in exc.errors():
+            loc = " → ".join(str(x) for x in e["loc"])
+            print(f"    [{loc}]  {e['msg']}")
+        raise
+
+
+def _raw_formalize_repair(
+    *,
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    evidence_text: str,
+    envelope: Any,
+    run_dir: Path | None,
+    call_counter: list[int],
+) -> Any:
+    """Optional Phase 1 repair: original paragraph + candidate envelope → fixed envelope."""
+    from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    candidate = json.loads(envelope.model_dump_json())
+    payload = {
+        "original_text": evidence_text,
+        "candidate_envelope": candidate,
+    }
+    content = _raw_call(
+        raw_client,
+        model=model,
+        system_prompt=build_repair_prompt(),
+        user_payload=payload,
+        timeout=timeout,
+        trace_label="formalize_repair",
+        run_dir=run_dir,
+        call_counter=call_counter,
+    )
+    try:
+        raw_dict = json.loads(content)
+    except json.JSONDecodeError as exc:
+        err(f"Repair response is not valid JSON: {exc}")
+        raise
+    # Preserve identity fields from the candidate if the model dropped them
+    for k in ("proposal_id", "proposer_id", "document_id", "span_ids", "schema_version"):
+        if k not in raw_dict or raw_dict[k] in (None, "", []):
+            raw_dict[k] = candidate.get(k)
+    _normalize_raw(raw_dict)
+    content = json.dumps(raw_dict, ensure_ascii=False)
+    try:
+        return PolicyUnitEnvelope.model_validate_json(content)
+    except ValidationError as exc:
+        err("Repair response failed schema validation:")
+        for e in exc.errors():
+            loc = " → ".join(str(x) for x in e["loc"])
+            print(f"    [{loc}]  {e['msg']}")
+        raise
+
+
 def _raw_translate_scenario(
     *,
     raw_client: Any,
@@ -1587,6 +2036,24 @@ def main() -> None:
                         help=f"Directory for trace files (default: {DEFAULT_TRACE_DIR})")
     parser.add_argument("--no-trace", action="store_true",
                         help="Disable file tracing (terminal output still shown)")
+    parser.add_argument(
+        "--formalize-mode",
+        choices=["monolithic", "preprocess"],
+        default="monolithic",
+        help=(
+            "Phase 1 strategy: 'monolithic' = one LLM call on the whole evidence "
+            "block (default); 'preprocess' = NL→logic tree split, one LLM call per "
+            "atomic clause, then deterministic composition."
+        ),
+    )
+    parser.add_argument(
+        "--formalize-repair",
+        action="store_true",
+        help=(
+            "After Phase 1 formalization (either mode), send the original paragraph "
+            "plus the composed PolicyUnit JSON back to the LLM for validate/repair."
+        ),
+    )
     args = parser.parse_args()
 
     apply_cli_overrides(args)
@@ -1702,21 +2169,51 @@ def main() -> None:
     print()
     field("Source", source_label)
     field("Chars",  str(len(evidence_text)))
+    field("Formalize mode", args.formalize_mode)
+    field("Formalize repair", "yes" if args.formalize_repair else "no")
     print()
-    print("  Sending evidence text to LLM …")
 
+    proposal_id = str(uuid.uuid4())
     try:
-        envelope = _raw_formalize(
-            raw_client=raw_client,
-            model=settings.model,
-            timeout=settings.timeout_seconds,
-            evidence_text=evidence_text,
-            proposal_id=str(uuid.uuid4()),
-            document_id=norm_doc.document_id,
-            span_id=span_id,
-            run_dir=run_dir,
-            call_counter=call_counter,
-        )
+        if args.formalize_mode == "preprocess":
+            print("  Preprocess mode: split → per-clause LLM → compose …")
+            envelope = _raw_formalize_preprocess(
+                raw_client=raw_client,
+                model=settings.model,
+                timeout=settings.timeout_seconds,
+                evidence_text=evidence_text,
+                proposal_id=proposal_id,
+                document_id=norm_doc.document_id,
+                span_id=span_id,
+                run_dir=run_dir,
+                call_counter=call_counter,
+            )
+        else:
+            print("  Monolithic mode: sending whole evidence text to LLM …")
+            envelope = _raw_formalize(
+                raw_client=raw_client,
+                model=settings.model,
+                timeout=settings.timeout_seconds,
+                evidence_text=evidence_text,
+                proposal_id=proposal_id,
+                document_id=norm_doc.document_id,
+                span_id=span_id,
+                run_dir=run_dir,
+                call_counter=call_counter,
+            )
+
+        if args.formalize_repair:
+            print()
+            print("  Repair pass: original paragraph + candidate envelope …")
+            envelope = _raw_formalize_repair(
+                raw_client=raw_client,
+                model=settings.model,
+                timeout=settings.timeout_seconds,
+                evidence_text=evidence_text,
+                envelope=envelope,
+                run_dir=run_dir,
+                call_counter=call_counter,
+            )
     except Exception as exc:
         err(f"Formalization failed: {exc}")
         sys.exit(1)
