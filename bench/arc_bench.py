@@ -114,9 +114,11 @@ WEAK_SIZE_THRESHOLD_B = 10  # models smaller than ~10B are unreliable on this sc
 # (ops, field shapes, declaration/rule fields) is rendered at call time.
 
 # Ops local models often invent that are NOT in ExprOp.
+# NOTE: "forall"/"exists" are deliberately absent from this list — they are
+# real ExprOp members (see EXPR NODES → Quantifiers below), not hallucinations.
 _HALLUCINATED_OPS = (
     "len", "list", "in", "iff-then", "if-true", "if",
-    "contains", "all", "any", "exists", "forall",
+    "contains", "all", "any",
 )
 
 # Example JSON shapes for each op group — values are illustrative only.
@@ -143,6 +145,8 @@ _EXPR_EXAMPLES: dict[str, list[str]] = {
     "sub":     ['{"op": "sub", "left": <Expr>, "right": <Expr>}'],
     "mul":     ['{"op": "mul", "args": [<Expr>, <Expr>, ...]}   ← variadic, non-empty'],
     "div":     ['{"op": "div", "left": <Expr>, "right": <Expr>}'],
+    "forall":  ['{"op": "forall", "group_id": "<declared group_id>", "attribute": "<declared attribute>"}   ← TRUE iff EVERY member of that group has the Bool attribute (needs a matching GroupDecl; empty group ⇒ vacuously TRUE)'],
+    "exists":  ['{"op": "exists", "group_id": "<declared group_id>", "attribute": "<declared attribute>"}   ← TRUE iff AT LEAST ONE member of that group has the Bool attribute (needs a matching GroupDecl; empty group ⇒ FALSE)'],
 }
 
 
@@ -153,6 +157,7 @@ def _load_ast_types() -> dict[str, Any]:
         EnumDecl,
         Expr,
         ExprOp,
+        GroupDecl,
         Rule,
         SortKind,
         SourceRef,
@@ -164,6 +169,7 @@ def _load_ast_types() -> dict[str, Any]:
         "EnumDecl": EnumDecl,
         "Expr": Expr,
         "ExprOp": ExprOp,
+        "GroupDecl": GroupDecl,
         "Rule": Rule,
         "SortKind": SortKind,
         "SourceRef": SourceRef,
@@ -188,8 +194,9 @@ def _expr_op_groups(ExprOp: Any) -> dict[str, list[Any]]:
     logical = {ExprOp.NOT, ExprOp.AND, ExprOp.OR, ExprOp.IMPLIES}
     comparison = {ExprOp.EQ, ExprOp.NE, ExprOp.LT, ExprOp.LE, ExprOp.GT, ExprOp.GE}
     arithmetic = {ExprOp.ADD, ExprOp.SUB, ExprOp.MUL, ExprOp.DIV}
+    quantifiers = {ExprOp.FORALL, ExprOp.EXISTS}
 
-    classified = unary | variadic | binary | literals | {ExprOp.IMPLIES}
+    classified = unary | variadic | binary | literals | {ExprOp.IMPLIES} | quantifiers
     all_ops = set(ExprOp)
     unclassified = sorted(all_ops - classified, key=lambda o: o.value)
 
@@ -201,6 +208,7 @@ def _expr_op_groups(ExprOp: Any) -> dict[str, list[Any]]:
         "logical": ordered(logical),
         "comparison": ordered(comparison),
         "arithmetic": ordered(arithmetic),
+        "quantifiers": ordered(quantifiers),
         "unclassified": unclassified,
         "unary": unary,
         "variadic": variadic,
@@ -229,9 +237,17 @@ def render_expr_nodes_card(*, symbol_id_placeholder: str = "<declared symbol_id>
         ("logical", "── Logical ──"),
         ("comparison", "── Comparison (left/right both required) ──"),
         ("arithmetic", "── Arithmetic ──"),
+        ("quantifiers", "── Quantifiers over a declared GROUP (see DECLARATIONS → GroupDecl) ──"),
     ]
     for key, title in section_titles:
         lines.append(title)
+        if key == "quantifiers" and groups[key]:
+            lines.append("  Use these — do NOT flatten a quantified clause into a single Bool —")
+            lines.append("  whenever the text quantifies over a role with an unfixed number of")
+            lines.append("  people ('everyone who has parental responsibility', 'all directors',")
+            lines.append("  'any joint tenant'), not a single fixed party.")
+            lines.append("  group_id must name a GroupDecl you also emit in \"declarations\";")
+            lines.append("  attribute must be one of that GroupDecl's declared \"attributes\".")
         for op in groups[key]:
             examples = _EXPR_EXAMPLES.get(op.value)
             if examples is None:
@@ -291,6 +307,7 @@ def render_declarations_card() -> str:
     types = _load_ast_types()
     SymbolDecl = types["SymbolDecl"]
     EnumDecl = types["EnumDecl"]
+    GroupDecl = types["GroupDecl"]
     SortKind = types["SortKind"]
 
     sort_lines = []
@@ -318,9 +335,11 @@ def render_declarations_card() -> str:
         "═══════════════════════════════════════════════════════════════",
         "DECLARATIONS",
         "═══════════════════════════════════════════════════════════════",
-        "Declare every symbol and enum type you use in rules.",
+        "Declare every symbol, enum type, and group you use in rules.",
         "Every symbol referenced by a rule MUST appear in declarations.",
-        "Do not invent \"alias\" decls — only kind \"symbol\" and \"enum\".",
+        "Allowed kinds: \"symbol\", \"enum\", \"group\". Do not invent \"alias\" decls —",
+        "that kind is reserved for human-reviewed vocabulary aliases, never for",
+        "formalization output.",
         "",
         "Always declare BOTH:",
         "  • condition symbols (inputs: consent, age, status, …)",
@@ -357,6 +376,32 @@ def render_declarations_card() -> str:
         '    "members":   ["ADULT", "MINOR", "SENIOR"],',
         '    "provenance": [{"span_id": "<span_id>", "start": 0, "end": 20}]',
         "  }",
+        "",
+        "── GroupDecl ──",
+        'A scenario-bounded set of people who share Bool attributes. "kind" is',
+        'always "group". Use this — instead of one hand-rolled symbol per',
+        "person — whenever the text quantifies over a role with an unfixed",
+        "number of members: \"everyone who has parental responsibility\",",
+        '"all directors", "any joint tenant". Do NOT use it for a single fixed',
+        'party ("the applicant", "the landlord") — that stays an ordinary',
+        "SymbolDecl. How many members exist, and each member's attribute",
+        "values, are NOT decided here — they are supplied later per-scenario;",
+        "you are only declaring that the role and its quantified attribute(s)",
+        "exist.",
+        f"Fields ({_field_inventory(GroupDecl, skip=frozenset({'kind', 'status'}))}):",
+        "  {",
+        '    "kind":        "group",',
+        '    "group_id":    "parental_responsibility_holders",',
+        '    "name":        "Holders of parental responsibility",',
+        '    "attributes":  ["has_consented"],',
+        '    "description": "Everyone who has parental responsibility for the child.",',
+        '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 60}]',
+        "  }",
+        "",
+        '"attributes" is a non-empty list of Bool attribute names scoped to this',
+        "group (they are NOT separate SymbolDecls). Reference one via",
+        '{"op": "forall"/"exists", "group_id": "parental_responsibility_holders",',
+        ' "attribute": "has_consented"}   — see EXPR NODES → Quantifiers.',
     ])
 
 
@@ -419,8 +464,12 @@ def render_unsupported_fragment_card() -> str:
         "UNSUPPORTED FRAGMENTS",
         "═══════════════════════════════════════════════════════════════",
         "If part of the text cannot be expressed in this schema",
-        "(e.g. quantifiers, procedural steps, free-text references to forms),",
-        "put it here instead of omitting it or inventing operators:",
+        "(e.g. procedural steps, free-text references to forms, definitions of",
+        "terms, vague cross-references), put it here instead of omitting it or",
+        "inventing operators. Quantified clauses ('everyone who…', 'all",
+        "directors') ARE expressible — use a GroupDecl with forall/exists",
+        "(see DECLARATIONS and EXPR NODES → Quantifiers) instead of putting",
+        "them here.",
         f"Fields ({_field_inventory(UnsupportedFragment, skip=frozenset({'provenance'}))}):",
         '  {"text": "<verbatim text>", "reason": "<why it cannot be expressed>"}',
         "",
@@ -604,6 +653,12 @@ def build_policy_unit_prompt() -> str:
         "  • Note polarity: positive ('has consent') vs negated ('cannot get consent').",
         "These symbols are INPUTS — they will appear in antecedents, guards, or",
         "exceptions, not as the final governed action.",
+        "  • Exception: if the condition is quantified over a role with an",
+        "    unfixed number of people ('everyone who has parental",
+        "    responsibility', 'all directors', 'any joint tenant') rather than",
+        "    a single fixed party, do NOT invent one flattened Bool for the",
+        "    whole group — declare a GroupDecl and use forall/exists instead.",
+        "    See STAGE 6.F and DECLARATIONS → GroupDecl.",
         "",
         "═══════════════════════════════════════════════════════════════",
         "STAGE 4 — EXTRACT REGULATED ACTIONS (outputs)",
@@ -617,6 +672,10 @@ def build_policy_unit_prompt() -> str:
         "If the same underlying goal has several procedural paths (direct vs court,",
         "online vs post), you may introduce one symbol per path, and optionally a",
         "shared umbrella symbol (e.g. may_proceed) that each path implies.",
+        "  • Exception: if the obligation is quantified over a role with an",
+        "    unfixed number of people ('all directors have to agree'), see",
+        "    STAGE 6.F — declare a GroupDecl attribute and use forall/exists",
+        "    as the assertion, rather than one flattened Bool for the group.",
         "",
         "═══════════════════════════════════════════════════════════════",
         "STAGE 5 — IDENTIFY ACTORS AND OBJECTS (only if needed)",
@@ -655,6 +714,21 @@ def build_policy_unit_prompt() -> str:
         "       →  guard true, assertion may_Y (or must_Y) directly, or",
         "          IF true THEN may_Y",
         "",
+        "  F. Quantified condition or action over a role",
+        "       'Everyone who has parental responsibility must consent' /",
+        "       'All directors have to agree' / 'Any joint tenant may object'",
+        "       → declare a GroupDecl for that role (group_id + a Bool",
+        "         attribute for the thing being quantified, e.g.",
+        "         \"has_consented\"), then use it exactly where a plain ref",
+        "         would otherwise go:",
+        "         {\"op\": \"forall\", \"group_id\": \"<gid>\", \"attribute\": \"has_consented\"}",
+        "           — ALL members (e.g. 'everyone must consent', 'all directors agree')",
+        "         {\"op\": \"exists\", \"group_id\": \"<gid>\", \"attribute\": \"has_consented\"}",
+        "           — AT LEAST ONE member (e.g. 'any joint tenant may object')",
+        "       Only reach for a GroupDecl when the count of people is unfixed",
+        "       by the policy itself. A single fixed party ('the applicant',",
+        "       'the landlord') is still just an ordinary Bool SymbolDecl.",
+        "",
         "Never encode a rule whose only consequent is a bare bool literal",
         "(IF NOT X THEN false). Always name the governed action as a symbol.",
         "",
@@ -662,7 +736,8 @@ def build_policy_unit_prompt() -> str:
         "STAGE 7 — ALLOCATE DECLARATIONS AND RESIDUALS",
         "═══════════════════════════════════════════════════════════════",
         "  • Every symbol used in any rule appears in declarations (EnumDecl before",
-        "    any SymbolDecl that references it).",
+        "    any SymbolDecl that references it; a GroupDecl before any rule uses",
+        "    forall/exists over its group_id).",
         "  • At least one OUTPUT symbol must exist and appear as a consequent.",
         "  • Procedural residue (form names, URLs, 'apply online', filing steps)",
         "    → unsupported_fragments with reason.",
@@ -681,7 +756,7 @@ def build_policy_unit_prompt() -> str:
         '  "proposer_id":         "<copy from input>",',
         '  "document_id":         "<copy from input>",',
         '  "span_ids":            ["<copy from input>"],',
-        '  "declarations":        [ ...EnumDecl or SymbolDecl... ],',
+        '  "declarations":        [ ...EnumDecl, SymbolDecl, or GroupDecl... ],',
         '  "rules":               [ ...Rule... ],',
         '  "ambiguities":         [],',
         '  "unsupported_fragments": []',
@@ -1190,6 +1265,11 @@ _EXPR_FIELD_ALIASES: dict[str, str] = {
     "then": "consequent",
     "premise": "antecedent",  # only remap when op is implies (handled below)
     "conclusion": "consequent",
+    # quantifiers (forall / exists)
+    "group": "group_id",
+    "id": "group_id",
+    "attr": "attribute",
+    "attribute_name": "attribute",
 }
 
 
@@ -1222,6 +1302,13 @@ def _normalize_expr_dict(node: Any) -> None:
                 node["arg"] = val[0]
                 node.pop(alias)
             continue
+        # "group"/"id"/"attr"/"attribute_name" are only quantifier aliases —
+        # "id" in particular is too generic to rename on every op (a ref node
+        # might use "id" to mean symbol_id, not group_id).
+        if alias in ("group", "id", "attr", "attribute_name") and op not in (
+            "forall", "exists",
+        ):
+            continue
         node[canonical] = node.pop(alias)
 
     # Recurse into nested Expr slots and args lists.
@@ -1246,6 +1333,9 @@ _SYMBOL_DECL_FIELDS = frozenset({
 })
 _ENUM_DECL_FIELDS = frozenset({
     "kind", "enum_id", "name", "members", "provenance",
+})
+_GROUP_DECL_FIELDS = frozenset({
+    "kind", "group_id", "name", "attributes", "description", "provenance", "status",
 })
 _UNSUPPORTED_FIELDS = frozenset({"text", "reason", "provenance"})
 _AMBIGUITY_FIELDS = frozenset({
@@ -1292,6 +1382,18 @@ def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, An
             _strip_unknown(decl, _SYMBOL_DECL_FIELDS)
         elif kind == "enum":
             _strip_unknown(decl, _ENUM_DECL_FIELDS)
+        elif kind == "group":
+            if "id" in decl and "group_id" not in decl:
+                decl["group_id"] = decl.pop("id")
+            if "roles" in decl and "attributes" not in decl:
+                decl["attributes"] = decl.pop("roles")
+            if "members" in decl and "attributes" not in decl:
+                decl["attributes"] = decl.pop("members")
+            if "attribute" in decl and "attributes" not in decl:
+                # model gave a single attribute instead of the attributes list
+                val = decl.pop("attribute")
+                decl["attributes"] = [val] if isinstance(val, str) else val
+            _strip_unknown(decl, _GROUP_DECL_FIELDS)
 
     # Formalize envelope: walk every Expr under rules; drop unknown rule keys.
     for rule in raw.get("rules", []):
@@ -1433,10 +1535,13 @@ def build_atom_prompt() -> str:
         "",
         "Return exactly this shape:",
         "{",
-        '  "declarations": [ ...SymbolDecl... ],',
+        '  "declarations": [ ...SymbolDecl or GroupDecl... ],',
         '  "expr": <Expr or null>,',
         '  "unsupported": null | {"text": "<clause>", "reason": "<why>"}',
         "}",
+        "",
+        "The input JSON includes \"parent_type\", telling you the shape of the tree",
+        "node this clause came from (\"implication\", \"exception\", \"quantified\", …).",
         "",
         "Guidance:",
         "  • A condition / fact clause → Bool (or Int/Real) SymbolDecl + expr = ref",
@@ -1448,14 +1553,30 @@ def build_atom_prompt() -> str:
         "    \"if X then Y\", \"you may Y if X\") → declare BOTH the condition and the",
         "    outcome symbols, and set expr to an implies node. Do NOT reduce such a",
         "    clause to a lone condition ref.",
+        "  • parent_type == \"quantified\" → the outer \"all/every/any/no(body)\" word",
+        "    has already been stripped; this clause is the BODY the quantifier",
+        "    ranges over (e.g. clause \"the attorneys have to agree on a decision\"",
+        "    for source \"All the attorneys have to agree…\"). Do NOT flatten this",
+        "    into one plain Bool SymbolDecl for the whole group — declare a",
+        "    GroupDecl for the role and set expr to forall (universal: all/every/",
+        "    no → forall of the negated attribute) or exists (any/anyone who, in",
+        "    a positive sense) over a Bool attribute on that group.",
         "  • A pure procedure (form names, \"apply online\", filing steps) →",
         '    expr=null and unsupported={text, reason}.',
         "  • Use snake_case field names. For op 'not' the child field is 'arg'.",
-        "  • symbol_id values must be stable snake_case identifiers.",
+        "  • symbol_id / group_id / attribute values must be stable snake_case",
+        "    identifiers.",
         "",
         "SymbolDecl example:",
         '  {"kind":"symbol","symbol_id":"has_consent","name":"Has consent",',
         '   "sort":{"kind":"Bool"},"description":"Whether consent was obtained."}',
+        "",
+        "GroupDecl + quantifier example — clause \"the attorneys have to agree on",
+        "a decision\" (parent_type \"quantified\", source \"All the attorneys…\"):",
+        '  declarations: [{"kind":"group","group_id":"attorneys","name":"Attorneys",',
+        '                  "attributes":["has_agreed"],',
+        '                  "description":"The attorneys."}]',
+        '  expr: {"op":"forall","group_id":"attorneys","attribute":"has_agreed"}',
         "",
         "Expr examples:",
         '  {"op":"ref","symbol_id":"has_consent"}',
