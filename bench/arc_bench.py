@@ -1599,98 +1599,88 @@ def _compose_envelope_from_trees(
         key = f"s{t_idx}_{path}"
         return answers.get(key) or {"declarations": [], "expr": None, "unsupported": None}
 
-    for t_idx, tree in enumerate(trees):
-        t = tree
-        if t.type == "implication" and len(t.children) >= 2:
-            # children[0]=antecedent, children[1]=consequent (recipe ({0})→({1}))
-            a0 = leaf_answer(t_idx, "0") if t.children[0].is_leaf() else None
-            a1 = leaf_answer(t_idx, "1") if t.children[1].is_leaf() else None
-            # If children are compound, gather nested leaf answers via recipe walk
-            def gather_expr(node: Any, path: str) -> dict | None:
-                if node.is_leaf():
-                    ans = leaf_answer(t_idx, path)
-                    all_decl_lists.append(ans.get("declarations") or [])
-                    if ans.get("unsupported"):
-                        unsupported.append(ans["unsupported"])
-                    return ans.get("expr")
-                # compound: for disjunction/conjunction under antecedent
-                child_exprs = []
-                for i, ch in enumerate(node.children):
-                    e = gather_expr(ch, f"{path}.{i}" if path else str(i))
-                    if e is not None:
-                        child_exprs.append(e)
-                if not child_exprs:
-                    return None
-                if node.type == "disjunction":
-                    return {"op": "or", "args": child_exprs}
-                if node.type == "conjunction":
-                    return {"op": "and", "args": child_exprs}
-                if node.type == "list":
-                    # colon-list under a consequent: prefer the specific
-                    # example item (last) over a generic head phrase
-                    return child_exprs[-1]
-                if node.type == "exception":
-                    # ¬({1}) → ({0}) handled at root; nested rare
-                    return child_exprs[0]
-                return child_exprs[0]
+    def gather_expr(t_idx: int, node: Any, path: str) -> dict | None:
+        """Recursively resolve one tree node to a composed Expr dict, collecting
+        every declaration / unsupported fragment reached along the way.
 
-            ant = gather_expr(t.children[0], "0")
-            cons = gather_expr(t.children[1], "1")
-            if ant is not None and cons is not None:
-                rule_n += 1
-                rules.append({
-                    "rule_id": f"r-{rule_n:03d}",
-                    "name": t.surface[:80],
-                    "guard": {"op": "bool", "bool_value": True},
-                    "assertion": {
-                        "op": "implies",
-                        "antecedent": ant,
-                        "consequent": cons,
-                    },
-                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
-                })
-            continue
+        Handles every Node.type the preprocessor can produce — not just
+        "implication"/"exception" — so a clause is never skipped just because
+        it wasn't wrapped in one of those two shapes. `path` must match what
+        nl2logic_preprocessor.trees_to_llm_jobs() assigned: a leaf at the tree
+        root gets path "", a leaf under child i of the root gets path "i", etc.
+        """
+        if node.is_leaf():
+            ans = leaf_answer(t_idx, path)
+            all_decl_lists.append(ans.get("declarations") or [])
+            if ans.get("unsupported"):
+                unsupported.append(ans["unsupported"])
+            return ans.get("expr")
 
-        if t.type == "exception" and len(t.children) >= 2:
+        def child_path(i: int) -> str:
+            return f"{path}.{i}" if path else str(i)
+
+        if node.type == "implication" and len(node.children) >= 2:
+            # recipe ({0}) → ({1})
+            ant = gather_expr(t_idx, node.children[0], child_path(0))
+            cons = gather_expr(t_idx, node.children[1], child_path(1))
+            if ant is None or cons is None:
+                return None
+            return {"op": "implies", "antecedent": ant, "consequent": cons}
+
+        if node.type == "exception" and len(node.children) >= 2:
             # recipe ¬({1}) → ({0})
-            def gather_expr2(node: Any, path: str) -> dict | None:
-                if node.is_leaf():
-                    ans = leaf_answer(t_idx, path)
-                    all_decl_lists.append(ans.get("declarations") or [])
-                    if ans.get("unsupported"):
-                        unsupported.append(ans["unsupported"])
-                    return ans.get("expr")
-                child_exprs = []
-                for i, ch in enumerate(node.children):
-                    e = gather_expr2(ch, f"{path}.{i}" if path else str(i))
-                    if e is not None:
-                        child_exprs.append(e)
-                return child_exprs[0] if child_exprs else None
+            main = gather_expr(t_idx, node.children[0], child_path(0))
+            exc = gather_expr(t_idx, node.children[1], child_path(1))
+            if main is None or exc is None:
+                return None
+            return {
+                "op": "implies",
+                "antecedent": {"op": "not", "arg": exc},
+                "consequent": main,
+            }
 
-            main = gather_expr2(t.children[0], "0")
-            exc = gather_expr2(t.children[1], "1")
-            if main is not None and exc is not None:
-                rule_n += 1
-                rules.append({
-                    "rule_id": f"r-{rule_n:03d}",
-                    "name": t.surface[:80],
-                    "guard": {"op": "bool", "bool_value": True},
-                    "assertion": {
-                        "op": "implies",
-                        "antecedent": {"op": "not", "arg": exc},
-                        "consequent": main,
-                    },
-                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
-                })
-            continue
+        # Every other compound type — conjunction, disjunction, list,
+        # quantified, and anything unclassified — walk ALL children first so
+        # their declarations/unsupported fragments are always collected, then
+        # combine per type. Doing the child walk before dispatching on type
+        # (rather than only for the types that happen to be recognised) is
+        # what keeps a quantified/conjunction/disjunction/list clause from
+        # vanishing without a trace the way it used to.
+        child_exprs: list[dict] = []
+        for i, ch in enumerate(node.children):
+            e = gather_expr(t_idx, ch, child_path(i))
+            if e is not None:
+                child_exprs.append(e)
+        if not child_exprs:
+            return None
+        if node.type == "disjunction":
+            return {"op": "or", "args": child_exprs}
+        if node.type == "conjunction":
+            return {"op": "and", "args": child_exprs}
+        if node.type == "list":
+            # colon-list: prefer the specific example item (last) over a
+            # generic head phrase.
+            return child_exprs[-1]
+        if node.type == "quantified":
+            # The atom-level LLM has no notion of GroupDecl/forall/exists, so
+            # it can only answer with a plain Expr for the quantified body —
+            # pass that through as-is (the documented boolean-flattening
+            # workaround) instead of discarding the whole clause.
+            return child_exprs[0]
+        # Unknown/future compound type: best-effort — take the first
+        # resolved child rather than silently dropping the clause.
+        return child_exprs[0]
 
-        # atomic / list / other top-level: one leaf at path ""
-        ans = leaf_answer(t_idx, "")
-        all_decl_lists.append(ans.get("declarations") or [])
-        if ans.get("unsupported"):
-            unsupported.append(ans["unsupported"])
-        expr = ans.get("expr")
-        if isinstance(expr, dict) and expr.get("op") == "implies":
+    def emit_rule_for(t: Any, expr: dict | None) -> None:
+        """Turn one clause's composed Expr into zero or more Rules, using the
+        same promotion heuristics whether `expr` came from a genuine atomic
+        leaf or from a composed conjunction/quantified/list node."""
+        nonlocal rule_n
+        if not isinstance(expr, dict):
+            return
+        op = expr.get("op")
+
+        if op == "implies":
             rule_n += 1
             rules.append({
                 "rule_id": f"r-{rule_n:03d}",
@@ -1699,7 +1689,20 @@ def _compose_envelope_from_trees(
                 "assertion": expr,
                 "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
             })
-        elif isinstance(expr, dict) and expr.get("op") == "ref":
+            return
+
+        if op == "and" and isinstance(expr.get("args"), list):
+            # A top-level conjunction of clauses (e.g. two separate
+            # obligations joined by "and") — split into one rule per
+            # implication-shaped arg instead of nesting them under a single
+            # "and" assertion, which would hide each arg's own
+            # antecedent/consequent split from infer_outcome_symbols().
+            # Non-implication args recurse into the ref-promotion case below.
+            for arg in expr["args"]:
+                emit_rule_for(t, arg)
+            return
+
+        if op == "ref":
             # Lone ref: only promote to an unconditional rule when the symbol
             # looks like an *outcome* (permission/obligation). Condition inputs
             # (has_consent, age, …) must NOT become TRUE → has_consent — that
@@ -1719,7 +1722,13 @@ def _compose_envelope_from_trees(
                     "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
                 })
             # else: condition-only leaf — keep declaration, emit no rule
+            return
+
         # else: pure unsupported / non-rule expr — declarations kept for merge
+
+    for t_idx, tree in enumerate(trees):
+        expr = gather_expr(t_idx, tree, "")
+        emit_rule_for(tree, expr)
 
     # Flatten unsupported that may lack required fields
     clean_uf = []
