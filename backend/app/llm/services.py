@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.documents.models import NormalizedDocument
-from app.dsl.ast import AliasDecl, EnumDecl, PolicyModule, SymbolDecl
+from app.dsl.ast import AliasDecl, EnumDecl, GroupDecl, PolicyModule, SymbolDecl
 from app.dsl.hashes import module_semantic_hash
 from app.llm.provider import ProviderResult, StructuredOutputProvider
 from app.llm.schemas import AnswerRevisionEnvelope, PolicyUnitEnvelope, TranslationEnvelope
@@ -34,6 +34,7 @@ def policy_vocabulary(module: PolicyModule) -> dict[str, Any]:
     enums = []
     symbols = []
     aliases = []
+    groups = []
     for declaration in module.declarations:
         if isinstance(declaration, EnumDecl):
             enums.append(
@@ -62,7 +63,16 @@ def policy_vocabulary(module: PolicyModule) -> dict[str, Any]:
                     "description": declaration.description,
                 }
             )
-    return {"enums": enums, "symbols": symbols, "aliases": aliases}
+        elif isinstance(declaration, GroupDecl):
+            groups.append(
+                {
+                    "group_id": declaration.group_id,
+                    "name": declaration.name,
+                    "attributes": list(declaration.attributes),
+                    "description": declaration.description,
+                }
+            )
+    return {"enums": enums, "symbols": symbols, "aliases": aliases, "groups": groups}
 
 
 class ClaimTranslationService:

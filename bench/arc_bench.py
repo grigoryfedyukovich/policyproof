@@ -216,8 +216,23 @@ def _expr_op_groups(ExprOp: Any) -> dict[str, list[Any]]:
     }
 
 
-def render_expr_nodes_card(*, symbol_id_placeholder: str = "<declared symbol_id>") -> str:
-    """Human-readable EXPR NODES section derived from ExprOp + operation_shape."""
+def render_expr_nodes_card(
+    *, symbol_id_placeholder: str = "<declared symbol_id>", context: str = "rule",
+) -> str:
+    """Human-readable EXPR NODES section derived from ExprOp + operation_shape.
+
+    context="rule"  — for prompts that produce PolicyModule rules (Phase 1:
+                       policy-unit, atom, repair). forall/exists are shown as
+                       FORBIDDEN there, with the correct workaround, because
+                       typecheck.py's _reject_group_refs() rejects any
+                       group_id reference in a rule's guard/exception/
+                       assertion — a rule is compiled once and reused across
+                       many claims, but a group's membership is only known
+                       per-claim.
+    context="claim" — for prompts that produce Claim.premise/conclusion
+                       (Phase 2: scenario, question) — the only place
+                       forall/exists may legally appear.
+    """
     types = _load_ast_types()
     ExprOp = types["ExprOp"]
     groups = _expr_op_groups(ExprOp)
@@ -241,6 +256,26 @@ def render_expr_nodes_card(*, symbol_id_placeholder: str = "<declared symbol_id>
     ]
     for key, title in section_titles:
         lines.append(title)
+        if key == "quantifiers" and groups[key] and context == "rule":
+            lines.extend([
+                "  forall/exists exist in the DSL but MUST NEVER appear in a rule's",
+                "  guard, exception, or assertion — REJECTED at validation time. A rule",
+                "  is compiled once and reused across many claims, but a group's",
+                "  membership is only known per-claim.",
+                "  For a role with an unfixed number of people ('everyone who has",
+                "  parental responsibility', 'all directors', 'any joint tenant'):",
+                "    1. Declare a GroupDecl for the role (group_id + a Bool attribute).",
+                "    2. ALSO declare an ordinary Bool SymbolDecl for the aggregate fact",
+                '       itself (e.g. "all_have_consented") — THIS is what the rule uses.',
+                "    3. Write the rule entirely in terms of that plain symbol, exactly",
+                "       like any other condition/outcome:",
+                '         {"op":"ref","symbol_id":"all_have_consented"}',
+                '  The forall/exists linkage — asserting "all_have_consented" really',
+                "  does equal FOR ALL members of the group — is established later, per",
+                "  scenario, by the scenario compiler. NEVER write forall/exists here.",
+                "",
+            ])
+            continue  # do not print the forall/exists JSON shapes in rule context
         if key == "quantifiers" and groups[key]:
             lines.append("  Use these — do NOT flatten a quantified clause into a single Bool —")
             lines.append("  whenever the text quantifies over a role with an unfixed number of")
@@ -399,9 +434,12 @@ def render_declarations_card() -> str:
         "  }",
         "",
         '"attributes" is a non-empty list of Bool attribute names scoped to this',
-        "group (they are NOT separate SymbolDecls). Reference one via",
-        '{"op": "forall"/"exists", "group_id": "parental_responsibility_holders",',
-        ' "attribute": "has_consented"}   — see EXPR NODES → Quantifiers.',
+        "group (they are NOT separate SymbolDecls). IMPORTANT: forall/exists over",
+        "this group can NEVER appear in a RULE — only in a scenario's claim,",
+        "later. A GroupDecl by itself is not enough for the rules you write in",
+        "THIS response: also declare an ordinary Bool SymbolDecl for the",
+        "aggregate fact (e.g. \"all_have_consented\") and use a plain ref to it",
+        "in your rules — see EXPR NODES → Quantifiers and STAGE 6.F.",
     ])
 
 
@@ -656,9 +694,10 @@ def build_policy_unit_prompt() -> str:
         "  • Exception: if the condition is quantified over a role with an",
         "    unfixed number of people ('everyone who has parental",
         "    responsibility', 'all directors', 'any joint tenant') rather than",
-        "    a single fixed party, do NOT invent one flattened Bool for the",
-        "    whole group — declare a GroupDecl and use forall/exists instead.",
-        "    See STAGE 6.F and DECLARATIONS → GroupDecl.",
+        "    a single fixed party, do NOT invent one flattened Bool that stands",
+        "    for a single person — declare a GroupDecl for the role AND a plain",
+        "    aggregate Bool symbol for the rule to use (forall/exists never",
+        "    appear in a rule itself). See STAGE 6.F and DECLARATIONS → GroupDecl.",
         "",
         "═══════════════════════════════════════════════════════════════",
         "STAGE 4 — EXTRACT REGULATED ACTIONS (outputs)",
@@ -674,8 +713,9 @@ def build_policy_unit_prompt() -> str:
         "shared umbrella symbol (e.g. may_proceed) that each path implies.",
         "  • Exception: if the obligation is quantified over a role with an",
         "    unfixed number of people ('all directors have to agree'), see",
-        "    STAGE 6.F — declare a GroupDecl attribute and use forall/exists",
-        "    as the assertion, rather than one flattened Bool for the group.",
+        "    STAGE 6.F — declare a GroupDecl plus a plain aggregate Bool symbol,",
+        "    and use that symbol as the assertion (forall/exists never appear",
+        "    in a rule itself).",
         "",
         "═══════════════════════════════════════════════════════════════",
         "STAGE 5 — IDENTIFY ACTORS AND OBJECTS (only if needed)",
@@ -717,14 +757,22 @@ def build_policy_unit_prompt() -> str:
         "  F. Quantified condition or action over a role",
         "       'Everyone who has parental responsibility must consent' /",
         "       'All directors have to agree' / 'Any joint tenant may object'",
-        "       → declare a GroupDecl for that role (group_id + a Bool",
-        "         attribute for the thing being quantified, e.g.",
-        "         \"has_consented\"), then use it exactly where a plain ref",
-        "         would otherwise go:",
-        "         {\"op\": \"forall\", \"group_id\": \"<gid>\", \"attribute\": \"has_consented\"}",
-        "           — ALL members (e.g. 'everyone must consent', 'all directors agree')",
-        "         {\"op\": \"exists\", \"group_id\": \"<gid>\", \"attribute\": \"has_consented\"}",
-        "           — AT LEAST ONE member (e.g. 'any joint tenant may object')",
+        "       → forall/exists can NEVER appear in a rule — a rule is compiled",
+        "         once and reused across many scenarios, but a group's",
+        "         membership is only known per-scenario (see EXPR NODES →",
+        "         Quantifiers). Instead:",
+        "         1. Declare a GroupDecl for the role (group_id + the Bool",
+        "            attribute being quantified, e.g. \"has_consented\").",
+        "         2. ALSO declare an ordinary Bool SymbolDecl for the aggregate",
+        "            fact itself (e.g. \"all_have_consented\" for a universal",
+        "            quantifier, \"any_has_objected\" for an existential one) —",
+        "            THIS is what the rule uses, exactly like any other",
+        "            condition or outcome symbol:",
+        "            →  IF all_have_consented THEN may_proceed   (aggregate as input)",
+        "            →  guard true, assertion any_has_objected   (aggregate as outcome)",
+        "         The forall/exists linkage — establishing that",
+        "         \"all_have_consented\" really does equal FOR ALL members of",
+        "         the group — happens later, per scenario, never in the rule.",
         "       Only reach for a GroupDecl when the count of people is unfixed",
         "       by the policy itself. A single fixed party ('the applicant',",
         "       'the landlord') is still just an ordinary Bool SymbolDecl.",
@@ -775,7 +823,7 @@ def build_policy_unit_prompt() -> str:
         "",
         render_rule_card(),
         "",
-        render_expr_nodes_card(),
+        render_expr_nodes_card(context="rule"),
         "",
         render_provenance_card(),
         "",
@@ -836,6 +884,43 @@ def build_premise_prompt() -> str:
         "unless the scenario explicitly states that the permission already holds.",
         "",
         "═══════════════════════════════════════════════════════════════",
+        "STAGE 4B — GROUP MEMBERSHIP (only if policy_vocabulary.groups is non-empty)",
+        "═══════════════════════════════════════════════════════════════",
+        "If the scenario states facts about the members of a declared GROUP",
+        "(policy_vocabulary.groups), emit one group_instantiations entry per",
+        "group the scenario actually describes:",
+        '  {"group_id": "<group_id>", "members": [',
+        '     {"member_id": "m1", "values": [["has_agreed", true]]},',
+        '     {"member_id": "m2", "values": [["has_agreed", false]]}',
+        "  ]}",
+        "  • One GroupMember per person the scenario distinguishes, even if",
+        "    unnamed (\"m1\", \"m2\", … are fine identifiers).",
+        "  • \"values\" holds only the attributes the scenario actually states for",
+        "    that member — an omitted attribute is unknown for them, NOT false.",
+        "  • If the scenario states a group has NO members (\"nobody currently",
+        "    holds parental responsibility\"), emit members: [] — that is a",
+        "    meaningful zero-cardinality claim, different from omitting the",
+        "    group entirely.",
+        "  • If the scenario says nothing about a declared group, omit it from",
+        "    group_instantiations entirely — do not invent membership.",
+        "",
+        "TYING THE AGGREGATE SYMBOL TO THE GROUP (do this whenever you emit a",
+        "group_instantiations entry — otherwise the rule's aggregate symbol is",
+        "just an unconstrained free variable and the group facts have no effect):",
+        "Find the plain Bool symbol in policy_vocabulary.symbols whose",
+        "description matches this group+attribute (e.g. \"Whether every attorney",
+        "has agreed\" ↔ group \"attorneys\", attribute \"has_agreed\"), then fold an",
+        "EQ into the premise (conjoin with \"and\" if the premise has other facts",
+        "too — there is no \"iff\" op, EQ on two Bool exprs does the same job):",
+        '  {"op": "eq",',
+        '   "left":  {"op": "ref", "symbol_id": "all_attorneys_agreed"},',
+        '   "right": {"op": "forall", "group_id": "attorneys", "attribute": "has_agreed"}}',
+        "Use forall for a universal quantifier word (all/every/no(body) — negate",
+        "the polarity for \"no\": e.g. \"nobody objected\" ties to forall of NOT",
+        "objected, or equivalently NOT exists objected), exists for an",
+        "existential one (any/at least one/anyone).",
+        "",
+        "═══════════════════════════════════════════════════════════════",
         "STAGE 5 — RESIDUALS",
         "═══════════════════════════════════════════════════════════════",
         "INTENT, IDENTITY, OTHER, and unmatched FACT text → unsupported_fragments.",
@@ -870,11 +955,12 @@ def build_premise_prompt() -> str:
         '  "policy_model_id":      "<copy>",',
         '  "policy_semantic_hash": "<copy>",',
         '  "premise":               <Expr>,',
+        '  "group_instantiations":  [],',
         '  "ambiguities":           [],',
         '  "unsupported_fragments": []',
         "}",
         "",
-        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>"),
+        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>", context="claim"),
         "",
         "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
         "",
@@ -924,6 +1010,17 @@ def build_question_prompt() -> str:
         "Match that action/status to symbol_ids in policy_vocabulary /",
         "outcome_candidates. Rules:",
         "  • Use exact symbol_id strings only — never invent new ids.",
+        "  • outcome_candidates are always plain symbol_ids (rules can never",
+        "    contain forall/exists — see EXPR NODES → Quantifiers). If instead",
+        "    the question itself directly asks about a role's members as a",
+        "    whole (\"does everyone with parental responsibility consent?\",",
+        "    \"has any director objected?\") and no outcome_candidate or plain",
+        "    vocabulary symbol matches, check policy_vocabulary.groups: match",
+        "    the role to a group_id and the asked property to one of its",
+        "    attributes, then build the conclusion directly as",
+        '      {"op":"forall","group_id":"<gid>","attribute":"<attr>"}   (all/every/no-one)',
+        '      {"op":"exists","group_id":"<gid>","attribute":"<attr>"}   (any/at least one)',
+        "    instead of a ref.",
         "  • If several sinks are alternative paths to the same goal the question",
         "    asks about (direct permission OR court application OR post route),",
         "    the conclusion is their DISJUNCTION:",
@@ -977,7 +1074,7 @@ def build_question_prompt() -> str:
         '  "unsupported_fragments": []',
         "}",
         "",
-        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>"),
+        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>", context="claim"),
         "",
         "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
         "",
@@ -1405,6 +1502,31 @@ def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, An
         for exc in rule.get("exceptions") or []:
             _normalize_expr_dict(exc)
 
+    # Scenario envelopes: group_instantiations (scenario-specific group
+    # membership — established by Phase 2a, never by policy formalization).
+    for gi in raw.get("group_instantiations", []):
+        if not isinstance(gi, dict):
+            continue
+        if "id" in gi and "group_id" not in gi:
+            gi["group_id"] = gi.pop("id")
+        if "group" in gi and "group_id" not in gi:
+            gi["group_id"] = gi.pop("group")
+        for member in gi.get("members", []) or []:
+            if not isinstance(member, dict):
+                continue
+            if "id" in member and "member_id" not in member:
+                member["member_id"] = member.pop("id")
+            if "name" in member and "member_id" not in member:
+                member["member_id"] = member.pop("name")
+            values = member.get("values")
+            if isinstance(values, dict):
+                # model gave {"attr": true, ...} instead of [["attr", true], ...]
+                member["values"] = [[k, v] for k, v in values.items()]
+            elif "attributes" in member and "values" not in member:
+                attrs = member.pop("attributes")
+                if isinstance(attrs, dict):
+                    member["values"] = [[k, v] for k, v in attrs.items()]
+
     # Translate envelopes: premise and/or conclusion Expr roots.
     if "premise" in raw:
         _normalize_expr_dict(raw["premise"])
@@ -1423,7 +1545,19 @@ def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, An
 # that are *also* used as an input somewhere, and what's left are sinks.
 
 def _collect_symbol_ids(expr: Any) -> set[str]:
-    """Recursively collect every symbol_id referenced anywhere in an Expr tree."""
+    """Recursively collect every symbol_id referenced anywhere in an Expr tree.
+
+    NOTE: this deliberately does NOT look at forall/exists group_id/attribute.
+    A rule's guard/exceptions/assertion can never legally contain forall/exists
+    — typecheck.py's _reject_group_refs() rejects that at validate_module()
+    time, because a rule is compiled once and reused across many claims while
+    a group's membership is only known per-claim. So there is no such thing as
+    a "group sink" to discover here: quantifiers only ever appear in a claim's
+    premise/conclusion (Phase 2), never in a policy module's rules (Phase 1).
+    The correct pattern is a plain aggregate Bool symbol in the rule, whose
+    value a scenario later ties to a forall/exists — see build_premise_prompt
+    STAGE 4B and render_expr_nodes_card(context="rule").
+    """
     if expr is None:
         return set()
     ids: set[str] = set()
@@ -1557,10 +1691,15 @@ def build_atom_prompt() -> str:
         "    has already been stripped; this clause is the BODY the quantifier",
         "    ranges over (e.g. clause \"the attorneys have to agree on a decision\"",
         "    for source \"All the attorneys have to agree…\"). Do NOT flatten this",
-        "    into one plain Bool SymbolDecl for the whole group — declare a",
-        "    GroupDecl for the role and set expr to forall (universal: all/every/",
-        "    no → forall of the negated attribute) or exists (any/anyone who, in",
-        "    a positive sense) over a Bool attribute on that group.",
+        "    into one plain Bool SymbolDecl for the whole group, and do NOT set",
+        "    expr to forall/exists — rules can never contain forall/exists (see",
+        "    EXPR NODES → Quantifiers). Instead: declare a GroupDecl for the role",
+        "    (group_id + the Bool attribute being quantified), ALSO declare an",
+        "    ordinary Bool SymbolDecl for the aggregate fact itself (e.g.",
+        "    \"all_attorneys_agreed\"), and set expr to a plain ref to THAT",
+        "    symbol — exactly like any other outcome clause. The forall/exists",
+        "    linkage between the aggregate symbol and the group is established",
+        "    later, per scenario, never here.",
         "  • A pure procedure (form names, \"apply online\", filing steps) →",
         '    expr=null and unsupported={text, reason}.',
         "  • Use snake_case field names. For op 'not' the child field is 'arg'.",
@@ -1571,12 +1710,18 @@ def build_atom_prompt() -> str:
         '  {"kind":"symbol","symbol_id":"has_consent","name":"Has consent",',
         '   "sort":{"kind":"Bool"},"description":"Whether consent was obtained."}',
         "",
-        "GroupDecl + quantifier example — clause \"the attorneys have to agree on",
-        "a decision\" (parent_type \"quantified\", source \"All the attorneys…\"):",
-        '  declarations: [{"kind":"group","group_id":"attorneys","name":"Attorneys",',
-        '                  "attributes":["has_agreed"],',
-        '                  "description":"The attorneys."}]',
-        '  expr: {"op":"forall","group_id":"attorneys","attribute":"has_agreed"}',
+        "GroupDecl + aggregate-symbol example — clause \"the attorneys have to",
+        "agree on a decision\" (parent_type \"quantified\", source \"All the",
+        "attorneys…\"). Note expr is a plain ref, NOT forall — forall is illegal",
+        "in a rule:",
+        '  declarations: [',
+        '    {"kind":"group","group_id":"attorneys","name":"Attorneys",',
+        '     "attributes":["has_agreed"],"description":"The attorneys."},',
+        '    {"kind":"symbol","symbol_id":"all_attorneys_agreed",',
+        '     "name":"All attorneys agreed","sort":{"kind":"Bool"},',
+        '     "description":"Whether every attorney has agreed to the decision."}',
+        '  ]',
+        '  expr: {"op":"ref","symbol_id":"all_attorneys_agreed"}',
         "",
         "Expr examples:",
         '  {"op":"ref","symbol_id":"has_consent"}',
@@ -1584,7 +1729,7 @@ def build_atom_prompt() -> str:
         '  {"op":"gt","left":{"op":"ref","symbol_id":"age"},',
         '             "right":{"op":"int","int_value":65}}',
         "",
-        render_expr_nodes_card(symbol_id_placeholder="<declared symbol_id>"),
+        render_expr_nodes_card(symbol_id_placeholder="<declared symbol_id>", context="rule"),
         "",
         "Return ONLY the JSON object — no prose, no markdown fences.",
     ])
@@ -1619,7 +1764,7 @@ def build_repair_prompt() -> str:
         '  "ambiguities": [], "unsupported_fragments": []',
         "}",
         "",
-        render_expr_nodes_card(),
+        render_expr_nodes_card(context="rule"),
         "",
         "Return ONLY the JSON object — no prose, no markdown fences.",
     ])
@@ -2045,6 +2190,7 @@ def _raw_translate_scenario(
         policy_model_id: str
         policy_semantic_hash: str
         premise: Expr
+        group_instantiations: list[dict[str, Any]] = Field(default_factory=list)
         ambiguities: list[dict[str, Any]] = Field(default_factory=list)
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -2230,7 +2376,7 @@ def main() -> None:
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
         from app.documents.normalization import normalize_document
-        from app.dsl.ast import Claim, Expr, ExprOp, SymbolDecl
+        from app.dsl.ast import Claim, Expr, ExprOp, GroupInstantiation, SymbolDecl
         from app.dsl.renderer import render_expr, render_rule
         from app.llm.config import LLMConfigurationError, LLMSettings
         from app.llm.ollama_provider import create_ollama_provider
@@ -2480,6 +2626,29 @@ def main() -> None:
     ok("premise encoded")
     field("Premise", render_expr(premise_expr))
 
+    group_instantiations: tuple[Any, ...] = ()
+    if premise_envelope.group_instantiations:
+        from pydantic import ValidationError  # noqa: PLC0415
+        try:
+            group_instantiations = tuple(
+                GroupInstantiation.model_validate(gi)
+                for gi in premise_envelope.group_instantiations
+            )
+        except ValidationError as exc:
+            err("Scenario group_instantiations failed schema validation:")
+            for e in exc.errors():
+                loc = " → ".join(str(x) for x in e["loc"])
+                print(f"    [{loc}]  {e['msg']}")
+            sys.exit(1)
+        for gi in group_instantiations:
+            if gi.members:
+                detail = f"{len(gi.members)} member(s): " + ", ".join(
+                    m.member_id for m in gi.members
+                )
+            else:
+                detail = "0 members (explicit empty group)"
+            field(f"Group '{gi.group_id}'", detail)
+
     # ── PHASE 2b — Encode question → Conclusion ──────────────────────────────
     header("PHASE 2b — Encode question → Conclusion")
 
@@ -2562,6 +2731,7 @@ def main() -> None:
         premise     = premise_expr,
         conclusion  = conclusion_expr,
         source_text = f"Q: {question_text}\nS: {scenario_text}",
+        group_instantiations = group_instantiations,
     )
 
     print()
