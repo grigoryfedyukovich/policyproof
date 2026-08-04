@@ -2324,6 +2324,34 @@ def _check_env() -> None:
 
 # ── main ──────────────────────────────────────────────────────────────────────
 
+def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[str, str] | None:
+    """Score a PASS/FAIL/DEFERRED verdict against a yes/no ground truth.
+
+    Mirrors BENCH_SPEC.md's scoring table exactly:
+      PASS (yes) + yes      → True positive
+      PASS (yes) + no       → False positive  (soundness violation)
+      FAIL (no)  + no       → True negative
+      FAIL (no)  + yes      → False negative  (soundness violation — an
+                               active wrong commitment, not a safe abstain)
+      DEFERRED   + yes      → False negative  (costs recall, not soundness)
+      DEFERRED   + no       → True negative
+
+    Returns (label, ansi_color) or None if ground_truth isn't plain yes/no.
+    """
+    gt = ground_truth.strip().lower()
+    if gt not in ("yes", "no"):
+        return None
+    table: dict[tuple[str, str], tuple[str, str]] = {
+        ("PASS", "yes"):     ("TRUE POSITIVE — correct approval", "32"),
+        ("PASS", "no"):      ("FALSE POSITIVE — incorrect approval (unsound!)", "31"),
+        ("FAIL", "no"):      ("TRUE NEGATIVE — correct denial", "32"),
+        ("FAIL", "yes"):     ("FALSE NEGATIVE — incorrect denial (unsound!)", "31"),
+        ("DEFERRED", "yes"): ("FALSE NEGATIVE — abstained, not unsound (costs recall)", "33"),
+        ("DEFERRED", "no"):  ("TRUE NEGATIVE — correctly deferred", "32"),
+    }
+    return table.get((verdict_str, gt))
+
+
 def main() -> None:
     _load_env_file(_REPO_ROOT / ".env")
 
@@ -2721,8 +2749,13 @@ def main() -> None:
             ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
         print(_c(f"  DEFERRED  verdict: abstain  —  item {args.item}", "33"))
         if ground_truth:
-            print(f"  Ground truth: {ground_truth}   →   "
-                  f"{'FALSE NEGATIVE — abstained, not unsound' if ground_truth == 'yes' else 'compatible with no/unknown'}")
+            scored = _score_against_ground_truth("DEFERRED", ground_truth)
+            print(f"  Ground truth: {ground_truth}", end="   →   ")
+            if scored:
+                label, color = scored
+                print(_c(label, color))
+            else:
+                print(f"ground truth '{ground_truth}' — not a simple yes/no")
         print(_c(SEPARATOR, "90"))
         sys.exit(0)
 
@@ -2772,27 +2805,21 @@ def main() -> None:
     if answers and not item.get("not_answerable"):
         ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
 
-    is_valid = result.finding == Finding.VALID
-
-    if is_valid:
-        verdict_str = "PASS"
-        verdict_color = "32"
+    if result.finding == Finding.VALID:
+        verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
+    elif result.finding == Finding.INVALID:
+        verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
     else:
-        verdict_str = "DEFERRED"
-        verdict_color = "33"
+        verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
 
-    print(_c(f"  {verdict_str}  verdict: {'yes' if is_valid else 'abstain'}  —  item {args.item}", verdict_color))
+    print(_c(f"  {verdict_str}  verdict: {verdict_word}  —  item {args.item}", verdict_color))
 
     if ground_truth:
+        scored = _score_against_ground_truth(verdict_str, ground_truth)
         print(f"  Ground truth: {ground_truth}", end="   →   ")
-        if is_valid and ground_truth == "yes":
-            print(_c("TRUE POSITIVE — correct approval", "32"))
-        elif is_valid and ground_truth == "no":
-            print(_c("FALSE POSITIVE — incorrect approval (unsound!)", "31"))
-        elif not is_valid and ground_truth == "yes":
-            print(_c("FALSE NEGATIVE — abstained, not unsound", "33"))
-        elif not is_valid and ground_truth == "no":
-            print(_c("TRUE NEGATIVE — correctly deferred", "32"))
+        if scored:
+            label, color = scored
+            print(_c(label, color))
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
 
