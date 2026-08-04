@@ -434,12 +434,16 @@ def render_declarations_card() -> str:
         "  }",
         "",
         '"attributes" is a non-empty list of Bool attribute names scoped to this',
-        "group (they are NOT separate SymbolDecls). IMPORTANT: forall/exists over",
-        "this group can NEVER appear in a RULE — only in a scenario's claim,",
-        "later. A GroupDecl by itself is not enough for the rules you write in",
-        "THIS response: also declare an ordinary Bool SymbolDecl for the",
-        "aggregate fact (e.g. \"all_have_consented\") and use a plain ref to it",
-        "in your rules — see EXPR NODES → Quantifiers and STAGE 6.F.",
+        "group (they are NOT separate SymbolDecls) — never write",
+        '{"op":"ref","symbol_id":"<an attribute name>"}, since an attribute name',
+        "was not declared as its own symbol_id and that reference fails",
+        "validation. IMPORTANT: forall/exists over this group can NEVER appear",
+        "in a RULE — only in a scenario's claim, later. A GroupDecl by itself is",
+        "not enough for the rules you write in THIS response: also declare a",
+        "SEPARATE ordinary Bool SymbolDecl, with its own symbol_id, for the",
+        "aggregate fact (e.g. \"all_have_consented\") and use a plain ref to",
+        "THAT symbol_id in your rules — see EXPR NODES → Quantifiers and",
+        "STAGE 6.F.",
     ])
 
 
@@ -901,8 +905,17 @@ def build_premise_prompt() -> str:
         "    holds parental responsibility\"), emit members: [] — that is a",
         "    meaningful zero-cardinality claim, different from omitting the",
         "    group entirely.",
-        "  • If the scenario says nothing about a declared group, omit it from",
-        "    group_instantiations entirely — do not invent membership.",
+        "  • If the scenario says nothing about a declared group, OMIT it from",
+        "    group_instantiations entirely — do not invent membership. Do NOT",
+        "    emit members: [] just because the scenario doesn't mention anyone",
+        "    for that group — that asserts \"definitely zero\", which makes a",
+        "    forall over it vacuously TRUE and can silently satisfy a condition",
+        "    the scenario never actually established. Silence means unknown",
+        "    cardinality, not zero cardinality.",
+        "    WRONG — scenario never mentions this group at all:",
+        '      {"group_id": "parents_with_responsibility", "members": []}',
+        "    RIGHT — omit the entry entirely; do not include",
+        '      "parents_with_responsibility" in group_instantiations at all.',
         "",
         "TYING THE AGGREGATE SYMBOL TO THE GROUP (do this whenever you emit a",
         "group_instantiations entry — otherwise the rule's aggregate symbol is",
@@ -1694,12 +1707,36 @@ def build_atom_prompt() -> str:
         "    into one plain Bool SymbolDecl for the whole group, and do NOT set",
         "    expr to forall/exists — rules can never contain forall/exists (see",
         "    EXPR NODES → Quantifiers). Instead: declare a GroupDecl for the role",
-        "    (group_id + the Bool attribute being quantified), ALSO declare an",
-        "    ordinary Bool SymbolDecl for the aggregate fact itself (e.g.",
-        "    \"all_attorneys_agreed\"), and set expr to a plain ref to THAT",
-        "    symbol — exactly like any other outcome clause. The forall/exists",
-        "    linkage between the aggregate symbol and the group is established",
-        "    later, per scenario, never here.",
+        "    (group_id + the Bool attribute being quantified), ALSO declare a",
+        "    SEPARATE, ordinary Bool SymbolDecl for the aggregate fact itself",
+        "    (e.g. \"all_attorneys_agreed\") with its OWN symbol_id, and set expr",
+        "    to a plain ref to THAT symbol_id — exactly like any other outcome",
+        "    clause. NEVER set expr to {\"op\":\"ref\",\"symbol_id\":\"<the group's",
+        "    attribute name>\"} — a GroupDecl attribute (e.g. \"has_agreed\") is",
+        "    NOT a symbol_id and was not declared as one; it lives in a separate",
+        "    namespace scoped to its group and is only ever reachable via",
+        "    forall/exists, never via ref. The forall/exists linkage between",
+        "    the aggregate symbol and the group is established later, per",
+        "    scenario, never here.",
+        "  • A bare decision/action phrase with no modal verb attached — often",
+        "    the specific example item in a colon-list (\"...decisions, for",
+        "    example: changing the child's surname\") — is NOT automatically",
+        "    \"procedural\". Ask what KIND of phrase it is:",
+        "      - Names a decision/event with substantive consequence (a noun or",
+        "        gerund phrase: \"changing the child's surname\", \"moving to a",
+        "        new address\", \"opening a bank account\") → this is likely the",
+        "        governed ACTION the policy is about. Declare a Bool outcome",
+        "        SymbolDecl for it and set expr to a ref, exactly like a",
+        "        permission/obligation clause — do NOT route it to unsupported.",
+        "      - Names a filing/administrative step with no decision content of",
+        "        its own (imperative form: \"apply online\", \"use form C2\",",
+        "        \"send it to the court\") → THIS is the pure-procedure case",
+        "        below: expr=null, unsupported={text, reason}.",
+        "    When genuinely unsure, prefer declaring the outcome symbol over",
+        "    unsupported — a spurious symbol with no rule referencing it is",
+        "    harmless, but silently dropping the actual governed action means",
+        "    the whole clause (and everything logically connected to it) is",
+        "    lost from the policy.",
         "  • A pure procedure (form names, \"apply online\", filing steps) →",
         '    expr=null and unsupported={text, reason}.',
         "  • Use snake_case field names. For op 'not' the child field is 'arg'.",
@@ -1721,7 +1758,11 @@ def build_atom_prompt() -> str:
         '     "name":"All attorneys agreed","sort":{"kind":"Bool"},',
         '     "description":"Whether every attorney has agreed to the decision."}',
         '  ]',
-        '  expr: {"op":"ref","symbol_id":"all_attorneys_agreed"}',
+        '  RIGHT — expr refs the SEPARATE aggregate symbol_id:',
+        '    {"op":"ref","symbol_id":"all_attorneys_agreed"}',
+        '  WRONG — "has_agreed" is the GROUP\'S ATTRIBUTE NAME, not a symbol_id;',
+        "  it was never declared as one, so this fails validation:",
+        '    {"op":"ref","symbol_id":"has_agreed"}',
         "",
         "Expr examples:",
         '  {"op":"ref","symbol_id":"has_consent"}',
@@ -1829,22 +1870,46 @@ def _looks_like_outcome_symbol(symbol_id: str) -> bool:
 
 
 def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
-    """Deduplicate SymbolDecl/EnumDecl by symbol_id / enum_id (first wins)."""
+    """Deduplicate declarations across clause-level LLM answers.
+
+    SymbolDecl/EnumDecl: dedupe by symbol_id/enum_id, first occurrence wins.
+
+    GroupDecl: dedupe by group_id, but UNION "attributes" (order-preserving,
+    deduplicated) across occurrences instead of first-wins — two separate
+    clauses commonly quantify the same role over different attributes (e.g.
+    "all attorneys must agree" declares has_agreed, "any attorney may
+    object" declares has_objected on the same group_id), and dropping the
+    second would later fail typecheck with "unknown attribute ... for
+    group ...". name/description/provenance keep the first occurrence.
+    """
     seen: set[str] = set()
     out: list[dict] = []
+    groups_by_id: dict[str, dict] = {}
     for decls in decl_lists:
         for d in decls:
             if not isinstance(d, dict):
+                continue
+            if d.get("kind") == "group" and d.get("group_id"):
+                gid = d["group_id"]
+                if gid in groups_by_id:
+                    existing_attrs = groups_by_id[gid].get("attributes") or []
+                    for attr in (d.get("attributes") or []):
+                        if attr not in existing_attrs:
+                            existing_attrs.append(attr)
+                    groups_by_id[gid]["attributes"] = existing_attrs
+                    continue
+                groups_by_id[gid] = d
+                out.append(d)
                 continue
             key = d.get("symbol_id") or d.get("enum_id") or json.dumps(d, sort_keys=True)
             if key in seen:
                 continue
             seen.add(key)
             out.append(d)
-    # EnumDecl before SymbolDecl that might reference them
+    # EnumDecl before SymbolDecl/GroupDecl that might reference them
     enums = [d for d in out if d.get("kind") == "enum"]
-    symbols = [d for d in out if d.get("kind") != "enum"]
-    return enums + symbols
+    rest = [d for d in out if d.get("kind") != "enum"]
+    return enums + rest
 
 
 def _compose_envelope_from_trees(
@@ -2404,7 +2469,13 @@ def main() -> None:
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
         from app.documents.normalization import normalize_document
-        from app.dsl.ast import Claim, Expr, ExprOp, GroupInstantiation, SymbolDecl
+        from app.dsl.ast import (
+            Claim,
+            EnumDecl,
+            GroupDecl,
+            GroupInstantiation,
+            SymbolDecl,
+        )
         from app.dsl.renderer import render_expr, render_rule
         from app.llm.config import LLMConfigurationError, LLMSettings
         from app.llm.ollama_provider import create_ollama_provider
@@ -2590,14 +2661,23 @@ def main() -> None:
                 if decl.sort.enum_id:
                     sort_label += f"({decl.sort.enum_id})"
                 print(f"  {decl.name:<30} : {sort_label:<10}  {decl.description or ''}")
+            elif isinstance(decl, EnumDecl):
+                members = ", ".join(decl.members)
+                print(f"  {decl.name:<30} : Enum        {{{members}}}")
+            elif isinstance(decl, GroupDecl):
+                attrs = ", ".join(decl.attributes)
+                print(f"  {decl.name:<30} : Group       attributes=[{attrs}]  {decl.description or ''}")
+            else:
+                print(f"  {getattr(decl, 'name', '?'):<30} : {type(decl).__name__}")
+
+    name_map = {
+        d.symbol_id: d.name
+        for d in module.declarations
+        if isinstance(d, SymbolDecl)
+    }
 
     if module.rules:
         subheader("Rules (structured English)")
-        name_map = {
-            d.symbol_id: d.name
-            for d in module.declarations
-            if isinstance(d, SymbolDecl)
-        }
         for rule in module.rules:
             print(f"  [{rule.rule_id}] {render_rule(rule, name_map)}")
 
@@ -2652,7 +2732,7 @@ def main() -> None:
 
     premise_expr = premise_envelope.premise
     ok("premise encoded")
-    field("Premise", render_expr(premise_expr))
+    field("Premise", render_expr(premise_expr, name_map=name_map))
 
     group_instantiations: tuple[Any, ...] = ()
     if premise_envelope.group_instantiations:
@@ -2709,7 +2789,7 @@ def main() -> None:
     ok("conclusion encoded")
     field("Question kind", getattr(question_envelope, "question_kind", "?"))
     field("Matched", str(getattr(question_envelope, "matched", True)))
-    field("Conclusion", render_expr(conclusion_expr))
+    field("Conclusion", render_expr(conclusion_expr, name_map=name_map))
 
     # P0 guard: never verify a tautological / unmatched conclusion.
     # bool true is always entailed → false PASS; unmatched means the vocabulary
