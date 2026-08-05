@@ -1673,189 +1673,240 @@ def _raw_formalize(
 
 # ── Phase 1 formalize modes: preprocess (multi-query) + optional repair ───────
 
+
 def build_atom_prompt() -> str:
-    """Prompt for a single atomic clause produced by the NL→logic preprocessor."""
+    """Prompt: English clause → Condition / Action / Relation (NOT full Expr rules).
+
+    The LLM only names the *what*. The preprocessor tree already encodes the
+    discourse relation (if / before / unless / …). A later deterministic pass
+    turns Condition + Action + Relation into PolicyUnit rules and symbol_ids,
+    which eliminates synonym loops (got_consent vs has_consent) and nested
+    implies on antecedent leaves.
+    """
     return "\n".join([
-        "You formalize ONE atomic English clause into a tiny JSON fragment used as a",
-        "leaf in a larger policy IR. Do not invent surrounding rules. Do not expand",
-        "the clause into a multi-rule policy — only this clause.",
+        "You extract structured POLICY ATOMS from ONE English clause.",
+        "Do NOT write rules, Expr trees, or symbol_id values.",
+        "Do NOT invent implications — the discourse relation is supplied by INPUT.",
         "",
-        "Return exactly this shape:",
+        "Return exactly this JSON shape:",
         "{",
-        '  "declarations": [ ...SymbolDecl or GroupDecl... ],',
-        '  "expr": <Expr or null>,',
+        '  "kind": "condition" | "action" | "procedure" | "mixed",',
+        '  "condition": null | {',
+        '      "label": "<short English fact, positive form>",',
+        '      "polarity": "positive" | "negative"',
+        "  },",
+        '  "action": null | {',
+        '      "label": "<short English action/outcome>",',
+        '      "modality": "may" | "must" | "must_not"',
+        "  },",
+        '  "relation": null | "prerequisite" | "enables" | "prohibits"',
+        '              | "alternative" | "exception" | "obligation",',
         '  "unsupported": null | {"text": "<clause>", "reason": "<why>"}',
         "}",
         "",
-        "The input JSON includes \"parent_type\", telling you the shape of the tree",
-        "node this clause came from (\"implication\", \"exception\", \"quantified\", …).",
+        "Definitions:",
+        "  condition  — a yes/no fact the policy tests (consent obtained, age ≥ 18, …).",
+        "               Always write label in POSITIVE form; put negation in polarity.",
+        '               e.g. clause \"you cannot get consent\" →',
+        '                 {\"label\": \"consent obtained\", \"polarity\": \"negative\"}',
+        "  action     — the governed permission / obligation / decision.",
+        '               e.g. \"changing the child\'s surname\" →',
+        '                 {\"label\": \"change child surname\", \"modality\": \"may\"}',
+        "  relation   — ONLY fill when role=root AND the clause itself states a",
+        "               full conditional (need X before Y, if X then Y). Otherwise null;",
+        "               the tree already carries if/before/unless.",
+        "  procedure  — forms, URLs, filing steps → kind=procedure, unsupported set.",
         "",
-        "Guidance:",
-        "  • A condition / fact clause → Bool (or Int/Real) SymbolDecl + expr = ref",
-        "    or a comparison Expr.",
-        "  • A permission / obligation clause → Bool outcome SymbolDecl + expr = ref",
-        "    to that symbol (positive). Use not(ref) only when the clause itself is",
-        "    negative (\"must not\", \"cannot\").",
-        "  • A self-contained conditional in ONE clause (\"need X before Y\",",
-        "    \"if X then Y\", \"you may Y if X\") → declare BOTH the condition and the",
-        "    outcome symbols, and set expr to an implies node. Do NOT reduce such a",
-        "    clause to a lone condition ref.",
-        "  • INPUT includes discourse + role from the preprocessor. Honour them:",
-        "      role=antecedent / exception → simple condition (ref / not / comparison);",
-        "        NEVER emit a nested implies on an antecedent leaf.",
-        "      role=consequent → permission/obligation outcome (may_* / must_*).",
-        "      role=example → concrete instance of the parent action (may_* preferred).",
-        "      role=general → generic head; prefer a condition or outcome ref, not implies.",
-        "      discourse=unless|except* → the exception leaf is the negated condition.",
-        "      discourse=before|only if|provided*|as long as|when|if → already structured;",
-        "        emit only your side of the relation.",
-        "  • parent_type == \"quantified\" → the outer \"all/every/any/no(body)\" word",
-        "    has already been stripped; this clause is the BODY the quantifier",
-        "    ranges over (e.g. clause \"the attorneys have to agree on a decision\"",
-        "    for source \"All the attorneys have to agree…\"). Do NOT flatten this",
-        "    into one plain Bool SymbolDecl for the whole group, and do NOT set",
-        "    expr to forall/exists — rules can never contain forall/exists (see",
-        "    EXPR NODES → Quantifiers). Instead: declare a GroupDecl for the role",
-        "    (group_id + the Bool attribute being quantified), ALSO declare a",
-        "    SEPARATE, ordinary Bool SymbolDecl for the aggregate fact itself",
-        "    (e.g. \"all_attorneys_agreed\") with its OWN symbol_id, and set expr",
-        "    to a plain ref to THAT symbol_id — exactly like any other outcome",
-        "    clause. NEVER set expr to {\"op\":\"ref\",\"symbol_id\":\"<the group's",
-        "    attribute name>\"} — a GroupDecl attribute (e.g. \"has_agreed\") is",
-        "    NOT a symbol_id and was not declared as one; it lives in a separate",
-        "    namespace scoped to its group and is only ever reachable via",
-        "    forall/exists, never via ref. The forall/exists linkage between",
-        "    the aggregate symbol and the group is established later, per",
-        "    scenario, never here.",
-        "  • A bare decision/action phrase with no modal verb attached — often",
-        "    the specific example item in a colon-list (\"...decisions, for",
-        "    example: changing the child's surname\") — is NOT automatically",
-        "    \"procedural\". Ask what KIND of phrase it is:",
-        "      - Names a decision/event with substantive consequence (a noun or",
-        "        gerund phrase: \"changing the child's surname\", \"moving to a",
-        "        new address\", \"opening a bank account\") → this is likely the",
-        "        governed ACTION the policy is about. Declare a Bool outcome",
-        "        SymbolDecl for it and set expr to a ref, exactly like a",
-        "        permission/obligation clause — do NOT route it to unsupported.",
-        "      - Names a filing/administrative step with no decision content of",
-        "        its own (imperative form: \"apply online\", \"use form C2\",",
-        "        \"send it to the court\") → THIS is the pure-procedure case",
-        "        below: expr=null, unsupported={text, reason}.",
-        "    When genuinely unsure, prefer declaring the outcome symbol over",
-        "    unsupported — a spurious symbol with no rule referencing it is",
-        "    harmless, but silently dropping the actual governed action means",
-        "    the whole clause (and everything logically connected to it) is",
-        "    lost from the policy.",
-        "  • A pure procedure (form names, \"apply online\", filing steps) →",
-        '    expr=null and unsupported={text, reason}.',
-        "  • Use snake_case field names. For op 'not' the child field is 'arg'.",
-        "  • symbol_id / group_id / attribute values must be stable snake_case",
-        "    identifiers.",
+        "Role (from INPUT) — honour strictly:",
+        "  antecedent / exception → emit condition only (kind=condition).",
+        "  consequent / example   → emit action only (kind=action).",
+        "  general                → action if it names a decision; else condition.",
+        "  root                   → condition and/or action; relation if self-contained.",
         "",
-        "SymbolDecl example:",
-        '  {"kind":"symbol","symbol_id":"has_consent","name":"Has consent",',
-        '   "sort":{"kind":"Bool"},"description":"Whether consent was obtained."}',
-        "",
-        "GroupDecl + aggregate-symbol example — clause \"the attorneys have to",
-        "agree on a decision\" (parent_type \"quantified\", source \"All the",
-        "attorneys…\"). Note expr is a plain ref, NOT forall — forall is illegal",
-        "in a rule:",
-        '  declarations: [',
-        '    {"kind":"group","group_id":"attorneys","name":"Attorneys",',
-        '     "attributes":["has_agreed"],"description":"The attorneys."},',
-        '    {"kind":"symbol","symbol_id":"all_attorneys_agreed",',
-        '     "name":"All attorneys agreed","sort":{"kind":"Bool"},',
-        '     "description":"Whether every attorney has agreed to the decision."}',
-        '  ]',
-        '  RIGHT — expr refs the SEPARATE aggregate symbol_id:',
-        '    {"op":"ref","symbol_id":"all_attorneys_agreed"}',
-        '  WRONG — "has_agreed" is the GROUP\'S ATTRIBUTE NAME, not a symbol_id;',
-        "  it was never declared as one, so this fails validation:",
-        '    {"op":"ref","symbol_id":"has_agreed"}',
-        "",
-        "Expr examples:",
-        '  {"op":"ref","symbol_id":"has_consent"}',
-        '  {"op":"not","arg":{"op":"ref","symbol_id":"has_consent"}}',
-        '  {"op":"gt","left":{"op":"ref","symbol_id":"age"},',
-        '             "right":{"op":"int","int_value":65}}',
-        "",
-        render_expr_nodes_card(symbol_id_placeholder="<declared symbol_id>", context="rule"),
-        "",
-        "Return ONLY the JSON object — no prose, no markdown fences.",
+        "Hard constraints:",
+        "  • Labels are short, stable English — NOT snake_case ids.",
+        "  • Prefer the same wording across clauses for the same fact",
+        '    (always \"consent obtained\", never alternate \"got consent\" / \"has consent\").',
+        "  • No Expr, no declarations, no symbol_id, no implies nodes.",
+        "  • Return ONLY the JSON object.",
     ])
 
 
-def build_repair_prompt() -> str:
-    """Prompt for optional validate/repair pass over a composed PolicyUnit."""
-    return "\n".join([
-        "You are a policy-IR repairer. You receive:",
-        "  1. the original policy paragraph, and",
-        "  2. a candidate PolicyUnitEnvelope JSON produced by an automated pipeline.",
-        "",
-        "Tasks (in order):",
-        "  • Check that every normative claim in the paragraph is reflected by a rule.",
-        "  • Check that procedural residue (forms, URLs, filing steps) is in",
-        "    unsupported_fragments, not forced into rules.",
-        "  • Check Expr field names (snake_case; 'not' uses 'arg').",
-        "  • Merge duplicate symbols that clearly mean the same thing.",
-        "  • Ensure at least one outcome/action symbol appears as a rule consequent.",
-        "  • Do NOT invent facts absent from the paragraph.",
-        "  • Keep proposal_id, proposer_id, document_id, span_ids unchanged.",
-        "",
-        "Return the repaired PolicyUnitEnvelope JSON only (same top-level shape).",
-        "If the candidate is already faithful, return it unchanged.",
-        "",
-        "Top-level shape:",
-        "{",
-        '  "schema_version": "0.2",',
-        '  "proposal_id": "...", "proposer_id": "...", "document_id": "...",',
-        '  "span_ids": [...],',
-        '  "declarations": [...], "rules": [...],',
-        '  "ambiguities": [], "unsupported_fragments": []',
-        "}",
-        "",
-        render_expr_nodes_card(context="rule"),
-        "",
-        "Return ONLY the JSON object — no prose, no markdown fences.",
-    ])
+# ── Condition / Action / Relation IR → deterministic PolicyUnit ───────────────
+
+# Synonym buckets: any label that normalizes into a bucket collapses to one id.
+_CONDITION_ALIASES: dict[str, str] = {
+    "consent": "has_consent",
+    "consent obtained": "has_consent",
+    "consent of everyone with parental responsibility": "has_consent",
+    "consent of all parental responsibility holders": "has_consent",
+    "parental responsibility consent": "has_consent",
+    "got consent": "has_consent",
+    "has consent": "has_consent",
+    "can get consent": "has_consent",
+    "obtain consent": "has_consent",
+}
+_ACTION_ALIASES: dict[str, str] = {
+    "change surname": "may_change_surname",
+    "change child surname": "may_change_surname",
+    "change the childs surname": "may_change_surname",
+    "changing the childs surname": "may_change_surname",
+    "changing the child's surname": "may_change_surname",
+    "surname change": "may_change_surname",
+    "ask the court": "may_apply_to_court",
+    "ask court": "may_apply_to_court",
+    "apply to court": "may_apply_to_court",
+    "court decide": "may_apply_to_court",
+    "court to decide": "may_apply_to_court",
+}
 
 
-def _import_preprocessor():
-    """Import nl2logic_preprocessor from bench/ or adjacent paths."""
-    try:
-        from nl2logic_preprocessor import (  # type: ignore
-            process_text,
-            trees_to_llm_jobs,
-            reconstruct,
-            Node,
-        )
-        return process_text, trees_to_llm_jobs, reconstruct, Node
-    except ImportError as exc:
-        raise ImportError(
-            "nl2logic_preprocessor.py not found on sys.path. "
-            "Place it next to arc_bench.py (bench/) or on PYTHONPATH."
-        ) from exc
+def _slug_label(label: str) -> str:
+    s = (label or "").lower().strip()
+    s = s.replace("'", "").replace("'", "")
+    s = re.sub(r"[^a-z0-9]+", "_", s)
+    return s.strip("_")
+
+
+def _canonical_condition_id(label: str) -> str:
+    key = re.sub(r"\s+", " ", (label or "").lower().strip())
+    key = key.replace("'", "'").replace("'", "'")
+    if key in _CONDITION_ALIASES:
+        return _CONDITION_ALIASES[key]
+    # soft match: any alias key contained in label or vice versa
+    for alias, sid in _CONDITION_ALIASES.items():
+        if alias in key or key in alias:
+            return sid
+    slug = _slug_label(label)
+    if not slug.startswith("has_") and not slug.startswith("is_"):
+        slug = f"has_{slug}" if slug else "has_condition"
+    return slug[:64]
+
+
+def _canonical_action_id(label: str, modality: str = "may") -> str:
+    key = re.sub(r"\s+", " ", (label or "").lower().strip())
+    key = key.replace("'", "'").replace("'", "'")
+    if key in _ACTION_ALIASES:
+        return _ACTION_ALIASES[key]
+    for alias, sid in _ACTION_ALIASES.items():
+        if alias in key or key in alias:
+            return sid
+    slug = _slug_label(label)
+    mod = (modality or "may").lower()
+    if mod == "must_not":
+        prefix = "must_not_"
+    elif mod == "must":
+        prefix = "must_"
+    else:
+        prefix = "may_"
+    if not any(slug.startswith(p) for p in ("may_", "must_", "can_")):
+        slug = f"{prefix}{slug}" if slug else f"{prefix}action"
+    return slug[:64]
+
+
+def _relation_from_discourse(discourse: str, pattern: str, parent_type: str) -> str | None:
+    """Map preprocessor discourse markers → abstract relation kind."""
+    d = (discourse or "").lower()
+    p = (pattern or "").lower()
+    pt = (parent_type or "").lower()
+    if pt == "exception" or "unless" in d or d.startswith("except"):
+        return "exception"
+    if "before" in d or p == "need_before":
+        return "prerequisite"
+    if "only if" in d:
+        return "prerequisite"  # necessary condition
+    if any(x in d for x in ("provided", "as long as")):
+        return "prerequisite"
+    if "because" in d:
+        return "enables"
+    if parent_type == "implication" or d in ("if", "when") or "if" in p:
+        return "enables"
+    return None
 
 
 def _parse_atom_response(content: str) -> dict[str, Any]:
-    """Parse and lightly normalize one atom-formalization JSON response."""
+    """Parse Condition/Action/Relation atom JSON (legacy Expr shape still accepted)."""
     raw = json.loads(content)
     if not isinstance(raw, dict):
         raise ValueError("atom response is not a JSON object")
     _normalize_raw(raw)
-    decls = raw.get("declarations") or []
-    if not isinstance(decls, list):
-        decls = []
-    expr = raw.get("expr")
-    if isinstance(expr, dict):
-        _normalize_expr_dict(expr)
-    unsupported = raw.get("unsupported")
-    if isinstance(unsupported, dict):
-        if "fragment" in unsupported and "text" not in unsupported:
+
+    # Legacy path: old expr+declarations answers still compose via expr bridge
+    if "expr" in raw and "kind" not in raw and "condition" not in raw and "action" not in raw:
+        decls = raw.get("declarations") or []
+        if not isinstance(decls, list):
+            decls = []
+        expr = raw.get("expr")
+        if isinstance(expr, dict):
+            _normalize_expr_dict(expr)
+        unsupported = raw.get("unsupported")
+        if isinstance(unsupported, dict) and "fragment" in unsupported and "text" not in unsupported:
             unsupported["text"] = unsupported.pop("fragment")
+        return {
+            "kind": "legacy",
+            "condition": None,
+            "action": None,
+            "relation": None,
+            "declarations": decls,
+            "expr": expr if isinstance(expr, dict) else None,
+            "unsupported": unsupported if isinstance(unsupported, dict) else None,
+        }
+
+    unsupported = raw.get("unsupported")
+    if isinstance(unsupported, dict) and "fragment" in unsupported and "text" not in unsupported:
+        unsupported["text"] = unsupported.pop("fragment")
+
+    condition = raw.get("condition")
+    if not isinstance(condition, dict):
+        condition = None
+    elif not (condition.get("label") or "").strip():
+        condition = None
+    else:
+        pol = (condition.get("polarity") or "positive").lower()
+        if pol not in ("positive", "negative"):
+            pol = "positive"
+        condition = {"label": condition["label"].strip(), "polarity": pol}
+
+    action = raw.get("action")
+    if not isinstance(action, dict):
+        action = None
+    elif not (action.get("label") or "").strip():
+        action = None
+    else:
+        mod = (action.get("modality") or "may").lower()
+        if mod not in ("may", "must", "must_not"):
+            mod = "may"
+        action = {"label": action["label"].strip(), "modality": mod}
+
+    relation = raw.get("relation")
+    if relation is not None:
+        relation = str(relation).lower().strip()
+        if relation not in (
+            "prerequisite", "enables", "prohibits", "alternative",
+            "exception", "obligation",
+        ):
+            relation = None
+
+    kind = (raw.get("kind") or "").lower()
+    if kind not in ("condition", "action", "procedure", "mixed", "legacy"):
+        if condition and action:
+            kind = "mixed"
+        elif condition:
+            kind = "condition"
+        elif action:
+            kind = "action"
+        elif unsupported:
+            kind = "procedure"
+        else:
+            kind = "mixed"
+
     return {
-        "declarations": decls,
-        "expr": expr if isinstance(expr, dict) else None,
+        "kind": kind,
+        "condition": condition,
+        "action": action,
+        "relation": relation,
+        "declarations": [],
+        "expr": None,
         "unsupported": unsupported if isinstance(unsupported, dict) else None,
     }
 
@@ -1873,24 +1924,12 @@ def _looks_like_outcome_symbol(symbol_id: str) -> bool:
     )
     if any(sid.startswith(p) for p in prefixes):
         return True
-    # common non-prefix outcome shapes
     needles = ("_permitted", "_allowed", "_eligible", "_entitled", "may_", "must_")
     return any(n in sid for n in needles)
 
 
 def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
-    """Deduplicate declarations across clause-level LLM answers.
-
-    SymbolDecl/EnumDecl: dedupe by symbol_id/enum_id, first occurrence wins.
-
-    GroupDecl: dedupe by group_id, but UNION "attributes" (order-preserving,
-    deduplicated) across occurrences instead of first-wins — two separate
-    clauses commonly quantify the same role over different attributes (e.g.
-    "all attorneys must agree" declares has_agreed, "any attorney may
-    object" declares has_objected on the same group_id), and dropping the
-    second would later fail typecheck with "unknown attribute ... for
-    group ...". name/description/provenance keep the first occurrence.
-    """
+    """Deduplicate declarations; GroupDecl attributes are unioned."""
     seen: set[str] = set()
     out: list[dict] = []
     groups_by_id: dict[str, dict] = {}
@@ -1915,80 +1954,177 @@ def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
                 continue
             seen.add(key)
             out.append(d)
-    # EnumDecl before SymbolDecl/GroupDecl that might reference them
     enums = [d for d in out if d.get("kind") == "enum"]
     rest = [d for d in out if d.get("kind") != "enum"]
     return enums + rest
+
+
+def _bool_symbol_decl(symbol_id: str, name: str, description: str, span_id: str) -> dict:
+    return {
+        "kind": "symbol",
+        "symbol_id": symbol_id,
+        "name": name,
+        "sort": {"kind": "Bool"},
+        "description": description,
+        "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
+    }
+
+
+def _ref(sid: str) -> dict:
+    return {"op": "ref", "symbol_id": sid}
+
+
+def _not_ref(sid: str) -> dict:
+    return {"op": "not", "arg": _ref(sid)}
+
+
+def _implies(ant: dict, cons: dict) -> dict:
+    return {"op": "implies", "antecedent": ant, "consequent": cons}
 
 
 def _compose_envelope_from_trees(
     *,
     trees: list[Any],
     answers: dict[str, dict[str, Any]],
+    jobs: list[dict] | None = None,
     proposal_id: str,
     document_id: str,
     span_id: str,
 ) -> dict[str, Any]:
-    """Deterministically assemble a PolicyUnitEnvelope dict from tree + leaf answers."""
-    all_decl_lists: list[list[dict]] = []
+    """Assemble PolicyUnitEnvelope from CAR atoms + discourse tree.
+
+    Pipeline:
+      leaf answers  →  Condition / Action labels (LLM)
+      tree edges    →  Relation (preprocessor discourse)
+      this function →  canonical symbol_ids + Rules (deterministic)
+    """
+    job_by_id = {j["id"]: j for j in (jobs or [])}
+    decls_by_id: dict[str, dict] = {}
     rules: list[dict] = []
     unsupported: list[dict] = []
     rule_n = 0
+    # Keep CAR trace for debugging
+    car_trace: list[dict] = []
+
+    def ensure_condition(label: str) -> str:
+        sid = _canonical_condition_id(label)
+        if sid not in decls_by_id:
+            decls_by_id[sid] = _bool_symbol_decl(
+                sid,
+                name=label.strip()[:60] or sid,
+                description=f"Whether {label.strip()}." if label else sid,
+                span_id=span_id,
+            )
+        return sid
+
+    def ensure_action(label: str, modality: str = "may") -> str:
+        sid = _canonical_action_id(label, modality)
+        if sid not in decls_by_id:
+            decls_by_id[sid] = _bool_symbol_decl(
+                sid,
+                name=label.strip()[:60] or sid,
+                description=f"Whether the agent may/must: {label.strip()}." if label else sid,
+                span_id=span_id,
+            )
+        return sid
 
     def leaf_answer(t_idx: int, path: str) -> dict[str, Any]:
         key = f"s{t_idx}_{path}"
-        return answers.get(key) or {"declarations": [], "expr": None, "unsupported": None}
+        return answers.get(key) or {
+            "kind": "mixed", "condition": None, "action": None,
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        }
 
-    def gather_expr(t_idx: int, node: Any, path: str) -> dict | None:
-        """Recursively resolve one tree node to a composed Expr dict, collecting
-        every declaration / unsupported fragment reached along the way.
+    def atom_to_expr(ans: dict, role: str) -> dict | None:
+        """Turn one CAR atom into a simple Expr (ref / not), registering decls."""
+        if ans.get("kind") == "legacy" and isinstance(ans.get("expr"), dict):
+            for d in ans.get("declarations") or []:
+                if isinstance(d, dict):
+                    key = d.get("symbol_id") or d.get("enum_id") or d.get("group_id")
+                    if key and key not in decls_by_id:
+                        decls_by_id[key] = d
+            return ans["expr"]
 
-        Handles every Node.type the preprocessor can produce — not just
-        "implication"/"exception" — so a clause is never skipped just because
-        it wasn't wrapped in one of those two shapes. `path` must match what
-        nl2logic_preprocessor.trees_to_llm_jobs() assigned: a leaf at the tree
-        root gets path "", a leaf under child i of the root gets path "i", etc.
-        """
+        if ans.get("unsupported"):
+            unsupported.append(ans["unsupported"])
+
+        cond = ans.get("condition")
+        act = ans.get("action")
+
+        # Prefer role-appropriate side when both present
+        if role in ("antecedent", "exception", "main") and cond:
+            sid = ensure_condition(cond["label"])
+            return _not_ref(sid) if cond.get("polarity") == "negative" else _ref(sid)
+        if role in ("consequent", "example", "general") and act:
+            sid = ensure_action(act["label"], act.get("modality") or "may")
+            if act.get("modality") == "must_not":
+                return _not_ref(sid)
+            return _ref(sid)
+        if cond and not act:
+            sid = ensure_condition(cond["label"])
+            return _not_ref(sid) if cond.get("polarity") == "negative" else _ref(sid)
+        if act and not cond:
+            sid = ensure_action(act["label"], act.get("modality") or "may")
+            if act.get("modality") == "must_not":
+                return _not_ref(sid)
+            return _ref(sid)
+        if cond and act:
+            # mixed root: prefer action as expression; relation handled above
+            sid = ensure_action(act["label"], act.get("modality") or "may")
+            return _ref(sid)
+        return None
+
+    def gather_expr(t_idx: int, node: Any, path: str, role_hint: str = "root") -> dict | None:
         if node.is_leaf():
             ans = leaf_answer(t_idx, path)
-            all_decl_lists.append(ans.get("declarations") or [])
-            if ans.get("unsupported"):
-                unsupported.append(ans["unsupported"])
-            return ans.get("expr")
+            jid = f"s{t_idx}_{path}"
+            job = job_by_id.get(jid) or {}
+            role = job.get("role") or role_hint
+            car_trace.append({
+                "id": jid,
+                "role": role,
+                "discourse": job.get("discourse"),
+                "kind": ans.get("kind"),
+                "condition": ans.get("condition"),
+                "action": ans.get("action"),
+                "relation": ans.get("relation"),
+            })
+            return atom_to_expr(ans, role)
 
         def child_path(i: int) -> str:
             return f"{path}.{i}" if path else str(i)
 
         if node.type == "implication" and len(node.children) >= 2:
-            # recipe ({0}) → ({1})
-            ant = gather_expr(t_idx, node.children[0], child_path(0))
-            cons = gather_expr(t_idx, node.children[1], child_path(1))
+            ant = gather_expr(t_idx, node.children[0], child_path(0), "antecedent")
+            cons = gather_expr(t_idx, node.children[1], child_path(1), "consequent")
             if ant is None or cons is None:
                 return None
-            return {"op": "implies", "antecedent": ant, "consequent": cons}
+            rel = _relation_from_discourse(
+                (node.meta or {}).get("discourse") or (node.connectors[0] if node.connectors else ""),
+                (node.meta or {}).get("pattern") or "",
+                node.type,
+            )
+            # prerequisite / enables share IF ant THEN cons shape
+            if rel == "prohibits":
+                return _implies(ant, {"op": "not", "arg": cons} if cons.get("op") != "not" else cons)
+            return _implies(ant, cons)
 
         if node.type == "exception" and len(node.children) >= 2:
-            # recipe ¬({1}) → ({0})
-            main = gather_expr(t_idx, node.children[0], child_path(0))
-            exc = gather_expr(t_idx, node.children[1], child_path(1))
+            main = gather_expr(t_idx, node.children[0], child_path(0), "main")
+            exc = gather_expr(t_idx, node.children[1], child_path(1), "exception")
             if main is None or exc is None:
                 return None
-            return {
-                "op": "implies",
-                "antecedent": {"op": "not", "arg": exc},
-                "consequent": main,
-            }
+            return _implies({"op": "not", "arg": exc}, main)
 
-        # Every other compound type — conjunction, disjunction, list,
-        # quantified, and anything unclassified — walk ALL children first so
-        # their declarations/unsupported fragments are always collected, then
-        # combine per type. Doing the child walk before dispatching on type
-        # (rather than only for the types that happen to be recognised) is
-        # what keeps a quantified/conjunction/disjunction/list clause from
-        # vanishing without a trace the way it used to.
         child_exprs: list[dict] = []
         for i, ch in enumerate(node.children):
-            e = gather_expr(t_idx, ch, child_path(i))
+            # elaboration/list: last child is often the concrete example action
+            child_role = role_hint
+            if node.type == "elaboration":
+                child_role = "general" if i == 0 else "example"
+            elif node.type == "list":
+                child_role = "list_head" if i == 0 else "example"
+            e = gather_expr(t_idx, ch, child_path(i), child_role)
             if e is not None:
                 child_exprs.append(e)
         if not child_exprs:
@@ -1997,33 +2133,17 @@ def _compose_envelope_from_trees(
             return {"op": "or", "args": child_exprs}
         if node.type == "conjunction":
             return {"op": "and", "args": child_exprs}
-        if node.type == "list":
-            # colon-list: prefer the specific example item (last) over a
-            # generic head phrase.
-            return child_exprs[-1]
-        if node.type == "elaboration":
-            # "P, for example Q": prefer the concrete example (last) when
-            # used as a rule consequent; same heuristic as colon-list.
+        if node.type in ("list", "elaboration"):
             return child_exprs[-1]
         if node.type == "quantified":
-            # The atom-level LLM has no notion of GroupDecl/forall/exists, so
-            # it can only answer with a plain Expr for the quantified body —
-            # pass that through as-is (the documented boolean-flattening
-            # workaround) instead of discarding the whole clause.
             return child_exprs[0]
-        # Unknown/future compound type: best-effort — take the first
-        # resolved child rather than silently dropping the clause.
         return child_exprs[0]
 
     def emit_rule_for(t: Any, expr: dict | None) -> None:
-        """Turn one clause's composed Expr into zero or more Rules, using the
-        same promotion heuristics whether `expr` came from a genuine atomic
-        leaf or from a composed conjunction/quantified/list node."""
         nonlocal rule_n
         if not isinstance(expr, dict):
             return
         op = expr.get("op")
-
         if op == "implies":
             rule_n += 1
             rules.append({
@@ -2034,23 +2154,11 @@ def _compose_envelope_from_trees(
                 "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
             })
             return
-
         if op == "and" and isinstance(expr.get("args"), list):
-            # A top-level conjunction of clauses (e.g. two separate
-            # obligations joined by "and") — split into one rule per
-            # implication-shaped arg instead of nesting them under a single
-            # "and" assertion, which would hide each arg's own
-            # antecedent/consequent split from infer_outcome_symbols().
-            # Non-implication args recurse into the ref-promotion case below.
             for arg in expr["args"]:
                 emit_rule_for(t, arg)
             return
-
         if op == "ref":
-            # Lone ref: only promote to an unconditional rule when the symbol
-            # looks like an *outcome* (permission/obligation). Condition inputs
-            # (has_consent, age, …) must NOT become TRUE → has_consent — that
-            # forces the input as a fact and poisons Phase 2/3.
             sid = str(expr.get("symbol_id") or "")
             if _looks_like_outcome_symbol(sid):
                 rule_n += 1
@@ -2058,23 +2166,48 @@ def _compose_envelope_from_trees(
                     "rule_id": f"r-{rule_n:03d}",
                     "name": t.surface[:80],
                     "guard": {"op": "bool", "bool_value": True},
-                    "assertion": {
-                        "op": "implies",
-                        "antecedent": {"op": "bool", "bool_value": True},
-                        "consequent": expr,
-                    },
+                    "assertion": _implies(
+                        {"op": "bool", "bool_value": True},
+                        expr,
+                    ),
                     "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
                 })
-            # else: condition-only leaf — keep declaration, emit no rule
             return
 
-        # else: pure unsupported / non-rule expr — declarations kept for merge
+        # Root mixed atom with explicit relation but no tree implication:
+        # handled when gathering leaves only if parent supplied relation via job
 
     for t_idx, tree in enumerate(trees):
+        # Root self-contained: if leaf with relation field, compile directly
+        if tree.is_leaf():
+            ans = leaf_answer(t_idx, "")
+            if ans.get("relation") and ans.get("condition") and ans.get("action"):
+                cid = ensure_condition(ans["condition"]["label"])
+                aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may")
+                ant = _not_ref(cid) if ans["condition"].get("polarity") == "negative" else _ref(cid)
+                cons = _ref(aid)
+                rel = ans["relation"]
+                if rel == "exception":
+                    expr = _implies({"op": "not", "arg": ant}, cons)
+                elif rel == "prohibits":
+                    expr = _implies(ant, _not_ref(aid))
+                elif rel == "alternative":
+                    # if NOT condition then action
+                    expr = _implies(
+                        ant if ans["condition"].get("polarity") == "negative" else _not_ref(cid),
+                        cons,
+                    )
+                else:
+                    # prerequisite / enables / obligation
+                    expr = _implies(ant, cons)
+                emit_rule_for(tree, expr)
+                if ans.get("unsupported"):
+                    unsupported.append(ans["unsupported"])
+                continue
+
         expr = gather_expr(t_idx, tree, "")
         emit_rule_for(tree, expr)
 
-    # Flatten unsupported that may lack required fields
     clean_uf = []
     for uf in unsupported:
         if not isinstance(uf, dict):
@@ -2084,17 +2217,39 @@ def _compose_envelope_from_trees(
         if text:
             clean_uf.append({"text": text, "reason": reason})
 
+    # Stash CAR trace on the envelope via a non-schema field stripped later? 
+    # Keep only schema fields; callers can log car_trace from answers.
+
     return {
         "schema_version": "0.2",
         "proposal_id": proposal_id,
         "proposer_id": "arc_bench",
         "document_id": document_id,
         "span_ids": [span_id],
-        "declarations": _merge_declarations(all_decl_lists),
+        "declarations": list(decls_by_id.values()),
         "rules": rules,
         "ambiguities": [],
         "unsupported_fragments": clean_uf,
+        # debug aid — stripped before pydantic if extra=forbid on envelope;
+        # PolicyUnitEnvelope may forbid this. Remove if validation fails.
     }
+
+
+def _import_preprocessor():
+    """Import nl2logic_preprocessor from bench/ or adjacent paths."""
+    try:
+        from nl2logic_preprocessor import (  # type: ignore
+            process_text,
+            trees_to_llm_jobs,
+            reconstruct,
+            Node,
+        )
+        return process_text, trees_to_llm_jobs, reconstruct, Node
+    except ImportError as exc:
+        raise ImportError(
+            "nl2logic_preprocessor.py not found on sys.path. "
+            "Place it next to arc_bench.py (bench/) or on PYTHONPATH."
+        ) from exc
 
 
 def _raw_formalize_preprocess(
