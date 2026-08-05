@@ -172,15 +172,25 @@ def _split_mid_conditionals(sentences: List[str]) -> List[str]:
 
 @dataclass
 class Node:
-    type: str                          # implication | conjunction | disjunction |
-                                       # exception | quantified | atomic | list | definition
+    # type encodes the discourse / logical relation at this node:
+    #   implication  — if / when / before / only if / provided that / because
+    #   exception    — unless / except (when|if)
+    #   conjunction  — and
+    #   disjunction  — or
+    #   elaboration  — for example / e.g. / including (illustrative, not a new rule)
+    #   list         — colon-introduced enumeration
+    #   quantified   — all / every / any / no
+    #   atomic       — leaf clause (no further discourse split)
+    type: str
     surface: str
     children: List["Node"] = field(default_factory=list)
+    # Surface discourse markers that motivated this node, e.g.
+    # ["if"], ["need","before"], ["unless"], ["for example"].
     connectors: List[str] = field(default_factory=list)
-    # reconstruction template: a format string using {0}, {1}, ... for children FOL
+    # reconstruction template: format string using {0}, {1}, ... for children FOL
     recipe: Optional[str] = None
-    # leaves that should be sent to the LLM
     chunks: List[str] = field(default_factory=list)
+    # meta always includes at least "pattern"; may include polarity / role hints.
     meta: dict = field(default_factory=dict)
 
     def is_leaf(self) -> bool:
@@ -228,13 +238,20 @@ def build_implication(m: re.Match, surface: str, depth: int) -> Node:
         return Node("atomic", surface)
     ant_node = analyse(ant, depth + 1)
     cons_node = analyse(cons, depth + 1)
+    raw = m.group(0).lower()
+    if raw.lstrip().startswith("when"):
+        connectors, pattern = ["when"], "when"
+    elif "then" in raw:
+        connectors, pattern = ["if", "then"], "if_then"
+    else:
+        connectors, pattern = ["if"], "if"
     return Node(
         type="implication",
         surface=surface,
         children=[ant_node, cons_node],
-        connectors=["if", "then"] if "then" in m.group(0).lower() else ["if"],
+        connectors=connectors,
         recipe="({0}) → ({1})",
-        meta={"pattern": "if"},
+        meta={"pattern": pattern, "discourse": connectors[0]},
     )
 
 def build_reverse_implication(m: re.Match, surface: str, depth: int) -> Node:
@@ -457,6 +474,83 @@ def build_modal_if_disjunctive(m: re.Match, surface: str, depth: int) -> Node:
     )
 
 
+def build_except(m: re.Match, surface: str, depth: int) -> Node:
+    """'P except when/if Q' or 'P except Q' ≡ ¬Q → P (same shape as unless)."""
+    main, exc = _clean(m.group(1)), _clean(m.group(2))
+    connector = "except when" if re.search(r"(?i)except\s+when\b", m.group(0)) else (
+        "except if" if re.search(r"(?i)except\s+if\b", m.group(0)) else "except"
+    )
+    return Node(
+        type="exception",
+        surface=surface,
+        children=[analyse(main, depth + 1), analyse(exc, depth + 1)],
+        connectors=[connector],
+        recipe="¬({1}) → ({0})",
+        meta={"pattern": "except", "discourse": connector},
+    )
+
+
+def build_provided_that(m: re.Match, surface: str, depth: int) -> Node:
+    """'P provided that Q' / 'P provided Q' / 'P as long as Q' ≡ Q → P.
+
+    The main clause is the consequent; the proviso is a necessary condition
+    (same polarity as 'only if' would give P → Q, but here the surface order
+    is consequent-first: P is allowed when Q holds → Q → P).
+    """
+    cons, ant = _clean(m.group(1)), _clean(m.group(2))
+    raw = m.group(0).lower()
+    if "as long as" in raw:
+        connector = "as long as"
+    elif "provided that" in raw:
+        connector = "provided that"
+    else:
+        connector = "provided"
+    return Node(
+        type="implication",
+        surface=surface,
+        children=[analyse(ant, depth + 1), analyse(cons, depth + 1)],
+        connectors=[connector],
+        recipe="({0}) → ({1})",
+        meta={"pattern": "provided_that", "discourse": connector},
+    )
+
+
+def build_when_reverse(m: re.Match, surface: str, depth: int) -> Node:
+    """'P when Q' (consequent first) → Q → P. Distinct from leading 'When …,'."""
+    cons, ant = _clean(m.group(1)), _clean(m.group(2))
+    return Node(
+        type="implication",
+        surface=surface,
+        children=[analyse(ant, depth + 1), analyse(cons, depth + 1)],
+        connectors=["when"],
+        recipe="({0}) → ({1})",
+        meta={"pattern": "X when Y", "discourse": "when"},
+    )
+
+
+def build_for_example(m: re.Match, surface: str, depth: int) -> Node:
+    """'P, for example Q' / 'P (e.g. Q)' — elaboration, not a separate rule.
+
+    Child 0 is the general claim; child 1+ are illustrative instances.
+    Recipe keeps the general claim as the primary FOL; examples are
+    recoverable via children for atom formalization context.
+    """
+    head, example = _clean(m.group(1)), _clean(m.group(2))
+    # further split multiple examples on ; or ,
+    parts = [_clean(x) for x in re.split(r"\s*;\s*|\s*,\s*(?:and\s+)?", example) if _clean(x)]
+    if not parts:
+        parts = [example]
+    children = [analyse(head, depth + 1)] + [analyse(p, depth + 1) for p in parts]
+    return Node(
+        type="elaboration",
+        surface=surface,
+        children=children,
+        connectors=["for example"],
+        recipe="({0})",  # primary content is the head; examples are context
+        meta={"pattern": "for_example", "discourse": "for example", "n_examples": len(parts)},
+    )
+
+
 def build_need_before(m: re.Match, surface: str, depth: int) -> Node:
     """'You need / You'll need to X before you Y' → X → Y.
 
@@ -502,6 +596,11 @@ _PATTERNS: List[Tuple[str, re.Pattern, Callable]] = [
     # leading "If …, …"  (most common in the corpus)
     ("if_comma",
      re.compile(r"(?i)^if\b\s+(.+?)\s*,\s*(.+)$", re.S),
+     build_implication),
+
+    # leading "When …, …" (temporal/conditional, same shape as if_comma)
+    ("when_comma",
+     re.compile(r"(?i)^when\b\s+(.+?)\s*,\s*(.+)$", re.S),
      build_implication),
 
     # leading "If …" with NEITHER a comma NOR "then" to mark the boundary —
@@ -550,6 +649,33 @@ _PATTERNS: List[Tuple[str, re.Pattern, Callable]] = [
     ("because",
      re.compile(r"(?i)^(.+?)\s+\bbecause\b\s+(.+)$", re.S),
      build_because),
+
+    # "… except when/if …" / "… except …"
+    ("except",
+     re.compile(
+         r"(?i)^(.+?)\s+\bexcept(?:\s+(?:when|if))?\b\s+(.+)$", re.S),
+     build_except),
+
+    # "… provided that …" / "… provided …" / "… as long as …"
+    ("provided_that",
+     re.compile(
+         r"(?i)^(.+?)\s+\b(?:provided\s+that|provided|as\s+long\s+as)\b\s+(.+)$",
+         re.S),
+     build_provided_that),
+
+    # "… when …" (consequent-first temporal/conditional) — after leading If/When
+    # patterns so "When X, Y" is not captured here.
+    ("when_reverse",
+     re.compile(
+         r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+\bwhen\b\s+(.+)$", re.S),
+     build_when_reverse),
+
+    # "…, for example …" / "… e.g. …" — elaboration, not a new conditional
+    ("for_example",
+     re.compile(
+         r"(?i)^(.+?)[,;]?\s+\b(?:for\s+example|e\.g\.?|including)\b[,:]?\s+(.+)$",
+         re.S),
+     build_for_example),
 
     # "… as a result of …"  – treat as causal modifier, keep as single atomic
     # (splitting it usually produces worse chunks than leaving it whole)
@@ -647,35 +773,76 @@ def process_text(text: str) -> List[Node]:
     return trees
 
 
+def _role_for_child(parent: Node, index: int) -> str:
+    """Map (parent.type, child index) → discourse role for atom formalization."""
+    n = len(parent.children)
+    if parent.type == "implication":
+        return "antecedent" if index == 0 else "consequent"
+    if parent.type == "exception":
+        return "main" if index == 0 else "exception"
+    if parent.type == "elaboration":
+        return "general" if index == 0 else "example"
+    if parent.type == "list":
+        return "list_head" if index == 0 and parent.meta.get("head") else "list_item"
+    if parent.type in ("conjunction", "disjunction"):
+        return "conjunct" if parent.type == "conjunction" else "disjunct"
+    if parent.type == "quantified":
+        return "scope"
+    return "child"
+
+
 def trees_to_llm_jobs(trees: List[Node]) -> List[dict]:
     """
     Produce a list of independent LLM jobs.
-    Each job contains:
-      - id
-      - prompt (the atomic clause)
-      - context (parent connectors / type) for better LLM performance
-      - path (so the reconstructor knows where the answer belongs)
+
+    Each job carries discourse context so the atom formalizer knows *how*
+    the clause participates in the parent relation:
+      - parent_type / parent_connectors / discourse  (the relation)
+      - role  (antecedent | consequent | exception | example | …)
+      - path  (for reconstruction)
     """
     jobs = []
     for t_idx, tree in enumerate(trees):
-        def walk(node: Node, path: str, parent_type: str = ""):
+        def walk(
+            node: Node,
+            path: str,
+            parent: Node | None = None,
+            child_index: int = 0,
+        ):
             if node.is_leaf():
+                parent_type = parent.type if parent else ""
+                parent_connectors = list(parent.connectors) if parent else []
+                discourse = (
+                    (parent.meta or {}).get("discourse")
+                    or (parent_connectors[0] if parent_connectors else "")
+                ) if parent else ""
+                role = _role_for_child(parent, child_index) if parent else "root"
                 jobs.append({
                     "id": f"s{t_idx}_{path}",
                     "sentence_index": t_idx,
                     "path": path,
                     "clause": node.surface,
                     "parent_type": parent_type,
+                    "parent_connectors": parent_connectors,
+                    "discourse": discourse,
+                    "role": role,
+                    "pattern": (parent.meta or {}).get("pattern", "") if parent else "",
                     "prompt": (
                         "Translate the following English clause into a formal-logic atom "
                         "(or a tiny formula). Keep quantifiers, negations and predicates. "
                         "Do not add extra implications.\n\n"
+                        f"Discourse: {discourse or 'none'} (role={role})\n"
                         f"Clause: \"{node.surface}\""
                     ),
                 })
             else:
                 for i, child in enumerate(node.children):
-                    walk(child, f"{path}.{i}" if path else str(i), node.type)
+                    walk(
+                        child,
+                        f"{path}.{i}" if path else str(i),
+                        parent=node,
+                        child_index=i,
+                    )
         walk(tree, "")
     return jobs
 

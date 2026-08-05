@@ -1700,6 +1700,15 @@ def build_atom_prompt() -> str:
         "    \"if X then Y\", \"you may Y if X\") → declare BOTH the condition and the",
         "    outcome symbols, and set expr to an implies node. Do NOT reduce such a",
         "    clause to a lone condition ref.",
+        "  • INPUT includes discourse + role from the preprocessor. Honour them:",
+        "      role=antecedent / exception → simple condition (ref / not / comparison);",
+        "        NEVER emit a nested implies on an antecedent leaf.",
+        "      role=consequent → permission/obligation outcome (may_* / must_*).",
+        "      role=example → concrete instance of the parent action (may_* preferred).",
+        "      role=general → generic head; prefer a condition or outcome ref, not implies.",
+        "      discourse=unless|except* → the exception leaf is the negated condition.",
+        "      discourse=before|only if|provided*|as long as|when|if → already structured;",
+        "        emit only your side of the relation.",
         "  • parent_type == \"quantified\" → the outer \"all/every/any/no(body)\" word",
         "    has already been stripped; this clause is the BODY the quantifier",
         "    ranges over (e.g. clause \"the attorneys have to agree on a decision\"",
@@ -1992,6 +2001,10 @@ def _compose_envelope_from_trees(
             # colon-list: prefer the specific example item (last) over a
             # generic head phrase.
             return child_exprs[-1]
+        if node.type == "elaboration":
+            # "P, for example Q": prefer the concrete example (last) when
+            # used as a rule consequent; same heuristic as colon-list.
+            return child_exprs[-1]
         if node.type == "quantified":
             # The atom-level LLM has no notion of GroupDecl/forall/exists, so
             # it can only answer with a plain Expr for the quantified body —
@@ -2129,6 +2142,10 @@ def _raw_formalize_preprocess(
         payload = {
             "clause": job["clause"],
             "parent_type": job.get("parent_type") or "",
+            "parent_connectors": job.get("parent_connectors") or [],
+            "discourse": job.get("discourse") or "",
+            "role": job.get("role") or "root",
+            "pattern": job.get("pattern") or "",
             "sentence_index": job.get("sentence_index"),
             "path": job.get("path"),
         }
