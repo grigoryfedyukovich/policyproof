@@ -1720,7 +1720,10 @@ def build_atom_prompt() -> str:
         "Role (from INPUT) — honour strictly:",
         "  antecedent / exception → emit condition only (kind=condition).",
         "  consequent / example   → emit action only (kind=action).",
-        "  general                → action if it names a decision; else condition.",
+        "  general                → under for-example/list heads: emit NOTHING",
+        "                         (kind=procedure or null fields). The concrete",
+        "                         example leaf carries the real action. Do NOT",
+        '                         turn "make important decisions" into must_*.',
         "  root                   → condition and/or action; relation if self-contained.",
         "",
         "Hard constraints:",
@@ -2051,11 +2054,16 @@ def _compose_envelope_from_trees(
         cond = ans.get("condition")
         act = ans.get("action")
 
-        # Prefer role-appropriate side when both present
+        # Prefer role-appropriate side when both present.
+        # role=general is the generic head of "…, for example …" / colon-list —
+        # it must NOT become a must_* / may_* symbol (that produced
+        # must_make_important_decisions from "make some important decisions").
+        if role in ("general", "list_head"):
+            return None
         if role in ("antecedent", "exception", "main") and cond:
             sid = ensure_condition(cond["label"])
             return _not_ref(sid) if cond.get("polarity") == "negative" else _ref(sid)
-        if role in ("consequent", "example", "general") and act:
+        if role in ("consequent", "example") and act:
             sid = ensure_action(act["label"], act.get("modality") or "may")
             if act.get("modality") == "must_not":
                 return _not_ref(sid)
@@ -2220,13 +2228,41 @@ def _compose_envelope_from_trees(
     # Stash CAR trace on the envelope via a non-schema field stripped later? 
     # Keep only schema fields; callers can log car_trace from answers.
 
+    def _symbol_ids_in_expr(expr: dict | None, out: set[str]) -> None:
+        if not isinstance(expr, dict):
+            return
+        if expr.get("op") == "ref" and expr.get("symbol_id"):
+            out.add(str(expr["symbol_id"]))
+        for v in expr.values():
+            if isinstance(v, dict):
+                _symbol_ids_in_expr(v, out)
+            elif isinstance(v, list):
+                for item in v:
+                    if isinstance(item, dict):
+                        _symbol_ids_in_expr(item, out)
+
+    used_ids: set[str] = set()
+    for rule in rules:
+        for key in ("guard", "assertion"):
+            _symbol_ids_in_expr(rule.get(key), used_ids)
+        for ex in rule.get("exceptions") or []:
+            _symbol_ids_in_expr(ex, used_ids)
+
+    # Keep only symbols referenced by a rule (drops junk like
+    # must_make_important_decisions from elaboration heads).
+    live_decls = [
+        d for d in decls_by_id.values()
+        if d.get("kind") != "symbol"
+        or d.get("symbol_id") in used_ids
+    ]
+
     return {
         "schema_version": "0.2",
         "proposal_id": proposal_id,
         "proposer_id": "arc_bench",
         "document_id": document_id,
         "span_ids": [span_id],
-        "declarations": list(decls_by_id.values()),
+        "declarations": live_decls,
         "rules": rules,
         "ambiguities": [],
         "unsupported_fragments": clean_uf,
