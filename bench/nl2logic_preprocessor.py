@@ -568,7 +568,9 @@ def build_need_before(m: re.Match, surface: str, depth: int) -> Node:
         children=[analyse(ant, depth + 1), analyse(cons, depth + 1)],
         connectors=["need", "before"],
         recipe="({0}) → ({1})",
-        meta={"pattern": "need_before"},
+        # discourse is the logical connective ("before"), not the modal
+        # verb ("need") — jobs and CAR compile on discourse, not connectors[0].
+        meta={"pattern": "need_before", "discourse": "before"},
     )
 
 
@@ -812,10 +814,25 @@ def trees_to_llm_jobs(trees: List[Node]) -> List[dict]:
             if node.is_leaf():
                 parent_type = parent.type if parent else ""
                 parent_connectors = list(parent.connectors) if parent else []
-                discourse = (
-                    (parent.meta or {}).get("discourse")
-                    or (parent_connectors[0] if parent_connectors else "")
-                ) if parent else ""
+                discourse = ""
+                if parent:
+                    discourse = (parent.meta or {}).get("discourse") or ""
+                    if not discourse and parent_connectors:
+                        # Prefer the logical connective over a leading modal.
+                        # e.g. connectors=["need","before"] → "before", not "need".
+                        preferred = (
+                            "before", "unless", "except", "except when",
+                            "except if", "only if", "provided that",
+                            "provided", "as long as", "because", "when",
+                            "if", "then", "or", "and", "for example",
+                        )
+                        lower_map = {c.lower(): c for c in parent_connectors}
+                        for pref in preferred:
+                            if pref in lower_map:
+                                discourse = lower_map[pref]
+                                break
+                        if not discourse:
+                            discourse = parent_connectors[-1]
                 role = _role_for_child(parent, child_index) if parent else "root"
                 jobs.append({
                     "id": f"s{t_idx}_{path}",
