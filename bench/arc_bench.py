@@ -1985,6 +1985,32 @@ def _implies(ant: dict, cons: dict) -> dict:
     return {"op": "implies", "antecedent": ant, "consequent": cons}
 
 
+def _negate_expr(expr: dict) -> dict:
+    """Logical negation of a simple CAR-built Expr (ref / not)."""
+    if not isinstance(expr, dict):
+        return {"op": "not", "arg": expr}
+    if expr.get("op") == "not" and isinstance(expr.get("arg"), dict):
+        return expr["arg"]
+    return {"op": "not", "arg": expr}
+
+
+def _prerequisite_pair(ant: dict, cons: dict) -> dict:
+    """Sufficiency + necessity for 'need X before Y' / 'only if' / 'provided that'.
+
+      ant → cons          (if condition, then permission)
+      ¬ant → ¬cons        (without condition, permission does not hold)
+
+    Packed as a top-level AND so emit_rule_for splits them into two Rules.
+    """
+    return {
+        "op": "and",
+        "args": [
+            _implies(ant, cons),
+            _implies(_negate_expr(ant), _negate_expr(cons)),
+        ],
+    }
+
+
 def _compose_envelope_from_trees(
     *,
     trees: list[Any],
@@ -2112,9 +2138,13 @@ def _compose_envelope_from_trees(
                 (node.meta or {}).get("pattern") or "",
                 node.type,
             )
-            # prerequisite / enables share IF ant THEN cons shape
+            # prerequisite (need…before / only if / provided that): both halves
+            #   ant → cons  and  ¬ant → ¬cons
+            # enables (plain if): sufficiency only
             if rel == "prohibits":
-                return _implies(ant, {"op": "not", "arg": cons} if cons.get("op") != "not" else cons)
+                return _implies(ant, _negate_expr(cons))
+            if rel == "prerequisite":
+                return _prerequisite_pair(ant, cons)
             return _implies(ant, cons)
 
         if node.type == "exception" and len(node.children) >= 2:
@@ -2205,8 +2235,10 @@ def _compose_envelope_from_trees(
                         ant if ans["condition"].get("polarity") == "negative" else _not_ref(cid),
                         cons,
                     )
+                elif rel == "prerequisite":
+                    expr = _prerequisite_pair(ant, cons)
                 else:
-                    # prerequisite / enables / obligation
+                    # enables / obligation — sufficiency only
                     expr = _implies(ant, cons)
                 emit_rule_for(tree, expr)
                 if ans.get("unsupported"):
