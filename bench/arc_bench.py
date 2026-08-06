@@ -1727,9 +1727,12 @@ def build_atom_prompt() -> str:
         "  root                   → condition and/or action; relation if self-contained.",
         "",
         "Hard constraints:",
-        "  • Labels are short, stable English — NOT snake_case ids.",
-        "  • Prefer the same wording across clauses for the same fact",
-        '    (always \"consent obtained\", never alternate \"got consent\" / \"has consent\").',
+        "  • Labels are SHORT (2–5 words), stable English — NOT snake_case ids.",
+        '  • Preferred condition labels: "consent obtained", "age at least 18",',
+        '    "resident in UK". Never long paraphrases.',
+        '  • Preferred action labels: "change child surname", "ask court to decide".',
+        "  • If INPUT.known_labels lists prior labels, REUSE an exact match when the",
+        "    clause refers to the same fact/action — do not invent a synonym.",
         "  • No Expr, no declarations, no symbol_id, no implies nodes.",
         "  • Return ONLY the JSON object.",
     ])
@@ -1780,6 +1783,13 @@ def _canonical_condition_id(label: str) -> str:
     for alias, sid in _CONDITION_ALIASES.items():
         if alias in key or key in alias:
             return sid
+    # Keyword buckets — catch long LLM paraphrases
+    if "consent" in key:
+        return "has_consent"
+    if re.search(r"\b(resident|residence|live in)\b", key):
+        return "is_resident"
+    if re.search(r"\b(mental )?capacity\b", key):
+        return "has_mental_capacity"
     slug = _slug_label(label)
     if not slug.startswith("has_") and not slug.startswith("is_"):
         slug = f"has_{slug}" if slug else "has_condition"
@@ -1794,6 +1804,12 @@ def _canonical_action_id(label: str, modality: str = "may") -> str:
     for alias, sid in _ACTION_ALIASES.items():
         if alias in key or key in alias:
             return sid
+    if re.search(r"\b(surname|family name)\b", key):
+        return "may_change_surname"
+    if re.search(r"\b(court|judge)\b", key) and re.search(
+        r"\b(ask|apply|decide|application)\b", key
+    ):
+        return "may_apply_to_court"
     slug = _slug_label(label)
     mod = (modality or "may").lower()
     if mod == "must_not":
@@ -1962,13 +1978,26 @@ def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
     return enums + rest
 
 
+_SYMBOL_DISPLAY_NAMES: dict[str, str] = {
+    "has_consent": "Has consent",
+    "may_change_surname": "May change surname",
+    "may_apply_to_court": "May apply to court",
+    "is_resident": "Is resident",
+    "has_mental_capacity": "Has mental capacity",
+}
+
+
 def _bool_symbol_decl(symbol_id: str, name: str, description: str, span_id: str) -> dict:
+    display = _SYMBOL_DISPLAY_NAMES.get(symbol_id) or (name.strip()[:60] if name else symbol_id)
+    desc = description
+    if symbol_id in _SYMBOL_DISPLAY_NAMES:
+        desc = f"Whether: {display.lower()}."
     return {
         "kind": "symbol",
         "symbol_id": symbol_id,
-        "name": name,
+        "name": display,
         "sort": {"kind": "Bool"},
-        "description": description,
+        "description": desc,
         "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
     }
 
@@ -2360,17 +2389,37 @@ def _raw_formalize_preprocess(
 
     answers: dict[str, dict[str, Any]] = {}
     atom_prompt = build_atom_prompt()
+    known_condition_labels: list[str] = []
+    known_action_labels: list[str] = []
 
     for job in jobs:
+        role = job.get("role") or "root"
+        # Elaboration / colon-list heads never contribute rules — skip the LLM.
+        if role in ("general", "list_head"):
+            answers[job["id"]] = {
+                "kind": "procedure",
+                "condition": None,
+                "action": None,
+                "relation": None,
+                "declarations": [],
+                "expr": None,
+                "unsupported": None,
+            }
+            print(f"    skip LLM [{job['id']}] role={role} (elaboration/list head)")
+            continue
         payload = {
             "clause": job["clause"],
             "parent_type": job.get("parent_type") or "",
             "parent_connectors": job.get("parent_connectors") or [],
             "discourse": job.get("discourse") or "",
-            "role": job.get("role") or "root",
+            "role": role,
             "pattern": job.get("pattern") or "",
             "sentence_index": job.get("sentence_index"),
             "path": job.get("path"),
+            "known_labels": {
+                "conditions": list(known_condition_labels),
+                "actions": list(known_action_labels),
+            },
         }
         content = _raw_call(
             raw_client,
@@ -2383,10 +2432,14 @@ def _raw_formalize_preprocess(
             call_counter=call_counter,
         )
         try:
-            answers[job["id"]] = _parse_atom_response(content)
+            parsed = _parse_atom_response(content)
         except Exception as exc:
             warn(f"Atom {job['id']} parse failed ({exc}); treating as unsupported")
-            answers[job["id"]] = {
+            parsed = {
+                "kind": "procedure",
+                "condition": None,
+                "action": None,
+                "relation": None,
                 "declarations": [],
                 "expr": None,
                 "unsupported": {
@@ -2394,6 +2447,21 @@ def _raw_formalize_preprocess(
                     "reason": f"atom formalization failed: {exc}",
                 },
             }
+        answers[job["id"]] = parsed
+        if isinstance(parsed.get("condition"), dict):
+            lab = (parsed["condition"].get("label") or "").strip()
+            if lab and lab not in known_condition_labels:
+                known_condition_labels.append(lab)
+        if isinstance(parsed.get("action"), dict):
+            lab = (parsed["action"].get("label") or "").strip()
+            if lab and lab not in known_action_labels:
+                known_action_labels.append(lab)
+
+    if run_dir is not None:
+        (run_dir / "preprocess_car_atoms.json").write_text(
+            json.dumps(answers, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
     composed = _compose_envelope_from_trees(
         trees=trees,
