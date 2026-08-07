@@ -1269,6 +1269,57 @@ def _extract_raw_client(provider: Any) -> Any:
     return target.client
 
 
+def _load_replay_response(replay_dir: Path, trace_label: str) -> str:
+    """Find and return the raw response content for one phase from --replay-dir.
+
+    Two accepted file shapes, checked in this order:
+      1. "*-{trace_label}-response.json" — the exact envelope _raw_call()
+         writes under --trace-dir: {"call", "phase", "response_id",
+         "raw_content"}. This means a PRIOR REAL RUN'S TRACE DIRECTORY can be
+         passed straight to --replay-dir with zero conversion — record once,
+         replay forever. If several match (e.g. two runs merged into one
+         directory), the lexically-last "NN-" prefix wins.
+      2. "{trace_label}.json" — a bare, hand-authored file containing just
+         the response body itself (e.g. {"declarations": [...], "expr": ...}
+         for an atom call, {"premise": ...} for the scenario call). This is
+         the natural format to hand-write a hypothetical LLM answer in.
+
+    Never falls back to a live call on a miss — replay is all-or-nothing so a
+    run never silently mixes replayed and real responses. Exits with a clear
+    error listing what phases the directory actually has instead.
+    """
+    enveloped = sorted(replay_dir.glob(f"*-{trace_label}-response.json"))
+    if enveloped:
+        raw = json.loads(enveloped[-1].read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "raw_content" in raw:
+            return raw["raw_content"]
+        return json.dumps(raw, ensure_ascii=False)
+
+    bare = replay_dir / f"{trace_label}.json"
+    if bare.exists():
+        raw = json.loads(bare.read_text(encoding="utf-8"))
+        # Tolerate someone hand-writing the enveloped shape too.
+        if isinstance(raw, dict) and "raw_content" in raw and set(raw) <= {
+            "call", "phase", "model", "response_id", "raw_content",
+        }:
+            return raw["raw_content"]
+        return json.dumps(raw, ensure_ascii=False)
+
+    available = sorted({
+        p.name.split("-", 1)[1].removesuffix("-response.json")
+        if p.name[:1].isdigit() else p.stem
+        for p in replay_dir.glob("*.json")
+    })
+    sys.exit(
+        f"ERROR: --replay-dir has no response for phase '{trace_label}'\n"
+        f"  looked in:  {replay_dir}\n"
+        f"  for:        *-{trace_label}-response.json  or  {trace_label}.json\n"
+        f"  available:  {', '.join(available) if available else '(no .json files found)'}\n"
+        "Replay mode requires a prerecorded response for every phase this run\n"
+        "needs — it never silently falls back to a live LLM call."
+    )
+
+
 def _raw_call(
     client: Any,
     *,
@@ -1279,6 +1330,7 @@ def _raw_call(
     trace_label: str,
     run_dir: Path | None,
     call_counter: list[int],
+    replay_dir: Path | None = None,
 ) -> str:
     """Make a raw chat completions call and return the response content string.
 
@@ -1286,8 +1338,12 @@ def _raw_call(
     'INPUT:' and the JSON payload. This is identical to what you would paste
     into a fresh model manually for comparison.
 
+    When replay_dir is given, no network call is made at all — the response
+    is read from a prerecorded file instead (see _load_replay_response).
+
     Prints the request and response to the terminal and saves them to
-    run_dir when provided.
+    run_dir when provided (this still happens in replay mode, so a replayed
+    run can itself be traced/re-replayed).
     """
     call_counter[0] += 1
     n = call_counter[0]
@@ -1299,7 +1355,7 @@ def _raw_call(
 
     # ── print request ──────────────────────────────────────────────────────
     subheader(f"LLM request #{n} — {trace_label} (raw, no output_schema)")
-    field("Model",   model)
+    field("Model",   f"{model}  [REPLAYED]" if replay_dir is not None else model)
     field("Message", f"{len(combined)} chars (instructions + INPUT combined)")
     print()
     print("  ── message (exact) ──")
@@ -1317,20 +1373,25 @@ def _raw_call(
             encoding="utf-8",
         )
 
-    # ── call ───────────────────────────────────────────────────────────────
-    response = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "user", "content": combined},
-        ],
-        response_format={"type": "json_object"},
-        timeout=timeout,
-    )
-    content: str = response.choices[0].message.content or ""
+    # ── call (or replay) ─────────────────────────────────────────────────────
+    if replay_dir is not None:
+        content = _load_replay_response(replay_dir, trace_label)
+    else:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "user", "content": combined},
+            ],
+            response_format={"type": "json_object"},
+            timeout=timeout,
+        )
+        content = response.choices[0].message.content or ""
 
     # ── print response ─────────────────────────────────────────────────────
     print()
-    print(f"  ── raw response #{n} — {trace_label} (exact, before parsing) ──")
+    label = f"raw response #{n} — {trace_label}"
+    label += " (REPLAYED, before parsing)" if replay_dir is not None else " (exact, before parsing)"
+    print(f"  ── {label} ──")
     try:
         pretty = json.dumps(json.loads(content), indent=2, ensure_ascii=False)
     except json.JSONDecodeError:
@@ -1342,8 +1403,8 @@ def _raw_call(
     if run_dir is not None:
         (run_dir / f"{n:02d}-{trace_label}-response.json").write_text(
             json.dumps({"call": n, "phase": trace_label,
-                        "response_id": getattr(response, "id", None),
-                        "raw_content": content},
+                        "response_id": None if replay_dir is not None else getattr(response, "id", None),
+                        "raw_content": content, "replayed": replay_dir is not None},
                        indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
@@ -1625,6 +1686,7 @@ def _raw_formalize(
     span_id: str,
     run_dir: Path | None,
     call_counter: list[int],
+    replay_dir: Path | None = None,
 ) -> Any:
     """Call LLM directly (no output_schema) for Phase 1 and parse the result."""
     from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
@@ -1647,6 +1709,7 @@ def _raw_formalize(
         trace_label="formalize",
         run_dir=run_dir,
         call_counter=call_counter,
+        replay_dir=replay_dir,
     )
 
     # Normalize before validation: patch 'fragment'→'text' in unsupported_fragments
@@ -1693,13 +1756,20 @@ def build_atom_prompt() -> str:
         '  "kind": "condition" | "action" | "procedure" | "mixed",',
         '  "condition": null | {',
         '      "label": "<short English fact, positive form>",',
-        '      "polarity": "positive" | "negative"',
+        '      "polarity": "positive" | "negative",',
+        '      "group": null | {',
+        '          "role_label": "<short English role, e.g. \'people with parental',
+        '                          responsibility\', \'joint tenants\', \'directors\'>",',
+        '          "attribute_label": "<short English Bool fact about each member,',
+        '                               e.g. \'has consented\', \'has objected\'>"',
+        "      }",
         "  },",
         '  "action": null | {',
         '      "label": "<short English action/outcome>",',
-        '      "modality": "may" | "must" | "must_not"',
+        '      "modality": "may" | "must" | "must_not",',
+        '      "group": null | { ...same shape as above... }',
         "  },",
-        '  "relation": null | "prerequisite" | "enables" | "prohibits"',
+        '  "relation": null | "necessary" | "enables" | "prohibits"',
         '              | "alternative" | "exception" | "obligation",',
         '  "unsupported": null | {"text": "<clause>", "reason": "<why>"}',
         "}",
@@ -1710,29 +1780,54 @@ def build_atom_prompt() -> str:
         '               e.g. clause \"you cannot get consent\" →',
         '                 {\"label\": \"consent obtained\", \"polarity\": \"negative\"}',
         "  action     — the governed permission / obligation / decision.",
-        '               e.g. \"changing the child\'s surname\" →',
-        '                 {\"label\": \"change child surname\", \"modality\": \"may\"}',
+        '               e.g. \"renewing the business license\" →',
+        '                 {\"label\": \"renew business license\", \"modality\": \"may\"}',
+        "  group      — ONLY set when the condition/action is about an UNFIXED NUMBER",
+        "               of people by role (\"everyone who has parental responsibility\",",
+        "               \"all directors\", \"any joint tenant\"), not a single fixed party",
+        "               (\"the applicant\", \"the landlord\" stay plain — no group). The",
+        "               label/polarity/modality you give still describe the AGGREGATE",
+        "               fact (e.g. label \"everyone with parental responsibility has",
+        "               consented\") — group is extra structure attached to it, not a",
+        "               replacement. Set it on whichever side (condition or action) the",
+        "               quantified role appears — most often condition.",
         "  relation   — ONLY fill when role=root AND the clause itself states a",
         "               full conditional (need X before Y, if X then Y). Otherwise null;",
         "               the tree already carries if/before/unless.",
+        '               "necessary" = X is required for Y but may not be enough on its',
+        '               own (need X before Y, Y only if X). "enables" = X is being',
+        "               treated as sufficient for Y (if X then Y, Y provided that X,",
+        "               Y as long as X, Y because X). Do not use \"necessary\" for a",
+        "               plain if-clause — that overclaims.",
         "  procedure  — forms, URLs, filing steps → kind=procedure, unsupported set.",
         "",
-        "Role (from INPUT) — honour strictly:",
+        "Role (from INPUT) — honour strictly. The preprocessor can hand you any of",
+        "these; treat an unfamiliar one like \"root\" (judge from the clause itself)",
+        "rather than guessing it must be a condition or action:",
         "  antecedent / exception → emit condition only (kind=condition).",
         "  consequent / example   → emit action only (kind=action).",
         "  general                → under for-example/list heads: emit NOTHING",
         "                         (kind=procedure or null fields). The concrete",
         "                         example leaf carries the real action. Do NOT",
         '                         turn "make important decisions" into must_*.',
+        "  scope                  → the BODY a quantifier ranges over (parent sentence",
+        "                         started with all/every/any/no(body) …). This is very",
+        "                         likely a condition or action about the WHOLE group —",
+        "                         strongly consider setting group (see Definitions →",
+        "                         group above) rather than a plain condition/action.",
+        "  list_item / conjunct / disjunct",
+        "                         → one member of an enumerated/and/or list with no",
+        "                         for-example framing. Judge condition vs action from",
+        "                         the clause itself, same as role=root.",
+        "  child                  → generic fallback role; judge from the clause itself.",
         "  root                   → condition and/or action; relation if self-contained.",
         "",
         "Hard constraints:",
         "  • Labels are SHORT (2–5 words), stable English — NOT snake_case ids.",
-        '  • Preferred condition labels: "consent obtained", "age at least 18",',
-        '    "resident in UK". Never long paraphrases.',
-        '  • Preferred action labels: "change child surname", "ask court to decide".',
-        "  • If INPUT.known_labels lists prior labels, REUSE an exact match when the",
-        "    clause refers to the same fact/action — do not invent a synonym.",
+        "  • Prefer the same short wording if INPUT.known_labels already lists a",
+        "    prior label for the same fact/action — do not invent a synonym. The",
+        "    same applies to INPUT.known_labels.groups for role_label.",
+        "  • Do not invent domain-specific jargon; paraphrase the clause tightly.",
         "  • No Expr, no declarations, no symbol_id, no implies nodes.",
         "  • Return ONLY the JSON object.",
     ])
@@ -1740,31 +1835,61 @@ def build_atom_prompt() -> str:
 
 # ── Condition / Action / Relation IR → deterministic PolicyUnit ───────────────
 
-# Synonym buckets: any label that normalizes into a bucket collapses to one id.
-_CONDITION_ALIASES: dict[str, str] = {
-    "consent": "has_consent",
-    "consent obtained": "has_consent",
-    "consent of everyone with parental responsibility": "has_consent",
-    "consent of all parental responsibility holders": "has_consent",
-    "parental responsibility consent": "has_consent",
-    "got consent": "has_consent",
-    "has consent": "has_consent",
-    "can get consent": "has_consent",
-    "obtain consent": "has_consent",
-}
-_ACTION_ALIASES: dict[str, str] = {
-    "change surname": "may_change_surname",
-    "change child surname": "may_change_surname",
-    "change the childs surname": "may_change_surname",
-    "changing the childs surname": "may_change_surname",
-    "changing the child's surname": "may_change_surname",
-    "surname change": "may_change_surname",
-    "ask the court": "may_apply_to_court",
-    "ask court": "may_apply_to_court",
-    "apply to court": "may_apply_to_court",
-    "court decide": "may_apply_to_court",
-    "court to decide": "may_apply_to_court",
-}
+# ---------------------------------------------------------------------------
+# Vocabulary ontology + deterministic normalization
+# ---------------------------------------------------------------------------
+
+_VOCAB_ONTOLOGY_PATHS = (
+    Path(__file__).resolve().parent / "policy_vocab.json",
+    Path(__file__).resolve().parent.parent / "policy_vocab.json",
+    Path.cwd() / "policy_vocab.json",
+    Path.cwd() / "bench" / "policy_vocab.json",
+)
+
+_VOCAB_CACHE: dict | None = None
+
+
+def _load_vocab_ontology(path: Path | None = None) -> dict:
+    """Load domain concept inventory (labels → symbol_id) from JSON."""
+    global _VOCAB_CACHE
+    if path is None and _VOCAB_CACHE is not None:
+        return _VOCAB_CACHE
+    candidates = [path] if path is not None else list(_VOCAB_ONTOLOGY_PATHS)
+    data: dict = {"concepts": {}, "keyword_buckets": {}}
+    for cand in candidates:
+        if cand is None:
+            continue
+        try:
+            if cand.is_file():
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                break
+        except Exception:
+            continue
+    if path is None:
+        _VOCAB_CACHE = data
+    return data
+
+
+def _ontology_label_index(ontology: dict) -> tuple[dict[str, str], dict[str, str], dict]:
+    """Build lowercase-label → symbol_id maps split by role + keyword buckets."""
+    cond: dict[str, str] = {}
+    act: dict[str, str] = {}
+    for sid, meta in (ontology.get("concepts") or {}).items():
+        role = (meta.get("role") or "").lower()
+        target = cond if role == "condition" else act if role == "action" else None
+        if target is None:
+            continue
+        for lab in meta.get("labels") or []:
+            key = re.sub(r"\s+", " ", str(lab).lower().strip())
+            if key:
+                target[key] = sid
+        # also index the symbol_id and display as labels
+        target[sid.lower()] = sid
+        disp = (meta.get("display") or "").lower().strip()
+        if disp:
+            target[disp] = sid
+    buckets = ontology.get("keyword_buckets") or {}
+    return cond, act, buckets
 
 
 def _slug_label(label: str) -> str:
@@ -1774,43 +1899,40 @@ def _slug_label(label: str) -> str:
     return s.strip("_")
 
 
-def _canonical_condition_id(label: str) -> str:
+def _match_label_to_concept(
+    label: str,
+    *,
+    role: str,
+    cond_index: dict[str, str],
+    act_index: dict[str, str],
+    buckets: dict | None = None,  # unused — kept for call-site compat; never keyword-maps
+    modality: str = "may",
+) -> str:
+    """Map label → symbol_id.
+
+    Only uses the *learned/loaded ontology* (exact + soft substring on listed
+    labels). Does **not** apply domain keyword heuristics (no surname→X, no
+    court→Y). Unknown labels get a deterministic slug from the text itself.
+    """
     key = re.sub(r"\s+", " ", (label or "").lower().strip())
     key = key.replace("'", "'").replace("'", "'")
-    if key in _CONDITION_ALIASES:
-        return _CONDITION_ALIASES[key]
-    # soft match: any alias key contained in label or vice versa
-    for alias, sid in _CONDITION_ALIASES.items():
+    index = cond_index if role == "condition" else act_index
+
+    if key in index:
+        return index[key]
+    # Soft: ontology alias contained in label or vice versa (still only listed labels)
+    for alias, sid in index.items():
+        if len(alias) < 4:
+            continue  # avoid tiny accidental hits
         if alias in key or key in alias:
             return sid
-    # Keyword buckets — catch long LLM paraphrases
-    if "consent" in key:
-        return "has_consent"
-    if re.search(r"\b(resident|residence|live in)\b", key):
-        return "is_resident"
-    if re.search(r"\b(mental )?capacity\b", key):
-        return "has_mental_capacity"
-    slug = _slug_label(label)
-    if not slug.startswith("has_") and not slug.startswith("is_"):
-        slug = f"has_{slug}" if slug else "has_condition"
-    return slug[:64]
 
-
-def _canonical_action_id(label: str, modality: str = "may") -> str:
-    key = re.sub(r"\s+", " ", (label or "").lower().strip())
-    key = key.replace("'", "'").replace("'", "'")
-    if key in _ACTION_ALIASES:
-        return _ACTION_ALIASES[key]
-    for alias, sid in _ACTION_ALIASES.items():
-        if alias in key or key in alias:
-            return sid
-    if re.search(r"\b(surname|family name)\b", key):
-        return "may_change_surname"
-    if re.search(r"\b(court|judge)\b", key) and re.search(
-        r"\b(ask|apply|decide|application)\b", key
-    ):
-        return "may_apply_to_court"
+    # Deterministic content slug — no domain table
     slug = _slug_label(label)
+    if role == "condition":
+        if not slug.startswith(("has_", "is_")):
+            slug = f"has_{slug}" if slug else "has_condition"
+        return slug[:64]
     mod = (modality or "may").lower()
     if mod == "must_not":
         prefix = "must_not_"
@@ -1823,24 +1945,453 @@ def _canonical_action_id(label: str, modality: str = "may") -> str:
     return slug[:64]
 
 
+def _canonical_group_id(label: str) -> str:
+    """Deterministic group_id from a role phrase (e.g. 'people with parental
+    responsibility' -> 'people_with_parental_responsibility'). No domain table."""
+    slug = _slug_label(label)
+    return (slug or "group")[:64]
+
+
+def _canonical_attribute_id(label: str) -> str:
+    """Deterministic Bool attribute name scoped to a group (e.g. 'has consented'
+    -> 'has_consented'). No domain table."""
+    slug = _slug_label(label)
+    if not slug.startswith(("has_", "is_")):
+        slug = f"has_{slug}" if slug else "has_attribute"
+    return slug[:64]
+
+
+# Back-compat wrappers used elsewhere in the file
+def _canonical_condition_id(label: str) -> str:
+    ont = _load_vocab_ontology()
+    cond, act, buckets = _ontology_label_index(ont)
+    return _match_label_to_concept(
+        label, role="condition", cond_index=cond, act_index=act, buckets=buckets
+    )
+
+
+def _canonical_action_id(label: str, modality: str = "may") -> str:
+    ont = _load_vocab_ontology()
+    cond, act, buckets = _ontology_label_index(ont)
+    return _match_label_to_concept(
+        label,
+        role="action",
+        cond_index=cond,
+        act_index=act,
+        buckets=buckets,
+        modality=modality,
+    )
+
+
+_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "to", "for", "in", "on", "and", "or", "you",
+    "your", "his", "her", "their", "from", "with", "some", "any", "be",
+    "is", "are", "was", "were", "get", "got", "has", "have", "had",
+})
+
+
+def _label_tokens(label: str) -> frozenset:
+    s = re.sub(r"[^a-z0-9\s]+", " ", (label or "").lower())
+    return frozenset(tok for tok in s.split() if tok and tok not in _STOPWORDS)
+
+
+def _token_jaccard(a: frozenset, b: frozenset) -> float:
+    if not a or not b:
+        return 0.0
+    inter = len(a & b)
+    union = len(a | b)
+    return inter / union if union else 0.0
+
+
+def _normalize_vocabulary(
+    answers: dict,
+    *,
+    ontology_path: Path | None = None,
+    use_embeddings: bool = False,
+) -> dict:
+    """Collapse synonym English labels → one symbol_id *within this run*.
+
+    Order (no domain keyword leakage):
+      1. Provisional id per label = ontology exact/soft hit, else content slug.
+      2. Optional embedding NN only against *ontology* seeds (if any exist).
+      3. In-batch Jaccard clustering within role — merge paraphrases seen together.
+      4. Cluster representative = ontology id if any member has one, else slug of
+         the shortest label in the cluster.
+
+    Returns label→symbol_id; metrics under key "_metrics".
+    """
+    ontology = _load_vocab_ontology(ontology_path)
+    cond_index, act_index, buckets = _ontology_label_index(ontology)
+    known = set(cond_index.values()) | set(act_index.values())
+
+    cond_items: list = []
+    act_items: list = []
+    for _jid, ans in answers.items():
+        if not isinstance(ans, dict):
+            continue
+        c = ans.get("condition")
+        if isinstance(c, dict) and (c.get("label") or "").strip():
+            cond_items.append(c)
+        a = ans.get("action")
+        if isinstance(a, dict) and (a.get("label") or "").strip():
+            act_items.append(a)
+
+    label_to_sid: dict = {}
+    metrics = {
+        "conditions": 0,
+        "actions": 0,
+        "ontology_hits": 0,
+        "novel_slugs": 0,
+        "batch_merges": 0,
+        "embed_hits": 0,
+    }
+
+    def _provisional(label: str, role: str, modality: str = "may") -> str:
+        return _match_label_to_concept(
+            label,
+            role=role,
+            cond_index=cond_index,
+            act_index=act_index,
+            buckets=buckets,
+            modality=modality,
+        )
+
+    for c in cond_items:
+        lab = (c.get("label") or "").strip()
+        sid = _provisional(lab, "condition")
+        metrics["conditions"] += 1
+        if sid in known:
+            metrics["ontology_hits"] += 1
+        else:
+            metrics["novel_slugs"] += 1
+        c["symbol_id"] = sid
+        label_to_sid[lab.lower()] = sid
+
+    for a in act_items:
+        lab = (a.get("label") or "").strip()
+        mod = a.get("modality") or "may"
+        sid = _provisional(lab, "action", mod)
+        metrics["actions"] += 1
+        if sid in known:
+            metrics["ontology_hits"] += 1
+        else:
+            metrics["novel_slugs"] += 1
+        a["symbol_id"] = sid
+        label_to_sid[lab.lower()] = sid
+
+    if use_embeddings and (cond_index or act_index):
+        try:
+            metrics["embed_hits"] = _embedding_link_novel(
+                cond_items, act_items, ontology, label_to_sid
+            )
+        except Exception as exc:
+            warn(f"vocab embedding link skipped: {exc}")
+
+    def _cluster(items: list, role: str) -> int:
+        """Merge items whose labels share Jaccard ≥ 0.5; pick stable rep id."""
+        if len(items) < 2:
+            return 0
+        parent = list(range(len(items)))
+
+        def find(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        def union(i: int, j: int) -> None:
+            ri, rj = find(i), find(j)
+            if ri != rj:
+                parent[rj] = ri
+
+        toks = [_label_tokens(it.get("label") or "") for it in items]
+        merges = 0
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                if _token_jaccard(toks[i], toks[j]) >= 0.5:
+                    if find(i) != find(j):
+                        merges += 1
+                    union(i, j)
+
+        groups: dict[int, list[int]] = {}
+        for i in range(len(items)):
+            groups.setdefault(find(i), []).append(i)
+
+        for members in groups.values():
+            if len(members) < 2 and items[members[0]].get("symbol_id") in known:
+                continue
+            # Representative: prefer ontology id; else slug of shortest label
+            rep = None
+            for mi in members:
+                sid = items[mi].get("symbol_id") or ""
+                if sid in known:
+                    rep = sid
+                    break
+            if rep is None:
+                best = min(members, key=lambda mi: len((items[mi].get("label") or "")))
+                lab = (items[best].get("label") or "").strip()
+                mod = items[best].get("modality") or "may"
+                rep = _provisional(lab, role, mod)
+            for mi in members:
+                items[mi]["symbol_id"] = rep
+                lab = (items[mi].get("label") or "").strip().lower()
+                if lab:
+                    label_to_sid[lab] = rep
+        return merges
+
+    metrics["batch_merges"] += _cluster(cond_items, "condition")
+    metrics["batch_merges"] += _cluster(act_items, "action")
+
+    label_to_sid["_metrics"] = metrics  # type: ignore[assignment]
+    return label_to_sid
+
+
+def _embedding_link_novel(
+    cond_items: list,
+    act_items: list,
+    ontology: dict,
+    label_to_sid: dict,
+) -> int:
+    """Optional local embedding nearest-neighbor for residual novel labels.
+
+    Requires sentence-transformers; no-op if missing. Deterministic given a
+    frozen model: highest cosine above threshold wins.
+    """
+    try:
+        from sentence_transformers import SentenceTransformer  # type: ignore
+        import numpy as np  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError(
+            "sentence-transformers not installed; pass without --vocab-embed"
+        ) from exc
+
+    model = SentenceTransformer("all-MiniLM-L6-v2")
+    concepts = ontology.get("concepts") or {}
+    # Seed one text per concept: display + first labels
+    seed_ids: list[str] = []
+    seed_texts: list[str] = []
+    for sid, meta in concepts.items():
+        parts = [meta.get("display") or sid]
+        parts.extend((meta.get("labels") or [])[:4])
+        seed_ids.append(sid)
+        seed_texts.append(" ; ".join(parts))
+    if not seed_ids:
+        return 0
+    seed_vecs = model.encode(seed_texts, normalize_embeddings=True)
+
+    hits = 0
+    threshold = 0.55
+
+    def _link(items: list, role: str) -> None:
+        nonlocal hits
+        for it in items:
+            sid = it.get("symbol_id") or ""
+            # only relink novel slugs
+            if sid in concepts:
+                continue
+            lab = (it.get("label") or "").strip()
+            if not lab:
+                continue
+            if (concepts.get(sid) or {}).get("role") and (concepts[sid]["role"] != role):
+                continue
+            vec = model.encode([lab], normalize_embeddings=True)[0]
+            scores = seed_vecs @ vec
+            # role filter on candidates
+            best_i, best_s = -1, -1.0
+            for i, cand in enumerate(seed_ids):
+                if (concepts.get(cand) or {}).get("role") != role:
+                    continue
+                if float(scores[i]) > best_s:
+                    best_s = float(scores[i])
+                    best_i = i
+            if best_i >= 0 and best_s >= threshold:
+                new_sid = seed_ids[best_i]
+                it["symbol_id"] = new_sid
+                label_to_sid[lab.lower()] = new_sid
+                hits += 1
+
+    _link(cond_items, "condition")
+    _link(act_items, "action")
+    return hits
+
+
+
+def _resolve_vocab_write_path(ontology_path: Path | None) -> Path:
+    """Prefer explicit path, else first existing search hit, else create next to script."""
+    if ontology_path is not None:
+        return ontology_path
+    for cand in _VOCAB_ONTOLOGY_PATHS:
+        try:
+            if cand.is_file():
+                return cand
+        except Exception:
+            continue
+    return Path(__file__).resolve().parent / "policy_vocab.json"
+
+
+def _role_from_symbol_id(symbol_id: str) -> str:
+    sid = (symbol_id or "").lower()
+    if sid.startswith(("has_", "is_")):
+        return "condition"
+    if sid.startswith(("may_", "must_", "can_")):
+        return "action"
+    return "action"
+
+
+def _learn_vocab_from_answers(
+    answers: dict,
+    *,
+    ontology_path: Path | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Lazy-update policy_vocab.json from this run's CAR labels + resolved ids.
+
+    Policy (safe, monotonic):
+      • Never delete concepts or labels.
+      • If symbol_id already exists → append any new English labels seen.
+      • If symbol_id is novel → create a concept with role inferred from prefix
+        (has_/is_ → condition, may_/must_ → action).
+      • Skip empty labels.
+
+    Returns report: path, added_labels count, new_concepts, details.
+    """
+    global _VOCAB_CACHE
+    path = _resolve_vocab_write_path(ontology_path)
+    ontology = _load_vocab_ontology(path if path.is_file() else None)
+    if ontology_path is not None and path.is_file():
+        ontology = _load_vocab_ontology(path)
+    concepts = dict(ontology.get("concepts") or {})
+    ontology.setdefault(
+        "keyword_buckets",
+        ontology.get("keyword_buckets")
+        or {"condition": {}, "action": {}},
+    )
+
+    added_labels: list = []
+    new_concepts: list = []
+
+    def _ingest(label: str, sid: str, role_hint: str | None) -> None:
+        lab = re.sub(r"\s+", " ", (label or "").strip())
+        if not lab or not sid:
+            return
+        lab_key = lab.lower()
+        role = role_hint or _role_from_symbol_id(sid)
+        if sid not in concepts:
+            concepts[sid] = {
+                "role": role,
+                "display": (lab[:1].upper() + lab[1:]) if lab else sid,
+                "labels": [lab_key],
+                "learned": True,
+            }
+            new_concepts.append(sid)
+            added_labels.append((sid, lab_key))
+            return
+        meta = concepts[sid]
+        labels = [str(x).lower() for x in (meta.get("labels") or [])]
+        if lab_key not in labels and lab_key != sid.lower():
+            labels.append(lab_key)
+            meta["labels"] = labels
+            if not meta.get("role"):
+                meta["role"] = role
+            added_labels.append((sid, lab_key))
+            concepts[sid] = meta
+
+    for _jid, ans in answers.items():
+        if not isinstance(ans, dict):
+            continue
+        c = ans.get("condition")
+        if isinstance(c, dict):
+            _ingest(c.get("label") or "", c.get("symbol_id") or "", "condition")
+        a = ans.get("action")
+        if isinstance(a, dict):
+            _ingest(a.get("label") or "", a.get("symbol_id") or "", "action")
+
+    ontology["concepts"] = concepts
+    ontology.setdefault("version", ontology.get("version") or "0.1")
+    ontology.setdefault(
+        "description",
+        ontology.get("description")
+        or "Lexicon grown from preprocess CAR runs (--vocab-learn).",
+    )
+
+    report = {
+        "path": str(path),
+        "added_labels": len(added_labels),
+        "new_concepts": len(new_concepts),
+        "details_labels": added_labels,
+        "details_concepts": new_concepts,
+        "dry_run": dry_run,
+    }
+    if dry_run or (not added_labels and not new_concepts):
+        return report
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(ontology, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    _VOCAB_CACHE = None
+    return report
+
+
 def _relation_from_discourse(discourse: str, pattern: str, parent_type: str) -> str | None:
-    """Map preprocessor discourse markers → abstract relation kind."""
+    """Map preprocessor discourse markers → abstract relation kind.
+
+    IMPORTANT — "necessary" and "enables" (sufficient) are NOT interchangeable
+    and must not be merged into one bucket:
+      "X before Y" / "Y only if X"  →  X is NECESSARY for Y (¬X → ¬Y).
+        Does NOT license the converse "X is sufficient for Y" — there may be
+        other unstated requirements besides X.
+      "Y provided that X" / "Y as long as X"  →  standardly read as X being
+        SUFFICIENT for Y — treat the same as a plain "if" (single direction
+        X → Y), not as a necessity claim.
+    """
     d = (discourse or "").lower()
     p = (pattern or "").lower()
     pt = (parent_type or "").lower()
     if pt == "exception" or "unless" in d or d.startswith("except"):
         return "exception"
     if "before" in d or p == "need_before":
-        return "prerequisite"
+        return "necessary"
     if "only if" in d:
-        return "prerequisite"  # necessary condition
+        return "necessary"
     if any(x in d for x in ("provided", "as long as")):
-        return "prerequisite"
+        return "enables"  # sufficiency-flavored — see docstring; not a necessity claim
     if "because" in d:
         return "enables"
     if parent_type == "implication" or d in ("if", "when") or "if" in p:
         return "enables"
     return None
+
+
+def _clean_symbol_id_field(value: Any) -> str | None:
+    """Defensive pass-through for an optional model-supplied symbol_id override."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _parse_group_field(raw_group: Any) -> dict | None:
+    """Validate/normalize an optional group sub-object on a condition/action.
+
+    Expected shape: {"role_label": "<short English role phrase>",
+                      "attribute_label": "<short English Bool attribute phrase>"}
+    Both fields required (a group with no attribute, or an attribute with no
+    role, is meaningless) — anything else is dropped rather than guessed at.
+    """
+    if not isinstance(raw_group, dict):
+        return None
+    role_label = str(raw_group.get("role_label") or "").strip()
+    attribute_label = str(raw_group.get("attribute_label") or "").strip()
+    if not role_label or not attribute_label:
+        return None
+    return {
+        "role_label": role_label,
+        "attribute_label": attribute_label,
+        "group_id": _clean_symbol_id_field(raw_group.get("group_id")),
+        "attribute_id": _clean_symbol_id_field(raw_group.get("attribute_id")),
+    }
 
 
 def _parse_atom_response(content: str) -> dict[str, Any]:
@@ -1884,7 +2435,12 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
         pol = (condition.get("polarity") or "positive").lower()
         if pol not in ("positive", "negative"):
             pol = "positive"
-        condition = {"label": condition["label"].strip(), "polarity": pol}
+        condition = {
+            "label": condition["label"].strip(),
+            "polarity": pol,
+            "symbol_id": _clean_symbol_id_field(condition.get("symbol_id")),
+            "group": _parse_group_field(condition.get("group")),
+        }
 
     action = raw.get("action")
     if not isinstance(action, dict):
@@ -1895,13 +2451,18 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
         mod = (action.get("modality") or "may").lower()
         if mod not in ("may", "must", "must_not"):
             mod = "may"
-        action = {"label": action["label"].strip(), "modality": mod}
+        action = {
+            "label": action["label"].strip(),
+            "modality": mod,
+            "symbol_id": _clean_symbol_id_field(action.get("symbol_id")),
+            "group": _parse_group_field(action.get("group")),
+        }
 
     relation = raw.get("relation")
     if relation is not None:
         relation = str(relation).lower().strip()
         if relation not in (
-            "prerequisite", "enables", "prohibits", "alternative",
+            "necessary", "enables", "prohibits", "alternative",
             "exception", "obligation",
         ):
             relation = None
@@ -1978,19 +2539,18 @@ def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
     return enums + rest
 
 
-_SYMBOL_DISPLAY_NAMES: dict[str, str] = {
-    "has_consent": "Has consent",
-    "may_change_surname": "May change surname",
-    "may_apply_to_court": "May apply to court",
-    "is_resident": "Is resident",
-    "has_mental_capacity": "Has mental capacity",
-}
+def _symbol_display_name(symbol_id: str) -> str | None:
+    ont = _load_vocab_ontology()
+    meta = (ont.get("concepts") or {}).get(symbol_id) or {}
+    if meta.get("display"):
+        return str(meta["display"])
+    return None
 
 
 def _bool_symbol_decl(symbol_id: str, name: str, description: str, span_id: str) -> dict:
-    display = _SYMBOL_DISPLAY_NAMES.get(symbol_id) or (name.strip()[:60] if name else symbol_id)
+    display = _symbol_display_name(symbol_id) or (name.strip()[:60] if name else symbol_id)
     desc = description
-    if symbol_id in _SYMBOL_DISPLAY_NAMES:
+    if _symbol_display_name(symbol_id):
         desc = f"Whether: {display.lower()}."
     return {
         "kind": "symbol",
@@ -1998,6 +2558,17 @@ def _bool_symbol_decl(symbol_id: str, name: str, description: str, span_id: str)
         "name": display,
         "sort": {"kind": "Bool"},
         "description": desc,
+        "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
+    }
+
+
+def _group_decl(group_id: str, name: str, attributes: list[str], description: str, span_id: str) -> dict:
+    return {
+        "kind": "group",
+        "group_id": group_id,
+        "name": name.strip()[:60] or group_id,
+        "attributes": list(attributes),
+        "description": description or name,
         "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
     }
 
@@ -2023,21 +2594,18 @@ def _negate_expr(expr: dict) -> dict:
     return {"op": "not", "arg": expr}
 
 
-def _prerequisite_pair(ant: dict, cons: dict) -> dict:
-    """Sufficiency + necessity for 'need X before Y' / 'only if' / 'provided that'.
+def _necessity_implies(ant: dict, cons: dict) -> dict:
+    """ant is a NECESSARY — not necessarily SUFFICIENT — condition for cons.
 
-      ant → cons          (if condition, then permission)
-      ¬ant → ¬cons        (without condition, permission does not hold)
+      ¬ant → ¬cons        (without the condition, the outcome does not hold)
 
-    Packed as a top-level AND so emit_rule_for splits them into two Rules.
+    Deliberately does NOT also assert ant → cons (sufficiency). "You need X
+    before Y" / "Y only if X" only license the necessity direction — there
+    may be other unstated requirements besides X, so X alone reaching Y
+    would be an invented, unsupported claim. Equivalent by contrapositive to
+    "cons → ant" (the outcome being permitted implies the condition held).
     """
-    return {
-        "op": "and",
-        "args": [
-            _implies(ant, cons),
-            _implies(_negate_expr(ant), _negate_expr(cons)),
-        ],
-    }
+    return _implies(_negate_expr(ant), _negate_expr(cons))
 
 
 def _compose_envelope_from_trees(
@@ -2064,8 +2632,41 @@ def _compose_envelope_from_trees(
     # Keep CAR trace for debugging
     car_trace: list[dict] = []
 
-    def ensure_condition(label: str) -> str:
-        sid = _canonical_condition_id(label)
+    def ensure_group(group: dict | None) -> None:
+        """Declare, or merge into, a GroupDecl for a quantified role.
+
+        Attributes are UNIONED across calls sharing the same group_id (not
+        first-wins) — separate clauses commonly quantify the same role over
+        different attributes (e.g. "has_consented" in one sentence,
+        "has_objected" in another), and dropping one would later fail
+        typecheck with "unknown attribute ... for group ...".
+        """
+        if not group:
+            return
+        role_label = (group.get("role_label") or "").strip()
+        attribute_label = (group.get("attribute_label") or "").strip()
+        if not role_label or not attribute_label:
+            return
+        gid = group.get("group_id") or _canonical_group_id(role_label)
+        attr = group.get("attribute_id") or _canonical_attribute_id(attribute_label)
+        existing = decls_by_id.get(gid)
+        if existing and existing.get("kind") == "group":
+            attrs = existing.get("attributes") or []
+            if attr not in attrs:
+                attrs.append(attr)
+            existing["attributes"] = attrs
+        else:
+            decls_by_id[gid] = _group_decl(
+                gid,
+                name=role_label,
+                attributes=[attr],
+                description=f"Everyone who: {role_label}.",
+                span_id=span_id,
+            )
+
+    def ensure_condition(label: str, symbol_id: str | None = None, group: dict | None = None) -> str:
+        ensure_group(group)
+        sid = symbol_id or _canonical_condition_id(label)
         if sid not in decls_by_id:
             decls_by_id[sid] = _bool_symbol_decl(
                 sid,
@@ -2075,8 +2676,11 @@ def _compose_envelope_from_trees(
             )
         return sid
 
-    def ensure_action(label: str, modality: str = "may") -> str:
-        sid = _canonical_action_id(label, modality)
+    def ensure_action(
+        label: str, modality: str = "may", symbol_id: str | None = None, group: dict | None = None,
+    ) -> str:
+        ensure_group(group)
+        sid = symbol_id or _canonical_action_id(label, modality)
         if sid not in decls_by_id:
             decls_by_id[sid] = _bool_symbol_decl(
                 sid,
@@ -2116,24 +2720,24 @@ def _compose_envelope_from_trees(
         if role in ("general", "list_head"):
             return None
         if role in ("antecedent", "exception", "main") and cond:
-            sid = ensure_condition(cond["label"])
+            sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
             return _not_ref(sid) if cond.get("polarity") == "negative" else _ref(sid)
         if role in ("consequent", "example") and act:
-            sid = ensure_action(act["label"], act.get("modality") or "may")
+            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
             if act.get("modality") == "must_not":
                 return _not_ref(sid)
             return _ref(sid)
         if cond and not act:
-            sid = ensure_condition(cond["label"])
+            sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
             return _not_ref(sid) if cond.get("polarity") == "negative" else _ref(sid)
         if act and not cond:
-            sid = ensure_action(act["label"], act.get("modality") or "may")
+            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
             if act.get("modality") == "must_not":
                 return _not_ref(sid)
             return _ref(sid)
         if cond and act:
             # mixed root: prefer action as expression; relation handled above
-            sid = ensure_action(act["label"], act.get("modality") or "may")
+            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
             return _ref(sid)
         return None
 
@@ -2167,13 +2771,12 @@ def _compose_envelope_from_trees(
                 (node.meta or {}).get("pattern") or "",
                 node.type,
             )
-            # prerequisite (need…before / only if / provided that): both halves
-            #   ant → cons  and  ¬ant → ¬cons
-            # enables (plain if): sufficiency only
+            # necessary (need…before / only if): necessity only, ¬ant → ¬cons.
+            # enables (plain if / because / provided that / as long as): sufficiency only.
             if rel == "prohibits":
                 return _implies(ant, _negate_expr(cons))
-            if rel == "prerequisite":
-                return _prerequisite_pair(ant, cons)
+            if rel == "necessary":
+                return _necessity_implies(ant, cons)
             return _implies(ant, cons)
 
         if node.type == "exception" and len(node.children) >= 2:
@@ -2245,12 +2848,24 @@ def _compose_envelope_from_trees(
         # handled when gathering leaves only if parent supplied relation via job
 
     for t_idx, tree in enumerate(trees):
-        # Root self-contained: if leaf with relation field, compile directly
-        if tree.is_leaf():
-            ans = leaf_answer(t_idx, "")
+        # Root self-contained: if leaf with relation field, compile directly.
+        # Also covers a quantified sentence ("All X must Y before Z") whose
+        # single child is itself such a leaf — the child carries role="scope"
+        # and the same relation/condition/action shape as a root leaf, just
+        # one level under the quantified wrapper. Without this, a self-
+        # contained conditional inside a quantified sentence would silently
+        # lose its condition half (gather_expr's generic "quantified" handling
+        # has no visibility into ans["relation"]).
+        leaf = tree
+        leaf_path = ""
+        if tree.type == "quantified" and len(tree.children) == 1 and tree.children[0].is_leaf():
+            leaf = tree.children[0]
+            leaf_path = "0"
+        if leaf.is_leaf():
+            ans = leaf_answer(t_idx, leaf_path)
             if ans.get("relation") and ans.get("condition") and ans.get("action"):
-                cid = ensure_condition(ans["condition"]["label"])
-                aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may")
+                cid = ensure_condition(ans["condition"]["label"], ans["condition"].get("symbol_id"), ans["condition"].get("group"))
+                aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may", ans["action"].get("symbol_id"), ans["action"].get("group"))
                 ant = _not_ref(cid) if ans["condition"].get("polarity") == "negative" else _ref(cid)
                 cons = _ref(aid)
                 rel = ans["relation"]
@@ -2264,8 +2879,8 @@ def _compose_envelope_from_trees(
                         ant if ans["condition"].get("polarity") == "negative" else _not_ref(cid),
                         cons,
                     )
-                elif rel == "prerequisite":
-                    expr = _prerequisite_pair(ant, cons)
+                elif rel == "necessary":
+                    expr = _necessity_implies(ant, cons)
                 else:
                     # enables / obligation — sufficiency only
                     expr = _implies(ant, cons)
@@ -2327,8 +2942,6 @@ def _compose_envelope_from_trees(
         "rules": rules,
         "ambiguities": [],
         "unsupported_fragments": clean_uf,
-        # debug aid — stripped before pydantic if extra=forbid on envelope;
-        # PolicyUnitEnvelope may forbid this. Remove if validation fails.
     }
 
 
@@ -2360,6 +2973,10 @@ def _raw_formalize_preprocess(
     span_id: str,
     run_dir: Path | None,
     call_counter: list[int],
+    replay_dir: Path | None = None,
+    vocab_path: Path | None = None,
+    vocab_embed: bool = False,
+    vocab_learn: bool = False,
 ) -> Any:
     """Phase 1 preprocess mode: split → per-clause LLM → compose envelope."""
     from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
@@ -2391,6 +3008,7 @@ def _raw_formalize_preprocess(
     atom_prompt = build_atom_prompt()
     known_condition_labels: list[str] = []
     known_action_labels: list[str] = []
+    known_group_labels: list[str] = []
 
     for job in jobs:
         role = job.get("role") or "root"
@@ -2407,6 +3025,7 @@ def _raw_formalize_preprocess(
             }
             print(f"    skip LLM [{job['id']}] role={role} (elaboration/list head)")
             continue
+
         payload = {
             "clause": job["clause"],
             "parent_type": job.get("parent_type") or "",
@@ -2419,6 +3038,7 @@ def _raw_formalize_preprocess(
             "known_labels": {
                 "conditions": list(known_condition_labels),
                 "actions": list(known_action_labels),
+                "groups": list(known_group_labels),
             },
         }
         content = _raw_call(
@@ -2430,6 +3050,7 @@ def _raw_formalize_preprocess(
             trace_label=f"atom_{job['id']}",
             run_dir=run_dir,
             call_counter=call_counter,
+            replay_dir=replay_dir,
         )
         try:
             parsed = _parse_atom_response(content)
@@ -2452,20 +3073,76 @@ def _raw_formalize_preprocess(
             lab = (parsed["condition"].get("label") or "").strip()
             if lab and lab not in known_condition_labels:
                 known_condition_labels.append(lab)
+            grp = parsed["condition"].get("group")
+            if isinstance(grp, dict):
+                rlab = (grp.get("role_label") or "").strip()
+                if rlab and rlab not in known_group_labels:
+                    known_group_labels.append(rlab)
         if isinstance(parsed.get("action"), dict):
             lab = (parsed["action"].get("label") or "").strip()
             if lab and lab not in known_action_labels:
                 known_action_labels.append(lab)
+            grp = parsed["action"].get("group")
+            if isinstance(grp, dict):
+                rlab = (grp.get("role_label") or "").strip()
+                if rlab and rlab not in known_group_labels:
+                    known_group_labels.append(rlab)
+
+    # Deterministic vocabulary normalization: synonym labels → one symbol_id
+    vocab_map = _normalize_vocabulary(
+        answers,
+        ontology_path=vocab_path,
+        use_embeddings=vocab_embed,
+    )
+    metrics = {}
+    if isinstance(vocab_map, dict) and "_metrics" in vocab_map:
+        metrics = vocab_map.pop("_metrics") or {}
+    if vocab_map:
+        field(
+            "Vocab normalize",
+            f"{len(vocab_map)} label(s) → symbol_id"
+            + (
+                f"  (ontology={metrics.get('ontology_hits', 0)} "
+                f"novel={metrics.get('novel_slugs', 0)} "
+                f"merge={metrics.get('batch_merges', 0)} "
+                f"embed={metrics.get('embed_hits', 0)})"
+                if metrics else ""
+            ),
+        )
+        for lab, sid in sorted(vocab_map.items()):
+            print(f"      {lab!r:40s} → {sid}")
 
     if run_dir is not None:
         (run_dir / "preprocess_car_atoms.json").write_text(
             json.dumps(answers, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        (run_dir / "preprocess_vocab.json").write_text(
+            json.dumps({"labels": vocab_map, "metrics": metrics}, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    if vocab_learn:
+        learn_report = _learn_vocab_from_answers(
+            answers, ontology_path=vocab_path, dry_run=False
+        )
+        field(
+            "Vocab learn",
+            f"+{learn_report['added_labels']} label(s), "
+            f"+{learn_report['new_concepts']} concept(s) → {learn_report['path']}",
+        )
+        for sid, lab in learn_report.get("details_labels") or []:
+            print(f"      learn {lab!r:40s} → {sid}")
+        if run_dir is not None:
+            (run_dir / "preprocess_vocab_learn.json").write_text(
+                json.dumps(learn_report, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
 
     composed = _compose_envelope_from_trees(
         trees=trees,
         answers=answers,
+        jobs=jobs,
         proposal_id=proposal_id,
         document_id=document_id,
         span_id=span_id,
@@ -2498,6 +3175,7 @@ def _raw_formalize_repair(
     envelope: Any,
     run_dir: Path | None,
     call_counter: list[int],
+    replay_dir: Path | None = None,
 ) -> Any:
     """Optional Phase 1 repair: original paragraph + candidate envelope → fixed envelope."""
     from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
@@ -2517,6 +3195,7 @@ def _raw_formalize_repair(
         trace_label="formalize_repair",
         run_dir=run_dir,
         call_counter=call_counter,
+        replay_dir=replay_dir,
     )
     try:
         raw_dict = json.loads(content)
@@ -2549,6 +3228,7 @@ def _raw_translate_scenario(
     translator_id: str,
     run_dir: Path | None,
     call_counter: list[int],
+    replay_dir: Path | None = None,
 ) -> Any:
     """Phase 2a: scenario → premise Expr (Scenario factor of the entailment)."""
     from app.dsl.ast import Expr  # noqa: PLC0415
@@ -2584,6 +3264,7 @@ def _raw_translate_scenario(
         trace_label="scenario",
         run_dir=run_dir,
         call_counter=call_counter,
+        replay_dir=replay_dir,
     )
 
     try:
@@ -2616,6 +3297,7 @@ def _raw_encode_question(
     translator_id: str,
     run_dir: Path | None,
     call_counter: list[int],
+    replay_dir: Path | None = None,
 ) -> Any:
     """Phase 2b: question → conclusion Expr (Answer(Question) factor)."""
     from app.dsl.ast import Expr  # noqa: PLC0415
@@ -2653,6 +3335,7 @@ def _raw_encode_question(
         trace_label="question",
         run_dir=run_dir,
         call_counter=call_counter,
+        replay_dir=replay_dir,
     )
 
     try:
@@ -2769,10 +3452,56 @@ def main() -> None:
             "plus the composed PolicyUnit JSON back to the LLM for validate/repair."
         ),
     )
+    parser.add_argument(
+        "--vocab",
+        default=None,
+        help=(
+            "Path to policy_vocab.json (domain ontology for label→symbol_id). "
+            "Default: search next to arc_bench.py / cwd / bench/."
+        ),
+    )
+    parser.add_argument(
+        "--vocab-embed",
+        action="store_true",
+        help=(
+            "Optional: use local sentence-transformers (all-MiniLM-L6-v2) to link "
+            "novel labels to ontology concepts. Requires the package installed; "
+            "deterministic given a frozen model."
+        ),
+    )
+    parser.add_argument(
+        "--vocab-learn",
+        action="store_true",
+        help=(
+            "After preprocess formalization, append this run's label→symbol_id "
+            "mappings into policy_vocab.json (lazy lexicon growth). Monotonic: "
+            "never deletes; creates concepts for novel ids. Opt-in so default "
+            "runs stay reproducible."
+        ),
+    )
+    parser.add_argument(
+        "--replay-dir",
+        default=None,
+        help=(
+            "Replay prerecorded responses instead of calling a live LLM — no "
+            "Ollama/network required. Point this at either a prior run's "
+            "--trace-dir output directory (used as-is, zero conversion) or a "
+            "hand-authored directory of '<phase>.json' files, one per phase "
+            "this run needs (e.g. 'formalize.json' for monolithic mode, or "
+            "'atom_s0_0.json', 'atom_s0_1.0.json', ... for preprocess mode, "
+            "plus 'scenario.json' and 'question.json' for Phase 2). A missing "
+            "phase is a hard error — replay never silently falls back to a "
+            "live call."
+        ),
+    )
     args = parser.parse_args()
 
     apply_cli_overrides(args)
-    _check_env()
+    replay_dir: Path | None = Path(args.replay_dir) if args.replay_dir else None
+    if replay_dir is None:
+        _check_env()
+    elif not replay_dir.is_dir():
+        sys.exit(f"ERROR: --replay-dir {replay_dir} is not a directory")
 
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
@@ -2839,16 +3568,29 @@ def main() -> None:
             wrap_print(strip_html(ev), indent="  • ")
 
     # ── build provider ─────────────────────────────────────────────────────────
-    try:
-        settings = LLMSettings.from_env()
-        provider = create_ollama_provider(settings)
-    except (LLMConfigurationError, ValueError) as exc:
+    raw_client: Any = None
+    model_label: str
+    timeout_value: float
+    if replay_dir is not None:
+        header("REPLAY MODE — no LLM provider, reading prerecorded responses")
+        field("Replay dir", str(replay_dir))
         print()
-        err(f"LLM configuration error: {exc}")
-        sys.exit(1)
+        model_label = "(replayed)"
+        timeout_value = 0.0  # unused — _raw_call never reaches the network branch
+    else:
+        try:
+            settings = LLMSettings.from_env()
+            provider = create_ollama_provider(settings)
+        except (LLMConfigurationError, ValueError) as exc:
+            print()
+            err(f"LLM configuration error: {exc}")
+            sys.exit(1)
 
-    print_config(settings)
-    _warn_if_weak_model(settings.model)
+        print_config(settings)
+        _warn_if_weak_model(settings.model)
+        raw_client = _extract_raw_client(provider)
+        model_label = settings.model
+        timeout_value = settings.timeout_seconds
 
     run_dir: Path | None = None
     if not args.no_trace:
@@ -2859,9 +3601,6 @@ def main() -> None:
 
     # Shared state for call numbering across phases
     call_counter: list[int] = [0]
-
-    # Extract the raw SDK client for our bypass calls
-    raw_client = _extract_raw_client(provider)
 
     # ── PHASE 1 — Formalize evidence spans → PolicyModule ─────────────────────
     header("PHASE 1 — Formalize evidence spans → PolicyModule")
@@ -2900,27 +3639,32 @@ def main() -> None:
             print("  Preprocess mode: split → per-clause LLM → compose …")
             envelope = _raw_formalize_preprocess(
                 raw_client=raw_client,
-                model=settings.model,
-                timeout=settings.timeout_seconds,
+                model=model_label,
+                timeout=timeout_value,
                 evidence_text=evidence_text,
                 proposal_id=proposal_id,
                 document_id=norm_doc.document_id,
                 span_id=span_id,
                 run_dir=run_dir,
                 call_counter=call_counter,
+                replay_dir=replay_dir,
+                vocab_path=Path(args.vocab) if args.vocab else None,
+                vocab_embed=bool(args.vocab_embed),
+                vocab_learn=bool(args.vocab_learn),
             )
         else:
             print("  Monolithic mode: sending whole evidence text to LLM …")
             envelope = _raw_formalize(
                 raw_client=raw_client,
-                model=settings.model,
-                timeout=settings.timeout_seconds,
+                model=model_label,
+                timeout=timeout_value,
                 evidence_text=evidence_text,
                 proposal_id=proposal_id,
                 document_id=norm_doc.document_id,
                 span_id=span_id,
                 run_dir=run_dir,
                 call_counter=call_counter,
+                replay_dir=replay_dir,
             )
 
         if args.formalize_repair:
@@ -2928,12 +3672,13 @@ def main() -> None:
             print("  Repair pass: original paragraph + candidate envelope …")
             envelope = _raw_formalize_repair(
                 raw_client=raw_client,
-                model=settings.model,
-                timeout=settings.timeout_seconds,
+                model=model_label,
+                timeout=timeout_value,
                 evidence_text=evidence_text,
                 envelope=envelope,
                 run_dir=run_dir,
                 call_counter=call_counter,
+                replay_dir=replay_dir,
             )
     except Exception as exc:
         err(f"Formalization failed: {exc}")
@@ -3023,13 +3768,14 @@ def main() -> None:
     try:
         premise_envelope = _raw_translate_scenario(
             raw_client=raw_client,
-            model=settings.model,
-            timeout=settings.timeout_seconds,
+            model=model_label,
+            timeout=timeout_value,
             scenario_text=scenario_text,
             module=module,
             translator_id=translator_id,
             run_dir=run_dir,
             call_counter=call_counter,
+            replay_dir=replay_dir,
         )
     except Exception as exc:
         err(f"Scenario encoding failed: {exc}")
@@ -3077,14 +3823,15 @@ def main() -> None:
     try:
         question_envelope = _raw_encode_question(
             raw_client=raw_client,
-            model=settings.model,
-            timeout=settings.timeout_seconds,
+            model=model_label,
+            timeout=timeout_value,
             question_text=question_text,
             module=module,
             outcome_candidates=outcome_candidates,
             translator_id=translator_id,
             run_dir=run_dir,
             call_counter=call_counter,
+            replay_dir=replay_dir,
         )
     except Exception as exc:
         err(f"Question encoding failed: {exc}")
