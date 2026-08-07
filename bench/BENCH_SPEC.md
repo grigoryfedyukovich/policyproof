@@ -1,6 +1,6 @@
 # arc_bench.py — Design Specification
 
-Version: v18  
+Version: v19  
 Script: `bench/arc_bench.py`  
 Scope: single-item terminal experiment runner, no server, no database.
 
@@ -8,42 +8,51 @@ Scope: single-item terminal experiment runner, no server, no database.
 
 ## Purpose
 
-Run one ConditionalQA item end-to-end through a verification pipeline
-that independently reasons from policy conditions and scenario facts to a
-verdict, then compares that verdict against the held-out ground truth
-answer. No server, no database, no ensemble.
+Run one ConditionalQA item end-to-end through a verification pipeline that
+reasons from **policy conditions** and **scenario facts** to a verdict, then
+compares that verdict against the **held-out** ground-truth answer. No server,
+no database, no ensemble.
 
 This is a research harness, not a production endpoint. It deliberately
-auto-accepts Phase 1 output (lint warnings are printed, not fatal) and
-uses a single LLM with no ensemble redundancy — the opposite of the ARc
-paper's production configuration, which uses three LLMs and requires 3/3
-agreement.
+auto-accepts Phase 1 output (lint warnings are printed, not fatal) and uses a
+single LLM with no ensemble redundancy — the opposite of the ARc paper’s
+production configuration (three LLMs, 3/3 agreement).
 
 ---
 
 ## The Core Evaluation Idea
 
-The held-out answer (`"yes"` / `"no"`) in each ConditionalQA item is
-**never sent into the pipeline**. The system reasons independently:
+The held-out answer (`"yes"` / `"no"`) is **never sent into the pipeline**.
+The system reasons independently:
 
 ```
 CONDITIONS text ──► Phase 1 (Formalize) ──► PolicyModule
-                                                  │
+     (evidence / IF-clauses)                      │
+                                                  │  outcome sinks found
+                                                  │  structurally (no LLM)
 SCENARIO text ───► Phase 2 (Translate) ──► Premise facts
-                                                  │
-                                          Phase 3 (Verify)
+     (user situation only)                        │
+                                                  ▼
+                                          Phase 3 (Verify / Z3)
+                                          M ∧ P ⊨ outcome ?
                                                   │
                                                Verdict
+                                            yes / no / abstain
                                                   │
                                     compare against held-out ANSWER
                                        (outside the pipeline)
 ```
 
-A `VALID` verdict means the solver proved the outcome from the premises
-and the policy rules alone. That is the system's independent "yes." If it
-matches the ground truth, the item is a success. If the system says
-`VALID` when the ground truth is `"no"`, that is a false positive — the
-metric the ARc paper calls soundness.
+See also `BENCH_DESIGN.svg` (same flow).
+
+A `VALID` finding means the solver proved the outcome from the premises and
+the policy rules alone. That is the system’s independent “yes.” Matching the
+ground truth is success; `VALID` when the truth is `"no"` is a **false
+positive** (soundness violation).
+
+**Invariant:** question text and gold answer do not enter formalization or
+premise translation. The governed outcome is taken from the PolicyModule’s
+rule graph (sink symbols), not from parsing the question.
 
 ---
 
@@ -52,289 +61,228 @@ metric the ARc paper calls soundness.
 ### Required
 
 | Source | Key | Description |
-|---|---|---|
+|--------|-----|-------------|
 | CLI | `--item` | ConditionalQA item ID, e.g. `dev-2` |
-| CLI | `--base` | Path to `ConditionalQA-master/v1_0/` |
+| CLI | `--base` | Path to ConditionalQA `v1_0/` |
 | `.env` | `POLICYPROOF_LLM_PROVIDER` | Must be `ollama` |
-| `.env` | `OLLAMA_MODEL` | Ollama model tag, e.g. `qwen2.5:14b` |
-| `.env` | `OLLAMA_BASE_URL` | Ollama server URL |
+| `.env` | `OLLAMA_MODEL` | e.g. `qwen2.5:14b` |
+| `.env` | `OLLAMA_BASE_URL` | Ollama OpenAI-compat URL |
 
 ### Optional overrides
 
-| CLI flag | Overrides | Default |
-|---|---|---|
-| `--model NAME` | `OLLAMA_MODEL` | from `.env` |
-| `--llm-timeout N` | `OPENAI_TIMEOUT_SECONDS` | from `.env` |
-| `--split dev\|train` | — | `dev` |
-| `--answer-index N` | — | `0` |
-| `--max-chars N` | — | `10000` |
-| `--solver-timeout-ms N` | — | `3000` |
-| `--trace-dir PATH` | — | `bench/traces` |
-| `--no-trace` | — | tracing on |
+| CLI flag | Meaning | Default |
+|----------|---------|---------|
+| `--model NAME` | Override `OLLAMA_MODEL` | from `.env` |
+| `--llm-timeout N` | Override timeout (s) | from `.env` |
+| `--split dev\|train` | Dataset split | `dev` |
+| `--answer-index N` | Multi-answer branch | `0` |
+| `--max-chars N` | Max evidence chars (Phase 1) | `10000` |
+| `--solver-timeout-ms N` | Z3 timeout | `3000` |
+| `--trace-dir PATH` | Trace root | `bench/traces` |
+| `--no-trace` | Disable tracing | off |
+| `--formalize-mode monolithic\|preprocess` | Phase 1 strategy | `monolithic` |
+| `--formalize-repair` | LLM validate/repair after Phase 1 | off |
+| `--vocab PATH` | `policy_vocab.json` location | auto-search |
+| `--vocab-embed` | Optional embedding link for novel labels | off |
+| `--vocab-learn` | Append this run’s labels into vocab file | off |
+| `--replay-dir PATH` | Replay recorded LLM responses | off |
 
 ---
 
 ## Configuration loading
 
-`.env` is loaded before `argparse` runs, using a pure stdlib parser
-(no `python-dotenv`). Loading order and precedence:
+`.env` is loaded before `argparse` (stdlib parser, no `python-dotenv`):
 
 ```
-real environment variables   (highest priority)
+real environment variables   (highest)
         ↓
-.env file (repo root)
+.env (repo root)
         ↓
-CLI flags --model / --llm-timeout   (write directly into os.environ after load)
+CLI --model / --llm-timeout
         ↓
-script defaults              (lowest priority)
+script defaults              (lowest)
 ```
 
-The script calls `_check_env()` immediately after loading. It exits with a
-copy-paste fix if `POLICYPROOF_LLM_PROVIDER` is missing, set to
-`disabled`, or set to `openai`. The script **only** supports `ollama`.
+`_check_env()` requires `POLICYPROOF_LLM_PROVIDER=ollama` (not `openai` /
+`disabled`).
 
 ---
 
 ## Pipeline
 
-### Phase 0 — Load and print item
+### Phase 0 — Load item
 
 1. Load `{split}.json` and `documents.json` from `--base`.
-2. Find item by `--item` ID; select answer branch `--answer-index`.
-3. Print: scenario, question, answer text, conditions (`IF:` lines),
-   evidence spans, and the resolved LLM config block.
-4. Warn if the model name matches weak patterns (coder variants, sub-10B
-   size hints in the name).
+2. Select item `--item` and answer branch `--answer-index`.
+3. Print scenario, question, gold answer, conditions, evidence spans, LLM config.
+4. Warn on weak model name patterns (coder / very small).
 
-**Output contract:** always succeeds or exits with a clear error message.
+Gold answer is printed for the operator only; it is not passed to later phases.
 
 ---
 
 ### Phase 1 — Formalize conditions → PolicyModule
 
-**Input:** the `evidences` list from the ConditionalQA item. These are
-the annotator-identified source spans that directly support the answer —
-the raw policy conditions text. If `evidences` is empty, falls back to
-the full source document truncated to `--max-chars`.
+**Input:** ConditionalQA `evidences` (annotator spans that support the answer).
+If empty, fall back to the source document truncated to `--max-chars`.
 
-**Why evidence spans, not the full document:** Evidence spans are ~200–
-500 chars vs. 5,000+ chars for the full document. They contain exactly
-the policy provisions the question is about. Sending the full document
-causes the model to produce rules about unrelated sections, and the
-outcome symbol gets lost in noise.
+**Withheld:** question, gold answer, scenario.
 
-**Why no question, no answer:** Phase 1 formalizes the policy, not the
-query. The question and answer are deliberately withheld. This keeps the
-PolicyModule a pure representation of the policy rules, independent of
-any particular query.
+**Why spans, not the full document:** Spans are ~200–500 chars and name the
+relevant provisions. Full documents introduce unrelated rules and bury sinks.
 
-**LLM call:** raw `client.chat.completions.create()` — bypasses
-`PolicyUnitFormalizationService` entirely to prevent `output_schema`
-injection. `output_schema` is an 8,000-char Pydantic JSON schema appended
-to the user payload by the structured-output provider; it contradicts the
-human-readable `BENCH_POLICY_UNIT_PROMPT` and causes small models to
-produce invalid JSON.
+#### Formalize modes (`--formalize-mode`)
 
-**System prompt:** `BENCH_POLICY_UNIT_PROMPT` — specifies the full
-envelope structure, all valid `ExprOp` values, forbidden operators, and
-two concrete worked examples of valid rules.
+| Mode | Behavior |
+|------|----------|
+| `monolithic` | One LLM call on the whole evidence block → PolicyUnitEnvelope |
+| `preprocess` | Split discourse tree → per-clause CAR atoms → vocab normalize → deterministic compose |
 
-**Normalization (`_normalize_raw()`):** applied to the parsed JSON before
-Pydantic validation. Currently patches:
-- `unsupported_fragments[*].fragment` → `text` (model uses wrong key)
+**Preprocess pipeline (detail):**
 
-**Validation:** `PolicyUnitEnvelope.model_validate()`. On failure: prints
-the full raw response and a categorised error summary, then aborts.
+1. `nl2logic_preprocessor`: sentence split + discourse patterns (`need…before`,
+   `if`, `unless`, `for example`, …) → trees / atomic jobs with `role` and
+   `discourse`.
+2. **CAR atoms (LLM):** each leaf emits Condition / Action / Relation English
+   labels only — no `symbol_id`, no nested `Expr` rules.
+3. **Vocabulary normalization (deterministic):**
+   - Map labels via `policy_vocab.json` if present (exact / soft on *listed*
+     labels only).
+   - Else content slug (`has_…` / `may_…` from the words themselves).
+   - In-batch Jaccard clustering merges paraphrases *within this run*.
+   - **No hardcoded domain keywords** (no global `surname→may_change_surname`
+     rules in code). Empty vocab is the default; that avoids test-item leakage.
+4. **Compose:** tree relations + CAR → `implies` rules (prerequisites emit
+   sufficiency *and* necessity halves: `A→B` and `¬A→¬B`).
+5. Optional `--formalize-repair`: paragraph + composed JSON → LLM validate/repair.
 
-**Post-processing:** `diagnose_policy_unit()` converts the validated
-envelope into a `PolicyModule`. Lint diagnostics are printed but not fatal.
+**Optional `--vocab-learn`:** after a successful preprocess run, append this
+run’s `(label → symbol_id)` pairs into `policy_vocab.json` (monotonic: never
+deletes). Opt-in so default runs stay reproducible. Treat learned entries as
+memory of past runs, not as gold ConditionalQA vocabulary.
 
-**Outcome symbol discovery:** After the PolicyModule is built, the script
-identifies the governed outcome by graph analysis — no LLM call, no
-question needed:
+**Validation:** `PolicyUnitEnvelope` / `diagnose_policy_unit` → `PolicyModule`.
+Lint diagnostics print but do not abort by default.
 
-1. Walk every rule; collect every `symbol_id` that appears as a rule
-   consequent.
-2. Drop any symbol that also appears inside a guard or antecedent
-   anywhere in the module (those are intermediate inputs feeding
-   something else).
-3. What remains are **sinks** — symbols nothing else depends on. For a
-   correctly formalized `dev-2`, exactly one sink emerges:
-   `can_change_surname`.
+#### Outcome symbol discovery (structural)
 
-This is the enabling mechanism of the typed DSL: because every rule has
-an explicit `guard` (always-true condition), `antecedent` (input), and
-`consequent` (output) as typed AST nodes, the causal direction is
-machine-readable without any natural language interpretation.
+After the PolicyModule is built, **no LLM and no question**:
 
-**Output contract:** a `PolicyModule` with at least one declaration and
-one rule, or `ABORTED`.
+1. Collect every `symbol_id` appearing as a rule consequent.
+2. Drop any symbol that also appears in a guard or antecedent.
+3. Remaining **sinks** are governed outcomes.
 
----
+If there is exactly one sink, it is the claim conclusion. Multiple sinks may
+be combined (e.g. disjunction of alternative paths) or the first kept with a
+warning — implementation choice should stay explicit in logs.
 
-### Phase 2 — Translate scenario → Premise facts
+This is the engineering payoff of typed rules (`guard` / assertion with
+`implies`) over flat SMT strings.
 
-**Input:** `scenario text only`. The question is withheld. The answer is
-withheld. The conditions are withheld (they were already formalized in
-Phase 1).
-
-**Why scenario only:** Phase 2's job is to express the user's situation
-as concrete variable assignments over the PolicyModule vocabulary — the
-*premise* side of the entailment check. The question would bias the
-translator toward producing a conclusion rather than a premise. The answer
-would trivially reveal the verdict.
-
-**The outcome symbol as conclusion:** The sink symbol identified in Phase
-1 (`can_change_surname`) is used directly as the claim's conclusion. The
-translator does not need to infer what is being asked — it is given the
-outcome symbol and only needs to read the scenario for the premise.
-
-**LLM call:** raw `client.chat.completions.create()` — same bypass as
-Phase 1. Prevents the 4,500-char `output_schema` for `TranslationEnvelope`
-from being injected.
-
-**System prompt:** `BENCH_TRANSLATION_PROMPT` — specifies the envelope
-structure, claim shape, Expr nodes, and the instruction to use only
-`symbol_id` values from `policy_vocabulary`.
-
-**Normalization (`_normalize_raw()`):** patches:
-- `unsupported_fragments[*].fragment` → `text`
-- `claims[*].source_text` filled with scenario text if missing
-
-**Validation:** `TranslationEnvelope.model_validate()`. On failure: prints
-the full raw response and error, then aborts.
-
-**Output contract:** a list of `Claim` objects, or `ABORTED`.
+**Output:** `PolicyModule` with ≥1 declaration and ≥1 rule, or abort.
 
 ---
 
-### Phase 3 — Verify claims → Findings
+### Phase 2 — Translate scenario → Premise
 
-**Input:** the `Claim` list from Phase 2, the `PolicyModule` from Phase 1.
+**Input:** scenario text only.
 
-**Solver call:** `verify_claim(claim, policy_module, timeout_ms)` for each
-claim. Uses Z3 via the repo's `verifier/verification.py`. No LLM is
-involved in this phase.
+**Withheld:** question, gold answer, raw conditions (already formalized).
 
-**Output per claim:**
+**Job:** express the user’s situation as assignments / facts over the
+PolicyModule vocabulary (`premise` Expr). Do not assert outcome sinks from
+mere intent (“I want to change the name” ≠ `may_change_…`).
 
-| Field | Description |
-|---|---|
-| `finding` | One of the seven finding types (see below) |
-| `satisfying` | Variable assignments showing the claim can hold |
-| `counter_ex` | Variable assignments showing the claim can fail |
-| `relevant_rules` | Rules the solver used to reach the verdict |
+**LLM:** raw chat completions (no giant `output_schema` injection).
 
-**Finding taxonomy:**
-
-| Finding | Formal condition | Meaning |
-|---|---|---|
-| `VALID` | `M ∧ P ⊨ C` | Policy proves the outcome from the premises |
-| `INVALID` | `M ∧ P ⊨ ¬C` | Policy disproves the outcome |
-| `SATISFIABLE_BUT_NOT_ENTAILED` | `M ∧ P ⊭ C` and `M ∧ P ⊭ ¬C` | Consistent but not proven — context missing |
-| `IMPOSSIBLE_PREMISES` | `M ⊨ ¬P` | Premises contradict the policy |
-| `TRANSLATION_AMBIGUOUS` | — | Ensemble disagreement; not reachable in this single-LLM script |
-| `NO_TRANSLATION` | No claims produced | Scenario could not be expressed |
-| `TOO_COMPLEX` | Token/timeout limit exceeded | Input too large |
-| `SOLVER_UNKNOWN` | Z3 timeout | Solver gave up |
-| `POLICY_MODEL_INVALID` | Claim/module failed deterministic validation | The premise or conclusion referenced something the module doesn't support (e.g. an undeclared symbol) |
-| `INTERNAL_VALIDATION_ERROR` | Independent recheck failed | Internal consistency safeguard tripped; treat as a bug report |
-
-**Output contract:** one finding per claim, always.
+**Output:** premise Expr (+ optional `unsupported_fragments`), or abort.
 
 ---
 
-### Summary and evaluation
+### Phase 3 — Verify → Finding → Verdict
 
-The verdict is derived from the single claim's `Finding`: `VALID` → yes,
-`INVALID` → no, every other finding → abstain. This distinguishes an
-active wrong commitment (`INVALID` when the truth is "yes") from a safe
-abstain — the two are not scored the same way, since only an active
-commitment is a soundness violation.
+**Input:** PolicyModule (Phase 1), premise (Phase 2), conclusion = structural
+outcome sink(s).
 
-```
-PASS      verdict: yes  —  item <id>   # solver proved yes
-FAIL      verdict: no   —  item <id>   # solver proved no
-DEFERRED  verdict: abstain  —  item <id>   # solver did not commit
-```
+**Solver:** `verify_claim` / Z3 — no LLM.
 
-The verdict is then compared against the held-out answer from the
-dataset:
+| Finding | Meaning |
+|---------|---------|
+| `VALID` | `M ∧ P ⊨ C` |
+| `INVALID` | `M ∧ P ⊨ ¬C` |
+| `SATISFIABLE_BUT_NOT_ENTAILED` | consistent but unproven |
+| `IMPOSSIBLE_PREMISES` | `M ⊨ ¬P` |
+| `NO_TRANSLATION` | no usable premise/claim |
+| `SOLVER_UNKNOWN` / `TOO_COMPLEX` | timeout / size |
+| `POLICY_MODEL_INVALID` | undeclared symbols / bad module |
+| `INTERNAL_VALIDATION_ERROR` | internal consistency failure |
 
-| Verdict | Ground truth | Outcome |
-|---|---|---|
-| PASS (yes) | yes | True positive |
-| PASS (yes) | no | **False positive** — soundness violation |
-| FAIL (no) | no | True negative |
-| FAIL (no) | yes | **False negative** — soundness violation (an active wrong commitment, not a safe abstain) |
-| DEFERRED (abstain) | yes | False negative — costs recall, not soundness |
-| DEFERRED (abstain) | no | True negative |
-| — | anything else | Scoring skipped — ground truth isn't a plain yes/no |
+**Verdict:**
+
+| Finding | Verdict |
+|---------|---------|
+| `VALID` | yes |
+| `INVALID` | no |
+| anything else | abstain |
+
+Then compare to held-out gold **outside** PolicyProof:
+
+| Verdict | Gold | Classification |
+|---------|------|----------------|
+| yes | yes | True positive |
+| yes | no | **False positive** (soundness) |
+| no | no | True negative |
+| no | yes | **False negative** (active wrong commitment) |
+| abstain | yes | Missed recall (not a soundness hit) |
+| abstain | no | True negative (safe) |
+
+---
+
+## Vocabulary & ontology
+
+| Artifact | Role |
+|----------|------|
+| `policy_vocab.json` | Optional lexicon: `concepts` with `role`, `display`, `labels` |
+| Default file | **Empty** `concepts: {}` — no ConditionalQA-specific seeds |
+| In-run clustering | Merges paraphrases among atoms of the **same** item |
+| `--vocab-learn` | Persists labels from a run into the JSON file |
+| `--vocab-embed` | Optional MiniLM link of *novel* labels to existing concepts only |
+
+**Design rule:** code must not contain item-specific keyword → symbol tables
+(e.g. forcing every “court”+“apply” phrase to one gold id). Generalization is
+measured without that leakage; learning is explicit and opt-in.
 
 ---
 
 ## Tracing
 
-Every LLM call writes two files to `bench/traces/<timestamp>_<item>/`:
+Each run under `bench/traces/<timestamp>_<item>/` may include:
 
-```
-01-formalize-request.json    # system prompt + full user payload
-01-formalize-response.json   # raw model output before parsing
-02-translate-request.json
-02-translate-response.json
-```
+- Per-call request/response JSON (formalize / atoms / scenario / …)
+- `preprocess_car_atoms.json`, `preprocess_vocab.json`
+- `preprocess_vocab_learn.json` when `--vocab-learn`
 
-The terminal prints a preview of both (schema fields elided for brevity;
-full copies always in the trace files). Tracing is on by default; disable
-with `--no-trace`.
-
----
-
-## The DSL as enabling mechanism
-
-The typed PolicyDSL — rather than raw SMT-LIB — is what makes outcome
-discovery possible without LLM involvement. In SMT-LIB, a rule is a flat
-`(assert (=> antecedent consequent))` string. There is no machine-readable
-distinction between input and output sides.
-
-In the PolicyDSL, every rule carries an explicit `guard`, `antecedent`,
-and `consequent` as typed AST nodes. This means:
-
-- **Causal direction is machine-readable.** A graph traversal over
-  `consequent` fields identifies what the policy governs. A traversal
-  over `antecedent` fields identifies what it depends on.
-- **Sinks are discoverable deterministically.** No LLM call, no
-  heuristic — just set subtraction over two lists of symbol IDs.
-- **The question is not needed to set up the entailment check.** The
-  outcome symbol comes from the policy structure, not from parsing the
-  question text.
-
-This is the concrete engineering payoff of representing policy as a typed
-AST rather than as free-form logic strings.
+Disable with `--no-trace`.
 
 ---
 
 ## Known limitations
 
-**Single LLM, no ensemble.** The ARc paper uses three LLMs and requires
-3/3 agreement before issuing a `VALID` verdict. This script uses one LLM
-and auto-accepts. A `VALID` finding here is weaker than in the paper.
+- **Single LLM, no ensemble** — weaker than paper 3/3 agreement.
+- **Evidence spans only** — may miss context if annotations are sparse.
+- **Multiple sinks** — needs an explicit policy (disjunction vs first).
+- **No multi-round solver feedback** — single pass.
+- **`--vocab-learn` can memorize errors** — only enable on trusted runs.
+- **Model sensitivity** — prefer ≥14B non-coder instruct models for nested DSL.
 
-**Evidence spans as Phase 1 input.** The paper formalizes the full source
-document across multiple spans with a composition step. This script uses
-only the evidence spans from the item, which are already the relevant
-excerpts. This works well for items with good evidence annotations but
-may miss context for items with sparse evidence.
+---
 
-**Outcome symbol may not be unique.** If the PolicyModule has multiple
-sinks, the script currently uses the first one. A batch runner should
-handle this case explicitly.
+## Related files
 
-**No feedback loop.** The paper demonstrates that three rounds of answer
-revision using solver feedback drives Valid rate from 9% to 46%. This
-script runs a single pass only.
-
-**Model sensitivity.** `qwen2.5:14b` produces correct DSL output on
-simple items but inconsistently captures the outcome variable. `qwen2.5:32b`
-is substantially more reliable. Results at 14B should be treated as
-lower-bound estimates.
+| File | Role |
+|------|------|
+| `bench/arc_bench.py` | Runner |
+| `bench/nl2logic_preprocessor.py` | Discourse split for preprocess mode |
+| `bench/policy_vocab.json` | Optional / learned lexicon |
+| `BENCH_TUTORIAL.md` | Operator guide |
+| `BENCH_DESIGN.svg` | Pipeline diagram |
