@@ -8,33 +8,28 @@ target a single ID so you can pipe its output directly into your tool.
 Usage
 -----
   # print all dev items
-  python extract_conditionalqa.py
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0
 
   # only items that have conditional answers
-  python extract_conditionalqa.py --filter conditional
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --filter conditional
 
   # only items with multiple answers
-  python extract_conditionalqa.py --filter multi
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --filter multi
 
   # only not-answerable items
-  python extract_conditionalqa.py --filter unanswerable
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --filter unanswerable
 
   # a single item by ID
-  python extract_conditionalqa.py --item dev-2
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --item dev-2
 
   # use the train split instead
-  python extract_conditionalqa.py --split train
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --split train
 
   # page through output
-  python extract_conditionalqa.py | less
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 | less
 
   # later: pipe a single item into your tool
-  python extract_conditionalqa.py --item dev-42 | your_tool verify
-
-Paths
------
-  Set BASE below to point at the ConditionalQA-master/v1_0 directory,
-  or pass --base /path/to/v1_0 on the command line.
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --item dev-42 | your_tool verify
 """
 
 import argparse
@@ -44,14 +39,14 @@ import re
 import sys
 import textwrap
 
-
 # ── configuration ─────────────────────────────────────────────────────────────
 
 DEFAULT_BASE = "./ConditionalQA-master/v1_0"
-SEPARATOR    = "─" * 72
+SEPARATOR = "─" * 72
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
+
 
 def strip_html(text: str) -> str:
     """Remove HTML tags and collapse whitespace."""
@@ -62,7 +57,8 @@ def strip_html(text: str) -> str:
 
 def wrap(text: str, width: int = 72, indent: str = "  ") -> str:
     return textwrap.fill(
-        text, width=width,
+        text,
+        width=width,
         initial_indent=indent,
         subsequent_indent=indent,
     )
@@ -125,6 +121,7 @@ def format_item(item: dict, doc_title: str = "") -> str:
 
 # ── loading ───────────────────────────────────────────────────────────────────
 
+
 def load_split(base: str, split: str) -> list:
     path = os.path.join(base, f"{split}.json")
     if not os.path.exists(path):
@@ -146,15 +143,16 @@ def load_docs(base: str) -> dict:
 # ── filtering ─────────────────────────────────────────────────────────────────
 
 FILTERS = {
-    "all":         lambda i: True,
+    "all": lambda i: True,
     "conditional": lambda i: any(len(a[1]) > 0 for a in i["answers"]),
-    "multi":       lambda i: len(i["answers"]) > 1,
-    "unanswerable":lambda i: i["not_answerable"],
-    "answerable":  lambda i: not i["not_answerable"],
+    "multi": lambda i: len(i["answers"]) > 1,
+    "unanswerable": lambda i: i["not_answerable"],
+    "answerable": lambda i: not i["not_answerable"],
 }
 
 
 # ── main ──────────────────────────────────────────────────────────────────────
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -197,7 +195,7 @@ def main():
     args = parser.parse_args()
 
     # load
-    items    = load_split(args.base, args.split)
+    items = load_split(args.base, args.split)
     doc_titles = {} if args.no_docs else load_docs(args.base)
 
     # single-item mode
@@ -210,15 +208,16 @@ def main():
 
     # filtered mode
     predicate = FILTERS[args.filter]
-    selected  = [i for i in items if predicate(i)]
+    selected = [i for i in items if predicate(i)]
 
     if not selected:
         sys.exit(f"No items match filter '{args.filter}' in {args.split} split.")
 
     # summary header
     print(SEPARATOR)
-    print(f"ConditionalQA  |  split: {args.split}  |  "
-          f"filter: {args.filter}  |  {len(selected)} items")
+    print(
+        f"ConditionalQA  |  split: {args.split}  |  filter: {args.filter}  |  {len(selected)} items"
+    )
     print(SEPARATOR)
     print()
 

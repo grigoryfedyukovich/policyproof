@@ -117,36 +117,47 @@ WEAK_SIZE_THRESHOLD_B = 10  # models smaller than ~10B are unreliable on this sc
 # NOTE: "forall"/"exists" are deliberately absent from this list — they are
 # real ExprOp members (see EXPR NODES → Quantifiers below), not hallucinations.
 _HALLUCINATED_OPS = (
-    "len", "list", "in", "iff-then", "if-true", "if",
-    "contains", "all", "any",
+    "len",
+    "list",
+    "in",
+    "iff-then",
+    "if-true",
+    "if",
+    "contains",
+    "all",
+    "any",
 )
 
 # Example JSON shapes for each op group — values are illustrative only.
 _EXPR_EXAMPLES: dict[str, list[str]] = {
-    "ref":     ['{"op": "ref",  "symbol_id": "<symbol_id>"}'],
-    "bool":    [
+    "ref": ['{"op": "ref",  "symbol_id": "<symbol_id>"}'],
+    "bool": [
         '{"op": "bool", "bool_value": true}',
         '{"op": "bool", "bool_value": false}',
     ],
-    "int":     ['{"op": "int",  "int_value": 42}'],
-    "real":    ['{"op": "real", "real_value": {"numerator": 3, "denominator": 4}}'],
-    "enum":    ['{"op": "enum", "enum_id": "<eid>", "enum_member": "<member>"}'],
-    "not":     ['{"op": "not",     "arg": <Expr>}'],
-    "and":     ['{"op": "and",     "args": [<Expr>, <Expr>, ...]}   ← args must be non-empty'],
-    "or":      ['{"op": "or",      "args": [<Expr>, <Expr>, ...]}   ← args must be non-empty'],
+    "int": ['{"op": "int",  "int_value": 42}'],
+    "real": ['{"op": "real", "real_value": {"numerator": 3, "denominator": 4}}'],
+    "enum": ['{"op": "enum", "enum_id": "<eid>", "enum_member": "<member>"}'],
+    "not": ['{"op": "not",     "arg": <Expr>}'],
+    "and": ['{"op": "and",     "args": [<Expr>, <Expr>, ...]}   ← args must be non-empty'],
+    "or": ['{"op": "or",      "args": [<Expr>, <Expr>, ...]}   ← args must be non-empty'],
     "implies": ['{"op": "implies", "antecedent": <Expr>, "consequent": <Expr>}'],
-    "eq":      ['{"op": "eq",  "left": <Expr>, "right": <Expr>}'],
-    "ne":      ['{"op": "ne",  "left": <Expr>, "right": <Expr>}'],
-    "lt":      ['{"op": "lt",  "left": <Expr>, "right": <Expr>}'],
-    "le":      ['{"op": "le",  "left": <Expr>, "right": <Expr>}'],
-    "gt":      ['{"op": "gt",  "left": <Expr>, "right": <Expr>}'],
-    "ge":      ['{"op": "ge",  "left": <Expr>, "right": <Expr>}'],
-    "add":     ['{"op": "add", "args": [<Expr>, <Expr>, ...]}   ← variadic, non-empty'],
-    "sub":     ['{"op": "sub", "left": <Expr>, "right": <Expr>}'],
-    "mul":     ['{"op": "mul", "args": [<Expr>, <Expr>, ...]}   ← variadic, non-empty'],
-    "div":     ['{"op": "div", "left": <Expr>, "right": <Expr>}'],
-    "forall":  ['{"op": "forall", "group_id": "<declared group_id>", "attribute": "<declared attribute>"}   ← TRUE iff EVERY member of that group has the Bool attribute (needs a matching GroupDecl; empty group ⇒ vacuously TRUE)'],
-    "exists":  ['{"op": "exists", "group_id": "<declared group_id>", "attribute": "<declared attribute>"}   ← TRUE iff AT LEAST ONE member of that group has the Bool attribute (needs a matching GroupDecl; empty group ⇒ FALSE)'],
+    "eq": ['{"op": "eq",  "left": <Expr>, "right": <Expr>}'],
+    "ne": ['{"op": "ne",  "left": <Expr>, "right": <Expr>}'],
+    "lt": ['{"op": "lt",  "left": <Expr>, "right": <Expr>}'],
+    "le": ['{"op": "le",  "left": <Expr>, "right": <Expr>}'],
+    "gt": ['{"op": "gt",  "left": <Expr>, "right": <Expr>}'],
+    "ge": ['{"op": "ge",  "left": <Expr>, "right": <Expr>}'],
+    "add": ['{"op": "add", "args": [<Expr>, <Expr>, ...]}   ← variadic, non-empty'],
+    "sub": ['{"op": "sub", "left": <Expr>, "right": <Expr>}'],
+    "mul": ['{"op": "mul", "args": [<Expr>, <Expr>, ...]}   ← variadic, non-empty'],
+    "div": ['{"op": "div", "left": <Expr>, "right": <Expr>}'],
+    "forall": [
+        '{"op": "forall", "group_id": "<declared group_id>", "attribute": "<declared attribute>"}   ← TRUE iff EVERY member of that group has the Bool attribute (needs a matching GroupDecl; empty group ⇒ vacuously TRUE)'
+    ],
+    "exists": [
+        '{"op": "exists", "group_id": "<declared group_id>", "attribute": "<declared attribute>"}   ← TRUE iff AT LEAST ONE member of that group has the Bool attribute (needs a matching GroupDecl; empty group ⇒ FALSE)'
+    ],
 }
 
 
@@ -164,6 +175,7 @@ def _load_ast_types() -> dict[str, Any]:
         SymbolDecl,
         UnsupportedFragment,
     )
+
     return {
         "Ambiguity": Ambiguity,
         "EnumDecl": EnumDecl,
@@ -187,8 +199,14 @@ def _expr_op_groups(ExprOp: Any) -> dict[str, list[Any]]:
     unary = {ExprOp.NOT}
     variadic = {ExprOp.AND, ExprOp.OR, ExprOp.ADD, ExprOp.MUL}
     binary = {
-        ExprOp.EQ, ExprOp.NE, ExprOp.LT, ExprOp.LE,
-        ExprOp.GT, ExprOp.GE, ExprOp.SUB, ExprOp.DIV,
+        ExprOp.EQ,
+        ExprOp.NE,
+        ExprOp.LT,
+        ExprOp.LE,
+        ExprOp.GT,
+        ExprOp.GE,
+        ExprOp.SUB,
+        ExprOp.DIV,
     }
     literals = {ExprOp.REF, ExprOp.BOOL, ExprOp.INT, ExprOp.REAL, ExprOp.ENUM}
     logical = {ExprOp.NOT, ExprOp.AND, ExprOp.OR, ExprOp.IMPLIES}
@@ -217,7 +235,9 @@ def _expr_op_groups(ExprOp: Any) -> dict[str, list[Any]]:
 
 
 def render_expr_nodes_card(
-    *, symbol_id_placeholder: str = "<declared symbol_id>", context: str = "rule",
+    *,
+    symbol_id_placeholder: str = "<declared symbol_id>",
+    context: str = "rule",
 ) -> str:
     """Human-readable EXPR NODES section derived from ExprOp + operation_shape.
 
@@ -241,7 +261,7 @@ def render_expr_nodes_card(
         "═══════════════════════════════════════════════════════════════",
         "EXPR NODES (closed set from the DSL — use EXACTLY these ops and fields)",
         "═══════════════════════════════════════════════════════════════",
-        "Every value is an Expr object with an \"op\" field. Never place raw JSON",
+        'Every value is an Expr object with an "op" field. Never place raw JSON',
         "values (true, false, 0, 42) directly — always wrap them in the",
         "corresponding Expr. Each op uses EXACTLY the fields shown.",
         "",
@@ -257,32 +277,34 @@ def render_expr_nodes_card(
     for key, title in section_titles:
         lines.append(title)
         if key == "quantifiers" and groups[key] and context == "rule":
-            lines.extend([
-                "  forall/exists exist in the DSL but MUST NEVER appear in a rule's",
-                "  guard, exception, or assertion — REJECTED at validation time. A rule",
-                "  is compiled once and reused across many claims, but a group's",
-                "  membership is only known per-claim.",
-                "  For a role with an unfixed number of people ('everyone who has",
-                "  parental responsibility', 'all directors', 'any joint tenant'):",
-                "    1. Declare a GroupDecl for the role (group_id + a Bool attribute).",
-                "    2. ALSO declare an ordinary Bool SymbolDecl for the aggregate fact",
-                '       itself (e.g. "all_have_consented") — THIS is what the rule uses.',
-                "    3. Write the rule entirely in terms of that plain symbol, exactly",
-                "       like any other condition/outcome:",
-                '         {"op":"ref","symbol_id":"all_have_consented"}',
-                '  The forall/exists linkage — asserting "all_have_consented" really',
-                "  does equal FOR ALL members of the group — is established later, per",
-                "  scenario, by the scenario compiler. NEVER write forall/exists here.",
-                "",
-            ])
+            lines.extend(
+                [
+                    "  forall/exists exist in the DSL but MUST NEVER appear in a rule's",
+                    "  guard, exception, or assertion — REJECTED at validation time. A rule",
+                    "  is compiled once and reused across many claims, but a group's",
+                    "  membership is only known per-claim.",
+                    "  For a role with an unfixed number of people ('everyone who has",
+                    "  parental responsibility', 'all directors', 'any joint tenant'):",
+                    "    1. Declare a GroupDecl for the role (group_id + a Bool attribute).",
+                    "    2. ALSO declare an ordinary Bool SymbolDecl for the aggregate fact",
+                    '       itself (e.g. "all_have_consented") — THIS is what the rule uses.',
+                    "    3. Write the rule entirely in terms of that plain symbol, exactly",
+                    "       like any other condition/outcome:",
+                    '         {"op":"ref","symbol_id":"all_have_consented"}',
+                    '  The forall/exists linkage — asserting "all_have_consented" really',
+                    "  does equal FOR ALL members of the group — is established later, per",
+                    "  scenario, by the scenario compiler. NEVER write forall/exists here.",
+                    "",
+                ]
+            )
             continue  # do not print the forall/exists JSON shapes in rule context
         if key == "quantifiers" and groups[key]:
             lines.append("  Use these — do NOT flatten a quantified clause into a single Bool —")
             lines.append("  whenever the text quantifies over a role with an unfixed number of")
             lines.append("  people ('everyone who has parental responsibility', 'all directors',")
             lines.append("  'any joint tenant'), not a single fixed party.")
-            lines.append("  group_id must name a GroupDecl you also emit in \"declarations\";")
-            lines.append("  attribute must be one of that GroupDecl's declared \"attributes\".")
+            lines.append('  group_id must name a GroupDecl you also emit in "declarations";')
+            lines.append('  attribute must be one of that GroupDecl\'s declared "attributes".')
         for op in groups[key]:
             examples = _EXPR_EXAMPLES.get(op.value)
             if examples is None:
@@ -361,176 +383,184 @@ def render_declarations_card() -> str:
 
     sym_req = _field_required(SymbolDecl, "description")
     desc_note = (
-        '"description" is REQUIRED (non-empty string).'
-        if sym_req
-        else '"description" is optional.'
+        '"description" is REQUIRED (non-empty string).' if sym_req else '"description" is optional.'
     )
 
-    return "\n".join([
-        "═══════════════════════════════════════════════════════════════",
-        "DECLARATIONS",
-        "═══════════════════════════════════════════════════════════════",
-        "Declare every symbol, enum type, and group you use in rules.",
-        "Every symbol referenced by a rule MUST appear in declarations.",
-        "Allowed kinds: \"symbol\", \"enum\", \"group\". Do not invent \"alias\" decls —",
-        "that kind is reserved for human-reviewed vocabulary aliases, never for",
-        "formalization output.",
-        "",
-        "Always declare BOTH:",
-        "  • condition symbols (inputs: consent, age, status, …)",
-        "  • at least one outcome/action symbol (the permission or result the",
-        "    policy decides — e.g. may_change_surname, may_apply).",
-        "A module with only condition symbols and no action symbol is incomplete.",
-        "",
-        "── SymbolDecl ──",
-        f'A typed variable. "kind" is always "symbol". {desc_note}',
-        f"Fields ({_field_inventory(SymbolDecl, skip=frozenset({'kind', 'status', 'aliases'}))}):",
-        "  {",
-        '    "kind":        "symbol",',
-        '    "symbol_id":   "has_consent",',
-        '    "name":        "Has consent",',
-        '    "sort":        {"kind": "Bool"},',
-        '    "description": "Whether all parties with parental responsibility have consented.",',
-        '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 45}]',
-        "  }",
-        "",
-        "Sort options (Sort.kind values from the DSL):",
-        *sort_lines,
-        "",
-        "Optional bounds for Int or Real symbols (stringified numbers):",
-        '  "bounds": {"minimum": "0", "maximum": "150"}   — both optional; omit if no bound',
-        "",
-        "── EnumDecl ──",
-        'A named set of values. "kind" is always "enum".',
-        "Members must be non-empty and unique. Declare this BEFORE any SymbolDecl that uses it.",
-        f"Fields ({_field_inventory(EnumDecl, skip=frozenset({'kind'}))}):",
-        "  {",
-        '    "kind":      "enum",',
-        '    "enum_id":   "AgeClass",',
-        '    "name":      "Age class",',
-        '    "members":   ["ADULT", "MINOR", "SENIOR"],',
-        '    "provenance": [{"span_id": "<span_id>", "start": 0, "end": 20}]',
-        "  }",
-        "",
-        "── GroupDecl ──",
-        'A scenario-bounded set of people who share Bool attributes. "kind" is',
-        'always "group". Use this — instead of one hand-rolled symbol per',
-        "person — whenever the text quantifies over a role with an unfixed",
-        "number of members: \"everyone who has parental responsibility\",",
-        '"all directors", "any joint tenant". Do NOT use it for a single fixed',
-        'party ("the applicant", "the landlord") — that stays an ordinary',
-        "SymbolDecl. How many members exist, and each member's attribute",
-        "values, are NOT decided here — they are supplied later per-scenario;",
-        "you are only declaring that the role and its quantified attribute(s)",
-        "exist.",
-        f"Fields ({_field_inventory(GroupDecl, skip=frozenset({'kind', 'status'}))}):",
-        "  {",
-        '    "kind":        "group",',
-        '    "group_id":    "parental_responsibility_holders",',
-        '    "name":        "Holders of parental responsibility",',
-        '    "attributes":  ["has_consented"],',
-        '    "description": "Everyone who has parental responsibility for the child.",',
-        '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 60}]',
-        "  }",
-        "",
-        '"attributes" is a non-empty list of Bool attribute names scoped to this',
-        "group (they are NOT separate SymbolDecls) — never write",
-        '{"op":"ref","symbol_id":"<an attribute name>"}, since an attribute name',
-        "was not declared as its own symbol_id and that reference fails",
-        "validation. IMPORTANT: forall/exists over this group can NEVER appear",
-        "in a RULE — only in a scenario's claim, later. A GroupDecl by itself is",
-        "not enough for the rules you write in THIS response: also declare a",
-        "SEPARATE ordinary Bool SymbolDecl, with its own symbol_id, for the",
-        "aggregate fact (e.g. \"all_have_consented\") and use a plain ref to",
-        "THAT symbol_id in your rules — see EXPR NODES → Quantifiers and",
-        "STAGE 6.F.",
-    ])
+    return "\n".join(
+        [
+            "═══════════════════════════════════════════════════════════════",
+            "DECLARATIONS",
+            "═══════════════════════════════════════════════════════════════",
+            "Declare every symbol, enum type, and group you use in rules.",
+            "Every symbol referenced by a rule MUST appear in declarations.",
+            'Allowed kinds: "symbol", "enum", "group". Do not invent "alias" decls —',
+            "that kind is reserved for human-reviewed vocabulary aliases, never for",
+            "formalization output.",
+            "",
+            "Always declare BOTH:",
+            "  • condition symbols (inputs: consent, age, status, …)",
+            "  • at least one outcome/action symbol (the permission or result the",
+            "    policy decides — e.g. may_change_surname, may_apply).",
+            "A module with only condition symbols and no action symbol is incomplete.",
+            "",
+            "── SymbolDecl ──",
+            f'A typed variable. "kind" is always "symbol". {desc_note}',
+            f"Fields ({_field_inventory(SymbolDecl, skip=frozenset({'kind', 'status', 'aliases'}))}):",
+            "  {",
+            '    "kind":        "symbol",',
+            '    "symbol_id":   "has_consent",',
+            '    "name":        "Has consent",',
+            '    "sort":        {"kind": "Bool"},',
+            '    "description": "Whether all parties with parental responsibility have consented.",',
+            '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 45}]',
+            "  }",
+            "",
+            "Sort options (Sort.kind values from the DSL):",
+            *sort_lines,
+            "",
+            "Optional bounds for Int or Real symbols (stringified numbers):",
+            '  "bounds": {"minimum": "0", "maximum": "150"}   — both optional; omit if no bound',
+            "",
+            "── EnumDecl ──",
+            'A named set of values. "kind" is always "enum".',
+            "Members must be non-empty and unique. Declare this BEFORE any SymbolDecl that uses it.",
+            f"Fields ({_field_inventory(EnumDecl, skip=frozenset({'kind'}))}):",
+            "  {",
+            '    "kind":      "enum",',
+            '    "enum_id":   "AgeClass",',
+            '    "name":      "Age class",',
+            '    "members":   ["ADULT", "MINOR", "SENIOR"],',
+            '    "provenance": [{"span_id": "<span_id>", "start": 0, "end": 20}]',
+            "  }",
+            "",
+            "── GroupDecl ──",
+            'A scenario-bounded set of people who share Bool attributes. "kind" is',
+            'always "group". Use this — instead of one hand-rolled symbol per',
+            "person — whenever the text quantifies over a role with an unfixed",
+            'number of members: "everyone who has parental responsibility",',
+            '"all directors", "any joint tenant". Do NOT use it for a single fixed',
+            'party ("the applicant", "the landlord") — that stays an ordinary',
+            "SymbolDecl. How many members exist, and each member's attribute",
+            "values, are NOT decided here — they are supplied later per-scenario;",
+            "you are only declaring that the role and its quantified attribute(s)",
+            "exist.",
+            f"Fields ({_field_inventory(GroupDecl, skip=frozenset({'kind', 'status'}))}):",
+            "  {",
+            '    "kind":        "group",',
+            '    "group_id":    "parental_responsibility_holders",',
+            '    "name":        "Holders of parental responsibility",',
+            '    "attributes":  ["has_consented"],',
+            '    "description": "Everyone who has parental responsibility for the child.",',
+            '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 60}]',
+            "  }",
+            "",
+            '"attributes" is a non-empty list of Bool attribute names scoped to this',
+            "group (they are NOT separate SymbolDecls) — never write",
+            '{"op":"ref","symbol_id":"<an attribute name>"}, since an attribute name',
+            "was not declared as its own symbol_id and that reference fails",
+            "validation. IMPORTANT: forall/exists over this group can NEVER appear",
+            "in a RULE — only in a scenario's claim, later. A GroupDecl by itself is",
+            "not enough for the rules you write in THIS response: also declare a",
+            "SEPARATE ordinary Bool SymbolDecl, with its own symbol_id, for the",
+            'aggregate fact (e.g. "all_have_consented") and use a plain ref to',
+            "THAT symbol_id in your rules — see EXPR NODES → Quantifiers and",
+            "STAGE 6.F.",
+        ]
+    )
 
 
 def render_rule_card() -> str:
     types = _load_ast_types()
     Rule = types["Rule"]
-    return "\n".join([
-        "═══════════════════════════════════════════════════════════════",
-        "RULES",
-        "═══════════════════════════════════════════════════════════════",
-        f"Fields ({_field_inventory(Rule, skip=frozenset({'review_status', 'author'}))}):",
-        "  {",
-        '    "rule_id":    "r-001",',
-        '    "name":       "Human-readable name",',
-        '    "guard":      <Expr>,        ← activation condition; use {"op":"bool","bool_value":true} if always active',
-        '    "exceptions": [ <Expr>, ...],  ← omit or use [] if no exceptions',
-        '    "assertion":  <Expr>,        ← the logical claim this rule makes',
-        '    "provenance": [{"span_id": "<span_id>", "start": 0, "end": 100}]',
-        "  }",
-        "",
-        "The most common assertion shape is implies:",
-        '  IF <antecedent> THEN <consequent>  →  {"op":"implies","antecedent":<Expr>,"consequent":<Expr>}',
-        "",
-        "OUTCOME SYMBOL (mandatory):",
-        "  The policy regulates some action or permission (e.g. may_change_surname,",
-        "  may_apply, discount_applies). You MUST:",
-        "  1. Declare that action as a Bool SymbolDecl.",
-        "  2. Use a ref to that symbol as the consequent of at least one rule.",
-        "  Do NOT use a bare bool literal as the sole consequent of the only rule",
-        "  (e.g. NOT consent IMPLIES false). That names no governed action and the",
-        "  pipeline cannot verify anything.",
-        "  Prefer positive permission form:",
-        "    has_consent  →  may_change_surname",
-        "    NOT has_consent → may_apply_to_court   (when the text says so)",
-    ])
+    return "\n".join(
+        [
+            "═══════════════════════════════════════════════════════════════",
+            "RULES",
+            "═══════════════════════════════════════════════════════════════",
+            f"Fields ({_field_inventory(Rule, skip=frozenset({'review_status', 'author'}))}):",
+            "  {",
+            '    "rule_id":    "r-001",',
+            '    "name":       "Human-readable name",',
+            '    "guard":      <Expr>,        ← activation condition; use {"op":"bool","bool_value":true} if always active',
+            '    "exceptions": [ <Expr>, ...],  ← omit or use [] if no exceptions',
+            '    "assertion":  <Expr>,        ← the logical claim this rule makes',
+            '    "provenance": [{"span_id": "<span_id>", "start": 0, "end": 100}]',
+            "  }",
+            "",
+            "The most common assertion shape is implies:",
+            '  IF <antecedent> THEN <consequent>  →  {"op":"implies","antecedent":<Expr>,"consequent":<Expr>}',
+            "",
+            "OUTCOME SYMBOL (mandatory):",
+            "  The policy regulates some action or permission (e.g. may_change_surname,",
+            "  may_apply, discount_applies). You MUST:",
+            "  1. Declare that action as a Bool SymbolDecl.",
+            "  2. Use a ref to that symbol as the consequent of at least one rule.",
+            "  Do NOT use a bare bool literal as the sole consequent of the only rule",
+            "  (e.g. NOT consent IMPLIES false). That names no governed action and the",
+            "  pipeline cannot verify anything.",
+            "  Prefer positive permission form:",
+            "    has_consent  →  may_change_surname",
+            "    NOT has_consent → may_apply_to_court   (when the text says so)",
+        ]
+    )
 
 
 def render_ambiguity_card() -> str:
     types = _load_ast_types()
     Ambiguity = types["Ambiguity"]
-    return "\n".join([
-        "═══════════════════════════════════════════════════════════════",
-        "AMBIGUITIES (prefer empty unless the text is genuinely ambiguous)",
-        "═══════════════════════════════════════════════════════════════",
-        f"Fields ({_field_inventory(Ambiguity)}):",
-        "  {",
-        '    "ambiguity_id": "a-001",',
-        '    "message":      "<what is unclear>",',
-        '    "blocking":     true,',
-        '    "provenance":   [{"span_id": "<span_id>", "start": 0, "end": 20}]',
-        "  }",
-    ])
+    return "\n".join(
+        [
+            "═══════════════════════════════════════════════════════════════",
+            "AMBIGUITIES (prefer empty unless the text is genuinely ambiguous)",
+            "═══════════════════════════════════════════════════════════════",
+            f"Fields ({_field_inventory(Ambiguity)}):",
+            "  {",
+            '    "ambiguity_id": "a-001",',
+            '    "message":      "<what is unclear>",',
+            '    "blocking":     true,',
+            '    "provenance":   [{"span_id": "<span_id>", "start": 0, "end": 20}]',
+            "  }",
+        ]
+    )
 
 
 def render_unsupported_fragment_card() -> str:
     types = _load_ast_types()
     UnsupportedFragment = types["UnsupportedFragment"]
-    return "\n".join([
-        "═══════════════════════════════════════════════════════════════",
-        "UNSUPPORTED FRAGMENTS",
-        "═══════════════════════════════════════════════════════════════",
-        "If part of the text cannot be expressed in this schema",
-        "(e.g. procedural steps, free-text references to forms, definitions of",
-        "terms, vague cross-references), put it here instead of omitting it or",
-        "inventing operators. Quantified clauses ('everyone who…', 'all",
-        "directors') ARE expressible — use a GroupDecl with forall/exists",
-        "(see DECLARATIONS and EXPR NODES → Quantifiers) instead of putting",
-        "them here.",
-        f"Fields ({_field_inventory(UnsupportedFragment, skip=frozenset({'provenance'}))}):",
-        '  {"text": "<verbatim text>", "reason": "<why it cannot be expressed>"}',
-        "",
-        'NOT "fragment" — the field name is "text". Do not invent ops outside the',
-        "Expr set above; put untranslatable text here instead.",
-    ])
+    return "\n".join(
+        [
+            "═══════════════════════════════════════════════════════════════",
+            "UNSUPPORTED FRAGMENTS",
+            "═══════════════════════════════════════════════════════════════",
+            "If part of the text cannot be expressed in this schema",
+            "(e.g. procedural steps, free-text references to forms, definitions of",
+            "terms, vague cross-references), put it here instead of omitting it or",
+            "inventing operators. Quantified clauses ('everyone who…', 'all",
+            "directors') ARE expressible — use a GroupDecl with forall/exists",
+            "(see DECLARATIONS and EXPR NODES → Quantifiers) instead of putting",
+            "them here.",
+            f"Fields ({_field_inventory(UnsupportedFragment, skip=frozenset({'provenance'}))}):",
+            '  {"text": "<verbatim text>", "reason": "<why it cannot be expressed>"}',
+            "",
+            'NOT "fragment" — the field name is "text". Do not invent ops outside the',
+            "Expr set above; put untranslatable text here instead.",
+        ]
+    )
 
 
 def render_provenance_card() -> str:
-    return "\n".join([
-        "═══════════════════════════════════════════════════════════════",
-        "PROVENANCE",
-        "═══════════════════════════════════════════════════════════════",
-        "Every SymbolDecl, EnumDecl, and Rule SHOULD carry a provenance list",
-        "pointing back to the span they came from. Use the span_id supplied in",
-        "the input.",
-        '  "provenance": [{"span_id": "<span_id from input>", "start": <int>, "end": <int>}]',
-        "start/end are character offsets within the span text (0-indexed, end >= start).",
-    ])
+    return "\n".join(
+        [
+            "═══════════════════════════════════════════════════════════════",
+            "PROVENANCE",
+            "═══════════════════════════════════════════════════════════════",
+            "Every SymbolDecl, EnumDecl, and Rule SHOULD carry a provenance list",
+            "pointing back to the span they came from. Use the span_id supplied in",
+            "the input.",
+            '  "provenance": [{"span_id": "<span_id from input>", "start": <int>, "end": <int>}]',
+            "start/end are character offsets within the span text (0-indexed, end >= start).",
+        ]
+    )
 
 
 _POLICY_UNIT_WORKED_EXAMPLE = """\
@@ -650,454 +680,465 @@ Policy text: "Seniors (age over 65) may apply for a 40% discount.
 
 def build_policy_unit_prompt() -> str:
     """Formalize prompt: compilation-style reasoning pipeline + AST cards."""
-    return "\n".join([
-        "You are a policy compiler. You translate natural-language policy text into a",
-        "PolicyUnitEnvelope JSON object — a typed intermediate representation that a",
-        "solver can check. Work like a compiler frontend: analyse the source, build",
-        "an intermediate form, then emit the IR. Do not skip stages.",
-        "",
-        "Perform the following stages **in order** (silently — do not write them out).",
-        "Only after stage 8, emit the final JSON object and nothing else.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 1 — SEGMENT THE SOURCE",
-        "═══════════════════════════════════════════════════════════════",
-        "Split the policy text into atomic clauses. Prefer sentence boundaries, but",
-        "also split on semicolons, numbered/bulleted items, and clear 'if/when/unless'",
-        "boundaries so each clause is one idea.",
-        "For each clause note approximate character offsets in the source span",
-        "(0-based start/end) for later provenance.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 2 — CLASSIFY EACH CLAUSE",
-        "═══════════════════════════════════════════════════════════════",
-        "Label every clause with one primary kind:",
-        "  • PERMISSION   — may / can / is allowed / is entitled",
-        "  • OBLIGATION   — must / shall / need to / is required to",
-        "  • PROHIBITION  — must not / may not / cannot / is not allowed",
-        "  • CONDITION    — if / when / provided that / before / unless / except",
-        "  • ALTERNATIVE  — otherwise / if you cannot / failing that",
-        "  • DEFINITION   — means / refers to / includes",
-        "  • PROCEDURE    — use form X / apply online / send to / steps",
-        "  • OTHER        — narrative, examples, non-normative guidance",
-        "PROCEDURE and pure narrative usually become unsupported_fragments later,",
-        "not rules.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 3 — EXTRACT CONDITIONS (inputs)",
-        "═══════════════════════════════════════════════════════════════",
-        "From CONDITION / ALTERNATIVE clauses, and from precondition phrases",
-        "inside other clauses ('before you may…', 'only if…', 'need X to…'):",
-        "  • State the condition as a yes/no fact or a comparison on a quantity.",
-        "  • Give it a stable snake_case symbol_id (e.g. has_consent, age, is_resident).",
-        "  • Prefer Bool for yes/no facts; Int/Real for numeric thresholds; Enum only",
-        "    when the text uses a closed set of named categories.",
-        "  • Note polarity: positive ('has consent') vs negated ('cannot get consent').",
-        "These symbols are INPUTS — they will appear in antecedents, guards, or",
-        "exceptions, not as the final governed action.",
-        "  • Exception: if the condition is quantified over a role with an",
-        "    unfixed number of people ('everyone who has parental",
-        "    responsibility', 'all directors', 'any joint tenant') rather than",
-        "    a single fixed party, do NOT invent one flattened Bool that stands",
-        "    for a single person — declare a GroupDecl for the role AND a plain",
-        "    aggregate Bool symbol for the rule to use (forall/exists never",
-        "    appear in a rule itself). See STAGE 6.F and DECLARATIONS → GroupDecl.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 4 — EXTRACT REGULATED ACTIONS (outputs)",
-        "═══════════════════════════════════════════════════════════════",
-        "From PERMISSION / OBLIGATION / PROHIBITION clauses, identify what the",
-        "policy decides or controls — the action, status, or entitlement:",
-        "  e.g. may_change_surname, must_notify, benefit_payable, application_accepted.",
-        "Each such action becomes a Bool symbol (unless the text clearly assigns a",
-        "numeric result). These symbols are OUTPUTS — they must appear as rule",
-        "consequents (or the thing equated in the consequent).",
-        "If the same underlying goal has several procedural paths (direct vs court,",
-        "online vs post), you may introduce one symbol per path, and optionally a",
-        "shared umbrella symbol (e.g. may_proceed) that each path implies.",
-        "  • Exception: if the obligation is quantified over a role with an",
-        "    unfixed number of people ('all directors have to agree'), see",
-        "    STAGE 6.F — declare a GroupDecl plus a plain aggregate Bool symbol,",
-        "    and use that symbol as the assertion (forall/exists never appear",
-        "    in a rule itself).",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 5 — IDENTIFY ACTORS AND OBJECTS (only if needed)",
-        "═══════════════════════════════════════════════════════════════",
-        "Name roles or objects only when the rules branch on them (applicant vs",
-        "sponsor, child vs adult). If the text is written to a single addressee and",
-        "never branches on role, do not invent actor symbols.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 6 — BIND CLAUSES INTO RULE SKELETONS",
-        "═══════════════════════════════════════════════════════════════",
-        "For each normative clause, draft an English skeleton before coding Expr:",
-        "",
-        "  A. Permission with precondition",
-        "       'You may do Y if X' / 'need X before Y'",
-        "       →  IF X THEN may_Y",
-        "       When the text says Y requires X ('need X before Y', 'only if X'),",
-        "       ALSO encode the necessity half when it is clearly implied:",
-        "       →  IF NOT X THEN NOT may_Y",
-        "       (skip the necessity half only when the text gives an explicit",
-        "       alternative path that still achieves Y without X.)",
-        "",
-        "  B. Alternative path",
-        "       'If you cannot X, you may Z instead'",
-        "       →  IF NOT X THEN may_Z",
-        "",
-        "  C. Obligation",
-        "       'You must Y when X'",
-        "       →  IF X THEN must_Y   (must_Y is still a Bool outcome symbol)",
-        "",
-        "  D. Prohibition",
-        "       'You must not Y if X'",
-        "       →  IF X THEN NOT may_Y",
-        "",
-        "  E. Unconditional permission/obligation",
-        "       →  guard true, assertion may_Y (or must_Y) directly, or",
-        "          IF true THEN may_Y",
-        "",
-        "  F. Quantified condition or action over a role",
-        "       'Everyone who has parental responsibility must consent' /",
-        "       'All directors have to agree' / 'Any joint tenant may object'",
-        "       → forall/exists can NEVER appear in a rule — a rule is compiled",
-        "         once and reused across many scenarios, but a group's",
-        "         membership is only known per-scenario (see EXPR NODES →",
-        "         Quantifiers). Instead:",
-        "         1. Declare a GroupDecl for the role (group_id + the Bool",
-        "            attribute being quantified, e.g. \"has_consented\").",
-        "         2. ALSO declare an ordinary Bool SymbolDecl for the aggregate",
-        "            fact itself (e.g. \"all_have_consented\" for a universal",
-        "            quantifier, \"any_has_objected\" for an existential one) —",
-        "            THIS is what the rule uses, exactly like any other",
-        "            condition or outcome symbol:",
-        "            →  IF all_have_consented THEN may_proceed   (aggregate as input)",
-        "            →  guard true, assertion any_has_objected   (aggregate as outcome)",
-        "         The forall/exists linkage — establishing that",
-        "         \"all_have_consented\" really does equal FOR ALL members of",
-        "         the group — happens later, per scenario, never in the rule.",
-        "       Only reach for a GroupDecl when the count of people is unfixed",
-        "       by the policy itself. A single fixed party ('the applicant',",
-        "       'the landlord') is still just an ordinary Bool SymbolDecl.",
-        "",
-        "Never encode a rule whose only consequent is a bare bool literal",
-        "(IF NOT X THEN false). Always name the governed action as a symbol.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 7 — ALLOCATE DECLARATIONS AND RESIDUALS",
-        "═══════════════════════════════════════════════════════════════",
-        "  • Every symbol used in any rule appears in declarations (EnumDecl before",
-        "    any SymbolDecl that references it; a GroupDecl before any rule uses",
-        "    forall/exists over its group_id).",
-        "  • At least one OUTPUT symbol must exist and appear as a consequent.",
-        "  • Procedural residue (form names, URLs, 'apply online', filing steps)",
-        "    → unsupported_fragments with reason.",
-        "  • Genuinely unclear normative text → ambiguities (rare; prefer a rule).",
-        "  • Attach provenance {span_id, start, end} on each declaration and rule.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 8 — EMIT THE IR (JSON only)",
-        "═══════════════════════════════════════════════════════════════",
-        "Copy proposal_id, proposer_id, document_id, span_ids verbatim from INPUT.",
-        "Emit exactly this top-level shape:",
-        "",
-        "{",
-        '  "schema_version":      "0.2",',
-        '  "proposal_id":         "<copy from input>",',
-        '  "proposer_id":         "<copy from input>",',
-        '  "document_id":         "<copy from input>",',
-        '  "span_ids":            ["<copy from input>"],',
-        '  "declarations":        [ ...EnumDecl, SymbolDecl, or GroupDecl... ],',
-        '  "rules":               [ ...Rule... ],',
-        '  "ambiguities":         [],',
-        '  "unsupported_fragments": []',
-        "}",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "CRITICAL — FIELD NAMING",
-        "═══════════════════════════════════════════════════════════════",
-        "Use snake_case for ALL field names. Never camelCase.",
-        "  ✓  proposal_id  rule_id  span_id  symbol_id  enum_id  bool_value",
-        "     int_value  real_value  enum_member  antecedent  consequent",
-        "  ✗  proposalId  ruleId  spanId  symbolId  enumId  boolValue",
-        "For Expr op 'not', the child field is 'arg' — never 'expr', 'operand', or 'inner'.",
-        "",
-        render_declarations_card(),
-        "",
-        render_rule_card(),
-        "",
-        render_expr_nodes_card(context="rule"),
-        "",
-        render_provenance_card(),
-        "",
-        render_ambiguity_card(),
-        "",
-        render_unsupported_fragment_card(),
-        "",
-        _POLICY_UNIT_WORKED_EXAMPLE.rstrip(),
-        "",
-        "Return ONLY the JSON object — no prose, no markdown fences, no stage notes.",
-    ])
+    return "\n".join(
+        [
+            "You are a policy compiler. You translate natural-language policy text into a",
+            "PolicyUnitEnvelope JSON object — a typed intermediate representation that a",
+            "solver can check. Work like a compiler frontend: analyse the source, build",
+            "an intermediate form, then emit the IR. Do not skip stages.",
+            "",
+            "Perform the following stages **in order** (silently — do not write them out).",
+            "Only after stage 8, emit the final JSON object and nothing else.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 1 — SEGMENT THE SOURCE",
+            "═══════════════════════════════════════════════════════════════",
+            "Split the policy text into atomic clauses. Prefer sentence boundaries, but",
+            "also split on semicolons, numbered/bulleted items, and clear 'if/when/unless'",
+            "boundaries so each clause is one idea.",
+            "For each clause note approximate character offsets in the source span",
+            "(0-based start/end) for later provenance.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 2 — CLASSIFY EACH CLAUSE",
+            "═══════════════════════════════════════════════════════════════",
+            "Label every clause with one primary kind:",
+            "  • PERMISSION   — may / can / is allowed / is entitled",
+            "  • OBLIGATION   — must / shall / need to / is required to",
+            "  • PROHIBITION  — must not / may not / cannot / is not allowed",
+            "  • CONDITION    — if / when / provided that / before / unless / except",
+            "  • ALTERNATIVE  — otherwise / if you cannot / failing that",
+            "  • DEFINITION   — means / refers to / includes",
+            "  • PROCEDURE    — use form X / apply online / send to / steps",
+            "  • OTHER        — narrative, examples, non-normative guidance",
+            "PROCEDURE and pure narrative usually become unsupported_fragments later,",
+            "not rules.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 3 — EXTRACT CONDITIONS (inputs)",
+            "═══════════════════════════════════════════════════════════════",
+            "From CONDITION / ALTERNATIVE clauses, and from precondition phrases",
+            "inside other clauses ('before you may…', 'only if…', 'need X to…'):",
+            "  • State the condition as a yes/no fact or a comparison on a quantity.",
+            "  • Give it a stable snake_case symbol_id (e.g. has_consent, age, is_resident).",
+            "  • Prefer Bool for yes/no facts; Int/Real for numeric thresholds; Enum only",
+            "    when the text uses a closed set of named categories.",
+            "  • Note polarity: positive ('has consent') vs negated ('cannot get consent').",
+            "These symbols are INPUTS — they will appear in antecedents, guards, or",
+            "exceptions, not as the final governed action.",
+            "  • Exception: if the condition is quantified over a role with an",
+            "    unfixed number of people ('everyone who has parental",
+            "    responsibility', 'all directors', 'any joint tenant') rather than",
+            "    a single fixed party, do NOT invent one flattened Bool that stands",
+            "    for a single person — declare a GroupDecl for the role AND a plain",
+            "    aggregate Bool symbol for the rule to use (forall/exists never",
+            "    appear in a rule itself). See STAGE 6.F and DECLARATIONS → GroupDecl.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 4 — EXTRACT REGULATED ACTIONS (outputs)",
+            "═══════════════════════════════════════════════════════════════",
+            "From PERMISSION / OBLIGATION / PROHIBITION clauses, identify what the",
+            "policy decides or controls — the action, status, or entitlement:",
+            "  e.g. may_change_surname, must_notify, benefit_payable, application_accepted.",
+            "Each such action becomes a Bool symbol (unless the text clearly assigns a",
+            "numeric result). These symbols are OUTPUTS — they must appear as rule",
+            "consequents (or the thing equated in the consequent).",
+            "If the same underlying goal has several procedural paths (direct vs court,",
+            "online vs post), you may introduce one symbol per path, and optionally a",
+            "shared umbrella symbol (e.g. may_proceed) that each path implies.",
+            "  • Exception: if the obligation is quantified over a role with an",
+            "    unfixed number of people ('all directors have to agree'), see",
+            "    STAGE 6.F — declare a GroupDecl plus a plain aggregate Bool symbol,",
+            "    and use that symbol as the assertion (forall/exists never appear",
+            "    in a rule itself).",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 5 — IDENTIFY ACTORS AND OBJECTS (only if needed)",
+            "═══════════════════════════════════════════════════════════════",
+            "Name roles or objects only when the rules branch on them (applicant vs",
+            "sponsor, child vs adult). If the text is written to a single addressee and",
+            "never branches on role, do not invent actor symbols.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 6 — BIND CLAUSES INTO RULE SKELETONS",
+            "═══════════════════════════════════════════════════════════════",
+            "For each normative clause, draft an English skeleton before coding Expr:",
+            "",
+            "  A. Permission with precondition",
+            "       'You may do Y if X' / 'need X before Y'",
+            "       →  IF X THEN may_Y",
+            "       When the text says Y requires X ('need X before Y', 'only if X'),",
+            "       ALSO encode the necessity half when it is clearly implied:",
+            "       →  IF NOT X THEN NOT may_Y",
+            "       (skip the necessity half only when the text gives an explicit",
+            "       alternative path that still achieves Y without X.)",
+            "",
+            "  B. Alternative path",
+            "       'If you cannot X, you may Z instead'",
+            "       →  IF NOT X THEN may_Z",
+            "",
+            "  C. Obligation",
+            "       'You must Y when X'",
+            "       →  IF X THEN must_Y   (must_Y is still a Bool outcome symbol)",
+            "",
+            "  D. Prohibition",
+            "       'You must not Y if X'",
+            "       →  IF X THEN NOT may_Y",
+            "",
+            "  E. Unconditional permission/obligation",
+            "       →  guard true, assertion may_Y (or must_Y) directly, or",
+            "          IF true THEN may_Y",
+            "",
+            "  F. Quantified condition or action over a role",
+            "       'Everyone who has parental responsibility must consent' /",
+            "       'All directors have to agree' / 'Any joint tenant may object'",
+            "       → forall/exists can NEVER appear in a rule — a rule is compiled",
+            "         once and reused across many scenarios, but a group's",
+            "         membership is only known per-scenario (see EXPR NODES →",
+            "         Quantifiers). Instead:",
+            "         1. Declare a GroupDecl for the role (group_id + the Bool",
+            '            attribute being quantified, e.g. "has_consented").',
+            "         2. ALSO declare an ordinary Bool SymbolDecl for the aggregate",
+            '            fact itself (e.g. "all_have_consented" for a universal',
+            '            quantifier, "any_has_objected" for an existential one) —',
+            "            THIS is what the rule uses, exactly like any other",
+            "            condition or outcome symbol:",
+            "            →  IF all_have_consented THEN may_proceed   (aggregate as input)",
+            "            →  guard true, assertion any_has_objected   (aggregate as outcome)",
+            "         The forall/exists linkage — establishing that",
+            '         "all_have_consented" really does equal FOR ALL members of',
+            "         the group — happens later, per scenario, never in the rule.",
+            "       Only reach for a GroupDecl when the count of people is unfixed",
+            "       by the policy itself. A single fixed party ('the applicant',",
+            "       'the landlord') is still just an ordinary Bool SymbolDecl.",
+            "",
+            "Never encode a rule whose only consequent is a bare bool literal",
+            "(IF NOT X THEN false). Always name the governed action as a symbol.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 7 — ALLOCATE DECLARATIONS AND RESIDUALS",
+            "═══════════════════════════════════════════════════════════════",
+            "  • Every symbol used in any rule appears in declarations (EnumDecl before",
+            "    any SymbolDecl that references it; a GroupDecl before any rule uses",
+            "    forall/exists over its group_id).",
+            "  • At least one OUTPUT symbol must exist and appear as a consequent.",
+            "  • Procedural residue (form names, URLs, 'apply online', filing steps)",
+            "    → unsupported_fragments with reason.",
+            "  • Genuinely unclear normative text → ambiguities (rare; prefer a rule).",
+            "  • Attach provenance {span_id, start, end} on each declaration and rule.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 8 — EMIT THE IR (JSON only)",
+            "═══════════════════════════════════════════════════════════════",
+            "Copy proposal_id, proposer_id, document_id, span_ids verbatim from INPUT.",
+            "Emit exactly this top-level shape:",
+            "",
+            "{",
+            '  "schema_version":      "0.2",',
+            '  "proposal_id":         "<copy from input>",',
+            '  "proposer_id":         "<copy from input>",',
+            '  "document_id":         "<copy from input>",',
+            '  "span_ids":            ["<copy from input>"],',
+            '  "declarations":        [ ...EnumDecl, SymbolDecl, or GroupDecl... ],',
+            '  "rules":               [ ...Rule... ],',
+            '  "ambiguities":         [],',
+            '  "unsupported_fragments": []',
+            "}",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "CRITICAL — FIELD NAMING",
+            "═══════════════════════════════════════════════════════════════",
+            "Use snake_case for ALL field names. Never camelCase.",
+            "  ✓  proposal_id  rule_id  span_id  symbol_id  enum_id  bool_value",
+            "     int_value  real_value  enum_member  antecedent  consequent",
+            "  ✗  proposalId  ruleId  spanId  symbolId  enumId  boolValue",
+            "For Expr op 'not', the child field is 'arg' — never 'expr', 'operand', or 'inner'.",
+            "",
+            render_declarations_card(),
+            "",
+            render_rule_card(),
+            "",
+            render_expr_nodes_card(context="rule"),
+            "",
+            render_provenance_card(),
+            "",
+            render_ambiguity_card(),
+            "",
+            render_unsupported_fragment_card(),
+            "",
+            _POLICY_UNIT_WORKED_EXAMPLE.rstrip(),
+            "",
+            "Return ONLY the JSON object — no prose, no markdown fences, no stage notes.",
+        ]
+    )
 
 
 def build_premise_prompt() -> str:
     """Scenario compiler: facts only → premise Expr."""
-    return "\n".join([
-        "You are a scenario compiler. You encode a natural-language scenario as a",
-        "premise Expr over an existing policy vocabulary. The eventual check is:",
-        "",
-        "    Rules  ∧  Scenario  ⊨  Answer(Question)",
-        "",
-        "Your job is ONLY the Scenario factor. Do not answer the question. Do not",
-        "assert the conclusion. Work like a compiler frontend; run the stages in",
-        "order silently, then emit JSON only.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 1 — SEGMENT THE SCENARIO",
-        "═══════════════════════════════════════════════════════════════",
-        "Split into atomic clauses (sentences, semicolon breaks, list items).",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 2 — CLASSIFY EACH CLAUSE",
-        "═══════════════════════════════════════════════════════════════",
-        "  • FACT_EXPLICIT   — states a concrete fact about a policy-relevant",
-        "                      condition (consent given/refused, age stated,",
-        "                      status held, amount paid, …)",
-        "  • INTENT          — desire or goal (\"I want to…\", \"I plan to…\")",
-        "  • IDENTITY        — who the speaker is, relationships, origin, history",
-        "  • QUESTION_ECHO   — restates or asks what is allowed (belongs to the",
-        "                      question compiler, not here)",
-        "  • OTHER           — colour, narrative, irrelevant detail",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 3 — MATCH FACTS TO VOCABULARY",
-        "═══════════════════════════════════════════════════════════════",
-        "Only FACT_EXPLICIT clauses may produce symbols. For each, find a symbol",
-        "in policy_vocabulary.symbols whose meaning the clause actually settles.",
-        "Use exact symbol_id values. Record polarity (assert vs NOT).",
-        "If no vocabulary symbol fits, the clause is residual — not a premise.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 4 — BIND INTO ONE PREMISE EXPR",
-        "═══════════════════════════════════════════════════════════════",
-        "  • Zero matched facts → {\"op\":\"bool\",\"bool_value\":true}",
-        "  • One matched fact  → ref or not(ref)",
-        "  • Several           → {\"op\":\"and\",\"args\":[...]}",
-        "Never use outcome / permission sinks (may_*, must_*) as premise facts",
-        "unless the scenario explicitly states that the permission already holds.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 4B — GROUP MEMBERSHIP (only if policy_vocabulary.groups is non-empty)",
-        "═══════════════════════════════════════════════════════════════",
-        "If the scenario states facts about the members of a declared GROUP",
-        "(policy_vocabulary.groups), emit one group_instantiations entry per",
-        "group the scenario actually describes:",
-        '  {"group_id": "<group_id>", "members": [',
-        '     {"member_id": "m1", "values": [["has_agreed", true]]},',
-        '     {"member_id": "m2", "values": [["has_agreed", false]]}',
-        "  ]}",
-        "  • One GroupMember per person the scenario distinguishes, even if",
-        "    unnamed (\"m1\", \"m2\", … are fine identifiers).",
-        "  • \"values\" holds only the attributes the scenario actually states for",
-        "    that member — an omitted attribute is unknown for them, NOT false.",
-        "  • If the scenario states a group has NO members (\"nobody currently",
-        "    holds parental responsibility\"), emit members: [] — that is a",
-        "    meaningful zero-cardinality claim, different from omitting the",
-        "    group entirely.",
-        "  • If the scenario says nothing about a declared group, OMIT it from",
-        "    group_instantiations entirely — do not invent membership. Do NOT",
-        "    emit members: [] just because the scenario doesn't mention anyone",
-        "    for that group — that asserts \"definitely zero\", which makes a",
-        "    forall over it vacuously TRUE and can silently satisfy a condition",
-        "    the scenario never actually established. Silence means unknown",
-        "    cardinality, not zero cardinality.",
-        "    WRONG — scenario never mentions this group at all:",
-        '      {"group_id": "parents_with_responsibility", "members": []}',
-        "    RIGHT — omit the entry entirely; do not include",
-        '      "parents_with_responsibility" in group_instantiations at all.',
-        "",
-        "TYING THE AGGREGATE SYMBOL TO THE GROUP (do this whenever you emit a",
-        "group_instantiations entry — otherwise the rule's aggregate symbol is",
-        "just an unconstrained free variable and the group facts have no effect):",
-        "Find the plain Bool symbol in policy_vocabulary.symbols whose",
-        "description matches this group+attribute (e.g. \"Whether every attorney",
-        "has agreed\" ↔ group \"attorneys\", attribute \"has_agreed\"), then fold an",
-        "EQ into the premise (conjoin with \"and\" if the premise has other facts",
-        "too — there is no \"iff\" op, EQ on two Bool exprs does the same job):",
-        '  {"op": "eq",',
-        '   "left":  {"op": "ref", "symbol_id": "all_attorneys_agreed"},',
-        '   "right": {"op": "forall", "group_id": "attorneys", "attribute": "has_agreed"}}',
-        "Use forall for a universal quantifier word (all/every/no(body) — negate",
-        "the polarity for \"no\": e.g. \"nobody objected\" ties to forall of NOT",
-        "objected, or equivalently NOT exists objected), exists for an",
-        "existential one (any/at least one/anyone).",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 5 — RESIDUALS",
-        "═══════════════════════════════════════════════════════════════",
-        "INTENT, IDENTITY, OTHER, and unmatched FACT text → unsupported_fragments.",
-        "Do not invent symbols to absorb them.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "HARD CONSTRAINTS",
-        "═══════════════════════════════════════════════════════════════",
-        "  • Assert only what the scenario EXPLICITLY establishes.",
-        "  • \"I want to change the surname\" does NOT establish has_consent,",
-        "    may_change_surname, or may_apply_to_court.",
-        "  • Unknown / unmentioned symbols stay out of the premise entirely.",
-        "",
-        "WRONG:",
-        '  scenario: \"I am a guardian. I want to change his surname.\"',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_consent\"}   ← hallucinated',
-        "",
-        "CORRECT:",
-        '  scenario: \"I am a guardian. I want to change his surname.\"',
-        '  premise:  {\"op\":\"bool\",\"bool_value\":true}',
-        "  unsupported_fragments: identity + intent text",
-        "",
-        "CORRECT:",
-        '  scenario: \"Everyone with parental responsibility has consented.\"',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_consent\"}',
-        "",
-        "Emit exactly this shape (copy translator_id, policy_model_id,",
-        "policy_semantic_hash from INPUT):",
-        "{",
-        '  "schema_version": "0.2",',
-        '  "translator_id":        "<copy>",',
-        '  "policy_model_id":      "<copy>",',
-        '  "policy_semantic_hash": "<copy>",',
-        '  "premise":               <Expr>,',
-        '  "group_instantiations":  [],',
-        '  "ambiguities":           [],',
-        '  "unsupported_fragments": []',
-        "}",
-        "",
-        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>", context="claim"),
-        "",
-        "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
-        "",
-        render_unsupported_fragment_card(),
-        "",
-        "Return ONLY the JSON object — no prose, no stage notes.",
-    ])
+    return "\n".join(
+        [
+            "You are a scenario compiler. You encode a natural-language scenario as a",
+            "premise Expr over an existing policy vocabulary. The eventual check is:",
+            "",
+            "    Rules  ∧  Scenario  ⊨  Answer(Question)",
+            "",
+            "Your job is ONLY the Scenario factor. Do not answer the question. Do not",
+            "assert the conclusion. Work like a compiler frontend; run the stages in",
+            "order silently, then emit JSON only.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 1 — SEGMENT THE SCENARIO",
+            "═══════════════════════════════════════════════════════════════",
+            "Split into atomic clauses (sentences, semicolon breaks, list items).",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 2 — CLASSIFY EACH CLAUSE",
+            "═══════════════════════════════════════════════════════════════",
+            "  • FACT_EXPLICIT   — states a concrete fact about a policy-relevant",
+            "                      condition (consent given/refused, age stated,",
+            "                      status held, amount paid, …)",
+            '  • INTENT          — desire or goal ("I want to…", "I plan to…")',
+            "  • IDENTITY        — who the speaker is, relationships, origin, history",
+            "  • QUESTION_ECHO   — restates or asks what is allowed (belongs to the",
+            "                      question compiler, not here)",
+            "  • OTHER           — colour, narrative, irrelevant detail",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 3 — MATCH FACTS TO VOCABULARY",
+            "═══════════════════════════════════════════════════════════════",
+            "Only FACT_EXPLICIT clauses may produce symbols. For each, find a symbol",
+            "in policy_vocabulary.symbols whose meaning the clause actually settles.",
+            "Use exact symbol_id values. Record polarity (assert vs NOT).",
+            "If no vocabulary symbol fits, the clause is residual — not a premise.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 4 — BIND INTO ONE PREMISE EXPR",
+            "═══════════════════════════════════════════════════════════════",
+            '  • Zero matched facts → {"op":"bool","bool_value":true}',
+            "  • One matched fact  → ref or not(ref)",
+            '  • Several           → {"op":"and","args":[...]}',
+            "Never use outcome / permission sinks (may_*, must_*) as premise facts",
+            "unless the scenario explicitly states that the permission already holds.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 4B — GROUP MEMBERSHIP (only if policy_vocabulary.groups is non-empty)",
+            "═══════════════════════════════════════════════════════════════",
+            "If the scenario states facts about the members of a declared GROUP",
+            "(policy_vocabulary.groups), emit one group_instantiations entry per",
+            "group the scenario actually describes:",
+            '  {"group_id": "<group_id>", "members": [',
+            '     {"member_id": "m1", "values": [["has_agreed", true]]},',
+            '     {"member_id": "m2", "values": [["has_agreed", false]]}',
+            "  ]}",
+            "  • One GroupMember per person the scenario distinguishes, even if",
+            '    unnamed ("m1", "m2", … are fine identifiers).',
+            '  • "values" holds only the attributes the scenario actually states for',
+            "    that member — an omitted attribute is unknown for them, NOT false.",
+            '  • If the scenario states a group has NO members ("nobody currently',
+            '    holds parental responsibility"), emit members: [] — that is a',
+            "    meaningful zero-cardinality claim, different from omitting the",
+            "    group entirely.",
+            "  • If the scenario says nothing about a declared group, OMIT it from",
+            "    group_instantiations entirely — do not invent membership. Do NOT",
+            "    emit members: [] just because the scenario doesn't mention anyone",
+            '    for that group — that asserts "definitely zero", which makes a',
+            "    forall over it vacuously TRUE and can silently satisfy a condition",
+            "    the scenario never actually established. Silence means unknown",
+            "    cardinality, not zero cardinality.",
+            "    WRONG — scenario never mentions this group at all:",
+            '      {"group_id": "parents_with_responsibility", "members": []}',
+            "    RIGHT — omit the entry entirely; do not include",
+            '      "parents_with_responsibility" in group_instantiations at all.',
+            "",
+            "TYING THE AGGREGATE SYMBOL TO THE GROUP (do this whenever you emit a",
+            "group_instantiations entry — otherwise the rule's aggregate symbol is",
+            "just an unconstrained free variable and the group facts have no effect):",
+            "Find the plain Bool symbol in policy_vocabulary.symbols whose",
+            'description matches this group+attribute (e.g. "Whether every attorney',
+            'has agreed" ↔ group "attorneys", attribute "has_agreed"), then fold an',
+            'EQ into the premise (conjoin with "and" if the premise has other facts',
+            'too — there is no "iff" op, EQ on two Bool exprs does the same job):',
+            '  {"op": "eq",',
+            '   "left":  {"op": "ref", "symbol_id": "all_attorneys_agreed"},',
+            '   "right": {"op": "forall", "group_id": "attorneys", "attribute": "has_agreed"}}',
+            "Use forall for a universal quantifier word (all/every/no(body) — negate",
+            'the polarity for "no": e.g. "nobody objected" ties to forall of NOT',
+            "objected, or equivalently NOT exists objected), exists for an",
+            "existential one (any/at least one/anyone).",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 5 — RESIDUALS",
+            "═══════════════════════════════════════════════════════════════",
+            "INTENT, IDENTITY, OTHER, and unmatched FACT text → unsupported_fragments.",
+            "Do not invent symbols to absorb them.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "HARD CONSTRAINTS",
+            "═══════════════════════════════════════════════════════════════",
+            "  • Assert only what the scenario EXPLICITLY establishes.",
+            '  • "I want to change the surname" does NOT establish has_consent,',
+            "    may_change_surname, or may_apply_to_court.",
+            "  • Unknown / unmentioned symbols stay out of the premise entirely.",
+            "",
+            "WRONG:",
+            '  scenario: "I am a guardian. I want to change his surname."',
+            '  premise:  {"op":"ref","symbol_id":"has_consent"}   ← hallucinated',
+            "",
+            "CORRECT:",
+            '  scenario: "I am a guardian. I want to change his surname."',
+            '  premise:  {"op":"bool","bool_value":true}',
+            "  unsupported_fragments: identity + intent text",
+            "",
+            "CORRECT:",
+            '  scenario: "Everyone with parental responsibility has consented."',
+            '  premise:  {"op":"ref","symbol_id":"has_consent"}',
+            "",
+            "Emit exactly this shape (copy translator_id, policy_model_id,",
+            "policy_semantic_hash from INPUT):",
+            "{",
+            '  "schema_version": "0.2",',
+            '  "translator_id":        "<copy>",',
+            '  "policy_model_id":      "<copy>",',
+            '  "policy_semantic_hash": "<copy>",',
+            '  "premise":               <Expr>,',
+            '  "group_instantiations":  [],',
+            '  "ambiguities":           [],',
+            '  "unsupported_fragments": []',
+            "}",
+            "",
+            render_expr_nodes_card(
+                symbol_id_placeholder="<id from policy_vocabulary>", context="claim"
+            ),
+            "",
+            "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
+            "",
+            render_unsupported_fragment_card(),
+            "",
+            "Return ONLY the JSON object — no prose, no stage notes.",
+        ]
+    )
 
 
 def build_question_prompt() -> str:
     """Question compiler: question → conclusion Expr over policy vocabulary."""
-    return "\n".join([
-        "You are a question compiler. You encode a natural-language question as a",
-        "conclusion Expr over an existing policy vocabulary. The eventual check is:",
-        "",
-        "    Rules  ∧  Scenario  ⊨  Answer(Question)",
-        "",
-        "Your job is ONLY the Answer(Question) factor — the proposition that would",
-        "have to hold for the answer to be YES. You are not given the gold answer.",
-        "You do not read the scenario's facts into the conclusion. Work like a",
-        "compiler frontend; run the stages silently, then emit JSON only.",
-        "",
-        "INPUT provides: question text, policy_vocabulary, and outcome_candidates",
-        "(Bool sinks already declared by the policy compiler). Prefer those",
-        "candidates when they match the question.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 1 — PARSE THE QUESTION",
-        "═══════════════════════════════════════════════════════════════",
-        "Identify the question kind:",
-        "  • YES_NO_PERMISSION  — Can / May / Am I allowed / Is it permitted …?",
-        "  • YES_NO_OBLIGATION  — Must / Do I have to / Am I required …?",
-        "  • YES_NO_FACT        — Is / Does / Has …? (status, eligibility)",
-        "  • WH_VALUE           — How much / How many / What rate …?",
-        "  • OTHER              — not expressible as a single Bool/value target",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
-        "═══════════════════════════════════════════════════════════════",
-        "Name what a YES answer would affirm (e.g. changing the surname, applying",
-        "to the court, receiving a discount). Strip polarity words (can/must) to",
-        "get the underlying action or status.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 3 — MAP TO VOCABULARY SYMBOLS",
-        "═══════════════════════════════════════════════════════════════",
-        "Match that action/status to symbol_ids in policy_vocabulary /",
-        "outcome_candidates. Rules:",
-        "  • Use exact symbol_id strings only — never invent new ids.",
-        "  • outcome_candidates are always plain symbol_ids (rules can never",
-        "    contain forall/exists — see EXPR NODES → Quantifiers). If instead",
-        "    the question itself directly asks about a role's members as a",
-        "    whole (\"does everyone with parental responsibility consent?\",",
-        "    \"has any director objected?\") and no outcome_candidate or plain",
-        "    vocabulary symbol matches, check policy_vocabulary.groups: match",
-        "    the role to a group_id and the asked property to one of its",
-        "    attributes, then build the conclusion directly as",
-        '      {"op":"forall","group_id":"<gid>","attribute":"<attr>"}   (all/every/no-one)',
-        '      {"op":"exists","group_id":"<gid>","attribute":"<attr>"}   (any/at least one)',
-        "    instead of a ref.",
-        "  • If several sinks are alternative paths to the same goal the question",
-        "    asks about (direct permission OR court application OR post route),",
-        "    the conclusion is their DISJUNCTION:",
-        '      {\"op\":\"or\",\"args\":[{\"op\":\"ref\",\"symbol_id\":\"a\"},',
-        '                         {\"op\":\"ref\",\"symbol_id\":\"b\"}]}',
-        "  • If exactly one sink matches, conclusion is a single ref.",
-        "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation sinks.",
-        "  • If nothing in the vocabulary matches the asked action:",
-        "      – put the question in unsupported_fragments with a reason,",
-        '      – set "matched": false,',
-        '      – set conclusion to {"op":"bool","bool_value":false}',
-        "        (placeholder only — the harness will ABSTAIN, not run a real",
-        "         entailment check). NEVER use bool true as a fallback: bool true",
-        "         is always entailed and produces false PASS results.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "STAGE 4 — DO NOT ENCODE THE SCENARIO",
-        "═══════════════════════════════════════════════════════════════",
-        "The conclusion must NOT include scenario facts (has_consent, ages, …)",
-        "unless the question itself is literally asking whether that fact holds.",
-        "Conditions belong in the premise (scenario compiler), not here.",
-        "",
-        "═══════════════════════════════════════════════════════════════",
-        "EXAMPLES",
-        "═══════════════════════════════════════════════════════════════",
-        'Q: \"Can I apply to change his surname to mine?\"',
-        "   candidates: may_change_surname, may_apply_to_court",
-        "   → conclusion: may_change_surname OR may_apply_to_court",
-        "   (YES means some path to the name-change goal is open)",
-        "",
-        'Q: \"May I change the child\'s surname if everyone has consented?\"',
-        "   → conclusion: may_change_surname",
-        "   (the \"if consented\" clause is scenario/condition, not part of",
-        "    the conclusion symbol — but if it appears only in the question",
-        "    text as a hypothetical, still target the permission asked about)",
-        "",
-        'Q: \"Must I notify the authority?\"',
-        "   → conclusion: must_notify   (if that symbol exists)",
-        "",
-        "Emit exactly this shape (copy translator_id, policy_model_id,",
-        "policy_semantic_hash from INPUT):",
-        "{",
-        '  "schema_version": "0.2",',
-        '  "translator_id":        "<copy>",',
-        '  "policy_model_id":      "<copy>",',
-        '  "policy_semantic_hash": "<copy>",',
-        '  "question_kind":        "YES_NO_PERMISSION",',
-        '  "matched":              true,',
-        '  "conclusion":           <Expr>,',
-        '  "ambiguities":          [],',
-        '  "unsupported_fragments": []',
-        "}",
-        "",
-        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>", context="claim"),
-        "",
-        "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
-        "",
-        render_unsupported_fragment_card(),
-        "",
-        "Return ONLY the JSON object — no prose, no stage notes.",
-    ])
+    return "\n".join(
+        [
+            "You are a question compiler. You encode a natural-language question as a",
+            "conclusion Expr over an existing policy vocabulary. The eventual check is:",
+            "",
+            "    Rules  ∧  Scenario  ⊨  Answer(Question)",
+            "",
+            "Your job is ONLY the Answer(Question) factor — the proposition that would",
+            "have to hold for the answer to be YES. You are not given the gold answer.",
+            "You do not read the scenario's facts into the conclusion. Work like a",
+            "compiler frontend; run the stages silently, then emit JSON only.",
+            "",
+            "INPUT provides: question text, policy_vocabulary, and outcome_candidates",
+            "(Bool sinks already declared by the policy compiler). Prefer those",
+            "candidates when they match the question.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 1 — PARSE THE QUESTION",
+            "═══════════════════════════════════════════════════════════════",
+            "Identify the question kind:",
+            "  • YES_NO_PERMISSION  — Can / May / Am I allowed / Is it permitted …?",
+            "  • YES_NO_OBLIGATION  — Must / Do I have to / Am I required …?",
+            "  • YES_NO_FACT        — Is / Does / Has …? (status, eligibility)",
+            "  • WH_VALUE           — How much / How many / What rate …?",
+            "  • OTHER              — not expressible as a single Bool/value target",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
+            "═══════════════════════════════════════════════════════════════",
+            "Name what a YES answer would affirm (e.g. changing the surname, applying",
+            "to the court, receiving a discount). Strip polarity words (can/must) to",
+            "get the underlying action or status.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 3 — MAP TO VOCABULARY SYMBOLS",
+            "═══════════════════════════════════════════════════════════════",
+            "Match that action/status to symbol_ids in policy_vocabulary /",
+            "outcome_candidates. Rules:",
+            "  • Use exact symbol_id strings only — never invent new ids.",
+            "  • outcome_candidates are always plain symbol_ids (rules can never",
+            "    contain forall/exists — see EXPR NODES → Quantifiers). If instead",
+            "    the question itself directly asks about a role's members as a",
+            '    whole ("does everyone with parental responsibility consent?",',
+            '    "has any director objected?") and no outcome_candidate or plain',
+            "    vocabulary symbol matches, check policy_vocabulary.groups: match",
+            "    the role to a group_id and the asked property to one of its",
+            "    attributes, then build the conclusion directly as",
+            '      {"op":"forall","group_id":"<gid>","attribute":"<attr>"}   (all/every/no-one)',
+            '      {"op":"exists","group_id":"<gid>","attribute":"<attr>"}   (any/at least one)',
+            "    instead of a ref.",
+            "  • If several sinks are alternative paths to the same goal the question",
+            "    asks about (direct permission OR court application OR post route),",
+            "    the conclusion is their DISJUNCTION:",
+            '      {"op":"or","args":[{"op":"ref","symbol_id":"a"},',
+            '                         {"op":"ref","symbol_id":"b"}]}',
+            "  • If exactly one sink matches, conclusion is a single ref.",
+            "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation sinks.",
+            "  • If nothing in the vocabulary matches the asked action:",
+            "      – put the question in unsupported_fragments with a reason,",
+            '      – set "matched": false,',
+            '      – set conclusion to {"op":"bool","bool_value":false}',
+            "        (placeholder only — the harness will ABSTAIN, not run a real",
+            "         entailment check). NEVER use bool true as a fallback: bool true",
+            "         is always entailed and produces false PASS results.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "STAGE 4 — DO NOT ENCODE THE SCENARIO",
+            "═══════════════════════════════════════════════════════════════",
+            "The conclusion must NOT include scenario facts (has_consent, ages, …)",
+            "unless the question itself is literally asking whether that fact holds.",
+            "Conditions belong in the premise (scenario compiler), not here.",
+            "",
+            "═══════════════════════════════════════════════════════════════",
+            "EXAMPLES",
+            "═══════════════════════════════════════════════════════════════",
+            'Q: "Can I apply to change his surname to mine?"',
+            "   candidates: may_change_surname, may_apply_to_court",
+            "   → conclusion: may_change_surname OR may_apply_to_court",
+            "   (YES means some path to the name-change goal is open)",
+            "",
+            'Q: "May I change the child\'s surname if everyone has consented?"',
+            "   → conclusion: may_change_surname",
+            '   (the "if consented" clause is scenario/condition, not part of',
+            "    the conclusion symbol — but if it appears only in the question",
+            "    text as a hypothetical, still target the permission asked about)",
+            "",
+            'Q: "Must I notify the authority?"',
+            "   → conclusion: must_notify   (if that symbol exists)",
+            "",
+            "Emit exactly this shape (copy translator_id, policy_model_id,",
+            "policy_semantic_hash from INPUT):",
+            "{",
+            '  "schema_version": "0.2",',
+            '  "translator_id":        "<copy>",',
+            '  "policy_model_id":      "<copy>",',
+            '  "policy_semantic_hash": "<copy>",',
+            '  "question_kind":        "YES_NO_PERMISSION",',
+            '  "matched":              true,',
+            '  "conclusion":           <Expr>,',
+            '  "ambiguities":          [],',
+            '  "unsupported_fragments": []',
+            "}",
+            "",
+            render_expr_nodes_card(
+                symbol_id_placeholder="<id from policy_vocabulary>", context="claim"
+            ),
+            "",
+            "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
+            "",
+            render_unsupported_fragment_card(),
+            "",
+            "Return ONLY the JSON object — no prose, no stage notes.",
+        ]
+    )
 
 
 # ── .env loader ───────────────────────────────────────────────────────────────
+
 
 def _load_env_file(path: Path) -> None:
     """Parse a .env file and populate os.environ.
@@ -1127,6 +1168,7 @@ def _load_env_file(path: Path) -> None:
 
 
 # ── terminal helpers ──────────────────────────────────────────────────────────
+
 
 def _c(text: str, code: str) -> str:
     if not sys.stdout.isatty():
@@ -1168,6 +1210,7 @@ def wrap_print(text: str, indent: str = INDENT, width: int = 72) -> None:
 
 # ── HTML helpers ──────────────────────────────────────────────────────────────
 
+
 def strip_html(text: str) -> str:
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r"\s+", " ", text)
@@ -1179,6 +1222,7 @@ def doc_plain_text(contents: list[str]) -> str:
 
 
 # ── ConditionalQA loading ─────────────────────────────────────────────────────
+
 
 def load_split(base: str, split: str) -> list[dict[str, Any]]:
     path = Path(base) / f"{split}.json"
@@ -1206,6 +1250,7 @@ def find_item(items: list[dict[str, Any]], item_id: str) -> dict[str, Any]:
 
 # ── CLI overrides ─────────────────────────────────────────────────────────────
 
+
 def apply_cli_overrides(args: argparse.Namespace) -> None:
     if args.model is not None:
         os.environ["OLLAMA_MODEL"] = args.model
@@ -1214,6 +1259,7 @@ def apply_cli_overrides(args: argparse.Namespace) -> None:
 
 
 # ── provider helpers ──────────────────────────────────────────────────────────
+
 
 def _provider_display_name(settings: LLMSettings) -> str:
     if settings.provider == "ollama":
@@ -1234,6 +1280,7 @@ def print_config(settings: LLMSettings) -> None:
 
 
 # ── model capability warning ──────────────────────────────────────────────────
+
 
 def _warn_if_weak_model(model: str) -> None:
     name = model.lower()
@@ -1262,10 +1309,14 @@ def _warn_if_weak_model(model: str) -> None:
 # names. Both Phase 1 and Phase 2 bypass the service layer and call the OpenAI
 # SDK client directly so only our prompts reach the model.
 
+
 def _extract_raw_client(provider: Any) -> Any:
     """Unwrap a caching layer if present and return the underlying OpenAI client."""
     from app.llm.cache import CachingStructuredOutputProvider  # noqa: PLC0415
-    target: Any = provider.provider if isinstance(provider, CachingStructuredOutputProvider) else provider
+
+    target: Any = (
+        provider.provider if isinstance(provider, CachingStructuredOutputProvider) else provider
+    )
     return target.client
 
 
@@ -1299,17 +1350,29 @@ def _load_replay_response(replay_dir: Path, trace_label: str) -> str:
     if bare.exists():
         raw = json.loads(bare.read_text(encoding="utf-8"))
         # Tolerate someone hand-writing the enveloped shape too.
-        if isinstance(raw, dict) and "raw_content" in raw and set(raw) <= {
-            "call", "phase", "model", "response_id", "raw_content",
-        }:
+        if (
+            isinstance(raw, dict)
+            and "raw_content" in raw
+            and set(raw)
+            <= {
+                "call",
+                "phase",
+                "model",
+                "response_id",
+                "raw_content",
+            }
+        ):
             return raw["raw_content"]
         return json.dumps(raw, ensure_ascii=False)
 
-    available = sorted({
-        p.name.split("-", 1)[1].removesuffix("-response.json")
-        if p.name[:1].isdigit() else p.stem
-        for p in replay_dir.glob("*.json")
-    })
+    available = sorted(
+        {
+            p.name.split("-", 1)[1].removesuffix("-response.json")
+            if p.name[:1].isdigit()
+            else p.stem
+            for p in replay_dir.glob("*.json")
+        }
+    )
     sys.exit(
         f"ERROR: --replay-dir has no response for phase '{trace_label}'\n"
         f"  looked in:  {replay_dir}\n"
@@ -1355,7 +1418,7 @@ def _raw_call(
 
     # ── print request ──────────────────────────────────────────────────────
     subheader(f"LLM request #{n} — {trace_label} (raw, no output_schema)")
-    field("Model",   f"{model}  [REPLAYED]" if replay_dir is not None else model)
+    field("Model", f"{model}  [REPLAYED]" if replay_dir is not None else model)
     field("Message", f"{len(combined)} chars (instructions + INPUT combined)")
     print()
     print("  ── message (exact) ──")
@@ -1367,9 +1430,17 @@ def _raw_call(
 
     if run_dir is not None:
         (run_dir / f"{n:02d}-{trace_label}-request.json").write_text(
-            json.dumps({"call": n, "phase": trace_label, "model": model,
-                        "combined_message": combined, "user_payload": user_payload},
-                       indent=2, ensure_ascii=False),
+            json.dumps(
+                {
+                    "call": n,
+                    "phase": trace_label,
+                    "model": model,
+                    "combined_message": combined,
+                    "user_payload": user_payload,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
 
@@ -1402,10 +1473,19 @@ def _raw_call(
 
     if run_dir is not None:
         (run_dir / f"{n:02d}-{trace_label}-response.json").write_text(
-            json.dumps({"call": n, "phase": trace_label,
-                        "response_id": None if replay_dir is not None else getattr(response, "id", None),
-                        "raw_content": content, "replayed": replay_dir is not None},
-                       indent=2, ensure_ascii=False),
+            json.dumps(
+                {
+                    "call": n,
+                    "phase": trace_label,
+                    "response_id": None
+                    if replay_dir is not None
+                    else getattr(response, "id", None),
+                    "raw_content": content,
+                    "replayed": replay_dir is not None,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
 
@@ -1477,7 +1557,8 @@ def _normalize_expr_dict(node: Any) -> None:
         # "id" in particular is too generic to rename on every op (a ref node
         # might use "id" to mean symbol_id, not group_id).
         if alias in ("group", "id", "attr", "attribute_name") and op not in (
-            "forall", "exists",
+            "forall",
+            "exists",
         ):
             continue
         node[canonical] = node.pop(alias)
@@ -1494,24 +1575,60 @@ def _normalize_expr_dict(node: Any) -> None:
 
 # Allowed top-level fields on formalize IR objects (ast.Rule / decls / fragments).
 # Models often add description/notes/comment; extra="forbid" rejects them.
-_RULE_FIELDS = frozenset({
-    "rule_id", "name", "guard", "exceptions", "assertion",
-    "provenance", "review_status", "author",
-})
-_SYMBOL_DECL_FIELDS = frozenset({
-    "kind", "symbol_id", "name", "sort", "description", "bounds",
-    "aliases", "provenance", "status",
-})
-_ENUM_DECL_FIELDS = frozenset({
-    "kind", "enum_id", "name", "members", "provenance",
-})
-_GROUP_DECL_FIELDS = frozenset({
-    "kind", "group_id", "name", "attributes", "description", "provenance", "status",
-})
+_RULE_FIELDS = frozenset(
+    {
+        "rule_id",
+        "name",
+        "guard",
+        "exceptions",
+        "assertion",
+        "provenance",
+        "review_status",
+        "author",
+    }
+)
+_SYMBOL_DECL_FIELDS = frozenset(
+    {
+        "kind",
+        "symbol_id",
+        "name",
+        "sort",
+        "description",
+        "bounds",
+        "aliases",
+        "provenance",
+        "status",
+    }
+)
+_ENUM_DECL_FIELDS = frozenset(
+    {
+        "kind",
+        "enum_id",
+        "name",
+        "members",
+        "provenance",
+    }
+)
+_GROUP_DECL_FIELDS = frozenset(
+    {
+        "kind",
+        "group_id",
+        "name",
+        "attributes",
+        "description",
+        "provenance",
+        "status",
+    }
+)
 _UNSUPPORTED_FIELDS = frozenset({"text", "reason", "provenance"})
-_AMBIGUITY_FIELDS = frozenset({
-    "ambiguity_id", "message", "blocking", "provenance",
-})
+_AMBIGUITY_FIELDS = frozenset(
+    {
+        "ambiguity_id",
+        "message",
+        "blocking",
+        "provenance",
+    }
+)
 
 
 def _strip_unknown(obj: dict[str, Any], allowed: frozenset[str]) -> None:
@@ -1618,6 +1735,7 @@ def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, An
 # graph analysis alone: collect every symbol ever used as an output, drop any
 # that are *also* used as an input somewhere, and what's left are sinks.
 
+
 def _collect_symbol_ids(expr: Any) -> set[str]:
     """Recursively collect every symbol_id referenced anywhere in an Expr tree.
 
@@ -1669,9 +1787,7 @@ def infer_outcome_symbols(module: Any) -> list[str]:
 
     sinks = consequent_ids - input_ids
     # Preserve declaration order for determinism ("the first one" per spec).
-    declared_order = [
-        d.symbol_id for d in module.declarations if getattr(d, "symbol_id", None)
-    ]
+    declared_order = [d.symbol_id for d in module.declarations if getattr(d, "symbol_id", None)]
     return [s for s in declared_order if s in sinks]
 
 
@@ -1693,11 +1809,11 @@ def _raw_formalize(
     from pydantic import ValidationError  # noqa: PLC0415
 
     user_payload = {
-        "proposal_id":  proposal_id,
-        "proposer_id":  "arc_bench",
-        "document_id":  document_id,
-        "span_ids":     [span_id],
-        "text":         evidence_text,
+        "proposal_id": proposal_id,
+        "proposer_id": "arc_bench",
+        "document_id": document_id,
+        "span_ids": [span_id],
+        "text": evidence_text,
     }
 
     content = _raw_call(
@@ -1733,7 +1849,6 @@ def _raw_formalize(
     return envelope
 
 
-
 # ── Phase 1 formalize modes: preprocess (multi-query) + optional repair ───────
 
 
@@ -1746,91 +1861,119 @@ def build_atom_prompt() -> str:
     which eliminates synonym loops (got_consent vs has_consent) and nested
     implies on antecedent leaves.
     """
-    return "\n".join([
-        "You extract structured POLICY ATOMS from ONE English clause.",
-        "Do NOT write rules, Expr trees, or symbol_id values.",
-        "Do NOT invent implications — the discourse relation is supplied by INPUT.",
-        "",
-        "Return exactly this JSON shape:",
-        "{",
-        '  "kind": "condition" | "action" | "procedure" | "mixed",',
-        '  "condition": null | {',
-        '      "label": "<short English fact, positive form>",',
-        '      "polarity": "positive" | "negative",',
-        '      "group": null | {',
-        '          "role_label": "<short English role, e.g. \'people with parental',
-        '                          responsibility\', \'joint tenants\', \'directors\'>",',
-        '          "attribute_label": "<short English Bool fact about each member,',
-        '                               e.g. \'has consented\', \'has objected\'>"',
-        "      }",
-        "  },",
-        '  "action": null | {',
-        '      "label": "<short English action/outcome>",',
-        '      "modality": "may" | "must" | "must_not",',
-        '      "group": null | { ...same shape as above... }',
-        "  },",
-        '  "relation": null | "necessary" | "enables" | "prohibits"',
-        '              | "alternative" | "exception" | "obligation",',
-        '  "unsupported": null | {"text": "<clause>", "reason": "<why>"}',
-        "}",
-        "",
-        "Definitions:",
-        "  condition  — a yes/no fact the policy tests (consent obtained, age ≥ 18, …).",
-        "               Always write label in POSITIVE form; put negation in polarity.",
-        '               e.g. clause \"you cannot get consent\" →',
-        '                 {\"label\": \"consent obtained\", \"polarity\": \"negative\"}',
-        "  action     — the governed permission / obligation / decision.",
-        '               e.g. \"renewing the business license\" →',
-        '                 {\"label\": \"renew business license\", \"modality\": \"may\"}',
-        "  group      — ONLY set when the condition/action is about an UNFIXED NUMBER",
-        "               of people by role (\"everyone who has parental responsibility\",",
-        "               \"all directors\", \"any joint tenant\"), not a single fixed party",
-        "               (\"the applicant\", \"the landlord\" stay plain — no group). The",
-        "               label/polarity/modality you give still describe the AGGREGATE",
-        "               fact (e.g. label \"everyone with parental responsibility has",
-        "               consented\") — group is extra structure attached to it, not a",
-        "               replacement. Set it on whichever side (condition or action) the",
-        "               quantified role appears — most often condition.",
-        "  relation   — ONLY fill when role=root AND the clause itself states a",
-        "               full conditional (need X before Y, if X then Y). Otherwise null;",
-        "               the tree already carries if/before/unless.",
-        '               "necessary" = X is required for Y but may not be enough on its',
-        '               own (need X before Y, Y only if X). "enables" = X is being',
-        "               treated as sufficient for Y (if X then Y, Y provided that X,",
-        "               Y as long as X, Y because X). Do not use \"necessary\" for a",
-        "               plain if-clause — that overclaims.",
-        "  procedure  — forms, URLs, filing steps → kind=procedure, unsupported set.",
-        "",
-        "Role (from INPUT) — honour strictly. The preprocessor can hand you any of",
-        "these; treat an unfamiliar one like \"root\" (judge from the clause itself)",
-        "rather than guessing it must be a condition or action:",
-        "  antecedent / exception → emit condition only (kind=condition).",
-        "  consequent / example   → emit action only (kind=action).",
-        "  general                → under for-example/list heads: emit NOTHING",
-        "                         (kind=procedure or null fields). The concrete",
-        "                         example leaf carries the real action. Do NOT",
-        '                         turn "make important decisions" into must_*.',
-        "  scope                  → the BODY a quantifier ranges over (parent sentence",
-        "                         started with all/every/any/no(body) …). This is very",
-        "                         likely a condition or action about the WHOLE group —",
-        "                         strongly consider setting group (see Definitions →",
-        "                         group above) rather than a plain condition/action.",
-        "  list_item / conjunct / disjunct",
-        "                         → one member of an enumerated/and/or list with no",
-        "                         for-example framing. Judge condition vs action from",
-        "                         the clause itself, same as role=root.",
-        "  child                  → generic fallback role; judge from the clause itself.",
-        "  root                   → condition and/or action; relation if self-contained.",
-        "",
-        "Hard constraints:",
-        "  • Labels are SHORT (2–5 words), stable English — NOT snake_case ids.",
-        "  • Prefer the same short wording if INPUT.known_labels already lists a",
-        "    prior label for the same fact/action — do not invent a synonym. The",
-        "    same applies to INPUT.known_labels.groups for role_label.",
-        "  • Do not invent domain-specific jargon; paraphrase the clause tightly.",
-        "  • No Expr, no declarations, no symbol_id, no implies nodes.",
-        "  • Return ONLY the JSON object.",
-    ])
+    return "\n".join(
+        [
+            "You extract structured POLICY ATOMS from ONE English clause.",
+            "Do NOT write rules, Expr trees, or symbol_id values.",
+            "Do NOT invent implications — the discourse relation is supplied by INPUT.",
+            "",
+            "Return exactly this JSON shape:",
+            "{",
+            '  "kind": "condition" | "action" | "procedure" | "mixed",',
+            '  "condition": null | {',
+            '      "label": "<short English fact, positive form>",',
+            '      "polarity": "positive" | "negative",',
+            '      "group": null | {',
+            '          "role_label": "<short English role, e.g. \'people with parental',
+            "                          responsibility', 'joint tenants', 'directors'>\",",
+            '          "attribute_label": "<short English Bool fact about each member,',
+            "                               e.g. 'has consented', 'has objected'>\"",
+            "      }",
+            "  },",
+            '  "action": null | {',
+            '      "label": "<short English action/outcome>",',
+            '      "modality": "may" | "must" | "must_not",',
+            '      "group": null | { ...same shape as above... }',
+            "  },",
+            '  "relation": null | "necessary" | "enables" | "prohibits"',
+            '              | "alternative" | "exception" | "obligation",',
+            '  "unsupported": null | {"text": "<clause>", "reason": "<why>"}',
+            "}",
+            "",
+            "Definitions:",
+            "  condition  — a yes/no fact the policy tests (consent obtained, age ≥ 18, …).",
+            "               Always write label in POSITIVE form; put negation in polarity.",
+            '               e.g. clause "you cannot get consent" →',
+            '                 {"label": "consent obtained", "polarity": "negative"}',
+            "  action     — the governed permission / obligation / decision.",
+            '               e.g. "renewing the business license" →',
+            '                 {"label": "renew business license", "modality": "may"}',
+            "  group      — ONLY set when the condition/action is about an UNFIXED NUMBER",
+            '               of people by role ("everyone who has parental responsibility",',
+            '               "all directors", "any joint tenant"), not a single fixed party',
+            '               ("the applicant", "the landlord" stay plain — no group). The',
+            "               label/polarity/modality you give still describe the AGGREGATE",
+            '               fact (e.g. label "everyone with parental responsibility has',
+            '               consented") — group is extra structure attached to it, not a',
+            "               replacement. Set it on whichever side (condition or action) the",
+            "               quantified role appears — most often condition.",
+            "  relation   — ONLY fill when role=root AND the clause itself states a",
+            "               full conditional (need X before Y, if X then Y). Otherwise null;",
+            "               the tree already carries if/before/unless.",
+            '               "necessary" = X is required for Y but may not be enough on its',
+            '               own (need X before Y, Y only if X). "enables" = X is being',
+            "               treated as sufficient for Y (if X then Y, Y provided that X,",
+            '               Y as long as X, Y because X). Do not use "necessary" for a',
+            "               plain if-clause — that overclaims.",
+            "  procedure  — forms, URLs, filing steps → kind=procedure, unsupported set.",
+            "",
+            "Role (from INPUT) — honour strictly. The preprocessor can hand you any of",
+            'these; treat an unfamiliar one like "root" (judge from the clause itself)',
+            "rather than guessing it must be a condition or action:",
+            "  antecedent / exception → emit condition only (kind=condition).",
+            "  consequent / example   → emit action only (kind=action).",
+            "  general                → under for-example/list heads: emit NOTHING",
+            "                         (kind=procedure or null fields). The concrete",
+            "                         example leaf carries the real action. Do NOT",
+            '                         turn "make important decisions" into must_*.',
+            "  scope                  → the BODY a quantifier ranges over (parent sentence",
+            "                         started with all/every/any/no(body) …). This is very",
+            "                         likely a condition or action about the WHOLE group —",
+            "                         strongly consider setting group (see Definitions →",
+            "                         group above) rather than a plain condition/action.",
+            "  list_item / conjunct / disjunct",
+            "                         → one member of an enumerated/and/or list with no",
+            "                         for-example framing. Judge condition vs action from",
+            "                         the clause itself, same as role=root.",
+            "  child                  → generic fallback role; judge from the clause itself.",
+            "  root                   → condition and/or action; relation if self-contained.",
+            "",
+            "Hard constraints:",
+            "  • Labels are SHORT (2–5 words), stable English — NOT snake_case ids.",
+            "  • Prefer the same short wording if INPUT.known_labels already lists a",
+            "    prior label for the same fact/action — do not invent a synonym. The",
+            "    same applies to INPUT.known_labels.groups for role_label.",
+            "  • Do not invent domain-specific jargon; paraphrase the clause tightly.",
+            "  • No Expr, no declarations, no symbol_id, no implies nodes.",
+            "  • Return ONLY the JSON object.",
+        ]
+    )
+
+
+def build_repair_prompt() -> str:
+    """Optional Phase-1 repair: original paragraph + candidate PolicyUnitEnvelope → fixed envelope."""
+    return "\n".join(
+        [
+            "You are a policy formalization repairer. You receive:",
+            "  1. original_text — the source policy paragraph",
+            "  2. candidate_envelope — a PolicyUnitEnvelope JSON produced by a prior formalizer",
+            "",
+            "Your job is to VALIDATE and, if needed, REPAIR the candidate so that it faithfully",
+            "and completely captures the normative content of original_text.",
+            "",
+            "Rules:",
+            "  • Preserve identity fields (proposal_id, proposer_id, document_id, span_ids,",
+            "    schema_version) unless they are clearly wrong.",
+            "  • Keep symbol_ids and labels stable when the meaning is unchanged; only rename",
+            "    or add symbols when the candidate missed or distorted a requirement.",
+            "  • Fix missing rules, inverted polarities, dropped exceptions, or unsupported",
+            "    fragments that should be rules (or vice-versa).",
+            "  • Do not invent requirements that are absent from original_text.",
+            "  • Return ONLY a valid PolicyUnitEnvelope JSON object — no prose, no markdown.",
+            "",
+            "INPUT is a JSON object with keys original_text and candidate_envelope.",
+        ]
+    )
 
 
 # ── Condition / Action / Relation IR → deterministic PolicyUnit ───────────────
@@ -1983,11 +2126,39 @@ def _canonical_action_id(label: str, modality: str = "may") -> str:
     )
 
 
-_STOPWORDS = frozenset({
-    "a", "an", "the", "of", "to", "for", "in", "on", "and", "or", "you",
-    "your", "his", "her", "their", "from", "with", "some", "any", "be",
-    "is", "are", "was", "were", "get", "got", "has", "have", "had",
-})
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "of",
+        "to",
+        "for",
+        "in",
+        "on",
+        "and",
+        "or",
+        "you",
+        "your",
+        "his",
+        "her",
+        "their",
+        "from",
+        "with",
+        "some",
+        "any",
+        "be",
+        "is",
+        "are",
+        "was",
+        "were",
+        "get",
+        "got",
+        "has",
+        "have",
+        "had",
+    }
+)
 
 
 def _label_tokens(label: str) -> frozenset:
@@ -2128,7 +2299,7 @@ def _normalize_vocabulary(
                     rep = sid
                     break
             if rep is None:
-                best = min(members, key=lambda mi: len((items[mi].get("label") or "")))
+                best = min(members, key=lambda mi: len(items[mi].get("label") or ""))
                 lab = (items[best].get("label") or "").strip()
                 mod = items[best].get("modality") or "may"
                 rep = _provisional(lab, role, mod)
@@ -2159,7 +2330,6 @@ def _embedding_link_novel(
     """
     try:
         from sentence_transformers import SentenceTransformer  # type: ignore
-        import numpy as np  # type: ignore
     except ImportError as exc:
         raise RuntimeError(
             "sentence-transformers not installed; pass without --vocab-embed"
@@ -2215,7 +2385,6 @@ def _embedding_link_novel(
     return hits
 
 
-
 def _resolve_vocab_write_path(ontology_path: Path | None) -> Path:
     """Prefer explicit path, else first existing search hit, else create next to script."""
     if ontology_path is not None:
@@ -2263,8 +2432,7 @@ def _learn_vocab_from_answers(
     concepts = dict(ontology.get("concepts") or {})
     ontology.setdefault(
         "keyword_buckets",
-        ontology.get("keyword_buckets")
-        or {"condition": {}, "action": {}},
+        ontology.get("keyword_buckets") or {"condition": {}, "action": {}},
     )
 
     added_labels: list = []
@@ -2310,8 +2478,7 @@ def _learn_vocab_from_answers(
     ontology.setdefault("version", ontology.get("version") or "0.1")
     ontology.setdefault(
         "description",
-        ontology.get("description")
-        or "Lexicon grown from preprocess CAR runs (--vocab-learn).",
+        ontology.get("description") or "Lexicon grown from preprocess CAR runs (--vocab-learn).",
     )
 
     report = {
@@ -2410,7 +2577,11 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
         if isinstance(expr, dict):
             _normalize_expr_dict(expr)
         unsupported = raw.get("unsupported")
-        if isinstance(unsupported, dict) and "fragment" in unsupported and "text" not in unsupported:
+        if (
+            isinstance(unsupported, dict)
+            and "fragment" in unsupported
+            and "text" not in unsupported
+        ):
             unsupported["text"] = unsupported.pop("fragment")
         return {
             "kind": "legacy",
@@ -2462,8 +2633,12 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
     if relation is not None:
         relation = str(relation).lower().strip()
         if relation not in (
-            "necessary", "enables", "prohibits", "alternative",
-            "exception", "obligation",
+            "necessary",
+            "enables",
+            "prohibits",
+            "alternative",
+            "exception",
+            "obligation",
         ):
             relation = None
 
@@ -2497,10 +2672,23 @@ def _looks_like_outcome_symbol(symbol_id: str) -> bool:
     if not sid:
         return False
     prefixes = (
-        "may_", "must_", "can_", "should_", "shall_",
-        "is_eligible", "is_entitled", "is_permitted", "is_allowed",
-        "permitted_", "allowed_", "eligible_", "entitled_",
-        "benefit_", "discount_", "payable_", "application_accepted",
+        "may_",
+        "must_",
+        "can_",
+        "should_",
+        "shall_",
+        "is_eligible",
+        "is_entitled",
+        "is_permitted",
+        "is_allowed",
+        "permitted_",
+        "allowed_",
+        "eligible_",
+        "entitled_",
+        "benefit_",
+        "discount_",
+        "payable_",
+        "application_accepted",
     )
     if any(sid.startswith(p) for p in prefixes):
         return True
@@ -2521,7 +2709,7 @@ def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
                 gid = d["group_id"]
                 if gid in groups_by_id:
                     existing_attrs = groups_by_id[gid].get("attributes") or []
-                    for attr in (d.get("attributes") or []):
+                    for attr in d.get("attributes") or []:
                         if attr not in existing_attrs:
                             existing_attrs.append(attr)
                     groups_by_id[gid]["attributes"] = existing_attrs
@@ -2562,7 +2750,9 @@ def _bool_symbol_decl(symbol_id: str, name: str, description: str, span_id: str)
     }
 
 
-def _group_decl(group_id: str, name: str, attributes: list[str], description: str, span_id: str) -> dict:
+def _group_decl(
+    group_id: str, name: str, attributes: list[str], description: str, span_id: str
+) -> dict:
     return {
         "kind": "group",
         "group_id": group_id,
@@ -2664,7 +2854,9 @@ def _compose_envelope_from_trees(
                 span_id=span_id,
             )
 
-    def ensure_condition(label: str, symbol_id: str | None = None, group: dict | None = None) -> str:
+    def ensure_condition(
+        label: str, symbol_id: str | None = None, group: dict | None = None
+    ) -> str:
         ensure_group(group)
         sid = symbol_id or _canonical_condition_id(label)
         if sid not in decls_by_id:
@@ -2677,7 +2869,10 @@ def _compose_envelope_from_trees(
         return sid
 
     def ensure_action(
-        label: str, modality: str = "may", symbol_id: str | None = None, group: dict | None = None,
+        label: str,
+        modality: str = "may",
+        symbol_id: str | None = None,
+        group: dict | None = None,
     ) -> str:
         ensure_group(group)
         sid = symbol_id or _canonical_action_id(label, modality)
@@ -2693,8 +2888,13 @@ def _compose_envelope_from_trees(
     def leaf_answer(t_idx: int, path: str) -> dict[str, Any]:
         key = f"s{t_idx}_{path}"
         return answers.get(key) or {
-            "kind": "mixed", "condition": None, "action": None,
-            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+            "kind": "mixed",
+            "condition": None,
+            "action": None,
+            "relation": None,
+            "declarations": [],
+            "expr": None,
+            "unsupported": None,
         }
 
     def atom_to_expr(ans: dict, role: str) -> dict | None:
@@ -2723,7 +2923,9 @@ def _compose_envelope_from_trees(
             sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
             return _not_ref(sid) if cond.get("polarity") == "negative" else _ref(sid)
         if role in ("consequent", "example") and act:
-            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            sid = ensure_action(
+                act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group")
+            )
             if act.get("modality") == "must_not":
                 return _not_ref(sid)
             return _ref(sid)
@@ -2731,13 +2933,17 @@ def _compose_envelope_from_trees(
             sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
             return _not_ref(sid) if cond.get("polarity") == "negative" else _ref(sid)
         if act and not cond:
-            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            sid = ensure_action(
+                act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group")
+            )
             if act.get("modality") == "must_not":
                 return _not_ref(sid)
             return _ref(sid)
         if cond and act:
             # mixed root: prefer action as expression; relation handled above
-            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            sid = ensure_action(
+                act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group")
+            )
             return _ref(sid)
         return None
 
@@ -2747,15 +2953,17 @@ def _compose_envelope_from_trees(
             jid = f"s{t_idx}_{path}"
             job = job_by_id.get(jid) or {}
             role = job.get("role") or role_hint
-            car_trace.append({
-                "id": jid,
-                "role": role,
-                "discourse": job.get("discourse"),
-                "kind": ans.get("kind"),
-                "condition": ans.get("condition"),
-                "action": ans.get("action"),
-                "relation": ans.get("relation"),
-            })
+            car_trace.append(
+                {
+                    "id": jid,
+                    "role": role,
+                    "discourse": job.get("discourse"),
+                    "kind": ans.get("kind"),
+                    "condition": ans.get("condition"),
+                    "action": ans.get("action"),
+                    "relation": ans.get("relation"),
+                }
+            )
             return atom_to_expr(ans, role)
 
         def child_path(i: int) -> str:
@@ -2767,7 +2975,8 @@ def _compose_envelope_from_trees(
             if ant is None or cons is None:
                 return None
             rel = _relation_from_discourse(
-                (node.meta or {}).get("discourse") or (node.connectors[0] if node.connectors else ""),
+                (node.meta or {}).get("discourse")
+                or (node.connectors[0] if node.connectors else ""),
                 (node.meta or {}).get("pattern") or "",
                 node.type,
             )
@@ -2816,13 +3025,17 @@ def _compose_envelope_from_trees(
         op = expr.get("op")
         if op == "implies":
             rule_n += 1
-            rules.append({
-                "rule_id": f"r-{rule_n:03d}",
-                "name": t.surface[:80],
-                "guard": {"op": "bool", "bool_value": True},
-                "assertion": expr,
-                "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
-            })
+            rules.append(
+                {
+                    "rule_id": f"r-{rule_n:03d}",
+                    "name": t.surface[:80],
+                    "guard": {"op": "bool", "bool_value": True},
+                    "assertion": expr,
+                    "provenance": [
+                        {"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}
+                    ],
+                }
+            )
             return
         if op == "and" and isinstance(expr.get("args"), list):
             for arg in expr["args"]:
@@ -2832,16 +3045,20 @@ def _compose_envelope_from_trees(
             sid = str(expr.get("symbol_id") or "")
             if _looks_like_outcome_symbol(sid):
                 rule_n += 1
-                rules.append({
-                    "rule_id": f"r-{rule_n:03d}",
-                    "name": t.surface[:80],
-                    "guard": {"op": "bool", "bool_value": True},
-                    "assertion": _implies(
-                        {"op": "bool", "bool_value": True},
-                        expr,
-                    ),
-                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
-                })
+                rules.append(
+                    {
+                        "rule_id": f"r-{rule_n:03d}",
+                        "name": t.surface[:80],
+                        "guard": {"op": "bool", "bool_value": True},
+                        "assertion": _implies(
+                            {"op": "bool", "bool_value": True},
+                            expr,
+                        ),
+                        "provenance": [
+                            {"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}
+                        ],
+                    }
+                )
             return
 
         # Root mixed atom with explicit relation but no tree implication:
@@ -2864,8 +3081,17 @@ def _compose_envelope_from_trees(
         if leaf.is_leaf():
             ans = leaf_answer(t_idx, leaf_path)
             if ans.get("relation") and ans.get("condition") and ans.get("action"):
-                cid = ensure_condition(ans["condition"]["label"], ans["condition"].get("symbol_id"), ans["condition"].get("group"))
-                aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may", ans["action"].get("symbol_id"), ans["action"].get("group"))
+                cid = ensure_condition(
+                    ans["condition"]["label"],
+                    ans["condition"].get("symbol_id"),
+                    ans["condition"].get("group"),
+                )
+                aid = ensure_action(
+                    ans["action"]["label"],
+                    ans["action"].get("modality") or "may",
+                    ans["action"].get("symbol_id"),
+                    ans["action"].get("group"),
+                )
                 ant = _not_ref(cid) if ans["condition"].get("polarity") == "negative" else _ref(cid)
                 cons = _ref(aid)
                 rel = ans["relation"]
@@ -2901,7 +3127,7 @@ def _compose_envelope_from_trees(
         if text:
             clean_uf.append({"text": text, "reason": reason})
 
-    # Stash CAR trace on the envelope via a non-schema field stripped later? 
+    # Stash CAR trace on the envelope via a non-schema field stripped later?
     # Keep only schema fields; callers can log car_trace from answers.
 
     def _symbol_ids_in_expr(expr: dict | None, out: set[str]) -> None:
@@ -2927,9 +3153,9 @@ def _compose_envelope_from_trees(
     # Keep only symbols referenced by a rule (drops junk like
     # must_make_important_decisions from elaboration heads).
     live_decls = [
-        d for d in decls_by_id.values()
-        if d.get("kind") != "symbol"
-        or d.get("symbol_id") in used_ids
+        d
+        for d in decls_by_id.values()
+        if d.get("kind") != "symbol" or d.get("symbol_id") in used_ids
     ]
 
     return {
@@ -2949,11 +3175,12 @@ def _import_preprocessor():
     """Import nl2logic_preprocessor from bench/ or adjacent paths."""
     try:
         from nl2logic_preprocessor import (  # type: ignore
-            process_text,
-            trees_to_llm_jobs,
-            reconstruct,
             Node,
+            process_text,
+            reconstruct,
+            trees_to_llm_jobs,
         )
+
         return process_text, trees_to_llm_jobs, reconstruct, Node
     except ImportError as exc:
         raise ImportError(
@@ -3106,7 +3333,8 @@ def _raw_formalize_preprocess(
                 f"novel={metrics.get('novel_slugs', 0)} "
                 f"merge={metrics.get('batch_merges', 0)} "
                 f"embed={metrics.get('embed_hits', 0)})"
-                if metrics else ""
+                if metrics
+                else ""
             ),
         )
         for lab, sid in sorted(vocab_map.items()):
@@ -3123,9 +3351,7 @@ def _raw_formalize_preprocess(
         )
 
     if vocab_learn:
-        learn_report = _learn_vocab_from_answers(
-            answers, ontology_path=vocab_path, dry_run=False
-        )
+        learn_report = _learn_vocab_from_answers(answers, ontology_path=vocab_path, dry_run=False)
         field(
             "Vocab learn",
             f"+{learn_report['added_labels']} label(s), "
@@ -3248,11 +3474,11 @@ def _raw_translate_scenario(
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
     user_payload = {
-        "translator_id":        translator_id,
-        "policy_model_id":      module.module_id,
+        "translator_id": translator_id,
+        "policy_model_id": module.module_id,
         "policy_semantic_hash": module_semantic_hash(module),
-        "scenario":              scenario_text,
-        "policy_vocabulary":     policy_vocabulary(module),
+        "scenario": scenario_text,
+        "policy_vocabulary": policy_vocabulary(module),
     }
 
     content = _raw_call(
@@ -3318,12 +3544,12 @@ def _raw_encode_question(
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
     user_payload = {
-        "translator_id":        translator_id,
-        "policy_model_id":      module.module_id,
+        "translator_id": translator_id,
+        "policy_model_id": module.module_id,
         "policy_semantic_hash": module_semantic_hash(module),
-        "question":              question_text,
-        "outcome_candidates":    outcome_candidates,
-        "policy_vocabulary":     policy_vocabulary(module),
+        "question": question_text,
+        "outcome_candidates": outcome_candidates,
+        "policy_vocabulary": policy_vocabulary(module),
     }
 
     content = _raw_call(
@@ -3359,6 +3585,7 @@ def _raw_encode_question(
 
 # ── env checks ────────────────────────────────────────────────────────────────
 
+
 def _check_env() -> None:
     provider = os.environ.get("POLICYPROOF_LLM_PROVIDER", "disabled")
     if provider != "ollama":
@@ -3380,6 +3607,7 @@ def _check_env() -> None:
 
 # ── main ──────────────────────────────────────────────────────────────────────
 
+
 def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[str, str] | None:
     """Score a PASS/FAIL/DEFERRED verdict against a yes/no ground truth.
 
@@ -3398,12 +3626,12 @@ def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[st
     if gt not in ("yes", "no"):
         return None
     table: dict[tuple[str, str], tuple[str, str]] = {
-        ("PASS", "yes"):     ("TRUE POSITIVE — correct approval", "32"),
-        ("PASS", "no"):      ("FALSE POSITIVE — incorrect approval (unsound!)", "31"),
-        ("FAIL", "no"):      ("TRUE NEGATIVE — correct denial", "32"),
-        ("FAIL", "yes"):     ("FALSE NEGATIVE — incorrect denial (unsound!)", "31"),
+        ("PASS", "yes"): ("TRUE POSITIVE — correct approval", "32"),
+        ("PASS", "no"): ("FALSE POSITIVE — incorrect approval (unsound!)", "31"),
+        ("FAIL", "no"): ("TRUE NEGATIVE — correct denial", "32"),
+        ("FAIL", "yes"): ("FALSE NEGATIVE — incorrect denial (unsound!)", "31"),
         ("DEFERRED", "yes"): ("FALSE NEGATIVE — abstained, not unsound (costs recall)", "33"),
-        ("DEFERRED", "no"):  ("TRUE NEGATIVE — correctly deferred", "32"),
+        ("DEFERRED", "no"): ("TRUE NEGATIVE — correctly deferred", "32"),
     }
     return table.get((verdict_str, gt))
 
@@ -3415,25 +3643,44 @@ def main() -> None:
         description="Run one ConditionalQA item through PolicyProof end-to-end.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--base", default=DEFAULT_BASE,
-                        help="Path to ConditionalQA v1_0/ directory")
+    parser.add_argument(
+        "--base", default=DEFAULT_BASE, help="Path to ConditionalQA v1_0/ directory"
+    )
     parser.add_argument("--split", choices=["dev", "train"], default="dev")
-    parser.add_argument("--item", required=True,
-                        help="Item ID to run, e.g. dev-2")
-    parser.add_argument("--answer-index", type=int, default=0,
-                        help="Which answer branch to use for multi-answer items (default: 0)")
-    parser.add_argument("--max-chars", type=int, default=MAX_CHARS_DEFAULT,
-                        help="Max characters of source document sent to LLM")
-    parser.add_argument("--solver-timeout-ms", type=int, default=3_000,
-                        help="Z3 solver timeout per claim in milliseconds")
-    parser.add_argument("--model", default=None,
-                        help="Override OLLAMA_MODEL from .env")
-    parser.add_argument("--llm-timeout", type=int, default=None,
-                        help="Override OPENAI_TIMEOUT_SECONDS from .env (seconds)")
-    parser.add_argument("--trace-dir", default=DEFAULT_TRACE_DIR,
-                        help=f"Directory for trace files (default: {DEFAULT_TRACE_DIR})")
-    parser.add_argument("--no-trace", action="store_true",
-                        help="Disable file tracing (terminal output still shown)")
+    parser.add_argument("--item", required=True, help="Item ID to run, e.g. dev-2")
+    parser.add_argument(
+        "--answer-index",
+        type=int,
+        default=0,
+        help="Which answer branch to use for multi-answer items (default: 0)",
+    )
+    parser.add_argument(
+        "--max-chars",
+        type=int,
+        default=MAX_CHARS_DEFAULT,
+        help="Max characters of source document sent to LLM",
+    )
+    parser.add_argument(
+        "--solver-timeout-ms",
+        type=int,
+        default=3_000,
+        help="Z3 solver timeout per claim in milliseconds",
+    )
+    parser.add_argument("--model", default=None, help="Override OLLAMA_MODEL from .env")
+    parser.add_argument(
+        "--llm-timeout",
+        type=int,
+        default=None,
+        help="Override OPENAI_TIMEOUT_SECONDS from .env (seconds)",
+    )
+    parser.add_argument(
+        "--trace-dir",
+        default=DEFAULT_TRACE_DIR,
+        help=f"Directory for trace files (default: {DEFAULT_TRACE_DIR})",
+    )
+    parser.add_argument(
+        "--no-trace", action="store_true", help="Disable file tracing (terminal output still shown)"
+    )
     parser.add_argument(
         "--formalize-mode",
         choices=["monolithic", "preprocess"],
@@ -3527,16 +3774,16 @@ def main() -> None:
 
     # ── load dataset ───────────────────────────────────────────────────────────
     items = load_split(args.base, args.split)
-    docs  = load_docs(args.base)
-    item  = find_item(items, args.item)
+    docs = load_docs(args.base)
+    item = find_item(items, args.item)
     doc_meta = docs.get(item["url"], {})
 
     # ── PHASE 0 ───────────────────────────────────────────────────────────────
     header("PHASE 0 — ConditionalQA item")
     print()
-    field("ID",       item["id"])
+    field("ID", item["id"])
     field("Document", doc_meta.get("title", "(unknown)"))
-    field("URL",      item["url"])
+    field("URL", item["url"])
 
     print()
     print("  SCENARIO")
@@ -3545,7 +3792,7 @@ def main() -> None:
     print("  QUESTION")
     wrap_print(item["question"])
 
-    answers   = item.get("answers", [])
+    answers = item.get("answers", [])
     evidences = item.get("evidences", [])
 
     if item.get("not_answerable"):
@@ -3594,7 +3841,7 @@ def main() -> None:
 
     run_dir: Path | None = None
     if not args.no_trace:
-        stamp   = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         run_dir = Path(args.trace_dir) / f"{stamp}_{args.item}"
         run_dir.mkdir(parents=True, exist_ok=True)
         field("Trace dir", str(run_dir))
@@ -3610,11 +3857,11 @@ def main() -> None:
     # only when evidences is empty.
     if evidences:
         evidence_text = "\n".join(strip_html(ev) for ev in evidences)[: args.max_chars]
-        source_label  = "evidence spans from item"
+        source_label = "evidence spans from item"
     else:
-        raw_contents  = doc_meta.get("contents", [])
+        raw_contents = doc_meta.get("contents", [])
         evidence_text = doc_plain_text(raw_contents)[: args.max_chars]
-        source_label  = "full source document (no evidence spans)"
+        source_label = "full source document (no evidence spans)"
 
     if not evidence_text.strip():
         err("Evidence text is empty — cannot formalize.")
@@ -3622,13 +3869,13 @@ def main() -> None:
 
     # Build a NormalizedDocument from the evidence text so diagnose_policy_unit
     # has a span map to validate against.
-    norm_doc   = normalize_document(evidence_text, source_name=item["url"])
-    bench_span = norm_doc.spans[0]         # single span for the evidence block
-    span_id    = bench_span.span_id
+    norm_doc = normalize_document(evidence_text, source_name=item["url"])
+    bench_span = norm_doc.spans[0]  # single span for the evidence block
+    span_id = bench_span.span_id
 
     print()
     field("Source", source_label)
-    field("Chars",  str(len(evidence_text)))
+    field("Chars", str(len(evidence_text)))
     field("Formalize mode", args.formalize_mode)
     field("Formalize repair", "yes" if args.formalize_repair else "no")
     print()
@@ -3686,11 +3933,9 @@ def main() -> None:
 
     # Validate through diagnose_policy_unit
     raw_unit_json = envelope.model_dump_json()
-    envelope_out, diagnostics, provisional_module = diagnose_policy_unit(
-        raw_unit_json, norm_doc
-    )
+    envelope_out, diagnostics, provisional_module = diagnose_policy_unit(raw_unit_json, norm_doc)
 
-    errors   = [d for d in diagnostics if d.severity == DiagnosticSeverity.ERROR]
+    errors = [d for d in diagnostics if d.severity == DiagnosticSeverity.ERROR]
     warnings = [d for d in diagnostics if d.severity == DiagnosticSeverity.WARNING]
 
     for d in errors:
@@ -3703,8 +3948,10 @@ def main() -> None:
         sys.exit(1)
 
     module = provisional_module
-    ok(f"PolicyModule: {len(module.declarations)} declaration(s), "
-       f"{len(module.rules)} rule(s), {len(diagnostics)} diagnostic(s)")
+    ok(
+        f"PolicyModule: {len(module.declarations)} declaration(s), "
+        f"{len(module.rules)} rule(s), {len(diagnostics)} diagnostic(s)"
+    )
 
     if module.declarations:
         subheader("Declarations")
@@ -3719,15 +3966,13 @@ def main() -> None:
                 print(f"  {decl.name:<30} : Enum        {{{members}}}")
             elif isinstance(decl, GroupDecl):
                 attrs = ", ".join(decl.attributes)
-                print(f"  {decl.name:<30} : Group       attributes=[{attrs}]  {decl.description or ''}")
+                print(
+                    f"  {decl.name:<30} : Group       attributes=[{attrs}]  {decl.description or ''}"
+                )
             else:
                 print(f"  {getattr(decl, 'name', '?'):<30} : {type(decl).__name__}")
 
-    name_map = {
-        d.symbol_id: d.name
-        for d in module.declarations
-        if isinstance(d, SymbolDecl)
-    }
+    name_map = {d.symbol_id: d.name for d in module.declarations if isinstance(d, SymbolDecl)}
 
     if module.rules:
         subheader("Rules (structured English)")
@@ -3738,10 +3983,13 @@ def main() -> None:
     # for the question compiler (not auto-selected as the conclusion anymore).
     outcome_candidates = infer_outcome_symbols(module)
     if not outcome_candidates:
-        err("No outcome symbol found — no declared symbol is a pure sink "
-            "(used as a rule consequent but never as a guard/antecedent).")
-        print("  This usually means Phase 1 did not name the action the "
-              "conditions govern. Aborting.")
+        err(
+            "No outcome symbol found — no declared symbol is a pure sink "
+            "(used as a rule consequent but never as a guard/antecedent)."
+        )
+        print(
+            "  This usually means Phase 1 did not name the action the conditions govern. Aborting."
+        )
         sys.exit(1)
     print()
     field("Outcome candidates", ", ".join(outcome_candidates))
@@ -3791,6 +4039,7 @@ def main() -> None:
     group_instantiations: tuple[Any, ...] = ()
     if premise_envelope.group_instantiations:
         from pydantic import ValidationError  # noqa: PLC0415
+
         try:
             group_instantiations = tuple(
                 GroupInstantiation.model_validate(gi)
@@ -3864,11 +4113,11 @@ def main() -> None:
             return False
 
     # ExprOp may be an enum — compare by value
-    op_val = getattr(getattr(conclusion_expr, "op", None), "value",
-                     getattr(conclusion_expr, "op", None))
+    op_val = getattr(
+        getattr(conclusion_expr, "op", None), "value", getattr(conclusion_expr, "op", None)
+    )
     is_bool_true = (
-        op_val in ("bool", "BOOL")
-        and getattr(conclusion_expr, "bool_value", None) is True
+        op_val in ("bool", "BOOL") and getattr(conclusion_expr, "bool_value", None) is True
     )
     question_matched = bool(getattr(question_envelope, "matched", True))
     if not question_matched or is_bool_true:
@@ -3895,11 +4144,11 @@ def main() -> None:
         sys.exit(0)
 
     claim = Claim(
-        claim_id    = "c-001",
-        premise     = premise_expr,
-        conclusion  = conclusion_expr,
-        source_text = f"Q: {question_text}\nS: {scenario_text}",
-        group_instantiations = group_instantiations,
+        claim_id="c-001",
+        premise=premise_expr,
+        conclusion=conclusion_expr,
+        source_text=f"Q: {question_text}\nS: {scenario_text}",
+        group_instantiations=group_instantiations,
     )
 
     print()
@@ -3911,13 +4160,13 @@ def main() -> None:
     print()
 
     result = verify_claim(
-        claim  = claim,
-        module = module,
-        timeout_ms = args.solver_timeout_ms,
+        claim=claim,
+        module=module,
+        timeout_ms=args.solver_timeout_ms,
     )
 
-    field("  Claim",   claim.claim_id)
-    field("Finding",  result.finding.value)
+    field("  Claim", claim.claim_id)
+    field("Finding", result.finding.value)
 
     if result.evidence:
         ev = result.evidence

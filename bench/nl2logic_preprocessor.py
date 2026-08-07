@@ -9,12 +9,11 @@ so the final FOL formula can be assembled from the LLM answers.
 
 from __future__ import annotations
 
-import re
 import json
 import logging
-from dataclasses import dataclass, field, asdict
-from typing import List, Optional, Callable, Any, Tuple
-from copy import deepcopy
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 _log = logging.getLogger(__name__)
 
@@ -24,9 +23,16 @@ _log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _CURLY = {
-    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
-    "\u2013": "-", "\u2014": "-", "\u00a0": " ", "\u00a3": "£",
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+    "\u2013": "-",
+    "\u2014": "-",
+    "\u00a0": " ",
+    "\u00a3": "£",
 }
+
 
 def normalise(text: str) -> str:
     for bad, good in _CURLY.items():
@@ -52,8 +58,9 @@ _ABBREV = re.compile(
 )
 
 _SENT_END = re.compile(
-    r"(?<=[.!?])\s+(?=[A-Z\"'(])"          # classic sentence end
+    r"(?<=[.!?])\s+(?=[A-Z\"'(])"  # classic sentence end
 )
+
 
 def _join_soft_linebreaks(para: str) -> str:
     """Turn single newlines that are just line-wrapping into spaces.
@@ -69,13 +76,29 @@ def _join_soft_linebreaks(para: str) -> str:
             out.append(line)
             continue
         # soft wrap only when previous line does NOT look finished
-        continues = (
-            not re.search(r"[.!?]$", prev)
-            and (line[0].islower()
-                 or line.lower().startswith(
-                     ("and ", "or ", "but ", "if ", "when ", "which ",
-                      "that ", "to ", "for ", "with ", "from ", "by ",
-                      "the ", "a ", "an ", "your ", "their ")))
+        continues = not re.search(r"[.!?]$", prev) and (
+            line[0].islower()
+            or line.lower().startswith(
+                (
+                    "and ",
+                    "or ",
+                    "but ",
+                    "if ",
+                    "when ",
+                    "which ",
+                    "that ",
+                    "to ",
+                    "for ",
+                    "with ",
+                    "from ",
+                    "by ",
+                    "the ",
+                    "a ",
+                    "an ",
+                    "your ",
+                    "their ",
+                )
+            )
         )
         if continues:
             out[-1] = prev + " " + line
@@ -87,13 +110,13 @@ def _join_soft_linebreaks(para: str) -> str:
     return " ".join(out)
 
 
-def split_sentences(text: str) -> List[str]:
+def split_sentences(text: str) -> list[str]:
     text = normalise(text)
 
     # 1. paragraph split (blank lines)
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
 
-    sentences: List[str] = []
+    sentences: list[str] = []
     placeholders: dict = {}
 
     def _protect(m):
@@ -138,7 +161,7 @@ def split_sentences(text: str) -> List[str]:
     return _split_mid_conditionals(restored)
 
 
-def _split_mid_conditionals(sentences: List[str]) -> List[str]:
+def _split_mid_conditionals(sentences: list[str]) -> list[str]:
     """Further cut sentences that glued a new conditional onto a prior clause.
 
     Common in evidence-span joins, e.g.
@@ -146,7 +169,7 @@ def _split_mid_conditionals(sentences: List[str]) -> List[str]:
     Also splits a trailing independent sentence after a period that the
     primary splitter missed.
     """
-    out: List[str] = []
+    out: list[str] = []
     # Split *before* a mid-string capitalised If/When/Unless that starts a
     # fresh conditional (preceded by a word char, not already sentence-initial).
     mid_if = re.compile(
@@ -170,6 +193,7 @@ def _split_mid_conditionals(sentences: List[str]) -> List[str]:
 # Node of the analysis tree
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class Node:
     # type encodes the discourse / logical relation at this node:
@@ -183,20 +207,20 @@ class Node:
     #   atomic       — leaf clause (no further discourse split)
     type: str
     surface: str
-    children: List["Node"] = field(default_factory=list)
+    children: list[Node] = field(default_factory=list)
     # Surface discourse markers that motivated this node, e.g.
     # ["if"], ["need","before"], ["unless"], ["for example"].
-    connectors: List[str] = field(default_factory=list)
+    connectors: list[str] = field(default_factory=list)
     # reconstruction template: format string using {0}, {1}, ... for children FOL
-    recipe: Optional[str] = None
-    chunks: List[str] = field(default_factory=list)
+    recipe: str | None = None
+    chunks: list[str] = field(default_factory=list)
     # meta always includes at least "pattern"; may include polarity / role hints.
     meta: dict = field(default_factory=dict)
 
     def is_leaf(self) -> bool:
         return self.type == "atomic" or not self.children
 
-    def all_chunks(self) -> List[str]:
+    def all_chunks(self) -> list[str]:
         if self.is_leaf():
             return [self.surface] if self.surface.strip() else []
         out = []
@@ -225,8 +249,10 @@ class Node:
 # Each entry: (name, compiled regex that captures groups, builder function)
 # The builder receives (match, full_sentence, depth) and returns a Node.
 
+
 def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip(" ,;:")
+
 
 def build_implication(m: re.Match, surface: str, depth: int) -> Node:
     # groups: antecedent, consequent  (order may vary)
@@ -254,6 +280,7 @@ def build_implication(m: re.Match, surface: str, depth: int) -> Node:
         meta={"pattern": pattern, "discourse": connectors[0]},
     )
 
+
 def build_reverse_implication(m: re.Match, surface: str, depth: int) -> Node:
     """Patterns of the form 'X if Y'  (consequent first)."""
     cons, ant = _clean(m.group(1)), _clean(m.group(2))
@@ -265,6 +292,7 @@ def build_reverse_implication(m: re.Match, surface: str, depth: int) -> Node:
         recipe="({0}) → ({1})",
         meta={"pattern": "X if Y"},
     )
+
 
 def build_unless(m: re.Match, surface: str, depth: int) -> Node:
     # "P unless Q"  ≡  ¬Q → P   or   P ∨ Q
@@ -278,6 +306,7 @@ def build_unless(m: re.Match, surface: str, depth: int) -> Node:
         meta={"pattern": "unless"},
     )
 
+
 def build_because(m: re.Match, surface: str, depth: int) -> Node:
     # "P because Q"  →  Q → P
     cons, ant = _clean(m.group(1)), _clean(m.group(2))
@@ -289,6 +318,7 @@ def build_because(m: re.Match, surface: str, depth: int) -> Node:
         recipe="({0}) → ({1})",
         meta={"pattern": "because"},
     )
+
 
 def build_only_if(m: re.Match, surface: str, depth: int) -> Node:
     # "P only if Q"  ≡  P → Q
@@ -302,6 +332,7 @@ def build_only_if(m: re.Match, surface: str, depth: int) -> Node:
         meta={"pattern": "only if"},
     )
 
+
 def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
     """'You may be eligible for: A B C' or 'the following: …'
     Only fires when the tail looks list-like (short items, no full sentence)."""
@@ -313,7 +344,7 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
     head, tail = _clean(m.group(1)), m.group(2).strip()
     # reject if tail starts a new full sentence (capital + verb-ish)
     if re.match(r"^[A-Z][a-z]+ (is|are|was|were|can|may|must|will|you|the)\b", tail):
-        return Node("atomic", surface)   # let other patterns handle it
+        return Node("atomic", surface)  # let other patterns handle it
 
     # split tail on newlines / bullets / semicolons
     items = re.split(r"\n+|\s*[•*]\s+|\s*;\s+", tail)
@@ -338,6 +369,7 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
         meta={"pattern": "colon-list", "head": head},
     )
 
+
 _HAS_VERB = re.compile(
     r"\b(is|are|was|were|be|been|being|have|has|had|do|does|did|"
     r"can|could|may|might|must|shall|should|will|would|"
@@ -348,12 +380,14 @@ _HAS_VERB = re.compile(
     re.I,
 )
 
+
 def _looks_like_clause(s: str) -> bool:
     """A fragment is treated as a clause only if it contains a verb-ish
     word and is reasonably long – avoids splitting coordinated NPs."""
     return bool(_HAS_VERB.search(s)) and len(s.split()) >= 4
 
-def build_conjunction(surface: str, depth: int) -> Optional[Node]:
+
+def build_conjunction(surface: str, depth: int) -> Node | None:
     """Top-level 'and' split – only when both sides look like clauses."""
     parts = _split_top_level(surface, r"\s+and\s+|\s*,\s+and\s+")
     if len(parts) < 2:
@@ -369,7 +403,8 @@ def build_conjunction(surface: str, depth: int) -> Optional[Node]:
         recipe=" ∧ ".join(f"{{{i}}}" for i in range(len(children))),
     )
 
-def build_disjunction(surface: str, depth: int) -> Optional[Node]:
+
+def build_disjunction(surface: str, depth: int) -> Node | None:
     parts = _split_top_level(surface, r"\s+or\s+|\s*,\s+or\s+")
     if len(parts) < 2:
         return None
@@ -384,7 +419,8 @@ def build_disjunction(surface: str, depth: int) -> Optional[Node]:
         recipe=" ∨ ".join(f"{{{i}}}" for i in range(len(children))),
     )
 
-def _split_top_level(text: str, sep_re: str) -> List[str]:
+
+def _split_top_level(text: str, sep_re: str) -> list[str]:
     """Split on sep_re but not inside parentheses or quotes."""
     parts = []
     depth = 0
@@ -455,7 +491,7 @@ def build_modal_if_disjunctive(m: re.Match, surface: str, depth: int) -> Node:
     ant_parts = re.split(r"(?i)\s*,?\s+or\s+if\s+", m.group(2))
     ant_parts = [_clean(p) for p in ant_parts if _clean(p)]
     if len(ant_parts) < 2:
-        return Node("atomic", surface)   # shouldn't happen given the pattern, but be safe
+        return Node("atomic", surface)  # shouldn't happen given the pattern, but be safe
     ant_children = [analyse(p, depth + 1) for p in ant_parts]
     antecedent = Node(
         type="disjunction",
@@ -477,8 +513,10 @@ def build_modal_if_disjunctive(m: re.Match, surface: str, depth: int) -> Node:
 def build_except(m: re.Match, surface: str, depth: int) -> Node:
     """'P except when/if Q' or 'P except Q' ≡ ¬Q → P (same shape as unless)."""
     main, exc = _clean(m.group(1)), _clean(m.group(2))
-    connector = "except when" if re.search(r"(?i)except\s+when\b", m.group(0)) else (
-        "except if" if re.search(r"(?i)except\s+if\b", m.group(0)) else "except"
+    connector = (
+        "except when"
+        if re.search(r"(?i)except\s+when\b", m.group(0))
+        else ("except if" if re.search(r"(?i)except\s+if\b", m.group(0)) else "except")
     )
     return Node(
         type="exception",
@@ -589,45 +627,40 @@ _MODAL_SUBJECT = (
     r")"
 )
 
-_PATTERNS: List[Tuple[str, re.Pattern, Callable]] = [
+_PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     # explicit if … then …
-    ("if_then",
-     re.compile(r"(?i)^if\b\s+(.+?)\s*,?\s*\bthen\b\s+(.+)$", re.S),
-     build_implication),
-
+    ("if_then", re.compile(r"(?i)^if\b\s+(.+?)\s*,?\s*\bthen\b\s+(.+)$", re.S), build_implication),
     # leading "If …, …"  (most common in the corpus)
-    ("if_comma",
-     re.compile(r"(?i)^if\b\s+(.+?)\s*,\s*(.+)$", re.S),
-     build_implication),
-
+    ("if_comma", re.compile(r"(?i)^if\b\s+(.+?)\s*,\s*(.+)$", re.S), build_implication),
     # leading "When …, …" (temporal/conditional, same shape as if_comma)
-    ("when_comma",
-     re.compile(r"(?i)^when\b\s+(.+?)\s*,\s*(.+)$", re.S),
-     build_implication),
-
+    ("when_comma", re.compile(r"(?i)^when\b\s+(.+?)\s*,\s*(.+)$", re.S), build_implication),
     # leading "If …" with NEITHER a comma NOR "then" to mark the boundary —
     # falls back to locating the last strong "you <modal>" clause as the
     # consequent. Must come after if_then/if_comma (which are more precise
     # when their markers are present) but before the pattern loop gives up
     # and lets the sentence fall through to a flat and/or split.
-    ("if_bare",
-     re.compile(
-         r"(?i)^if\b\s+(.+)\s+(you\s+(?:must|may|might|can|could|should|will|shall|"
-         r"do|does|don't|do not|cannot|can't|need|have to|has to)\b.+)$", re.S),
-     build_if_bare),
-
+    (
+        "if_bare",
+        re.compile(
+            r"(?i)^if\b\s+(.+)\s+(you\s+(?:must|may|might|can|could|should|will|shall|"
+            r"do|does|don't|do not|cannot|can't|need|have to|has to)\b.+)$",
+            re.S,
+        ),
+        build_if_bare,
+    ),
     # "You'll need to X before you Y" / "You need X before Y"
     # Must come before only_if / modal_if so 'before' is not left atomic.
-    ("need_before",
-     re.compile(
-         r"(?i)^((?:you(?:'ll| will)?\s+)?need(?:s|ed)?(?:\s+to)?\s+.+?)"
-         r"\s+before\s+"
-         r"((?:you\s+)?(?:make|do|can|may|might|must|apply|change|get|take|"
-         r"decide|register|claim|sell|buy|leave|start|stop)\b.+)$",
-         re.S,
-     ),
-     build_need_before),
-
+    (
+        "need_before",
+        re.compile(
+            r"(?i)^((?:you(?:'ll| will)?\s+)?need(?:s|ed)?(?:\s+to)?\s+.+?)"
+            r"\s+before\s+"
+            r"((?:you\s+)?(?:make|do|can|may|might|must|apply|change|get|take|"
+            r"decide|register|claim|sell|buy|leave|start|stop)\b.+)$",
+            re.S,
+        ),
+        build_need_before,
+    ),
     # Specific multi-word connectives are checked BEFORE the generic
     # "modal_if" pattern below. Previously modal_if ran first and its broad
     # "you may/can/must/are/… if …" trigger would swallow "You are eligible
@@ -636,70 +669,59 @@ _PATTERNS: List[Tuple[str, re.Pattern, Callable]] = [
     # sufficient-condition reading (Q → P). Checking only_if/unless/because
     # first — the natural "most specific first" ordering this cascade is
     # meant to follow — fixes that.
-
     # "… only if …"
-    ("only_if",
-     re.compile(r"(?i)^(.+?)\s+\bonly if\b\s+(.+)$", re.S),
-     build_only_if),
-
+    ("only_if", re.compile(r"(?i)^(.+?)\s+\bonly if\b\s+(.+)$", re.S), build_only_if),
     # "… unless …"
-    ("unless",
-     re.compile(r"(?i)^(.+?)\s+\bunless\b\s+(.+)$", re.S),
-     build_unless),
-
+    ("unless", re.compile(r"(?i)^(.+?)\s+\bunless\b\s+(.+)$", re.S), build_unless),
     # "… because …"
-    ("because",
-     re.compile(r"(?i)^(.+?)\s+\bbecause\b\s+(.+)$", re.S),
-     build_because),
-
+    ("because", re.compile(r"(?i)^(.+?)\s+\bbecause\b\s+(.+)$", re.S), build_because),
     # "… except when/if …" / "… except …"
-    ("except",
-     re.compile(
-         r"(?i)^(.+?)\s+\bexcept(?:\s+(?:when|if))?\b\s+(.+)$", re.S),
-     build_except),
-
+    (
+        "except",
+        re.compile(r"(?i)^(.+?)\s+\bexcept(?:\s+(?:when|if))?\b\s+(.+)$", re.S),
+        build_except,
+    ),
     # "… provided that …" / "… provided …" / "… as long as …"
-    ("provided_that",
-     re.compile(
-         r"(?i)^(.+?)\s+\b(?:provided\s+that|provided|as\s+long\s+as)\b\s+(.+)$",
-         re.S),
-     build_provided_that),
-
+    (
+        "provided_that",
+        re.compile(r"(?i)^(.+?)\s+\b(?:provided\s+that|provided|as\s+long\s+as)\b\s+(.+)$", re.S),
+        build_provided_that,
+    ),
     # "… when …" (consequent-first temporal/conditional) — after leading If/When
     # patterns so "When X, Y" is not captured here.
-    ("when_reverse",
-     re.compile(
-         r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+\bwhen\b\s+(.+)$", re.S),
-     build_when_reverse),
-
+    (
+        "when_reverse",
+        re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+\bwhen\b\s+(.+)$", re.S),
+        build_when_reverse,
+    ),
     # "…, for example …" / "… e.g. …" — elaboration, not a new conditional
-    ("for_example",
-     re.compile(
-         r"(?i)^(.+?)[,;]?\s+\b(?:for\s+example|e\.g\.?|including)\b[,:]?\s+(.+)$",
-         re.S),
-     build_for_example),
-
+    (
+        "for_example",
+        re.compile(r"(?i)^(.+?)[,;]?\s+\b(?:for\s+example|e\.g\.?|including)\b[,:]?\s+(.+)$", re.S),
+        build_for_example,
+    ),
     # "… as a result of …"  – treat as causal modifier, keep as single atomic
     # (splitting it usually produces worse chunks than leaving it whole)
     # Intentionally omitted from the cascade; the phrase stays inside its parent.
-
     # "[consequent] if A, or if B[, or if C …]" — disjunctive antecedent.
     # Must be tried before plain modal_if (which only knows how to peel off
     # a single "if" and would otherwise nest the second "if" as a fresh,
     # wrongly-scoped condition instead of an alternative to the first).
-    ("modal_if_or",
-     re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b\s+(.+?\bor\s+if\b.+)$", re.S),
-     build_modal_if_disjunctive),
-
+    (
+        "modal_if_or",
+        re.compile(
+            r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b\s+(.+?\bor\s+if\b.+)$", re.S
+        ),
+        build_modal_if_disjunctive,
+    ),
     # "You (and your partner) may/can/must/will/could/do … if …"
-    ("modal_if",
-     re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b\s+(.+)$", re.S),
-     build_reverse_implication),
-
+    (
+        "modal_if",
+        re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b\s+(.+)$", re.S),
+        build_reverse_implication,
+    ),
     # colon-introduced lists  (only when the tail is reasonably short / list-like)
-    ("colon_list",
-     re.compile(r"(?i)^(.{10,120}?):\s*(.+)$", re.S),
-     build_list_colon),
+    ("colon_list", re.compile(r"(?i)^(.{10,120}?):\s*(.+)$", re.S), build_list_colon),
 ]
 
 
@@ -737,9 +759,7 @@ def analyse(text: str, depth: int = 0) -> Node:
             return disj
 
     # 3. quantified-looking phrases
-    q = re.match(
-        r"(?i)^(all|every|any|anyone who|everybody who|no(?:body)?)\b\s+(.+)$", text
-    )
+    q = re.match(r"(?i)^(all|every|any|anyone who|everybody who|no(?:body)?)\b\s+(.+)$", text)
     if q:
         quant = q.group(1).lower()
         negated_existential = quant in ("no", "nobody")
@@ -763,7 +783,8 @@ def analyse(text: str, depth: int = 0) -> Node:
 # Public API
 # ---------------------------------------------------------------------------
 
-def process_text(text: str) -> List[Node]:
+
+def process_text(text: str) -> list[Node]:
     """Full pipeline: normalise → sentences → analyse each → return trees."""
     sentences = split_sentences(text)
     trees = []
@@ -777,7 +798,6 @@ def process_text(text: str) -> List[Node]:
 
 def _role_for_child(parent: Node, index: int) -> str:
     """Map (parent.type, child index) → discourse role for atom formalization."""
-    n = len(parent.children)
     if parent.type == "implication":
         return "antecedent" if index == 0 else "consequent"
     if parent.type == "exception":
@@ -793,7 +813,7 @@ def _role_for_child(parent: Node, index: int) -> str:
     return "child"
 
 
-def trees_to_llm_jobs(trees: List[Node]) -> List[dict]:
+def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
     """
     Produce a list of independent LLM jobs.
 
@@ -805,11 +825,13 @@ def trees_to_llm_jobs(trees: List[Node]) -> List[dict]:
     """
     jobs = []
     for t_idx, tree in enumerate(trees):
+
         def walk(
             node: Node,
             path: str,
             parent: Node | None = None,
             child_index: int = 0,
+            t_idx: int = t_idx,
         ):
             if node.is_leaf():
                 parent_type = parent.type if parent else ""
@@ -821,10 +843,22 @@ def trees_to_llm_jobs(trees: List[Node]) -> List[dict]:
                         # Prefer the logical connective over a leading modal.
                         # e.g. connectors=["need","before"] → "before", not "need".
                         preferred = (
-                            "before", "unless", "except", "except when",
-                            "except if", "only if", "provided that",
-                            "provided", "as long as", "because", "when",
-                            "if", "then", "or", "and", "for example",
+                            "before",
+                            "unless",
+                            "except",
+                            "except when",
+                            "except if",
+                            "only if",
+                            "provided that",
+                            "provided",
+                            "as long as",
+                            "because",
+                            "when",
+                            "if",
+                            "then",
+                            "or",
+                            "and",
+                            "for example",
                         )
                         lower_map = {c.lower(): c for c in parent_connectors}
                         for pref in preferred:
@@ -834,24 +868,26 @@ def trees_to_llm_jobs(trees: List[Node]) -> List[dict]:
                         if not discourse:
                             discourse = parent_connectors[-1]
                 role = _role_for_child(parent, child_index) if parent else "root"
-                jobs.append({
-                    "id": f"s{t_idx}_{path}",
-                    "sentence_index": t_idx,
-                    "path": path,
-                    "clause": node.surface,
-                    "parent_type": parent_type,
-                    "parent_connectors": parent_connectors,
-                    "discourse": discourse,
-                    "role": role,
-                    "pattern": (parent.meta or {}).get("pattern", "") if parent else "",
-                    "prompt": (
-                        "Translate the following English clause into a formal-logic atom "
-                        "(or a tiny formula). Keep quantifiers, negations and predicates. "
-                        "Do not add extra implications.\n\n"
-                        f"Discourse: {discourse or 'none'} (role={role})\n"
-                        f"Clause: \"{node.surface}\""
-                    ),
-                })
+                jobs.append(
+                    {
+                        "id": f"s{t_idx}_{path}",
+                        "sentence_index": t_idx,
+                        "path": path,
+                        "clause": node.surface,
+                        "parent_type": parent_type,
+                        "parent_connectors": parent_connectors,
+                        "discourse": discourse,
+                        "role": role,
+                        "pattern": (parent.meta or {}).get("pattern", "") if parent else "",
+                        "prompt": (
+                            "Translate the following English clause into a formal-logic atom "
+                            "(or a tiny formula). Keep quantifiers, negations and predicates. "
+                            "Do not add extra implications.\n\n"
+                            f"Discourse: {discourse or 'none'} (role={role})\n"
+                            f'Clause: "{node.surface}"'
+                        ),
+                    }
+                )
             else:
                 for i, child in enumerate(node.children):
                     walk(
@@ -860,6 +896,7 @@ def trees_to_llm_jobs(trees: List[Node]) -> List[dict]:
                         parent=node,
                         child_index=i,
                     )
+
         walk(tree, "")
     return jobs
 
@@ -869,23 +906,27 @@ def reconstruct(tree: Node, answers: dict) -> str:
     answers: mapping from path-string → FOL fragment returned by the LLM.
     Walks the tree applying each node's recipe.
     """
+
     def rec(node: Node, path: str) -> str:
         if node.is_leaf():
             return answers.get(path, f"⟦{node.surface}⟧")
-        child_fols = [rec(c, f"{path}.{i}" if path else str(i))
-                      for i, c in enumerate(node.children)]
+        child_fols = [
+            rec(c, f"{path}.{i}" if path else str(i)) for i, c in enumerate(node.children)
+        ]
         if node.recipe:
             try:
                 return node.recipe.format(*child_fols)
             except Exception:
-                return f"({ ' ∧ '.join(child_fols) })"
-        return f"({ ' ∧ '.join(child_fols) })"
+                return f"({' ∧ '.join(child_fols)})"
+        return f"({' ∧ '.join(child_fols)})"
+
     return rec(tree, "")
 
 
 # ---------------------------------------------------------------------------
 # Demo / CLI
 # ---------------------------------------------------------------------------
+
 
 def demo(text: str, max_sentences: int = 12) -> None:
     trees = process_text(text)
@@ -903,6 +944,7 @@ def demo(text: str, max_sentences: int = 12) -> None:
 
 if __name__ == "__main__":
     import sys
+
     path = sys.argv[1] if len(sys.argv) > 1 else "input.txt"
     try:
         raw = open(path, encoding="utf-8", errors="replace").read()

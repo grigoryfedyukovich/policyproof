@@ -155,13 +155,17 @@ def test_infer_sort_rejects_unknown_attribute() -> None:
             rule_id="bad",
             name="bad",
             guard=Expr.forall("parental_resp", "consents"),
-            assertion=Expr(op=ExprOp.IMPLIES, antecedent=Expr.boolean(True), consequent=ref("outcome")),
+            assertion=Expr(
+                op=ExprOp.IMPLIES, antecedent=Expr.boolean(True), consequent=ref("outcome")
+            ),
         ),
         lambda: Rule(
             rule_id="bad",
             name="bad",
             exceptions=(Expr.forall("parental_resp", "consents"),),
-            assertion=Expr(op=ExprOp.IMPLIES, antecedent=Expr.boolean(True), consequent=ref("outcome")),
+            assertion=Expr(
+                op=ExprOp.IMPLIES, antecedent=Expr.boolean(True), consequent=ref("outcome")
+            ),
         ),
         lambda: Rule(
             rule_id="bad",
@@ -236,7 +240,8 @@ def test_validate_claim_accepts_valid_group_usage() -> None:
         op=ExprOp.EQ, left=ref("all_consent"), right=Expr.forall("parental_resp", "consents")
     )
     instantiation = GroupInstantiation(
-        group_id="parental_resp", members=(GroupMember(member_id="m1", values=(("consents", True),)),)
+        group_id="parental_resp",
+        members=(GroupMember(member_id="m1", values=(("consents", True),)),),
     )
     validate_claim(module, premise, ref("outcome"), (instantiation,))  # must not raise
 
@@ -292,7 +297,11 @@ def _exists_claim(members: tuple[GroupMember, ...]) -> Claim:
             Finding.SATISFIABLE_BUT_NOT_ENTAILED,
             id="forall-unknown-member-is-free-variable",
         ),
-        pytest.param(_exists_claim(()), Finding.SATISFIABLE_BUT_NOT_ENTAILED, id="exists-empty-vacuously-false"),
+        pytest.param(
+            _exists_claim(()),
+            Finding.SATISFIABLE_BUT_NOT_ENTAILED,
+            id="exists-empty-vacuously-false",
+        ),
         pytest.param(
             _exists_claim(
                 (

@@ -105,7 +105,9 @@ def verify_claim(
     policy_hash = module_semantic_hash(module)
     try:
         if compiled is None:
-            env = validate_claim(module, claim.premise, claim.conclusion, claim.group_instantiations)
+            env = validate_claim(
+                module, claim.premise, claim.conclusion, claim.group_instantiations
+            )
             compiled_policy = compile_policy(module, env=env)
         else:
             if compiled.semantic_hash != policy_hash:
@@ -378,7 +380,9 @@ def _validate_witness(
     if failures:
         return False, ", ".join(failures)
     try:
-        premise_value = bool(evaluate(premise, assignment, group_instantiations=group_instantiations))
+        premise_value = bool(
+            evaluate(premise, assignment, group_instantiations=group_instantiations)
+        )
         conclusion_value = bool(
             evaluate(conclusion, assignment, group_instantiations=group_instantiations)
         )

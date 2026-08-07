@@ -33,17 +33,13 @@ def evaluate(
     if expr.op == ExprOp.NOT:
         return not bool(evaluate(expr.arg, assignment, group_instantiations=gi))
     if expr.op == ExprOp.AND:
-        return all(
-            bool(evaluate(arg, assignment, group_instantiations=gi)) for arg in expr.args
-        )
+        return all(bool(evaluate(arg, assignment, group_instantiations=gi)) for arg in expr.args)
     if expr.op == ExprOp.OR:
-        return any(
-            bool(evaluate(arg, assignment, group_instantiations=gi)) for arg in expr.args
-        )
+        return any(bool(evaluate(arg, assignment, group_instantiations=gi)) for arg in expr.args)
     if expr.op == ExprOp.IMPLIES:
-        return (
-            not bool(evaluate(expr.antecedent, assignment, group_instantiations=gi))
-        ) or bool(evaluate(expr.consequent, assignment, group_instantiations=gi))
+        return (not bool(evaluate(expr.antecedent, assignment, group_instantiations=gi))) or bool(
+            evaluate(expr.consequent, assignment, group_instantiations=gi)
+        )
     if expr.op in {
         ExprOp.EQ,
         ExprOp.NE,

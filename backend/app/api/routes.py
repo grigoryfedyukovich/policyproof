@@ -355,9 +355,7 @@ def llm_status(request: Request) -> dict[str, Any]:
         "api_mode": getattr(base_provider, "api_mode", None),
         "cache_enabled": hasattr(provider, "cache"),
         "credential_source": (
-            "server_environment"
-            if provider_name in {"openai", "ollama"}
-            else "injected_provider"
+            "server_environment" if provider_name in {"openai", "ollama"} else "injected_provider"
         ),
     }
 

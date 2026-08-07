@@ -320,9 +320,7 @@ class PostgresRepository(SQLiteRepository):
         # Commit the session-level setting immediately so initialization never
         # leaves the connection idle in a transaction.
         with self._connection:
-            self._connection.execute(
-                "SELECT set_config('policyproof.bypass_rls', 'on', false)"
-            )
+            self._connection.execute("SELECT set_config('policyproof.bypass_rls', 'on', false)")
 
     def _init_schema(self) -> None:
         migration_root = Path(__file__).parent / "migrations" / "postgres"
