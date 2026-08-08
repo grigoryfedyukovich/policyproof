@@ -1,0 +1,595 @@
+"""
+Deterministic relation classification and rule construction from CAR atoms.
+
+Promoted from bench/arc_bench.py, where this logic previously lived
+alongside the CLI/tracing/replay code and was invisible to production
+formalization. Nothing here is bench-specific: every function is pure,
+and the one piece of prior bench-only state (the learned vocab-ontology
+lookup used for symbol-id canonicalization) is now an injected
+dependency instead of a module-global cache, so this module has no
+opinion about where symbol ids or display names come from.
+
+Pipeline (see compose_envelope_from_trees):
+  leaf answers  ->  Condition / Action labels               (caller's LLM step)
+  tree edges    ->  Relation                                (app.policy_builder.discourse)
+  this module   ->  canonical symbol_ids + Rules             (deterministic)
+
+The necessity/sufficiency distinction below is the load-bearing part:
+"need X before Y" / "Y only if X" states that X is NECESSARY for Y
+(¬X -> ¬Y) but does not license the converse "X is SUFFICIENT for Y"
+(X -> Y) — there may be other unstated requirements besides X. Treating
+a necessity clause as if it were a biconditional silently overclaims
+sufficiency that the source text never stated.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Default (ontology-free) symbol-id canonicalization
+#
+# These are deliberately pure text slugging with no domain keyword table —
+# callers that maintain a learned vocabulary (label -> symbol_id) should
+# pass their own canonicalizers into compose_envelope_from_trees instead of
+# relying on these; these exist so this module works standalone and so
+# behavior is well-defined before any vocabulary has been learned.
+# ---------------------------------------------------------------------------
+
+
+def slug_label(label: str) -> str:
+    s = (label or "").lower().strip()
+    s = s.replace("\u2018", "").replace("\u2019", "")
+    s = re.sub(r"[^a-z0-9]+", "_", s)
+    return s.strip("_")
+
+
+def default_condition_id(label: str) -> str:
+    slug = slug_label(label)
+    if not slug.startswith(("has_", "is_")):
+        slug = f"has_{slug}" if slug else "has_condition"
+    return slug[:64]
+
+
+def default_action_id(label: str, modality: str = "may") -> str:
+    slug = slug_label(label)
+    mod = (modality or "may").lower()
+    if mod == "must_not":
+        prefix = "must_not_"
+    elif mod == "must":
+        prefix = "must_"
+    else:
+        prefix = "may_"
+    if not any(slug.startswith(p) for p in ("may_", "must_", "can_")):
+        slug = f"{prefix}{slug}" if slug else f"{prefix}action"
+    return slug[:64]
+
+
+def default_group_id(label: str) -> str:
+    slug = slug_label(label)
+    return (slug or "group")[:64]
+
+
+def default_attribute_id(label: str) -> str:
+    slug = slug_label(label)
+    if not slug.startswith(("has_", "is_")):
+        slug = f"has_{slug}" if slug else "has_attribute"
+    return slug[:64]
+
+
+# ---------------------------------------------------------------------------
+# Relation classification
+# ---------------------------------------------------------------------------
+
+
+def relation_from_discourse(discourse: str, pattern: str, parent_type: str) -> str | None:
+    """Map preprocessor discourse markers -> abstract relation kind.
+
+    IMPORTANT -- "necessary" and "enables" (sufficient) are NOT interchangeable
+    and must not be merged into one bucket:
+      "X before Y" / "Y only if X"  ->  X is NECESSARY for Y (¬X -> ¬Y).
+        Does NOT license the converse "X is sufficient for Y" -- there may be
+        other unstated requirements besides X.
+      "Y provided that X" / "Y as long as X"  ->  standardly read as X being
+        SUFFICIENT for Y -- treat the same as a plain "if" (single direction
+        X -> Y), not as a necessity claim.
+    """
+    d = (discourse or "").lower()
+    p = (pattern or "").lower()
+    pt = (parent_type or "").lower()
+    if pt == "exception" or "unless" in d or d.startswith("except"):
+        return "exception"
+    if "before" in d or p == "need_before":
+        return "necessary"
+    if "only if" in d:
+        return "necessary"
+    if any(x in d for x in ("provided", "as long as")):
+        return "enables"  # sufficiency-flavored -- see docstring; not a necessity claim
+    if "because" in d:
+        return "enables"
+    if parent_type == "implication" or d in ("if", "when") or "if" in p:
+        return "enables"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Expr builders
+# ---------------------------------------------------------------------------
+
+
+def ref(sid: str) -> dict:
+    return {"op": "ref", "symbol_id": sid}
+
+
+def not_ref(sid: str) -> dict:
+    return {"op": "not", "arg": ref(sid)}
+
+
+def implies(ant: dict, cons: dict) -> dict:
+    return {"op": "implies", "antecedent": ant, "consequent": cons}
+
+
+def negate_expr(expr: dict) -> dict:
+    """Logical negation of a simple CAR-built Expr (ref / not)."""
+    if not isinstance(expr, dict):
+        return {"op": "not", "arg": expr}
+    if expr.get("op") == "not" and isinstance(expr.get("arg"), dict):
+        return expr["arg"]
+    return {"op": "not", "arg": expr}
+
+
+def necessity_implies(ant: dict, cons: dict) -> dict:
+    """ant is a NECESSARY -- not necessarily SUFFICIENT -- condition for cons.
+
+      ¬ant -> ¬cons        (without the condition, the outcome does not hold)
+
+    Deliberately does NOT also assert ant -> cons (sufficiency). "You need X
+    before Y" / "Y only if X" only license the necessity direction -- there
+    may be other unstated requirements besides X, so X alone reaching Y
+    would be an invented, unsupported claim. Equivalent by contrapositive to
+    "cons -> ant" (the outcome being permitted implies the condition held).
+    """
+    return implies(negate_expr(ant), negate_expr(cons))
+
+
+# ---------------------------------------------------------------------------
+# Declaration builders
+# ---------------------------------------------------------------------------
+
+
+def bool_symbol_decl(
+    symbol_id: str, name: str, description: str, span_id: str, display: str | None = None,
+) -> dict:
+    resolved_display = display or (name.strip()[:60] if name else symbol_id)
+    desc = description
+    if display:
+        desc = f"Whether: {resolved_display.lower()}."
+    return {
+        "kind": "symbol",
+        "symbol_id": symbol_id,
+        "name": resolved_display,
+        "sort": {"kind": "Bool"},
+        "description": desc,
+        "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
+    }
+
+
+def group_decl(group_id: str, name: str, attributes: list[str], description: str, span_id: str) -> dict:
+    return {
+        "kind": "group",
+        "group_id": group_id,
+        "name": name.strip()[:60] or group_id,
+        "attributes": list(attributes),
+        "description": description or name,
+        "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
+    }
+
+
+def looks_like_outcome_symbol(symbol_id: str) -> bool:
+    """Heuristic: is this symbol a permission/obligation sink, not an input fact?"""
+    sid = (symbol_id or "").lower()
+    if not sid:
+        return False
+    prefixes = (
+        "may_", "must_", "can_", "should_", "shall_",
+        "is_eligible", "is_entitled", "is_permitted", "is_allowed",
+        "permitted_", "allowed_", "eligible_", "entitled_",
+        "benefit_", "discount_", "payable_", "application_accepted",
+    )
+    if any(sid.startswith(p) for p in prefixes):
+        return True
+    needles = ("_permitted", "_allowed", "_eligible", "_entitled", "may_", "must_")
+    return any(n in sid for n in needles)
+
+
+# ---------------------------------------------------------------------------
+# Atom-response parsing helpers (shared with callers that parse raw LLM JSON
+# into condition/action atoms before handing them to compose_envelope_from_trees)
+# ---------------------------------------------------------------------------
+
+
+def clean_symbol_id_field(value: Any) -> str | None:
+    """Defensive pass-through for an optional model-supplied symbol_id override."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+def parse_group_field(raw_group: Any) -> dict | None:
+    """Validate/normalize an optional group sub-object on a condition/action.
+
+    Expected shape: {"role_label": "<short English role phrase>",
+                      "attribute_label": "<short English Bool attribute phrase>"}
+    Both fields required (a group with no attribute, or an attribute with no
+    role, is meaningless) -- anything else is dropped rather than guessed at.
+    """
+    if not isinstance(raw_group, dict):
+        return None
+    role_label = str(raw_group.get("role_label") or "").strip()
+    attribute_label = str(raw_group.get("attribute_label") or "").strip()
+    if not role_label or not attribute_label:
+        return None
+    return {
+        "role_label": role_label,
+        "attribute_label": attribute_label,
+        "group_id": clean_symbol_id_field(raw_group.get("group_id")),
+        "attribute_id": clean_symbol_id_field(raw_group.get("attribute_id")),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Envelope composition
+# ---------------------------------------------------------------------------
+
+
+def compose_envelope_from_trees(
+    *,
+    trees: list[Any],
+    answers: dict[str, dict[str, Any]],
+    jobs: list[dict] | None = None,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    proposer_id: str = "policyproof",
+    canonical_condition_id: Callable[[str], str] = default_condition_id,
+    canonical_action_id: Callable[[str, str], str] = default_action_id,
+    canonical_group_id: Callable[[str], str] = default_group_id,
+    canonical_attribute_id: Callable[[str], str] = default_attribute_id,
+    display_name_lookup: Callable[[str], str | None] | None = None,
+) -> dict[str, Any]:
+    """Assemble PolicyUnitEnvelope from CAR atoms + discourse tree.
+
+    Pipeline:
+      leaf answers  ->  Condition / Action labels (LLM)
+      tree edges    ->  Relation (preprocessor discourse)
+      this function ->  canonical symbol_ids + Rules (deterministic)
+
+    canonical_*_id and display_name_lookup default to pure, ontology-free
+    behavior (see the "Default (ontology-free) symbol-id canonicalization"
+    section above). Callers that maintain a learned vocabulary should pass
+    their own lookups here instead.
+    """
+    job_by_id = {j["id"]: j for j in (jobs or [])}
+    decls_by_id: dict[str, dict] = {}
+    rules: list[dict] = []
+    unsupported: list[dict] = []
+    rule_n = 0
+    # Keep CAR trace for debugging
+    car_trace: list[dict] = []
+
+    def _display_for(symbol_id: str) -> str | None:
+        return display_name_lookup(symbol_id) if display_name_lookup else None
+
+    def ensure_group(group: dict | None) -> None:
+        """Declare, or merge into, a GroupDecl for a quantified role.
+
+        Attributes are UNIONED across calls sharing the same group_id (not
+        first-wins) -- separate clauses commonly quantify the same role over
+        different attributes (e.g. "has_consented" in one sentence,
+        "has_objected" in another), and dropping one would later fail
+        typecheck with "unknown attribute ... for group ...".
+        """
+        if not group:
+            return
+        role_label = (group.get("role_label") or "").strip()
+        attribute_label = (group.get("attribute_label") or "").strip()
+        if not role_label or not attribute_label:
+            return
+        gid = group.get("group_id") or canonical_group_id(role_label)
+        attr = group.get("attribute_id") or canonical_attribute_id(attribute_label)
+        existing = decls_by_id.get(gid)
+        if existing and existing.get("kind") == "group":
+            attrs = existing.get("attributes") or []
+            if attr not in attrs:
+                attrs.append(attr)
+            existing["attributes"] = attrs
+        else:
+            decls_by_id[gid] = group_decl(
+                gid,
+                name=role_label,
+                attributes=[attr],
+                description=f"Everyone who: {role_label}.",
+                span_id=span_id,
+            )
+
+    def ensure_condition(label: str, symbol_id: str | None = None, group: dict | None = None) -> str:
+        ensure_group(group)
+        sid = symbol_id or canonical_condition_id(label)
+        if sid not in decls_by_id:
+            decls_by_id[sid] = bool_symbol_decl(
+                sid,
+                name=label.strip()[:60] or sid,
+                description=f"Whether {label.strip()}." if label else sid,
+                span_id=span_id,
+                display=_display_for(sid),
+            )
+        return sid
+
+    def ensure_action(
+        label: str, modality: str = "may", symbol_id: str | None = None, group: dict | None = None,
+    ) -> str:
+        ensure_group(group)
+        sid = symbol_id or canonical_action_id(label, modality)
+        if sid not in decls_by_id:
+            decls_by_id[sid] = bool_symbol_decl(
+                sid,
+                name=label.strip()[:60] or sid,
+                description=f"Whether the agent may/must: {label.strip()}." if label else sid,
+                span_id=span_id,
+                display=_display_for(sid),
+            )
+        return sid
+
+    def leaf_answer(t_idx: int, path: str) -> dict[str, Any]:
+        key = f"s{t_idx}_{path}"
+        return answers.get(key) or {
+            "kind": "mixed", "condition": None, "action": None,
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        }
+
+    def atom_to_expr(ans: dict, role: str) -> dict | None:
+        """Turn one CAR atom into a simple Expr (ref / not), registering decls."""
+        if ans.get("kind") == "legacy" and isinstance(ans.get("expr"), dict):
+            for d in ans.get("declarations") or []:
+                if isinstance(d, dict):
+                    key = d.get("symbol_id") or d.get("enum_id") or d.get("group_id")
+                    if key and key not in decls_by_id:
+                        decls_by_id[key] = d
+            return ans["expr"]
+
+        if ans.get("unsupported"):
+            unsupported.append(ans["unsupported"])
+
+        cond = ans.get("condition")
+        act = ans.get("action")
+
+        # Prefer role-appropriate side when both present.
+        # role=general is the generic head of "…, for example …" / colon-list --
+        # it must NOT become a must_* / may_* symbol (that produced
+        # must_make_important_decisions from "make some important decisions").
+        if role in ("general", "list_head"):
+            return None
+        if role in ("antecedent", "exception", "main") and cond:
+            sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
+            return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
+        if role in ("consequent", "example") and act:
+            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            if act.get("modality") == "must_not":
+                return not_ref(sid)
+            return ref(sid)
+        if cond and not act:
+            sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
+            return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
+        if act and not cond:
+            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            if act.get("modality") == "must_not":
+                return not_ref(sid)
+            return ref(sid)
+        if cond and act:
+            # mixed root: prefer action as expression; relation handled above
+            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            return ref(sid)
+        return None
+
+    def gather_expr(t_idx: int, node: Any, path: str, role_hint: str = "root") -> dict | None:
+        if node.is_leaf():
+            ans = leaf_answer(t_idx, path)
+            jid = f"s{t_idx}_{path}"
+            job = job_by_id.get(jid) or {}
+            role = job.get("role") or role_hint
+            car_trace.append({
+                "id": jid,
+                "role": role,
+                "discourse": job.get("discourse"),
+                "kind": ans.get("kind"),
+                "condition": ans.get("condition"),
+                "action": ans.get("action"),
+                "relation": ans.get("relation"),
+            })
+            return atom_to_expr(ans, role)
+
+        def child_path(i: int) -> str:
+            return f"{path}.{i}" if path else str(i)
+
+        if node.type == "implication" and len(node.children) >= 2:
+            ant = gather_expr(t_idx, node.children[0], child_path(0), "antecedent")
+            cons = gather_expr(t_idx, node.children[1], child_path(1), "consequent")
+            if ant is None or cons is None:
+                return None
+            rel = relation_from_discourse(
+                (node.meta or {}).get("discourse") or (node.connectors[0] if node.connectors else ""),
+                (node.meta or {}).get("pattern") or "",
+                node.type,
+            )
+            # necessary (need…before / only if): necessity only, ¬ant -> ¬cons.
+            # enables (plain if / because / provided that / as long as): sufficiency only.
+            if rel == "prohibits":
+                return implies(ant, negate_expr(cons))
+            if rel == "necessary":
+                return necessity_implies(ant, cons)
+            return implies(ant, cons)
+
+        if node.type == "exception" and len(node.children) >= 2:
+            main = gather_expr(t_idx, node.children[0], child_path(0), "main")
+            exc = gather_expr(t_idx, node.children[1], child_path(1), "exception")
+            if main is None or exc is None:
+                return None
+            return implies({"op": "not", "arg": exc}, main)
+
+        child_exprs: list[dict] = []
+        for i, ch in enumerate(node.children):
+            # elaboration/list: last child is often the concrete example action
+            child_role = role_hint
+            if node.type == "elaboration":
+                child_role = "general" if i == 0 else "example"
+            elif node.type == "list":
+                child_role = "list_head" if i == 0 else "example"
+            e = gather_expr(t_idx, ch, child_path(i), child_role)
+            if e is not None:
+                child_exprs.append(e)
+        if not child_exprs:
+            return None
+        if node.type == "disjunction":
+            return {"op": "or", "args": child_exprs}
+        if node.type == "conjunction":
+            return {"op": "and", "args": child_exprs}
+        if node.type in ("list", "elaboration"):
+            return child_exprs[-1]
+        if node.type == "quantified":
+            return child_exprs[0]
+        return child_exprs[0]
+
+    def emit_rule_for(t: Any, expr: dict | None) -> None:
+        nonlocal rule_n
+        if not isinstance(expr, dict):
+            return
+        op = expr.get("op")
+        if op == "implies":
+            rule_n += 1
+            rules.append({
+                "rule_id": f"r-{rule_n:03d}",
+                "name": t.surface[:80],
+                "guard": {"op": "bool", "bool_value": True},
+                "assertion": expr,
+                "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+            })
+            return
+        if op == "and" and isinstance(expr.get("args"), list):
+            for arg in expr["args"]:
+                emit_rule_for(t, arg)
+            return
+        if op == "ref":
+            sid = str(expr.get("symbol_id") or "")
+            if looks_like_outcome_symbol(sid):
+                rule_n += 1
+                rules.append({
+                    "rule_id": f"r-{rule_n:03d}",
+                    "name": t.surface[:80],
+                    "guard": {"op": "bool", "bool_value": True},
+                    "assertion": implies(
+                        {"op": "bool", "bool_value": True},
+                        expr,
+                    ),
+                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+                })
+            return
+
+        # Root mixed atom with explicit relation but no tree implication:
+        # handled when gathering leaves only if parent supplied relation via job
+
+    for t_idx, tree in enumerate(trees):
+        # Root self-contained: if leaf with relation field, compile directly.
+        # Also covers a quantified sentence ("All X must Y before Z") whose
+        # single child is itself such a leaf -- the child carries role="scope"
+        # and the same relation/condition/action shape as a root leaf, just
+        # one level under the quantified wrapper. Without this, a self-
+        # contained conditional inside a quantified sentence would silently
+        # lose its condition half (gather_expr's generic "quantified" handling
+        # has no visibility into ans["relation"]).
+        leaf = tree
+        leaf_path = ""
+        if tree.type == "quantified" and len(tree.children) == 1 and tree.children[0].is_leaf():
+            leaf = tree.children[0]
+            leaf_path = "0"
+        if leaf.is_leaf():
+            ans = leaf_answer(t_idx, leaf_path)
+            if ans.get("relation") and ans.get("condition") and ans.get("action"):
+                cid = ensure_condition(ans["condition"]["label"], ans["condition"].get("symbol_id"), ans["condition"].get("group"))
+                aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may", ans["action"].get("symbol_id"), ans["action"].get("group"))
+                ant = not_ref(cid) if ans["condition"].get("polarity") == "negative" else ref(cid)
+                cons = ref(aid)
+                rel = ans["relation"]
+                if rel == "exception":
+                    expr = implies({"op": "not", "arg": ant}, cons)
+                elif rel == "prohibits":
+                    expr = implies(ant, not_ref(aid))
+                elif rel == "alternative":
+                    # if NOT condition then action
+                    expr = implies(
+                        ant if ans["condition"].get("polarity") == "negative" else not_ref(cid),
+                        cons,
+                    )
+                elif rel == "necessary":
+                    expr = necessity_implies(ant, cons)
+                else:
+                    # enables / obligation -- sufficiency only
+                    expr = implies(ant, cons)
+                emit_rule_for(tree, expr)
+                if ans.get("unsupported"):
+                    unsupported.append(ans["unsupported"])
+                continue
+
+        expr = gather_expr(t_idx, tree, "")
+        emit_rule_for(tree, expr)
+
+    clean_uf = []
+    for uf in unsupported:
+        if not isinstance(uf, dict):
+            continue
+        text = uf.get("text") or ""
+        reason = uf.get("reason") or "untranslatable"
+        if text:
+            clean_uf.append({"text": text, "reason": reason})
+
+    def _symbol_ids_in_expr(expr: dict | None, out: set[str]) -> None:
+        if not isinstance(expr, dict):
+            return
+        if expr.get("op") == "ref" and expr.get("symbol_id"):
+            out.add(str(expr["symbol_id"]))
+        for v in expr.values():
+            if isinstance(v, dict):
+                _symbol_ids_in_expr(v, out)
+            elif isinstance(v, list):
+                for item in v:
+                    if isinstance(item, dict):
+                        _symbol_ids_in_expr(item, out)
+
+    used_ids: set[str] = set()
+    for rule in rules:
+        for key in ("guard", "assertion"):
+            _symbol_ids_in_expr(rule.get(key), used_ids)
+        for ex in rule.get("exceptions") or []:
+            _symbol_ids_in_expr(ex, used_ids)
+
+    # Keep only symbols referenced by a rule (drops junk like
+    # must_make_important_decisions from elaboration heads).
+    live_decls = [
+        d for d in decls_by_id.values()
+        if d.get("kind") != "symbol"
+        or d.get("symbol_id") in used_ids
+    ]
+
+    return {
+        "schema_version": "0.2",
+        "proposal_id": proposal_id,
+        "proposer_id": proposer_id,
+        "document_id": document_id,
+        "span_ids": [span_id],
+        "declarations": live_decls,
+        "rules": rules,
+        "ambiguities": [],
+        "unsupported_fragments": clean_uf,
+    }
