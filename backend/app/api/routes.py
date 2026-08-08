@@ -355,7 +355,9 @@ def llm_status(request: Request) -> dict[str, Any]:
         "api_mode": getattr(base_provider, "api_mode", None),
         "cache_enabled": hasattr(provider, "cache"),
         "credential_source": (
-            "server_environment" if provider_name in {"openai", "ollama"} else "injected_provider"
+            "server_environment"
+            if provider_name in {"openai", "ollama"}
+            else "injected_provider"
         ),
     }
 
@@ -622,7 +624,7 @@ def formalize_policy_unit_live(
 
     service = PolicyUnitFormalizationService(_llm_provider(request))
     try:
-        result = service.propose(
+        result = service.propose_via_discourse(
             document=document,
             span_ids=list(body.span_ids),
             proposal_id=body.proposal_id,

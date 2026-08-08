@@ -2370,8 +2370,6 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
     """Parse Condition/Action/Relation atom JSON (legacy Expr shape still accepted)."""
     from app.policy_builder.relation_rules import (  # noqa: PLC0415
         clean_symbol_id_field as _clean_symbol_id_field,
-    )
-    from app.policy_builder.relation_rules import (
         parse_group_field as _parse_group_field,
     )
 
@@ -2473,35 +2471,9 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
 # NOTE: _looks_like_outcome_symbol moved to app.policy_builder.relation_rules.
 
 
-def _merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
-    """Deduplicate declarations; GroupDecl attributes are unioned."""
-    seen: set[str] = set()
-    out: list[dict] = []
-    groups_by_id: dict[str, dict] = {}
-    for decls in decl_lists:
-        for d in decls:
-            if not isinstance(d, dict):
-                continue
-            if d.get("kind") == "group" and d.get("group_id"):
-                gid = d["group_id"]
-                if gid in groups_by_id:
-                    existing_attrs = groups_by_id[gid].get("attributes") or []
-                    for attr in (d.get("attributes") or []):
-                        if attr not in existing_attrs:
-                            existing_attrs.append(attr)
-                    groups_by_id[gid]["attributes"] = existing_attrs
-                    continue
-                groups_by_id[gid] = d
-                out.append(d)
-                continue
-            key = d.get("symbol_id") or d.get("enum_id") or json.dumps(d, sort_keys=True)
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(d)
-    enums = [d for d in out if d.get("kind") == "enum"]
-    rest = [d for d in out if d.get("kind") != "enum"]
-    return enums + rest
+# NOTE: _merge_declarations moved to app.policy_builder.relation_rules
+# (merge_declarations) — production's multi-span propose_via_discourse
+# needs it now; this was unused dead code in bench itself.
 
 
 def _symbol_display_name(symbol_id: str) -> str | None:

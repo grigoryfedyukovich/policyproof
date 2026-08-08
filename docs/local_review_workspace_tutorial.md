@@ -276,7 +276,10 @@ Generate proposal with live LLM
 
 This calls `POST /api/policy-units/formalize-live` for you, using the
 document ID and the first pending job's span ID automatically -- there's
-nothing to copy or paste. If the provider accepts the result, the
+nothing to copy or paste. It makes one LLM call per clause in the span
+rather than a single call for the whole span, so it can take noticeably
+longer than a single round-trip on longer spans -- that's expected, not a
+stall. If the provider accepts the result, the
 **PolicyUnitEnvelope JSON** box in section 2 is filled in automatically and
 the status turns green: *"Live proposal accepted -- review it below, then
 submit it to this span."*

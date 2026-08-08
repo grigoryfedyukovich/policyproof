@@ -448,8 +448,8 @@ Verifier** maps directly to PolicyProof's `policy_builder/` and `verifier/` pack
 | Paper concept | PolicyProof location |
 |---|---|
 | PMC — divide-and-conquer span splitting | `policy_builder/intake.py`, `builds.py`, `workers.py` |
-| PMC — autoformalization per span with refinement loop | `llm/intake.py`, `llm/services.py` |
-| PMC — variable clustering + composition | `policy_builder/composition.py` (Jaccard + optional embedding similarity) |
+| PMC — autoformalization per span, decomposed further into a per-clause discourse-structure + relation-classification pass with a deterministic rule-construction step (goes beyond the paper's single freeform call per span) | `llm/services.py` (`PolicyUnitFormalizationService.propose_via_discourse`, the code path both `workers.py` and the `formalize-live` API route call), `policy_builder/discourse.py`, `policy_builder/relation_rules.py`. The single-freeform-call-per-span method (`propose`, matching the paper's approach exactly) still exists on the same class but is no longer called by any production path in this repo. |
+| PMC — variable clustering + composition | `policy_builder/composition.py` (Jaccard + optional embedding similarity) — note: this composition-time clustering is separate from, and not yet integrated with, `propose_via_discourse`'s own per-call `known_labels` consistency hints; `relation_rules.py`'s symbol-id canonicalization is deliberately ontology-free (pure slugging) unless a caller injects its own, so cross-build vocabulary reuse still depends on this composition step. |
 | PMC — linting (unused symbols, contradictory rules, disjoint sets) | `policy_builder/linting.py` |
 | PMC — structured-English inspection for non-experts | `dsl/renderer.py` |
 | PMC — manual test cases + SMT-generated test cases | `policy_builder/testing.py` |

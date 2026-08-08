@@ -204,6 +204,46 @@ def looks_like_outcome_symbol(symbol_id: str) -> bool:
     return any(n in sid for n in needles)
 
 
+def merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
+    """Deduplicate declarations across multiple spans; GroupDecl attributes are unioned.
+
+    Each span is composed independently (its own compose_envelope_from_trees
+    call, its own fresh symbol_ids from the default canonicalizers), so a
+    multi-span proposal needs this merge step to reconcile any GroupDecls two
+    spans both declared under the same group_id before the combined envelope
+    can validate.
+    """
+    import json as _json
+
+    seen: set[str] = set()
+    out: list[dict] = []
+    groups_by_id: dict[str, dict] = {}
+    for decls in decl_lists:
+        for d in decls:
+            if not isinstance(d, dict):
+                continue
+            if d.get("kind") == "group" and d.get("group_id"):
+                gid = d["group_id"]
+                if gid in groups_by_id:
+                    existing_attrs = groups_by_id[gid].get("attributes") or []
+                    for attr in d.get("attributes") or []:
+                        if attr not in existing_attrs:
+                            existing_attrs.append(attr)
+                    groups_by_id[gid]["attributes"] = existing_attrs
+                    continue
+                groups_by_id[gid] = d
+                out.append(d)
+                continue
+            key = d.get("symbol_id") or d.get("enum_id") or _json.dumps(d, sort_keys=True)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(d)
+    enums = [d for d in out if d.get("kind") == "enum"]
+    rest = [d for d in out if d.get("kind") != "enum"]
+    return enums + rest
+
+
 # ---------------------------------------------------------------------------
 # Atom-response parsing helpers (shared with callers that parse raw LLM JSON
 # into condition/action atoms before handing them to compose_envelope_from_trees)

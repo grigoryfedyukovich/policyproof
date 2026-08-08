@@ -6,7 +6,13 @@ from app.documents.models import NormalizedDocument
 from app.dsl.ast import AliasDecl, EnumDecl, GroupDecl, PolicyModule, SymbolDecl
 from app.dsl.hashes import module_semantic_hash
 from app.llm.provider import ProviderResult, StructuredOutputProvider
-from app.llm.schemas import AnswerRevisionEnvelope, PolicyUnitEnvelope, TranslationEnvelope
+from app.llm.schemas import (
+    AnswerRevisionEnvelope,
+    AtomEnvelope,
+    AtomGroup,
+    PolicyUnitEnvelope,
+    TranslationEnvelope,
+)
 
 CLAIM_TRANSLATOR_PROMPT = """You translate natural-language statements into PolicyProof Claim objects.
 Use only symbol IDs and enum members supplied in the payload.
@@ -21,6 +27,64 @@ Every declaration and rule must carry exact SourceRef provenance relative to a s
 Reuse exact symbol IDs from the base vocabulary when meanings match.
 Report unresolved interpretations as blocking ambiguities and unrepresentable text as unsupported fragments.
 Return only the structured response required by the schema."""
+
+ATOM_PROMPT = """You extract structured POLICY ATOMS from ONE English clause.
+Do NOT write rules, Expr trees, or symbol_id values — a later deterministic pass
+turns Condition + Action + Relation into policy-unit rules and symbol_ids. Do NOT
+invent implications: the discourse relation (if / before / unless / ...) is
+supplied by the surrounding clause structure, not by you, except when role=root
+and the clause itself states a full self-contained conditional.
+
+Definitions:
+  condition  - a yes/no fact the policy tests (consent obtained, age >= 18, ...).
+               Always write label in POSITIVE form; put negation in polarity.
+               e.g. clause "you cannot get consent" ->
+                 {"label": "consent obtained", "polarity": "negative"}
+  action     - the governed permission / obligation / decision.
+               e.g. "renewing the business license" ->
+                 {"label": "renew business license", "modality": "may"}
+  group      - ONLY set when the condition/action is about an UNFIXED NUMBER of
+               people by role ("everyone who has parental responsibility", "all
+               directors", "any joint tenant"), not a single fixed party ("the
+               applicant", "the landlord" stay plain, no group). The label you
+               give still describes the AGGREGATE fact; group is extra structure
+               attached to it, not a replacement. Set it on whichever side
+               (condition or action) the quantified role appears.
+  relation   - ONLY fill when role=root AND the clause itself states a full
+               conditional (need X before Y, if X then Y). Otherwise omit it;
+               the surrounding structure already carries if/before/unless.
+               "necessary" = X is required for Y but may not be enough on its
+               own (need X before Y, Y only if X). Does NOT license the
+               converse "X is sufficient for Y" - there may be other unstated
+               requirements besides X.
+               "enables" = X is being treated as sufficient for Y (if X then Y,
+               Y provided that X, Y as long as X, Y because X).
+               Do not use "necessary" for a plain if-clause - that overclaims;
+               do not use "enables" for a "need...before"/"only if" clause -
+               that underclaims what's actually required.
+  procedure  - forms, URLs, filing steps: kind=procedure, set unsupported.
+
+Role (supplied in the payload) - honour strictly. Treat an unfamiliar role like
+"root" (judge from the clause itself) rather than guessing it must be a
+condition or action:
+  antecedent / exception -> emit condition only (kind=condition).
+  consequent / example   -> emit action only (kind=action).
+  general / list_head    -> emit nothing (kind=procedure, all fields null). A
+                          "for example"/list head is never itself the rule.
+  scope                  -> the body a quantifier ranges over (parent sentence
+                          started with all/every/any/no(body) ...) - likely a
+                          condition or action about the WHOLE group; strongly
+                          consider setting group rather than a plain fact.
+  root                   -> condition and/or action; relation if self-contained.
+  (any other role)       -> judge condition vs action from the clause itself.
+
+Hard constraints:
+  - Labels are SHORT (2-5 words), stable English, not snake_case ids.
+  - Prefer the same short wording if known_labels already lists a prior label
+    for the same fact/action/role - do not invent a synonym.
+  - Do not invent domain-specific jargon; paraphrase the clause tightly.
+  - No Expr, no declarations, no symbol_id, no implies nodes.
+  - Return only the structured response required by the schema."""
 
 ANSWER_REVISION_PROMPT = """You revise an answer using only solver-grounded feedback and supplied policy excerpts.
 Do not invent facts, assumptions, exceptions, eligibility conditions, dates, amounts, or policy rules.
@@ -105,6 +169,59 @@ class ClaimTranslationService:
         )
 
 
+def _atom_group_to_answer_dict(group: AtomGroup | None) -> dict[str, Any] | None:
+    if group is None:
+        return None
+    return {
+        "role_label": group.role_label,
+        "attribute_label": group.attribute_label,
+        "group_id": None,
+        "attribute_id": None,
+    }
+
+
+def _atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
+    """Adapt one AtomEnvelope into the plain-dict shape
+    app.policy_builder.relation_rules.compose_envelope_from_trees expects
+    per discourse-tree-leaf answer.
+    """
+    condition = None
+    if atom.condition is not None:
+        condition = {
+            "label": atom.condition.label,
+            "polarity": atom.condition.polarity,
+            "symbol_id": None,
+            "group": _atom_group_to_answer_dict(atom.condition.group),
+        }
+    action = None
+    if atom.action is not None:
+        action = {
+            "label": atom.action.label,
+            "modality": atom.action.modality,
+            "symbol_id": None,
+            "group": _atom_group_to_answer_dict(atom.action.group),
+        }
+    unsupported = None
+    if atom.unsupported is not None:
+        unsupported = {"text": atom.unsupported.text, "reason": atom.unsupported.reason}
+    return {
+        "kind": atom.kind,
+        "condition": condition,
+        "action": action,
+        "relation": atom.relation,
+        "declarations": [],
+        "expr": None,
+        "unsupported": unsupported,
+    }
+
+
+def _empty_atom_answer() -> dict[str, Any]:
+    return {
+        "kind": "procedure", "condition": None, "action": None, "relation": None,
+        "declarations": [], "expr": None, "unsupported": None,
+    }
+
+
 class PolicyUnitFormalizationService:
     def __init__(
         self, provider: StructuredOutputProvider, *, prompt_version: str = "policy-unit-v0.2"
@@ -155,6 +272,151 @@ class PolicyUnitFormalizationService:
             system_prompt=POLICY_UNIT_PROMPT,
             payload=payload,
             max_output_tokens=4_000,
+        )
+
+    def propose_via_discourse(
+        self,
+        *,
+        document: NormalizedDocument,
+        span_ids: list[str],
+        proposal_id: str,
+        proposer_id: str,
+        base_module: PolicyModule | None = None,
+    ) -> ProviderResult[PolicyUnitEnvelope]:
+        """Formalize spans via discourse-structure decomposition rather than
+        one freeform LLM call per span (see propose() above).
+
+        Each span is split into a discourse tree (app.policy_builder.discourse);
+        each leaf gets one structured Condition/Action/Relation call (ATOM_PROMPT
+        / AtomEnvelope); the rules are then assembled deterministically
+        (app.policy_builder.relation_rules.compose_envelope_from_trees) —
+        including keeping necessity ("need X before Y") and sufficiency
+        ("if X then Y") strictly separate, which propose()'s single freeform
+        call leaves entirely to the model's judgement on each run.
+
+        This trades one call per span for one call per clause — more calls
+        and more latency in exchange for that determinism. base_module's
+        existing declarations are only used to seed known-label hints for
+        wording consistency, not for symbol_id reuse the way propose()'s
+        base_vocabulary payload allows — a span reformalized this way against
+        an existing base_module gets fresh symbol_ids rather than reusing its
+        vocabulary. That gap is worth closing (needs the ontology-backed
+        canonicalizers relation_rules.compose_envelope_from_trees accepts as
+        injectable arguments) but is not addressed here.
+        """
+        from app.policy_builder import discourse, relation_rules  # noqa: PLC0415
+
+        span_map = document.span_map()
+        unknown = [span_id for span_id in span_ids if span_id not in span_map]
+        if unknown:
+            raise ValueError(f"unknown span IDs: {unknown}")
+
+        known_condition_labels: list[str] = []
+        known_action_labels: list[str] = []
+        known_group_labels: list[str] = []
+        if base_module is not None:
+            for decl in base_module.declarations:
+                name = getattr(decl, "name", None)
+                if isinstance(name, str) and name.strip() and name.strip() not in known_condition_labels:
+                    known_condition_labels.append(name.strip())
+            known_condition_labels = known_condition_labels[:50]
+
+        all_declaration_lists: list[list[dict]] = []
+        all_rules: list[dict] = []
+        all_unsupported: list[dict] = []
+        rule_n = 0
+        atom_call_count = 0
+
+        for span_id in span_ids:
+            span = span_map[span_id]
+            trees = discourse.process_text(span.text)
+            jobs = discourse.trees_to_llm_jobs(trees)
+            answers: dict[str, dict[str, Any]] = {}
+
+            for job in jobs:
+                role = job.get("role") or "root"
+                if role in ("general", "list_head"):
+                    answers[job["id"]] = _empty_atom_answer()
+                    continue
+                payload = {
+                    "clause": job["clause"],
+                    "parent_type": job.get("parent_type") or "",
+                    "parent_connectors": job.get("parent_connectors") or [],
+                    "discourse": job.get("discourse") or "",
+                    "role": role,
+                    "pattern": job.get("pattern") or "",
+                    "sentence_index": job.get("sentence_index"),
+                    "path": job.get("path"),
+                    "known_labels": {
+                        "conditions": list(known_condition_labels),
+                        "actions": list(known_action_labels),
+                        "groups": list(known_group_labels),
+                    },
+                }
+                atom_result = self.provider.generate(
+                    schema=AtomEnvelope,
+                    system_prompt=ATOM_PROMPT,
+                    payload=payload,
+                    max_output_tokens=600,
+                )
+                atom_call_count += 1
+                atom = atom_result.parsed
+                answers[job["id"]] = _atom_to_answer_dict(atom)
+                if atom.condition is not None:
+                    if atom.condition.label not in known_condition_labels:
+                        known_condition_labels.append(atom.condition.label)
+                    if (
+                        atom.condition.group is not None
+                        and atom.condition.group.role_label not in known_group_labels
+                    ):
+                        known_group_labels.append(atom.condition.group.role_label)
+                if atom.action is not None:
+                    if atom.action.label not in known_action_labels:
+                        known_action_labels.append(atom.action.label)
+                    if (
+                        atom.action.group is not None
+                        and atom.action.group.role_label not in known_group_labels
+                    ):
+                        known_group_labels.append(atom.action.group.role_label)
+
+            composed = relation_rules.compose_envelope_from_trees(
+                trees=trees,
+                answers=answers,
+                jobs=jobs,
+                proposal_id=proposal_id,
+                document_id=document.document_id,
+                span_id=span_id,
+                proposer_id=proposer_id,
+            )
+            all_declaration_lists.append(composed["declarations"])
+            for rule in composed["rules"]:
+                rule = dict(rule)
+                rule_n += 1
+                rule["rule_id"] = f"r-{rule_n:03d}"
+                all_rules.append(rule)
+            all_unsupported.extend(composed["unsupported_fragments"])
+
+        envelope_payload: dict[str, Any] = {
+            "schema_version": "0.2",
+            "proposal_id": proposal_id,
+            "proposer_id": proposer_id,
+            "document_id": document.document_id,
+            "span_ids": list(span_ids),
+            "declarations": relation_rules.merge_declarations(all_declaration_lists),
+            "rules": all_rules,
+            "ambiguities": [],
+            "unsupported_fragments": all_unsupported,
+        }
+        if base_module is not None:
+            envelope_payload["base_module_id"] = base_module.module_id
+            envelope_payload["base_policy_semantic_hash"] = module_semantic_hash(base_module)
+
+        parsed = PolicyUnitEnvelope.model_validate(envelope_payload)
+        return ProviderResult(
+            parsed=parsed,
+            provider=getattr(self.provider, "provider_name", "unknown"),
+            model_name=getattr(self.provider, "model_name", "unknown"),
+            metadata={"strategy": "discourse", "atom_calls": atom_call_count, "spans": len(span_ids)},
         )
 
 

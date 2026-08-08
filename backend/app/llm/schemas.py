@@ -7,6 +7,60 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.dsl.ast import Ambiguity, Claim, Declaration, Rule, UnsupportedFragment
 
 
+class AtomGroup(BaseModel):
+    """A quantified role a condition/action attribute is being asserted over.
+
+    Only set when the fact concerns an unfixed number of people by role
+    ("everyone with parental responsibility", "all directors"), not a single
+    fixed party ("the applicant") — see ATOM_PROMPT in app.llm.services.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    role_label: str = Field(min_length=1, max_length=200)
+    attribute_label: str = Field(min_length=1, max_length=200)
+
+
+class AtomCondition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=200)
+    polarity: Literal["positive", "negative"] = "positive"
+    group: AtomGroup | None = None
+
+
+class AtomAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=1, max_length=200)
+    modality: Literal["may", "must", "must_not"] = "may"
+    group: AtomGroup | None = None
+
+
+class AtomUnsupported(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=2000)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class AtomEnvelope(BaseModel):
+    """Closed structured-output contract for one CAR (condition/action/relation)
+    atom — one discourse-tree leaf's worth of English, per app.llm.services.ATOM_PROMPT.
+
+    Deliberately does NOT carry symbol_id, declarations, or Expr/Rule content:
+    those are assembled deterministically downstream by
+    app.policy_builder.relation_rules.compose_envelope_from_trees, which is
+    also what enforces necessity-vs-sufficiency for the "relation" field
+    rather than trusting the model to author the implication directly.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["condition", "action", "procedure", "mixed"] = "mixed"
+    condition: AtomCondition | None = None
+    action: AtomAction | None = None
+    relation: (
+        Literal["necessary", "enables", "prohibits", "alternative", "exception", "obligation"] | None
+    ) = None
+    unsupported: AtomUnsupported | None = None
+
+
 class PolicyUnitEnvelope(BaseModel):
     """Closed structured-output contract for one source-bound policy unit."""
 

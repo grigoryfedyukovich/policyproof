@@ -84,7 +84,7 @@ class PolicyBuildWorker:
         if build.base_version_id is not None:
             base_module = self.repository.get_policy_version(build.base_version_id).module
         try:
-            result = self.formalization_service.propose(
+            result = self.formalization_service.propose_via_discourse(
                 document=document,
                 span_ids=[job.span_id],
                 proposal_id=f"proposal_{uuid.uuid4().hex}",
