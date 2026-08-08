@@ -25,7 +25,7 @@ sufficiency that the source text never stated.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -202,6 +202,40 @@ def looks_like_outcome_symbol(symbol_id: str) -> bool:
         return True
     needles = ("_permitted", "_allowed", "_eligible", "_entitled", "may_", "must_")
     return any(n in sid for n in needles)
+
+
+def known_labels_from_declarations(declaration_dicts: Iterable[dict]) -> dict[str, list[str]]:
+    """Bucket prior declaration names into known-label hints for a later
+    compose_envelope_from_trees call's atom-extraction payload.
+
+    This is a *wording-consistency nudge* fed to the model before generation
+    (see propose_via_discourse's known_labels payload) — a lighter-weight,
+    earlier-stage complement to policy_builder.composition.propose_symbol_links'
+    after-the-fact Jaccard/exact-name symbol linking. Reusing the exact same
+    label text for the same concept across spans makes the two default
+    canonicalizers land on the same symbol_id outright; composition's fuzzy
+    matching is what remains to catch whatever this doesn't.
+    """
+    conditions: list[str] = []
+    actions: list[str] = []
+    groups: list[str] = []
+    for decl in declaration_dicts:
+        if not isinstance(decl, dict):
+            continue
+        kind = decl.get("kind")
+        name = decl.get("name")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        name = name.strip()
+        if kind == "group":
+            if name not in groups:
+                groups.append(name)
+        elif kind == "symbol":
+            symbol_id = str(decl.get("symbol_id") or "")
+            bucket = actions if looks_like_outcome_symbol(symbol_id) else conditions
+            if name not in bucket:
+                bucket.append(name)
+    return {"conditions": conditions, "actions": actions, "groups": groups}
 
 
 def merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:

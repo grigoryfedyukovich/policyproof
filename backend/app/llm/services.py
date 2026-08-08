@@ -282,6 +282,7 @@ class PolicyUnitFormalizationService:
         proposal_id: str,
         proposer_id: str,
         base_module: PolicyModule | None = None,
+        extra_known_labels: dict[str, list[str]] | None = None,
     ) -> ProviderResult[PolicyUnitEnvelope]:
         """Formalize spans via discourse-structure decomposition rather than
         one freeform LLM call per span (see propose() above).
@@ -296,13 +297,15 @@ class PolicyUnitFormalizationService:
 
         This trades one call per span for one call per clause — more calls
         and more latency in exchange for that determinism. base_module's
-        existing declarations are only used to seed known-label hints for
-        wording consistency, not for symbol_id reuse the way propose()'s
-        base_vocabulary payload allows — a span reformalized this way against
-        an existing base_module gets fresh symbol_ids rather than reusing its
-        vocabulary. That gap is worth closing (needs the ontology-backed
-        canonicalizers relation_rules.compose_envelope_from_trees accepts as
-        injectable arguments) but is not addressed here.
+        declarations, plus extra_known_labels if supplied (e.g. from other
+        already-accepted spans in the same in-progress build — see
+        PolicyBuildWorker.run_once), only seed known-label hints for wording
+        consistency, not for symbol_id reuse the way propose()'s
+        base_vocabulary payload allows: reusing the exact same label text for
+        the same concept makes the default canonicalizers land on the same
+        symbol_id, but a close paraphrase still won't match — that residual
+        gap is what policy_builder.composition's after-the-fact symbol
+        linking is for, not this.
         """
         from app.policy_builder import discourse, relation_rules  # noqa: PLC0415
 
@@ -319,7 +322,21 @@ class PolicyUnitFormalizationService:
                 name = getattr(decl, "name", None)
                 if isinstance(name, str) and name.strip() and name.strip() not in known_condition_labels:
                     known_condition_labels.append(name.strip())
-            known_condition_labels = known_condition_labels[:50]
+        if extra_known_labels is not None:
+            for label in extra_known_labels.get("conditions") or []:
+                if label not in known_condition_labels:
+                    known_condition_labels.append(label)
+            for label in extra_known_labels.get("actions") or []:
+                if label not in known_action_labels:
+                    known_action_labels.append(label)
+            for label in extra_known_labels.get("groups") or []:
+                if label not in known_group_labels:
+                    known_group_labels.append(label)
+        # Cap payload growth on a build with many spans; most recently-seen
+        # labels are the most likely to recur in adjacent clauses.
+        known_condition_labels = known_condition_labels[-50:]
+        known_action_labels = known_action_labels[-50:]
+        known_group_labels = known_group_labels[-20:]
 
         all_declaration_lists: list[list[dict]] = []
         all_rules: list[dict] = []

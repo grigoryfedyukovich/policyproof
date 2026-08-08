@@ -27,8 +27,8 @@ from app.evaluation.certification import (
     CertificationReplayCase,
     run_translation_certification_replay,
 )
-from app.llm.provider import FixtureStructuredOutputProvider
-from app.llm.schemas import PolicyUnitEnvelope, TranslationEnvelope
+from app.llm.provider import FixtureStructuredOutputProvider, ProviderResult
+from app.llm.schemas import AtomEnvelope, PolicyUnitEnvelope, TranslationEnvelope
 from app.llm.services import PolicyUnitFormalizationService
 from app.main import create_app
 from app.policy_builder.builds import BuildStatus, SpanJobStatus
@@ -194,29 +194,104 @@ def test_provider_driven_worker_accepts_source_bound_policy_unit() -> None:
             actor="alice",
         )
         span = structured.document.spans[0]
-        envelope = PolicyUnitEnvelope(
-            proposal_id="proposal_worker",
-            proposer_id="worker-1",
-            document_id=structured.document.document_id,
-            span_ids=[span.span_id],
-            unsupported_fragments=[
-                {
-                    "text": span.text,
-                    "reason": "Operational note has no policy semantics.",
-                    "provenance": [{"span_id": span.span_id, "start": 0, "end": len(span.text)}],
-                }
-            ],
+        # propose_via_discourse (used by PolicyBuildWorker since the discourse-
+        # pipeline move) calls the provider once per discourse-tree leaf with
+        # schema=AtomEnvelope, not once for the whole PolicyUnitEnvelope — this
+        # span's text splits into exactly one leaf (a single plain sentence, no
+        # discourse connectors), so one fixture response is still correct, but
+        # its shape has to match what that one call actually requests.
+        atom = AtomEnvelope(
+            kind="procedure",
+            unsupported={
+                "text": span.text,
+                "reason": "Operational note has no policy semantics.",
+            },
         )
         worker = PolicyBuildWorker(
             repository=repository,
             formalization_service=PolicyUnitFormalizationService(
-                FixtureStructuredOutputProvider([envelope])
+                FixtureStructuredOutputProvider([atom])
             ),
             worker_id="worker-1",
         )
         result = worker.run_once(build_id=build.build_id)
         assert result.status == SpanJobStatus.ACCEPTED.value
         assert repository.get_policy_build(build.build_id).status == BuildStatus.READY_TO_COMPOSE
+    finally:
+        repository.close()
+
+
+class _RecordingProvider:
+    """Like FixtureStructuredOutputProvider, but records (schema, payload)
+    per call so a test can inspect what a later call was actually sent --
+    FixtureStructuredOutputProvider deliberately discards its payload
+    argument, so it can't be used for this.
+    """
+
+    provider_name = "recording-fixture"
+    model_name = "recording-fixture-v1"
+
+    def __init__(self, responses: list) -> None:
+        self._responses = list(responses)
+        self.calls: list[tuple[type, dict]] = []
+
+    def generate(self, *, schema, system_prompt, payload, max_output_tokens):
+        del system_prompt, max_output_tokens
+        self.calls.append((schema, payload))
+        value = self._responses.pop(0)
+        parsed = value if isinstance(value, schema) else schema.model_validate(value)
+        return ProviderResult(parsed=parsed, provider=self.provider_name, model_name=self.model_name)
+
+
+def test_worker_seeds_known_labels_from_sibling_spans_in_same_build() -> None:
+    """A concept formalized in one span of a build should be offered as a
+    known-label hint when a later span in the *same* build is formalized --
+    this is what PolicyBuildWorker._known_labels_from_accepted_jobs feeds
+    into propose_via_discourse, so that recurring wording in the same
+    document is more likely to land on the same symbol_id outright instead
+    of relying entirely on policy_builder.composition's after-the-fact
+    Jaccard/exact-name symbol linking to catch it.
+    """
+    repository = SQLiteRepository(":memory:")
+    try:
+        # Two blank-line-separated paragraphs normalize to two spans/two jobs
+        # (see app.documents.normalization._segment_blocks); each is a single
+        # plain sentence with no discourse connectors, so each splits into
+        # exactly one discourse-tree leaf/job -- one AtomEnvelope call per span.
+        structured = parse_text_source(
+            "You may sign the form.\n\nYou may enter the building.",
+            source_name="policy.txt",
+        )
+        repository.save_structured_document(structured)
+        build = repository.create_policy_build(
+            model_id="known_labels_policy",
+            document_id=structured.document.document_id,
+            actor="alice",
+        )
+        atom_span_a = AtomEnvelope(kind="action", action={"label": "sign the form", "modality": "may"})
+        atom_span_b = AtomEnvelope(kind="action", action={"label": "enter the building", "modality": "may"})
+        provider = _RecordingProvider([atom_span_a, atom_span_b])
+        worker = PolicyBuildWorker(
+            repository=repository,
+            formalization_service=PolicyUnitFormalizationService(provider),
+            worker_id="worker-1",
+        )
+
+        first = worker.run_once(build_id=build.build_id)
+        assert first.status == SpanJobStatus.ACCEPTED.value
+        second = worker.run_once(build_id=build.build_id)
+        assert second.status == SpanJobStatus.ACCEPTED.value
+
+        assert len(provider.calls) == 2
+        first_schema, first_payload = provider.calls[0]
+        second_schema, second_payload = provider.calls[1]
+        assert first_schema is AtomEnvelope
+        assert second_schema is AtomEnvelope
+
+        # First span's own call has no sibling proposals yet.
+        assert first_payload["known_labels"]["actions"] == []
+        # Second span's call was seeded with the first span's declared label.
+        assert "sign the form" in second_payload["known_labels"]["actions"]
     finally:
         repository.close()
 

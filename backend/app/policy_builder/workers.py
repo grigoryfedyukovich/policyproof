@@ -15,6 +15,27 @@ from app.policy_builder.builds import (
 from app.policy_builder.intake import PolicyUnitIntakeError
 
 
+def _known_labels_from_accepted_jobs(jobs: tuple[SpanBuildJob, ...]) -> dict[str, list[str]]:
+    """Collect declaration names from this build's already-ACCEPTED span jobs.
+
+    Fed to propose_via_discourse as extra_known_labels so a concept that
+    recurs across spans in the same document ("consent obtained", "everyone
+    with parental responsibility", ...) is more likely to get reformalized
+    with the exact same label text each time -- and therefore land on the
+    same symbol_id via the default canonicalizers -- instead of relying on
+    policy_builder.composition's Jaccard/exact-name symbol linking to catch
+    a paraphrase after the fact, span by span, one job at a time.
+    """
+    from app.policy_builder.relation_rules import known_labels_from_declarations  # noqa: PLC0415
+
+    all_declarations: list[dict] = []
+    for other_job in jobs:
+        if other_job.proposal is None:
+            continue
+        all_declarations.extend(other_job.proposal.get("declarations") or [])
+    return known_labels_from_declarations(all_declarations)
+
+
 class WorkerRepository(BuildRepository, Protocol):
     def lease_next_span_job(
         self,
@@ -83,6 +104,7 @@ class PolicyBuildWorker:
         base_module: PolicyModule | None = None
         if build.base_version_id is not None:
             base_module = self.repository.get_policy_version(build.base_version_id).module
+        extra_known_labels = _known_labels_from_accepted_jobs(build.jobs)
         try:
             result = self.formalization_service.propose_via_discourse(
                 document=document,
@@ -90,6 +112,7 @@ class PolicyBuildWorker:
                 proposal_id=f"proposal_{uuid.uuid4().hex}",
                 proposer_id=self.worker_id,
                 base_module=base_module,
+                extra_known_labels=extra_known_labels,
             )
             updated = submit_span_proposal(
                 self.repository,

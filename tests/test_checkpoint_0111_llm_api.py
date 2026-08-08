@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 from app.documents.normalization import normalize_document
-from app.dsl.ast import SourceRef, UnsupportedFragment
 from app.dsl.hashes import module_semantic_hash
 from app.examples import demo_claims, park_policy
 from app.llm import config as llm_config
@@ -25,7 +24,7 @@ from app.llm.provider import (
     ProviderCallError,
     ProviderResult,
 )
-from app.llm.schemas import PolicyUnitEnvelope, TranslationEnvelope
+from app.llm.schemas import AtomEnvelope, PolicyUnitEnvelope, TranslationEnvelope
 from app.main import create_app
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
@@ -540,23 +539,20 @@ def test_live_provider_failure_is_sanitized() -> None:
 def test_live_policy_unit_formalization_is_source_bound() -> None:
     document = normalize_document("Visitors must carry a pass.", source_name="policy.md")
     span = document.spans[0]
-    envelope = PolicyUnitEnvelope(
-        proposal_id="proposal-1",
-        proposer_id="translator-1",
-        document_id=document.document_id,
-        span_ids=[span.span_id],
-        unsupported_fragments=[
-            UnsupportedFragment(
-                text=span.text,
-                reason="fixture formalization",
-                provenance=(SourceRef(span_id=span.span_id, start=0, end=len(span.text)),),
-            )
-        ],
+    # formalize_policy_unit_live calls propose_via_discourse, which requests
+    # AtomEnvelope (one call per discourse-tree leaf) rather than one
+    # PolicyUnitEnvelope for the whole span — this span is a single plain
+    # sentence with no discourse connectors, so it splits into exactly one
+    # leaf, and marking that leaf unsupported reproduces the same
+    # unsupported-fragment outcome the old single-shot fixture asserted.
+    atom = AtomEnvelope(
+        kind="procedure",
+        unsupported={"text": span.text, "reason": "fixture formalization"},
     )
     app = create_app(
         db_path=":memory:",
         auth_required=False,
-        llm_provider=FixtureStructuredOutputProvider([envelope]),
+        llm_provider=FixtureStructuredOutputProvider([atom]),
     )
     with TestClient(app) as client:
         stored = client.post(

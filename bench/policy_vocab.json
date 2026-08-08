@@ -1,0 +1,9 @@
+{
+  "version": "0.2",
+  "description": "Lexicon for label\u2192symbol_id. Start empty; grow only via --vocab-learn from runs you trust. No domain keywords are hardcoded in code.",
+  "concepts": {},
+  "keyword_buckets": {
+    "condition": {},
+    "action": {}
+  }
+}
