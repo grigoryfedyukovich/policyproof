@@ -1,0 +1,19 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "claude_t0",
+  "policy_model_id": "draft_doc_replay",
+  "policy_semantic_hash": "n/a",
+  "premise": {"op": "bool", "bool_value": true},
+  "group_instantiations": [],
+  "ambiguities": [],
+  "unsupported_fragments": [
+    {
+      "text": "I am a guardian to a 16year old teenage boy from syria whom i cared for when he was young and homeless.",
+      "reason": "Identity/relationship/history narrative; does not settle any policy_vocabulary symbol, and the scenario never states whether anyone with parental responsibility exists or has consented, so the parents_with_responsibility group is left out of group_instantiations entirely (silence, not a zero-member claim)."
+    },
+    {
+      "text": "I want to change his surname to to mine.",
+      "reason": "States intent/desire, not a fact that the permission already holds."
+    }
+  ]
+}

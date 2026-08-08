@@ -1,0 +1,10 @@
+{
+  "kind": "action",
+  "condition": null,
+  "action": {
+    "label": "apply to court to decide",
+    "modality": "may"
+  },
+  "relation": null,
+  "unsupported": null
+}

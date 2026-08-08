@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "claude_t0",
+  "policy_model_id": "draft_doc_replay",
+  "policy_semantic_hash": "n/a",
+  "premise": {
+    "op": "bool",
+    "bool_value": true
+  },
+  "group_instantiations": [],
+  "ambiguities": [],
+  "unsupported_fragments": [
+    {
+      "text": "Me and my partner have been trying for a child for the past few years however with no luck.",
+      "reason": "Narrative history; does not settle age or any other policy_vocabulary symbol."
+    },
+    {
+      "text": "We have now decided we would like to adopt a child.",
+      "reason": "States intent/desire, not that the speaker is aged 21+ or that permission already holds."
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "condition",
+  "condition": {
+    "label": "everyone with parental responsibility has consented",
+    "polarity": "positive",
+    "group": {
+      "role_label": "people with parental responsibility",
+      "attribute_label": "has consented"
+    }
+  },
+  "action": null,
+  "relation": null,
+  "unsupported": null
+}

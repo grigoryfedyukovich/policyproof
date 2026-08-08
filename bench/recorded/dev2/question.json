@@ -1,0 +1,17 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "claude_t0",
+  "policy_model_id": "draft_doc_replay",
+  "policy_semantic_hash": "n/a",
+  "question_kind": "YES_NO_PERMISSION",
+  "matched": true,
+  "conclusion": {
+    "op": "or",
+    "args": [
+      {"op": "ref", "symbol_id": "may_change_child_surname"},
+      {"op": "ref", "symbol_id": "may_apply_to_court_to_decide"}
+    ]
+  },
+  "ambiguities": [],
+  "unsupported_fragments": []
+}

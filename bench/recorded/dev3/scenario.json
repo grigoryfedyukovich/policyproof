@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "claude_t0",
+  "policy_model_id": "draft_doc_replay",
+  "policy_semantic_hash": "n/a",
+  "premise": {
+    "op": "bool",
+    "bool_value": true
+  },
+  "group_instantiations": [],
+  "ambiguities": [],
+  "unsupported_fragments": [
+    {
+      "text": "As a vulnerable adult I received the Covid-19 vaccination in January 2021.",
+      "reason": "States vaccination history; policy_vocabulary has no dedicated 'received covid vaccination' symbol separate from disability-from-vaccination facts."
+    },
+    {
+      "text": "Almost immediately I started to feel very unwell, and over the next few weeks the left side of my face became paralysed, almost like I had had a stroke. I am now unable to talk properly.",
+      "reason": "Describes symptoms. Does not explicitly establish 'severe disability' under the scheme definition (≥60% disablement) or that disablement was caused by the vaccine in the policy's formal sense."
+    }
+  ]
+}

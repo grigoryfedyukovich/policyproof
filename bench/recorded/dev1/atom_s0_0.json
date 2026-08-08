@@ -1,0 +1,11 @@
+{
+  "kind": "condition",
+  "condition": {
+    "label": "age is 21 or over",
+    "polarity": "positive",
+    "group": null
+  },
+  "action": null,
+  "relation": null,
+  "unsupported": null
+}

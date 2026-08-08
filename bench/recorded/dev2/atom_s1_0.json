@@ -1,0 +1,10 @@
+{
+  "kind": "condition",
+  "condition": {
+    "label": "everyone with parental responsibility has consented",
+    "polarity": "negative"
+  },
+  "action": null,
+  "relation": null,
+  "unsupported": null
+}

@@ -1,0 +1,14 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "claude_t0",
+  "policy_model_id": "draft_doc_replay",
+  "policy_semantic_hash": "n/a",
+  "question_kind": "YES_NO_PERMISSION",
+  "matched": true,
+  "conclusion": {
+    "op": "ref",
+    "symbol_id": "may_receive_vaccine_damage_payment"
+  },
+  "ambiguities": [],
+  "unsupported_fragments": []
+}

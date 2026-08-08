@@ -1,0 +1,10 @@
+{
+  "kind": "action",
+  "condition": null,
+  "action": {
+    "label": "change child surname",
+    "modality": "may"
+  },
+  "relation": null,
+  "unsupported": null
+}

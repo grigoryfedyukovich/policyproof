@@ -1,0 +1,19 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "claude_t0",
+  "policy_model_id": "draft_doc_replay",
+  "policy_semantic_hash": "n/a",
+  "question_kind": "YES_NO_FACT",
+  "matched": true,
+  "conclusion": {
+    "op": "ref",
+    "symbol_id": "has_age_is_21_or_over"
+  },
+  "ambiguities": [
+    {
+      "text": "Are there any age requirements for the adopter when adopting a child in the UK?",
+      "reason": "Gold answer is free-text ('aged 21 or over'), not yes/no. Conclusion encodes the stated age threshold as a Bool fact the policy declares."
+    }
+  ],
+  "unsupported_fragments": []
+}

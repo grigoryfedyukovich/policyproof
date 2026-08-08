@@ -1,0 +1,10 @@
+{
+  "kind": "procedure",
+  "condition": null,
+  "action": null,
+  "relation": null,
+  "unsupported": {
+    "text": "Use the form 'Make an application in existing court proceedings related to children' (form C2).",
+    "reason": "Names a specific administrative form and filing step, not a standalone condition or action."
+  }
+}

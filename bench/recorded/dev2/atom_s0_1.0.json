@@ -1,0 +1,10 @@
+{
+  "kind": "procedure",
+  "condition": null,
+  "action": null,
+  "relation": null,
+  "unsupported": {
+    "text": "you make some important decisions, for example",
+    "reason": "Generic introductory phrase for a list of examples; carries no standalone condition or action of its own."
+  }
+}

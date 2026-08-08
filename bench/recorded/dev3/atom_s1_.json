@@ -1,0 +1,10 @@
+{
+  "kind": "procedure",
+  "condition": null,
+  "action": null,
+  "relation": null,
+  "unsupported": {
+    "text": "This is called a Vaccine Damage Payment.",
+    "reason": "Names the scheme; does not state a new condition or permission by itself."
+  }
+}
