@@ -5,6 +5,7 @@ from app.policy_builder.relation_rules import (
     compose_envelope_from_trees,
     default_action_id,
     default_condition_id,
+    find_unconditional_overrides,
     implies,
     necessity_implies,
     negate_expr,
@@ -122,3 +123,143 @@ def test_compose_envelope_need_before_plus_alternative_does_not_entail_sufficien
     # positive/sufficiency direction (consent -> may change the surname).
     sufficiency_rule = implies(ref("has_consent_obtained"), ref("may_change_the_surname"))
     assert all(rule["assertion"] != sufficiency_rule for rule in env["rules"])
+
+
+def test_modal_only_if_produces_necessity_not_a_false_positive() -> None:
+    """End-to-end reproduction of a real dev-19 false positive: "You can only
+    make a new claim for Housing Benefit if [housing-status conditions]"
+    was previously misclassified as plain sufficiency (build_only_if's
+    antecedent/consequent were also swapped), producing a rule that let a
+    scenario satisfying the housing-status fact force
+    may_make_new_claim=True outright. With both bugs fixed, the same
+    scenario must leave the outcome genuinely underdetermined (satisfiable
+    either way) instead of forcing a wrong "yes".
+    """
+    text = (
+        "You can only make a new claim for Housing Benefit if either of the "
+        "following apply: you're in supported, sheltered or temporary housing "
+        "You can make a new claim if: you're living in temporary accommodation, "
+        "such as a B&B arranged by your council you're living in a refuge for "
+        "survivors of domestic abuse you're living in sheltered or supported "
+        "housing (such as a hostel) which provides you with 'care, support or "
+        "supervision'"
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 2
+    by_role = {job["role"]: job["id"] for job in jobs}
+
+    answers = {
+        by_role["antecedent"]: {
+            "kind": "condition",
+            "condition": {
+                "label": "living in temporary accommodation", "polarity": "positive",
+                "symbol_id": None, "group": None,
+            },
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        by_role["consequent"]: {
+            "kind": "action",
+            "condition": None,
+            "action": {
+                "label": "make new claim for Housing Benefit", "modality": "may",
+                "symbol_id": None, "group": None,
+            },
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+
+    assert len(env["rules"]) == 1
+    assertion = env["rules"][0]["assertion"]
+    cond = ref("has_living_in_temporary_accommodation")
+    action = ref("may_make_new_claim_for_housing_benefit")
+    # Must be necessity (¬cond -> ¬action), never the false-positive-causing
+    # sufficiency direction (cond -> action).
+    assert assertion == implies(negate_expr(cond), negate_expr(action))
+    assert assertion != implies(cond, action)
+
+    # A scenario asserting the housing-status condition true must NOT force
+    # the outcome to True -- it must stay satisfiable either way (abstain),
+    # not a confident (and wrong) "yes".
+    def holds(expr: dict, values: dict) -> bool:
+        op = expr["op"]
+        if op == "ref":
+            return values[expr["symbol_id"]]
+        if op == "not":
+            return not holds(expr["arg"], values)
+        if op == "implies":
+            return (not holds(expr["antecedent"], values)) or holds(expr["consequent"], values)
+        raise AssertionError(f"unexpected op in test fixture: {op}")
+
+    premise = {"has_living_in_temporary_accommodation": True}
+    assert holds(assertion, {**premise, "may_make_new_claim_for_housing_benefit": True})
+    assert holds(assertion, {**premise, "may_make_new_claim_for_housing_benefit": False})
+
+
+def test_find_unconditional_overrides_flags_the_dev_135_shape() -> None:
+    """A necessity rule (negative consequent, gated by a real condition) and
+    an unconditional rule for the same symbol (positive, no real condition)
+    is the confirmed real-world mechanism behind a false positive: PHASE 3
+    only needs one satisfying rule, so the unconditional one silently
+    forces the symbol true regardless of what the conditional one says.
+    """
+    rules = [
+        {
+            "rule_id": "r-001",
+            "assertion": necessity_implies(
+                ref("company_started_trading_on_setup_day"), ref("file_company_tax_returns"),
+            ),
+        },
+        {
+            "rule_id": "r-002",
+            "assertion": implies(
+                {"op": "bool", "bool_value": True}, ref("file_company_tax_returns"),
+            ),
+        },
+    ]
+    found = find_unconditional_overrides(rules)
+    assert len(found) == 1
+    assert found[0]["symbol_id"] == "file_company_tax_returns"
+    assert found[0]["shape"] == "contradiction-avoiding"
+    assert found[0]["unconditional_rule_ids"] == ["r-002"]
+    assert found[0]["conditional_rule_ids"] == ["r-001"]
+
+
+def test_find_unconditional_overrides_labels_same_polarity_as_redundant() -> None:
+    rules = [
+        {"rule_id": "r-001", "assertion": implies({"op": "bool", "bool_value": True}, ref("s"))},
+        {"rule_id": "r-002", "assertion": implies(ref("cond"), ref("s"))},
+    ]
+    found = find_unconditional_overrides(rules)
+    assert len(found) == 1
+    assert found[0]["shape"] == "redundant"
+
+
+def test_find_unconditional_overrides_silent_on_single_unconditional_rule() -> None:
+    rules = [{"rule_id": "r-001", "assertion": implies({"op": "bool", "bool_value": True}, ref("may_opt_out"))}]
+    assert find_unconditional_overrides(rules) == []
+
+
+def test_find_unconditional_overrides_silent_on_different_symbols() -> None:
+    rules = [
+        {"rule_id": "r-001", "assertion": necessity_implies(ref("a"), ref("x"))},
+        {"rule_id": "r-002", "assertion": implies({"op": "bool", "bool_value": True}, ref("y"))},
+    ]
+    assert find_unconditional_overrides(rules) == []
+
+
+def test_find_unconditional_overrides_silent_on_two_conditional_rules() -> None:
+    """Two genuinely different conditional paths to the same outcome (e.g.
+    disability OR over-60 both leading to a VAT exemption) is normal
+    disjunctive structure, not a collision — neither rule is unconditional.
+    """
+    rules = [
+        {"rule_id": "r-001", "assertion": implies(ref("disabled"), ref("vat_exempt"))},
+        {"rule_id": "r-002", "assertion": implies(ref("over_60"), ref("vat_exempt"))},
+    ]
+    assert find_unconditional_overrides(rules) == []

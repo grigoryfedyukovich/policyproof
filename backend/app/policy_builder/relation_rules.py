@@ -238,6 +238,91 @@ def known_labels_from_declarations(declaration_dicts: Iterable[dict]) -> dict[st
     return {"conditions": conditions, "actions": actions, "groups": groups}
 
 
+def _is_trivial_true(expr: dict | None) -> bool:
+    return isinstance(expr, dict) and expr.get("op") == "bool" and expr.get("bool_value") is True
+
+
+def _simple_ref_target(expr: dict | None) -> tuple[str, bool] | None:
+    """If expr is a plain ref or not(ref), return (symbol_id, is_positive).
+
+    Returns None for anything else (or/and/forall/exists/... consequents) —
+    those aren't the single-symbol-outcome shape this check is about.
+    """
+    if not isinstance(expr, dict):
+        return None
+    if expr.get("op") == "ref" and expr.get("symbol_id"):
+        return (str(expr["symbol_id"]), True)
+    if (
+        expr.get("op") == "not"
+        and isinstance(expr.get("arg"), dict)
+        and expr["arg"].get("op") == "ref"
+        and expr["arg"].get("symbol_id")
+    ):
+        return (str(expr["arg"]["symbol_id"]), False)
+    return None
+
+
+def find_unconditional_overrides(rules: list[dict]) -> list[dict]:
+    """Flag a symbol that's asserted unconditionally by one rule while also
+    being targeted, under some real condition, by another — the
+    unconditional rule alone already forces the symbol's value in every
+    model, so the other rule's guard can't behave the way its condition
+    implies. Two shapes, both worth surfacing:
+      - same polarity (both positive, or both negative): the conditional
+        rule is redundant -- its target was already forced regardless.
+      - opposite polarity (one positive, one negative): worse than
+        redundant -- combined with the unconditional rule, the conditional
+        one is only avoidable by implicitly pinning its own condition to
+        never (or always) hold, silently erasing a variable's freedom
+        rather than leaving it to the scenario.
+
+    This is not hypothetical: it's the confirmed mechanism behind at least
+    one real false positive -- a correctly-built necessity rule
+    ("no X -> can't file", i.e. a NEGATIVE consequent gated by a real
+    condition) silently overridden by an unrelated, unconditionally-true
+    POSITIVE rule for the same outcome symbol, built from a later sentence
+    in the same evidence span that never repeated its governing condition.
+    Whether that later sentence genuinely lacks a condition, or is an
+    elaboration that implicitly inherits an earlier sentence's condition, is
+    a judgment call this function does not make -- it only surfaces the
+    collision for review, the same way policy_builder.linting surfaces
+    other structural risks without silently changing a verdict.
+
+    Returns a list of {"symbol_id", "shape", "unconditional_rule_ids",
+    "conditional_rule_ids"} dicts, one per affected symbol; empty if
+    nothing was found. "shape" is "redundant" or "contradiction-avoiding".
+    """
+    # symbol_id -> {"unconditional": [(rule_id, is_positive), ...], "conditional": [...]}
+    by_symbol: dict[str, dict[str, list[tuple[str, bool]]]] = {}
+    for rule in rules:
+        assertion = rule.get("assertion")
+        if not isinstance(assertion, dict) or assertion.get("op") != "implies":
+            continue
+        target = _simple_ref_target(assertion.get("consequent"))
+        if target is None:
+            continue
+        symbol_id, is_positive = target
+        rule_id = str(rule.get("rule_id") or "?")
+        bucket = by_symbol.setdefault(symbol_id, {"unconditional": [], "conditional": []})
+        key = "unconditional" if _is_trivial_true(assertion.get("antecedent")) else "conditional"
+        bucket[key].append((rule_id, is_positive))
+
+    overrides = []
+    for symbol_id, bucket in by_symbol.items():
+        if not (bucket["unconditional"] and bucket["conditional"]):
+            continue
+        uncond_polarities = {is_positive for _, is_positive in bucket["unconditional"]}
+        cond_polarities = {is_positive for _, is_positive in bucket["conditional"]}
+        shape = "redundant" if (uncond_polarities & cond_polarities) else "contradiction-avoiding"
+        overrides.append({
+            "symbol_id": symbol_id,
+            "shape": shape,
+            "unconditional_rule_ids": [rid for rid, _ in bucket["unconditional"]],
+            "conditional_rule_ids": [rid for rid, _ in bucket["conditional"]],
+        })
+    return overrides
+
+
 def merge_declarations(decl_lists: list[list[dict]]) -> list[dict]:
     """Deduplicate declarations across multiple spans; GroupDecl attributes are unioned.
 

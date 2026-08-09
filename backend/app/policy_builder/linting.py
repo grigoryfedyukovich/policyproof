@@ -10,6 +10,7 @@ from app.compiler.z3_compiler import compile_expr, compile_policy
 from app.dsl.ast import AliasDecl, EnumDecl, Expr, ExprOp, PolicyModule, SortKind, SymbolDecl
 from app.dsl.canonicalize import canonicalize_rule, semantic_hash
 from app.dsl.typecheck import DSLValidationError, expression_complexity, validate_module
+from app.policy_builder.relation_rules import find_unconditional_overrides
 
 
 class Severity(StrEnum):
@@ -270,6 +271,35 @@ def lint_module(
                     related_ids=[rule.rule_id],
                 )
             )
+
+    for item in find_unconditional_overrides(
+        [rule.model_dump(mode="json") for rule in module.rules]
+    ):
+        cond_ids = item["conditional_rule_ids"]
+        uncond_ids = item["unconditional_rule_ids"]
+        if item["shape"] == "redundant":
+            message = (
+                f"Symbol {item['symbol_id']} is unconditionally asserted by rule(s) "
+                f"{', '.join(uncond_ids)}, making the condition on rule(s) "
+                f"{', '.join(cond_ids)} redundant — the symbol is already forced "
+                f"regardless of whether that condition holds."
+            )
+        else:
+            message = (
+                f"Symbol {item['symbol_id']} is unconditionally asserted one way by "
+                f"rule(s) {', '.join(uncond_ids)}, while rule(s) {', '.join(cond_ids)} "
+                f"assert it the other way under a real condition — that condition can "
+                f"never actually hold without contradicting the unconditional rule; "
+                f"it is being silently pinned rather than left to the scenario."
+            )
+        findings.append(
+            LintFinding(
+                code="UNCONDITIONAL_OVERRIDE",
+                severity=Severity.WARNING,
+                message=message,
+                related_ids=[*uncond_ids, *cond_ids],
+            )
+        )
 
     components: list[set[str]] = []
     unvisited = set(rule_symbol_sets)

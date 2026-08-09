@@ -3278,6 +3278,26 @@ def main() -> None:
     ok(f"PolicyModule: {len(module.declarations)} declaration(s), "
        f"{len(module.rules)} rule(s), {len(diagnostics)} diagnostic(s)")
 
+    from app.policy_builder.relation_rules import find_unconditional_overrides  # noqa: PLC0415
+    overrides = find_unconditional_overrides(
+        [rule.model_dump(mode="json") for rule in module.rules]
+    )
+    for item in overrides:
+        cond_ids = ", ".join(item["conditional_rule_ids"])
+        uncond_ids = ", ".join(item["unconditional_rule_ids"])
+        if item["shape"] == "redundant":
+            detail = (
+                f"already forced by {uncond_ids} regardless — {cond_ids}'s "
+                f"condition never actually matters"
+            )
+        else:
+            detail = (
+                f"contradicts {uncond_ids} whenever {cond_ids}'s condition "
+                f"would apply — {cond_ids}'s condition is being silently "
+                f"pinned rather than left to the scenario"
+            )
+        warn(f"[UNCONDITIONAL_OVERRIDE] {item['symbol_id']}: {detail}")
+
     if module.declarations:
         subheader("Declarations")
         for decl in module.declarations:
