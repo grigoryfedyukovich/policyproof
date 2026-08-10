@@ -334,7 +334,13 @@ Repeated high-value review areas include:
 - leaked subprocess resources;
 - pre-normalization source offsets;
 - unbounded in-memory export construction;
-- stale version constants.
+- stale version constants;
+- necessity asserted as if it were sufficiency (or vice versa) when translating a natural-language connective to an implication;
+- a composed rule silently dropped because a compound tree node type fell through a dispatch that only handled two of many possible node types;
+- a group/attribute-shaped label referenced as if it were an independently declared identifier, in a different namespace;
+- a discourse role or node type produced by a preprocessing stage but never documented or dispatched on in the consuming stage;
+- a self-contained relation clause nested one level under a wrapper node, invisible to a dispatch loop that only inspects top-level nodes;
+- symbol/label deduplication keyed on a field a newer declaration kind does not have, so it silently falls through to a per-object fallback key that never matches across occurrences.
 
 ---
 
@@ -575,6 +581,144 @@ Report:
 
 ---
 
+## Translation-pipeline audit workflow
+
+For systems where an LLM emits short natural-language labels or fragments
+that deterministic code then compiles into typed rules (Condition/Action/
+Relation extraction, symbol canonicalization, discourse-to-connective
+mapping), apply this workflow whenever a translation or composition
+component changes.
+
+### Trace claimed improvements to their exact mechanism
+
+Never accept "the benchmark result got better" at face value. Diff the
+changed files, find the single rule or step that is decisive for the
+flipped item, and reproduce it with a minimal, hand-built example before
+endorsing the change. A result that only improves through one of these is
+not a translation-quality win:
+
+- an item-specific keyword → symbol table checked into code and presented
+  as general infrastructure (the giveaway: the table's keys are literally
+  substrings of the one benchmark item under discussion);
+- a prompt worked-example whose text is the target item's exact vocabulary,
+  biasing the model toward reproducing it;
+- a composed rule that is logically stronger than the source text supports
+  (see necessity vs. sufficiency below) — the item passes via a tautology
+  of the rules alone, independent of any scenario fact.
+
+Confirm by re-running the previous, unmodified translation path (a legacy
+compatibility bridge, or the prior prompt) side by side — if it still
+produces the honest, more conservative verdict on unchanged input, the
+newer path's stronger verdict is coming from the new logic, not from
+better language understanding.
+
+### Necessity vs. sufficiency in connective translation
+
+When mapping a natural-language connective to a logical implication,
+classify which single direction the text actually licenses — do not
+default to asserting both directions (a biconditional) without a specific
+justification for that connective:
+
+```text
+"X needed before Y" / "Y only if X"        -> X necessary for Y only:  ¬X -> ¬Y
+"Y provided that X" / "Y as long as X"     -> X sufficient for Y only:  X -> Y
+"if X then Y" / "Y because X"              -> X sufficient for Y only:  X -> Y
+"Y unless X"                               -> ¬X -> Y
+```
+
+Asserting the unsupported direction is the single most likely way a
+translation pipeline silently produces an unsound `VALID`/accept verdict
+that a downstream solver will happily "prove" — the unsoundness is baked
+into the rule, not the scenario. When several natural-language connectives
+get routed through one shared code path, verify each one's direction
+independently; do not assume a bucket that is correct for one connective is
+correct for a sibling connective just because they feel similar.
+
+### Stress-test generality with deliberately unrelated input
+
+After fixing a translation gap discovered via one failing example, before
+declaring the fix complete, re-run the same code path on a hand-built
+example from a **different domain with unrelated vocabulary** (different
+nouns, different relationships, same underlying grammatical pattern). This
+is the single highest-yield way to catch:
+
+- an undocumented or unhandled discourse role / node type that the first
+  example never happened to exercise;
+- a fix that only works when a sibling code path (a quantifier wrapper, a
+  nested self-contained clause, an alternate phrasing of the same relation)
+  is absent;
+- prompt guidance that silently assumed the first example's shape.
+
+Prefer this over expanding the original failing example further — new
+vocabulary is what actually distinguishes "fixed the general case" from
+"fixed this one input."
+
+### Prefer the test suite as a design-intent oracle
+
+When unsure whether an approach is architecturally correct — whether a
+construct is legal in a given position, whether a boundary is deliberate —
+search the existing test suite for a canonical example before inferring an
+answer from validators, docstrings, or code shape alone. A test that
+explicitly exercises "the correct pattern" (and a paired test that asserts
+the wrong pattern is rejected) settles the question authoritatively and
+usually documents the *reason* for the boundary, which a validator alone
+will not.
+
+### Record/replay for LLM-in-the-loop pipelines
+
+Give every pipeline that calls an LLM a replay mode that:
+
+- reads prerecorded responses keyed by a stable per-call label, not by
+  call-order index, so a partial or reordered replay set still resolves
+  correctly;
+- accepts, with zero conversion, the exact format the pipeline already
+  writes when tracing a live run — recording and replaying should be
+  symmetric, not two different formats;
+- also accepts a bare, hand-authored file containing just the response
+  body, so a person (or another model) can manually author a hypothetical
+  answer to test a prompt or composition change without any live model;
+- hard-fails with a list of what labels *are* available when a needed one
+  is missing — never silently falls back to a live call, which would mix
+  recorded and live answers in one run without any visible signal.
+
+This turns "does the composition/validation/solver code behave correctly
+given a good translation" into a question answerable with zero LLM cost and
+zero flakiness, fully separate from "does the model produce a good
+translation."
+
+### Use your own capability as a translation-quality ceiling probe
+
+When a benchmark item stays at a conservative verdict (abstain) and it is
+unclear whether that reflects a genuine limit of the evidence or a weak
+model's translation quality, manually translate the same input yourself —
+full effort, no shortcuts — through the identical real code path (not a
+simulation of it) that a live model would go through. If your own best
+translation still lands on the same conservative verdict, that is strong
+evidence the ceiling is the evidence itself (or the task), not the
+translator, and no amount of prompt tuning for that item should be expected
+to change the outcome without inventing a fact the source text doesn't
+state.
+
+### Ontology growth over hardcoded vocabulary
+
+For any component that maps free-text labels to stable identifiers, prefer:
+
+```text
+external, versioned lexicon file
+  starts empty (no seeded domain knowledge)
+  -> deterministic content-based fallback (slug/hash, no domain table)
+  -> in-run clustering across labels seen in the same task only
+  -> optional embedding link to *existing* entries only, never inventing new ones
+  -> explicit, opt-in "learn" step that appends from a trusted run
+```
+
+over a hardcoded keyword → identifier table checked into "general" code.
+The hardcoded version is nearly always item-specific leakage in disguise —
+it demos well on the item that motivated it and silently miscategorizes
+unrelated input that happens to share a keyword.
+
+---
+
 ## Documentation workflow
 
 Maintain two specifications.
@@ -703,7 +847,9 @@ Do not:
 - publish mutable policy versions;
 - reconstruct history with caches and build products;
 - automatically push reconstructed repositories;
-- produce a giant feature-split commit plan when checkpoint commits are sufficient.
+- produce a giant feature-split commit plan when checkpoint commits are sufficient;
+- accept a claimed benchmark or metric improvement without tracing it to the exact decisive mechanism;
+- check in item-specific keyword-to-identifier tables inside code presented as general-purpose infrastructure.
 
 ---
 
@@ -729,9 +875,11 @@ A checkpoint is complete when:
 - `tasks/checkpoint-delivery.md` - execute one complete checkpoint
 - `tasks/review-remediation.md` - convert a code review into fixes and evidence
 - `tasks/history-reconstruction.md` - reconstruct a tagged repository from archives
+- `tasks/translation-pipeline-audit.md` - audit a claimed translation/benchmark improvement before endorsing it
 
 ## Templates
 
 - `templates/checkpoint-report.md`
 - `templates/review-remediation-matrix.md`
 - `templates/release-checklist.md`
+- `templates/translation-audit-report.md`
