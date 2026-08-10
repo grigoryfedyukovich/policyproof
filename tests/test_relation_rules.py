@@ -411,3 +411,55 @@ def test_colon_list_antecedent_requires_all_items_not_just_the_last() -> None:
     assert antecedent["op"] == "and"
     refs = {arg["symbol_id"] for arg in antecedent["args"]}
     assert refs == {"has_passport_provided", "has_proof_of_address_provided"}
+
+
+def test_relation_from_discourse_must_list_is_necessary() -> None:
+    assert relation_from_discourse("must", "must_list", "implication") == "necessary"
+
+
+def test_must_list_compose_does_not_emit_true_implies_outcome() -> None:
+    """Regression: a must: eligibility list must not collapse to TRUE → outcome."""
+    text = (
+        "To claim Gift Aid, the donor must: "
+        "give money or be a qualifying security; "
+        "not receive any benefit in return."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+
+    answers = {}
+    for job in jobs:
+        jid = job["id"]
+        role = job.get("role") or ""
+        clause = job.get("clause") or "clause"
+        if role in ("antecedent", "conjunct"):
+            answers[jid] = {
+                "kind": "condition",
+                "condition": {"label": clause, "polarity": "positive", "group": None},
+                "action": None, "relation": None, "unsupported": None,
+            }
+        elif role == "consequent":
+            answers[jid] = {
+                "kind": "action",
+                "condition": None,
+                "action": {"label": "claim Gift Aid", "modality": "may", "group": None},
+                "relation": None, "unsupported": None,
+            }
+        else:
+            answers[jid] = {
+                "kind": "condition",
+                "condition": {"label": clause, "polarity": "positive", "group": None},
+                "action": None, "relation": None, "unsupported": None,
+            }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-must", document_id="d-must", span_id="s-must",
+    )
+    for r in env.get("rules") or []:
+        assertion = r.get("assertion") or {}
+        if assertion.get("op") == "implies":
+            ant = assertion.get("antecedent") or {}
+            assert not (
+                ant.get("op") == "bool" and ant.get("bool_value") is True
+            ), f"unexpected TRUE→outcome rule: {r}"

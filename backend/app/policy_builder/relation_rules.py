@@ -105,6 +105,9 @@ def relation_from_discourse(discourse: str, pattern: str, parent_type: str) -> s
         return "necessary"
     if "only if" in d:
         return "necessary"
+    # GOV.UK-style "must:" / "to be eligible… must:" lists — necessary conditions.
+    if p == "must_list" or d == "must" or ("must" in d and "list" in p):
+        return "necessary"
     if any(x in d for x in ("provided", "as long as")):
         return "enables"  # sufficiency-flavored -- see docstring; not a necessity claim
     if "because" in d:
@@ -685,20 +688,47 @@ def compose_envelope_from_trees(
             for arg in expr["args"]:
                 emit_rule_for(t, arg)
             return
+        if op == "or" and isinstance(expr.get("args"), list):
+            # Top-level disjunction used to be silently dropped, which made
+            # every condition vanish and produced either zero rules or a
+            # later TRUE→outcome fallback.  Emit one rule per disjunct so
+            # alternative eligibility paths remain visible to the verifier.
+            for arg in expr["args"]:
+                emit_rule_for(t, arg)
+            return
         if op == "ref":
             sid = str(expr.get("symbol_id") or "")
+            # Unconditional TRUE → outcome was the dominant source of
+            # false-positive VALID findings on must:-list documents.  Only
+            # emit it when the surface itself looks like an unconditional
+            # declaration (no residual list / must / if cues).  Otherwise
+            # leave the symbol as a declaration only — Phase 3 will then
+            # correctly abstain or report "no outcome" rather than prove
+            # a false claim.
             if looks_like_outcome_symbol(sid):
-                rule_n += 1
-                rules.append({
-                    "rule_id": f"r-{rule_n:03d}",
-                    "name": t.surface[:80],
-                    "guard": {"op": "bool", "bool_value": True},
-                    "assertion": implies(
-                        {"op": "bool", "bool_value": True},
-                        expr,
-                    ),
-                    "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
-                })
+                surface_l = (t.surface or "").lower()
+                looks_conditional = any(
+                    cue in surface_l
+                    for cue in (
+                        " must", "must:", "must;",
+                        "if ", "when ", "unless ",
+                        "only if", "provided ", "as long as",
+                        "need ", "before ",
+                        "eligible", "to be eligible",
+                    )
+                )
+                if not looks_conditional:
+                    rule_n += 1
+                    rules.append({
+                        "rule_id": f"r-{rule_n:03d}",
+                        "name": t.surface[:80],
+                        "guard": {"op": "bool", "bool_value": True},
+                        "assertion": implies(
+                            {"op": "bool", "bool_value": True},
+                            expr,
+                        ),
+                        "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+                    })
             return
 
         # Root mixed atom with explicit relation but no tree implication:

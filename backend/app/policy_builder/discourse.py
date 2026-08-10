@@ -344,6 +344,60 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
         meta={"pattern": "colon-list", "head": head},
     )
 
+
+def build_must_list(m: re.Match, surface: str, depth: int) -> Node:
+    """Eligibility / deontic obligation lists of the form:
+
+        To be eligible, you must: A; B; C
+        You must: A; B; C
+        The donor must: A; B; C
+        … have: A; B; C   (honours-style)
+
+    These are the dominant GOV.UK phrasing for necessary conditions.  The
+    generic colon-list path treats them as bare ``list`` nodes. Even with
+    list→AND composition, a bare list never becomes a guarded implication,
+    so leftover outcome refs still fall into TRUE→outcome (false positive)
+    or zero sinks ("no outcome symbol").  Emit a real implication so the
+    existing necessity machinery can fire.
+    """
+    head, tail = _clean(m.group(1)), m.group(2).strip()
+    items = re.split(r"\n+|\s*[•*]\s+|\s*;\s+", tail)
+    items = [_clean(i) for i in items if _clean(i)]
+    if len(items) <= 1:
+        cand = [_clean(x) for x in re.split(r",\s*(?:and\s+)?|\s+and\s+", tail) if _clean(x)]
+        if cand and all(len(c) < 100 for c in cand):
+            items = cand
+    if not items:
+        return Node("atomic", surface)
+
+    ant_children = [analyse(it, depth + 1) for it in items]
+    if len(ant_children) == 1:
+        antecedent = ant_children[0]
+    else:
+        antecedent = Node(
+            type="conjunction",
+            surface=tail,
+            children=ant_children,
+            connectors=["and"],
+            recipe=" ∧ ".join(f"{{{i}}}" for i in range(len(ant_children))),
+        )
+
+    head_clean = re.sub(
+        r"(?i)\b(?:must|have to|need to|have)\s*:?\s*$", "", head
+    ).strip(" ,;")
+    if not head_clean:
+        head_clean = head or "eligible"
+    consequent = analyse(head_clean, depth + 1)
+
+    return Node(
+        type="implication",
+        surface=surface,
+        children=[antecedent, consequent],
+        connectors=["must"],
+        recipe="({0}) → ({1})",
+        meta={"pattern": "must_list", "discourse": "must", "relation_hint": "necessary"},
+    )
+
 _HAS_VERB = re.compile(
     r"\b(is|are|was|were|be|been|being|have|has|had|do|does|did|"
     r"can|could|may|might|must|shall|should|will|would|"
@@ -702,6 +756,22 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
      re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b\s+(.+)$", re.S),
      build_reverse_implication),
 
+    # Deontic / eligibility lists: "… must: A; B; C", "to be eligible you must: …",
+    # "… have: A; B; C".  MUST be tried before the generic colon_list so these
+    # become real implication nodes (necessity) instead of bare list nodes that
+    # later collapse to TRUE→outcome or zero sinks.
+    ("must_list",
+     re.compile(
+         r"(?i)^("
+         r".{0,80}?\b(?:must|have\s+to|need\s+to)\b"
+         r"|.{0,80}?\b(?:to\s+be\s+eligible|you(?:'ll|\s+will)?\s+need)\b"
+         r"|.{0,60}?\bhave\b"
+         r")"
+         r"\s*:\s*(.+)$",
+         re.S,
+     ),
+     build_must_list),
+
     # colon-introduced lists  (only when the tail is reasonably short / list-like)
     ("colon_list",
      re.compile(r"(?i)^(.{10,120}?):\s*(.+)$", re.S),
@@ -815,6 +885,7 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
             path: str,
             parent: Node | None = None,
             child_index: int = 0,
+            inherited_role: str | None = None,
             t_idx: int = t_idx,
         ):
             if node.is_leaf():
@@ -830,7 +901,7 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                             "before", "unless", "except", "except when",
                             "except if", "only if", "provided that",
                             "provided", "as long as", "because", "when",
-                            "if", "then", "or", "and", "for example",
+                            "if", "then", "or", "and", "for example", "must",
                         )
                         lower_map = {c.lower(): c for c in parent_connectors}
                         for pref in preferred:
@@ -839,7 +910,9 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                                 break
                         if not discourse:
                             discourse = parent_connectors[-1]
-                role = _role_for_child(parent, child_index) if parent else "root"
+                role = inherited_role or (
+                    _role_for_child(parent, child_index) if parent else "root"
+                )
                 jobs.append({
                     "id": f"s{t_idx}_{path}",
                     "sentence_index": t_idx,
@@ -859,12 +932,21 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                     ),
                 })
             else:
+                # Propagate implication/exception roles through intermediate
+                # conjunction/disjunction nodes so list items under a must:
+                # antecedent still get role=antecedent (not bare "conjunct").
+                my_role = inherited_role
+                if parent is not None and my_role is None:
+                    my_role = _role_for_child(parent, child_index)
                 for i, child in enumerate(node.children):
                     walk(
                         child,
                         f"{path}.{i}" if path else str(i),
                         parent=node,
                         child_index=i,
+                        inherited_role=my_role if node.type in (
+                            "conjunction", "disjunction"
+                        ) else None,
                     )
         walk(tree, "")
     return jobs
