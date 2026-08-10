@@ -383,7 +383,10 @@ def build_must_list(m: re.Match, surface: str, depth: int) -> Node:
         )
 
     head_clean = re.sub(
-        r"(?i)\b(?:must|have to|need to|have)\s*:?\s*$", "", head
+        r"(?i)\b(?:must|have\s+to|need\s+to(?:\s+provide)?|"
+        r"you(?:'ll|\s+will)?\s+need(?:\s+to(?:\s+provide)?)?|have)\s*:?\s*$",
+        "",
+        head,
     ).strip(" ,;")
     if not head_clean:
         head_clean = head or "eligible"
@@ -757,14 +760,15 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
      build_reverse_implication),
 
     # Deontic / eligibility lists: "… must: A; B; C", "to be eligible you must: …",
-    # "… have: A; B; C".  MUST be tried before the generic colon_list so these
-    # become real implication nodes (necessity) instead of bare list nodes that
-    # later collapse to TRUE→outcome or zero sinks.
+    # "you'll need to provide: …", "… have: A; B; C".  MUST be tried before the
+    # generic colon_list so these become real implication nodes (necessity)
+    # instead of bare list nodes that later collapse to TRUE→outcome or zero sinks.
     ("must_list",
      re.compile(
          r"(?i)^("
-         r".{0,80}?\b(?:must|have\s+to|need\s+to)\b"
-         r"|.{0,80}?\b(?:to\s+be\s+eligible|you(?:'ll|\s+will)?\s+need)\b"
+         r".{0,100}?\b(?:must|have\s+to|need\s+to(?:\s+provide)?)\b"
+         r"|.{0,100}?\b(?:to\s+be\s+eligible|you(?:'ll|\s+will)?\s+need(?:\s+to(?:\s+provide)?)?)\b"
+         r"|.{0,80}?\b(?:you\s+need|you'll\s+need|you\s+will\s+need)\b"
          r"|.{0,60}?\bhave\b"
          r")"
          r"\s*:\s*(.+)$",
