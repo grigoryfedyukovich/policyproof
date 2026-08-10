@@ -80,7 +80,7 @@ rule graph (sink symbols), not from parsing the question.
 | `--solver-timeout-ms N` | Z3 timeout | `3000` |
 | `--trace-dir PATH` | Trace root | `bench/traces` |
 | `--no-trace` | Disable tracing | off |
-| `--formalize-mode monolithic\|preprocess` | Phase 1 strategy | `monolithic` |
+| `--formalize-mode monolithic\|car_monolithic\|preprocess` | Phase 1 strategy | `monolithic` |
 | `--formalize-repair` | LLM validate/repair after Phase 1 | off |
 | `--vocab PATH` | `policy_vocab.json` location | auto-search |
 | `--vocab-embed` | Optional embedding link for novel labels | off |
@@ -135,7 +135,8 @@ relevant provisions. Full documents introduce unrelated rules and bury sinks.
 
 | Mode | Behavior |
 |------|----------|
-| `monolithic` | One LLM call on the whole evidence block → PolicyUnitEnvelope |
+| `monolithic` | One LLM call on the whole evidence block → freeform PolicyDSL rules directly (necessity/sufficiency left to the model's judgement on each call) |
+| `car_monolithic` | One LLM call on the whole evidence block, but asking for a LIST of self-contained CAR atoms (condition/action/relation) instead of freeform PolicyDSL → `app.policy_builder.relation_rules.compose_envelope_from_atoms`. Same call-count as `monolithic`, same deterministic necessity-vs-sufficiency compilation as `preprocess` — the atom must state its own relation since there's no discourse tree to supply it. Shares `CAR_LIST_PROMPT` / `AtomListEnvelope` with production's `PolicyUnitFormalizationService.propose_via_car_monolithic`. |
 | `preprocess` | Split discourse tree → per-clause CAR atoms → vocab normalize → deterministic compose |
 
 **Preprocess pipeline (detail):**

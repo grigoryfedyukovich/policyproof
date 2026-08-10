@@ -61,6 +61,20 @@ class AtomEnvelope(BaseModel):
     unsupported: AtomUnsupported | None = None
 
 
+class AtomListEnvelope(BaseModel):
+    """Closed structured-output contract for monolithic CAR extraction: a
+    LIST of self-contained atoms covering an entire evidence block in one
+    call, per app.llm.services.CAR_LIST_PROMPT. Each atom is independently
+    self-contained (see AtomEnvelope) — there's no discourse tree here to
+    supply a relation from context, so an atom stating a full conditional
+    must carry its own "relation". Composed via
+    app.policy_builder.relation_rules.compose_envelope_from_atoms.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    atoms: list[AtomEnvelope] = Field(default_factory=list)
+
+
 class PolicyUnitEnvelope(BaseModel):
     """Closed structured-output contract for one source-bound policy unit."""
 

@@ -8,9 +8,14 @@ Pipeline (no server, no database):
   2. Build a NormalizedDocument from evidence spans (or full source text).
   3. FORMALIZE (Phase 1)  — policy text → PolicyModule (Rules).
        Modes (CLI --formalize-mode):
-         monolithic  — one LLM call on the whole evidence block (default)
-         preprocess  — NL→logic tree split, one LLM call per atomic clause,
-                       deterministic composition into a PolicyUnitEnvelope
+         monolithic      — one LLM call on the whole evidence block, freeform
+                            PolicyDSL (default)
+         car_monolithic  — one LLM call on the whole evidence block, but asking
+                            for self-contained CAR atoms (condition/action/
+                            relation) instead of freeform PolicyDSL, composed
+                            deterministically like preprocess mode
+         preprocess      — NL→logic tree split, one LLM call per atomic clause,
+                            deterministic composition into a PolicyUnitEnvelope
        Optional --formalize-repair: after either mode, send the original
        paragraph + composed JSON back to the LLM for validate/repair.
   4. SCENARIO  (Phase 2a) — scenario → premise Expr.
@@ -1737,6 +1742,68 @@ def _raw_formalize(
 # ── Phase 1 formalize modes: preprocess (multi-query) + optional repair ───────
 
 
+def _raw_formalize_car_monolithic(
+    *,
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    evidence_text: str,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    run_dir: Path | None,
+    call_counter: list[int],
+    replay_dir: Path | None = None,
+) -> Any:
+    """CAR atoms in one call: same relation_expr necessity guarantees as
+    preprocess mode, same one-call-per-span cost as monolithic mode.
+
+    Reuses CAR_LIST_PROMPT / AtomListEnvelope / atom_to_answer_dict from
+    app.llm.services (the same production monolithic-CAR path,
+    PolicyUnitFormalizationService.propose_via_car_monolithic) and
+    compose_envelope_from_atoms from app.policy_builder.relation_rules, so
+    this mode can't drift from what production actually runs.
+    """
+    from app.llm.schemas import AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
+    from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    user_payload = {
+        "text": evidence_text,
+        "known_labels": {"conditions": [], "actions": []},
+    }
+
+    content = _raw_call(
+        raw_client,
+        model=model,
+        system_prompt=CAR_LIST_PROMPT,
+        user_payload=user_payload,
+        timeout=timeout,
+        trace_label="formalize_car",
+        run_dir=run_dir,
+        call_counter=call_counter,
+        replay_dir=replay_dir,
+    )
+
+    try:
+        atom_list = AtomListEnvelope.model_validate_json(content)
+    except ValidationError as exc:
+        err("CAR atom-list response failed schema validation:")
+        for e in exc.errors():
+            loc = " → ".join(str(x) for x in e["loc"])
+            print(f"    [{loc}]  {e['msg']}")
+        raise
+
+    print(f"    → {len(atom_list.atoms)} atom(s) extracted in one call")
+    atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
+    composed = compose_envelope_from_atoms(
+        atoms, proposal_id=proposal_id, document_id=document_id,
+        span_id=span_id, proposer_id="arc_bench",
+    )
+    return PolicyUnitEnvelope.model_validate(composed)
+
+
 def build_atom_prompt() -> str:
     """Prompt: English clause → Condition / Action / Relation (NOT full Expr rules).
 
@@ -3008,12 +3075,15 @@ def main() -> None:
                         help="Disable file tracing (terminal output still shown)")
     parser.add_argument(
         "--formalize-mode",
-        choices=["monolithic", "preprocess"],
+        choices=["monolithic", "car_monolithic", "preprocess"],
         default="monolithic",
         help=(
             "Phase 1 strategy: 'monolithic' = one LLM call on the whole evidence "
-            "block (default); 'preprocess' = NL→logic tree split, one LLM call per "
-            "atomic clause, then deterministic composition."
+            "block, freeform PolicyDSL (default); 'car_monolithic' = one LLM call "
+            "on the whole evidence block, but asking for self-contained CAR atoms "
+            "(condition/action/relation) instead of freeform PolicyDSL, composed "
+            "deterministically like preprocess mode; 'preprocess' = NL→logic tree "
+            "split, one LLM call per atomic clause, then deterministic composition."
         ),
     )
     parser.add_argument(
@@ -3223,6 +3293,20 @@ def main() -> None:
                 vocab_path=Path(args.vocab) if args.vocab else None,
                 vocab_embed=bool(args.vocab_embed),
                 vocab_learn=bool(args.vocab_learn),
+            )
+        elif args.formalize_mode == "car_monolithic":
+            print("  CAR-monolithic mode: whole evidence text → one LLM call for CAR atoms → compose …")
+            envelope = _raw_formalize_car_monolithic(
+                raw_client=raw_client,
+                model=model_label,
+                timeout=timeout_value,
+                evidence_text=evidence_text,
+                proposal_id=proposal_id,
+                document_id=norm_doc.document_id,
+                span_id=span_id,
+                run_dir=run_dir,
+                call_counter=call_counter,
+                replay_dir=replay_dir,
             )
         else:
             print("  Monolithic mode: sending whole evidence text to LLM …")

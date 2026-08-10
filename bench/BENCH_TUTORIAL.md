@@ -47,7 +47,8 @@ only at the end for scoring.
 
 | Flag | What happens |
 |------|----------------|
-| `--formalize-mode monolithic` | One LLM call on the whole evidence block (default) |
+| `--formalize-mode monolithic` | One LLM call on the whole evidence block, freeform PolicyDSL (default) |
+| `--formalize-mode car_monolithic` | One LLM call on the whole evidence block, but for self-contained CAR atoms → deterministic compose (same guarantees as preprocess, same call count as monolithic) |
 | `--formalize-mode preprocess` | Discourse split → per-clause CAR (Condition/Action/Relation) → vocab normalize → compose rules |
 | `--formalize-repair` | Optional second LLM pass: original text + JSON → validate/repair |
 
@@ -165,7 +166,7 @@ python bench/arc_bench.py \
 --llm-timeout N             override OPENAI_TIMEOUT_SECONDS
 --trace-dir PATH            default: bench/traces
 --no-trace                  disable traces
---formalize-mode MODE       monolithic | preprocess
+--formalize-mode MODE       monolithic | car_monolithic | preprocess
 --formalize-repair          LLM repair pass after Phase 1
 --vocab PATH                policy_vocab.json
 --vocab-embed               embedding link for novel labels

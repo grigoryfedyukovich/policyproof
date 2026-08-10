@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.policy_builder.discourse import process_text, trees_to_llm_jobs
 from app.policy_builder.relation_rules import (
+    compose_envelope_from_atoms,
     compose_envelope_from_trees,
     default_action_id,
     default_condition_id,
@@ -11,6 +12,7 @@ from app.policy_builder.relation_rules import (
     negate_expr,
     not_ref,
     ref,
+    relation_expr,
     relation_from_discourse,
 )
 
@@ -263,3 +265,97 @@ def test_find_unconditional_overrides_silent_on_two_conditional_rules() -> None:
         {"rule_id": "r-002", "assertion": implies(ref("over_60"), ref("vat_exempt"))},
     ]
     assert find_unconditional_overrides(rules) == []
+
+
+def test_relation_expr_prohibits_negates_the_action_not_the_condition() -> None:
+    """Regression test for a bug introduced (and caught) during the
+    relation_expr extraction: "prohibits" must negate the ACTION (cons),
+    not the CONDITION (cid) a second time. ant -> not(cid) would be a
+    completely different, nonsensical claim ("if the condition holds, the
+    condition doesn't hold") instead of "if the condition holds, the
+    action is forbidden".
+    """
+    ant = ref("has_prior_conviction")
+    cons = ref("may_hold_licence")
+    got = relation_expr(ant, cons, "has_prior_conviction", "prohibits", "positive")
+    assert got == implies(ant, negate_expr(cons))
+    assert got == implies(ant, not_ref("may_hold_licence"))
+    assert got != implies(ant, not_ref("has_prior_conviction"))
+
+
+def _car_atom(condition=None, action=None, relation=None, unsupported=None) -> dict:
+    return {"condition": condition, "action": action, "relation": relation, "unsupported": unsupported}
+
+
+def test_compose_envelope_from_atoms_matches_tree_path_for_need_before_plus_alternative() -> None:
+    """Same dev-2 scenario as test_compose_envelope_need_before_plus_alternative_
+    does_not_entail_sufficiency, but through the flat, no-discourse-tree
+    monolithic-CAR path — must produce the identical necessity-only rules.
+    """
+    atoms = [
+        _car_atom(
+            condition={
+                "label": "consent obtained", "polarity": "positive", "symbol_id": None,
+                "group": {
+                    "role_label": "everyone who has parental responsibility",
+                    "attribute_label": "has consented", "group_id": None, "attribute_id": None,
+                },
+            },
+            action={"label": "change the surname", "modality": "may", "symbol_id": None, "group": None},
+            relation="necessary",
+        ),
+        _car_atom(
+            condition={"label": "consent obtained", "polarity": "negative", "symbol_id": None, "group": None},
+            action={"label": "ask the court to decide", "modality": "may", "symbol_id": None, "group": None},
+            relation="alternative",
+        ),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+
+    assert len(env["rules"]) == 2
+    for rule in env["rules"]:
+        assertion = rule["assertion"]
+        assert assertion["op"] == "implies"
+        assert assertion["antecedent"] == not_ref("has_consent_obtained")
+    consequents = [rule["assertion"]["consequent"] for rule in env["rules"]]
+    assert not_ref("may_change_the_surname") in consequents
+    assert ref("may_ask_the_court_to_decide") in consequents
+    sufficiency_rule = implies(ref("has_consent_obtained"), ref("may_change_the_surname"))
+    assert all(rule["assertion"] != sufficiency_rule for rule in env["rules"])
+
+
+def test_compose_envelope_from_atoms_bare_outcome_action_is_unconditional() -> None:
+    atoms = [_car_atom(action={"label": "opt out of the open register", "modality": "may", "symbol_id": None, "group": None})]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert len(env["rules"]) == 1
+    assert env["rules"][0]["assertion"] == implies(
+        {"op": "bool", "bool_value": True}, ref("may_opt_out_of_the_open_register"),
+    )
+
+
+def test_compose_envelope_from_atoms_condition_only_produces_no_rule() -> None:
+    atoms = [_car_atom(condition={"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None})]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert env["rules"] == []
+
+
+def test_compose_envelope_from_atoms_prohibits_negates_the_action() -> None:
+    atoms = [
+        _car_atom(
+            condition={"label": "has a prior conviction", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "hold a licence", "modality": "may", "symbol_id": None, "group": None},
+            relation="prohibits",
+        ),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert len(env["rules"]) == 1
+    assert env["rules"][0]["assertion"] == implies(
+        ref("has_a_prior_conviction"), not_ref("may_hold_a_licence"),
+    )
+
+
+def test_compose_envelope_from_atoms_unsupported_fragment_is_kept() -> None:
+    atoms = [_car_atom(unsupported={"text": "some procedural clause", "reason": "not a rule"})]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert env["rules"] == []
+    assert env["unsupported_fragments"] == [{"text": "some procedural clause", "reason": "not a rule"}]

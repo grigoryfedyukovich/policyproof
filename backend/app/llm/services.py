@@ -10,6 +10,7 @@ from app.llm.schemas import (
     AnswerRevisionEnvelope,
     AtomEnvelope,
     AtomGroup,
+    AtomListEnvelope,
     PolicyUnitEnvelope,
     TranslationEnvelope,
 )
@@ -28,14 +29,7 @@ Reuse exact symbol IDs from the base vocabulary when meanings match.
 Report unresolved interpretations as blocking ambiguities and unrepresentable text as unsupported fragments.
 Return only the structured response required by the schema."""
 
-ATOM_PROMPT = """You extract structured POLICY ATOMS from ONE English clause.
-Do NOT write rules, Expr trees, or symbol_id values — a later deterministic pass
-turns Condition + Action + Relation into policy-unit rules and symbol_ids. Do NOT
-invent implications: the discourse relation (if / before / unless / ...) is
-supplied by the surrounding clause structure, not by you, except when role=root
-and the clause itself states a full self-contained conditional.
-
-Definitions:
+_CAR_ATOM_DEFINITIONS = """Definitions:
   condition  - a yes/no fact the policy tests (consent obtained, age >= 18, ...).
                Always write label in POSITIVE form; put negation in polarity.
                e.g. clause "you cannot get consent" ->
@@ -50,10 +44,7 @@ Definitions:
                give still describes the AGGREGATE fact; group is extra structure
                attached to it, not a replacement. Set it on whichever side
                (condition or action) the quantified role appears.
-  relation   - ONLY fill when role=root AND the clause itself states a full
-               conditional (need X before Y, if X then Y). Otherwise omit it;
-               the surrounding structure already carries if/before/unless.
-               "necessary" = X is required for Y but may not be enough on its
+  relation   - "necessary" = X is required for Y but may not be enough on its
                own (need X before Y, Y only if X). Does NOT license the
                converse "X is sufficient for Y" - there may be other unstated
                requirements besides X.
@@ -62,9 +53,31 @@ Definitions:
                Do not use "necessary" for a plain if-clause - that overclaims;
                do not use "enables" for a "need...before"/"only if" clause -
                that underclaims what's actually required.
-  procedure  - forms, URLs, filing steps: kind=procedure, set unsupported.
+  procedure  - forms, URLs, filing steps: kind=procedure, set unsupported."""
 
-Role (supplied in the payload) - honour strictly. Treat an unfamiliar role like
+_CAR_ATOM_HARD_CONSTRAINTS = """Hard constraints:
+  - Labels are SHORT (2-5 words), stable English, not snake_case ids.
+  - Prefer the same short wording if known_labels already lists a prior label
+    for the same fact/action/role - do not invent a synonym.
+  - Do not invent domain-specific jargon; paraphrase the clause tightly.
+  - No Expr, no declarations, no symbol_id, no implies nodes.
+  - Return only the structured response required by the schema."""
+
+ATOM_PROMPT = "\n\n".join([
+    """You extract structured POLICY ATOMS from ONE English clause.
+Do NOT write rules, Expr trees, or symbol_id values — a later deterministic pass
+turns Condition + Action + Relation into policy-unit rules and symbol_ids. Do NOT
+invent implications: the discourse relation (if / before / unless / ...) is
+supplied by the surrounding clause structure, not by you, except when role=root
+and the clause itself states a full self-contained conditional.""",
+    _CAR_ATOM_DEFINITIONS.replace(
+        '  relation   - "necessary"',
+        '  relation   - ONLY fill when role=root AND the clause itself states a full\n'
+        '               conditional (need X before Y, if X then Y). Otherwise omit it;\n'
+        '               the surrounding structure already carries if/before/unless.\n'
+        '               "necessary"',
+    ),
+    """Role (supplied in the payload) - honour strictly. Treat an unfamiliar role like
 "root" (judge from the clause itself) rather than guessing it must be a
 condition or action:
   antecedent / exception -> emit condition only (kind=condition).
@@ -76,15 +89,32 @@ condition or action:
                           condition or action about the WHOLE group; strongly
                           consider setting group rather than a plain fact.
   root                   -> condition and/or action; relation if self-contained.
-  (any other role)       -> judge condition vs action from the clause itself.
+  (any other role)       -> judge condition vs action from the clause itself.""",
+    _CAR_ATOM_HARD_CONSTRAINTS,
+])
 
-Hard constraints:
-  - Labels are SHORT (2-5 words), stable English, not snake_case ids.
-  - Prefer the same short wording if known_labels already lists a prior label
-    for the same fact/action/role - do not invent a synonym.
-  - Do not invent domain-specific jargon; paraphrase the clause tightly.
-  - No Expr, no declarations, no symbol_id, no implies nodes.
-  - Return only the structured response required by the schema."""
+CAR_LIST_PROMPT = "\n\n".join([
+    """You extract a LIST of structured POLICY ATOMS covering an ENTIRE policy
+text in one pass. Split the text into distinct normative clauses — sentence
+boundaries, semicolons, numbered/bulleted items, and clear "if/when/unless"
+boundaries — and emit ONE atom per clause. Narrative and pure procedure
+(forms, URLs, filing steps) can be skipped unless the clause is otherwise
+load-bearing, in which case emit it with kind=procedure and set unsupported.
+
+Each atom is SELF-CONTAINED — unlike extracting a single clause already
+positioned inside a discourse tree, there is no surrounding structure to
+supply an atom's relation for you. Every atom that states a full conditional
+(a condition governing an action) MUST set its own "relation" field; do not
+leave two atoms to be silently combined by something else downstream — if a
+clause needs both a condition and an action, put both in the SAME atom.
+A plain declarative statement with no condition at all (e.g. "the fee is
+$50") is a condition-only or action-only atom with relation omitted; do not
+invent a condition for it just to have something to attach a relation to.""",
+    _CAR_ATOM_DEFINITIONS,
+    _CAR_ATOM_HARD_CONSTRAINTS,
+    """Return the full list of atoms, one per distinct clause, covering the whole
+text — not just the first clause you find.""",
+])
 
 ANSWER_REVISION_PROMPT = """You revise an answer using only solver-grounded feedback and supplied policy excerpts.
 Do not invent facts, assumptions, exceptions, eligibility conditions, dates, amounts, or policy rules.
@@ -169,7 +199,7 @@ class ClaimTranslationService:
         )
 
 
-def _atom_group_to_answer_dict(group: AtomGroup | None) -> dict[str, Any] | None:
+def atom_group_to_answer_dict(group: AtomGroup | None) -> dict[str, Any] | None:
     if group is None:
         return None
     return {
@@ -180,7 +210,7 @@ def _atom_group_to_answer_dict(group: AtomGroup | None) -> dict[str, Any] | None
     }
 
 
-def _atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
+def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
     """Adapt one AtomEnvelope into the plain-dict shape
     app.policy_builder.relation_rules.compose_envelope_from_trees expects
     per discourse-tree-leaf answer.
@@ -191,7 +221,7 @@ def _atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
             "label": atom.condition.label,
             "polarity": atom.condition.polarity,
             "symbol_id": None,
-            "group": _atom_group_to_answer_dict(atom.condition.group),
+            "group": atom_group_to_answer_dict(atom.condition.group),
         }
     action = None
     if atom.action is not None:
@@ -199,7 +229,7 @@ def _atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
             "label": atom.action.label,
             "modality": atom.action.modality,
             "symbol_id": None,
-            "group": _atom_group_to_answer_dict(atom.action.group),
+            "group": atom_group_to_answer_dict(atom.action.group),
         }
     unsupported = None
     if atom.unsupported is not None:
@@ -378,7 +408,7 @@ class PolicyUnitFormalizationService:
                 )
                 atom_call_count += 1
                 atom = atom_result.parsed
-                answers[job["id"]] = _atom_to_answer_dict(atom)
+                answers[job["id"]] = atom_to_answer_dict(atom)
                 if atom.condition is not None:
                     if atom.condition.label not in known_condition_labels:
                         known_condition_labels.append(atom.condition.label)
@@ -434,6 +464,109 @@ class PolicyUnitFormalizationService:
             provider=getattr(self.provider, "provider_name", "unknown"),
             model_name=getattr(self.provider, "model_name", "unknown"),
             metadata={"strategy": "discourse", "atom_calls": atom_call_count, "spans": len(span_ids)},
+        )
+
+    def propose_via_car_monolithic(
+        self,
+        *,
+        document: NormalizedDocument,
+        span_ids: list[str],
+        proposal_id: str,
+        proposer_id: str,
+        base_module: PolicyModule | None = None,
+    ) -> ProviderResult[PolicyUnitEnvelope]:
+        """Formalize spans with the same CAR (condition/action/relation) atom
+        shape propose_via_discourse uses, but in ONE call per span instead
+        of one call per clause — CAR_LIST_PROMPT asks the model to segment
+        the whole span itself and emit a self-contained atom per clause,
+        composed via app.policy_builder.relation_rules.compose_envelope_from_atoms.
+
+        A middle ground between propose() (one freeform call per span,
+        necessity-vs-sufficiency left entirely to the model's judgement —
+        the class of bug the "only if" fix addressed) and
+        propose_via_discourse() (one call per clause, deterministic
+        discourse-tree-driven relation classification, most calls but most
+        control). This keeps propose()'s call-count profile while still
+        getting relation_expr's necessity guarantees on whatever relation
+        each atom states — at the cost of asking the model to both segment
+        the text AND self-report each atom's relation with no discourse
+        tree to check it against, which propose_via_discourse doesn't ask
+        of a single call.
+        """
+        from app.policy_builder import relation_rules  # noqa: PLC0415
+
+        span_map = document.span_map()
+        unknown = [span_id for span_id in span_ids if span_id not in span_map]
+        if unknown:
+            raise ValueError(f"unknown span IDs: {unknown}")
+
+        known_condition_labels: list[str] = []
+        known_action_labels: list[str] = []
+        if base_module is not None:
+            for decl in base_module.declarations:
+                name = getattr(decl, "name", None)
+                if isinstance(name, str) and name.strip() and name.strip() not in known_condition_labels:
+                    known_condition_labels.append(name.strip())
+
+        all_declaration_lists: list[list[dict]] = []
+        all_rules: list[dict] = []
+        all_unsupported: list[dict] = []
+        rule_n = 0
+        call_count = 0
+
+        for span_id in span_ids:
+            span = span_map[span_id]
+            payload = {
+                "text": span.text,
+                "known_labels": {"conditions": list(known_condition_labels), "actions": list(known_action_labels)},
+            }
+            result = self.provider.generate(
+                schema=AtomListEnvelope,
+                system_prompt=CAR_LIST_PROMPT,
+                payload=payload,
+                max_output_tokens=4_000,
+            )
+            call_count += 1
+            atoms = [atom_to_answer_dict(atom) for atom in result.parsed.atoms]
+            for atom in atoms:
+                if atom.get("condition") and atom["condition"]["label"] not in known_condition_labels:
+                    known_condition_labels.append(atom["condition"]["label"])
+                if atom.get("action") and atom["action"]["label"] not in known_action_labels:
+                    known_action_labels.append(atom["action"]["label"])
+
+            composed = relation_rules.compose_envelope_from_atoms(
+                atoms, proposal_id=proposal_id, document_id=document.document_id,
+                span_id=span_id, proposer_id=proposer_id,
+            )
+            all_declaration_lists.append(composed["declarations"])
+            for rule in composed["rules"]:
+                rule = dict(rule)
+                rule_n += 1
+                rule["rule_id"] = f"r-{rule_n:03d}"
+                all_rules.append(rule)
+            all_unsupported.extend(composed["unsupported_fragments"])
+
+        envelope_payload: dict[str, Any] = {
+            "schema_version": "0.2",
+            "proposal_id": proposal_id,
+            "proposer_id": proposer_id,
+            "document_id": document.document_id,
+            "span_ids": list(span_ids),
+            "declarations": relation_rules.merge_declarations(all_declaration_lists),
+            "rules": all_rules,
+            "ambiguities": [],
+            "unsupported_fragments": all_unsupported,
+        }
+        if base_module is not None:
+            envelope_payload["base_module_id"] = base_module.module_id
+            envelope_payload["base_policy_semantic_hash"] = module_semantic_hash(base_module)
+
+        parsed = PolicyUnitEnvelope.model_validate(envelope_payload)
+        return ProviderResult(
+            parsed=parsed,
+            provider=getattr(self.provider, "provider_name", "unknown"),
+            model_name=getattr(self.provider, "model_name", "unknown"),
+            metadata={"strategy": "car_monolithic", "atom_calls": call_count, "spans": len(span_ids)},
         )
 
 
