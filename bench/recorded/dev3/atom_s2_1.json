@@ -1,11 +1,7 @@
 {
   "kind": "action",
   "condition": null,
-  "action": {
-    "label": "receive vaccine damage payment",
-    "modality": "may",
-    "group": null
-  },
+  "action": {"label": "receive vaccine damage payment", "modality": "may", "group": null},
   "relation": null,
   "unsupported": null
 }

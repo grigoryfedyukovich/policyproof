@@ -1,11 +1,7 @@
 {
   "kind": "action",
   "condition": null,
-  "action": {
-    "label": "adopt a child",
-    "modality": "may",
-    "group": null
-  },
+  "action": {"label": "adopt a child", "modality": "may", "group": null},
   "relation": null,
   "unsupported": null
 }

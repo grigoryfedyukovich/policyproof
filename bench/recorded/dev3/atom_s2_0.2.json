@@ -1,10 +1,6 @@
 {
   "kind": "condition",
-  "condition": {
-    "label": "at least 60 percent disabled",
-    "polarity": "positive",
-    "group": null
-  },
+  "condition": {"label": "at least 60 percent disabled", "polarity": "positive", "group": null},
   "action": null,
   "relation": null,
   "unsupported": null

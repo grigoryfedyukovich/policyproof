@@ -1,10 +1,6 @@
 {
   "kind": "condition",
-  "condition": {
-    "label": "severe disability due to vaccination",
-    "polarity": "positive",
-    "group": null
-  },
+  "condition": {"label": "severe disability due to vaccination", "polarity": "positive", "group": null},
   "action": null,
   "relation": null,
   "unsupported": null
