@@ -649,9 +649,18 @@ def compose_envelope_from_trees(
             return None
         if node.type == "disjunction":
             return {"op": "or", "args": child_exprs}
-        if node.type == "conjunction":
+        if node.type in ("conjunction", "list"):
+            # "list" (plain colon-enumeration, no "for example"/"e.g."/
+            # "including" connector -- that case is "elaboration", below) is
+            # far more often a checklist of jointly-required items
+            # ("you must show/provide: A, and B") than a pick-one-example
+            # list. Treat it as AND, same as "conjunction" -- dropping every
+            # item but the last silently loses a required condition, which
+            # is worse than occasionally being too strict on a genuinely
+            # disjunctive colon-list (rarer, and usually phrased with an
+            # explicit "or" instead, which routes to build_disjunction).
             return {"op": "and", "args": child_exprs}
-        if node.type in ("list", "elaboration"):
+        if node.type == "elaboration":
             return child_exprs[-1]
         if node.type == "quantified":
             return child_exprs[0]

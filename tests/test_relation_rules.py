@@ -359,3 +359,55 @@ def test_compose_envelope_from_atoms_unsupported_fragment_is_kept() -> None:
     env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
     assert env["rules"] == []
     assert env["unsupported_fragments"] == [{"text": "some procedural clause", "reason": "not a rule"}]
+
+
+def test_colon_list_antecedent_requires_all_items_not_just_the_last() -> None:
+    """Regression test for a real bug: a colon-introduced checklist
+    ("provide the following: A, and B") used to be treated the same as
+    "elaboration" (for example / e.g. / including) — take the LAST child
+    only. That's right for elaboration (an example doesn't add a
+    requirement) but wrong for a list of jointly-required items: "provide
+    the following: your passport, and proof of address" silently dropped
+    the passport requirement, keeping only proof of address. A list must
+    conjoin (AND) all its items instead.
+    """
+    text = "You are eligible if you provide the following: your passport, and proof of address."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert trees[0].type == "implication"
+    assert trees[0].children[0].type == "list"
+
+    answers = {
+        "s0_0.0": {
+            "kind": "mixed", "condition": None, "action": None, "relation": None,
+            "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_0.1": {
+            "kind": "condition",
+            "condition": {"label": "passport provided", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_0.2": {
+            "kind": "condition",
+            "condition": {
+                "label": "proof of address provided", "polarity": "positive", "symbol_id": None, "group": None,
+            },
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_1": {
+            "kind": "action", "condition": None,
+            "action": {"label": "be eligible", "modality": "may", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+
+    assert len(env["rules"]) == 1
+    antecedent = env["rules"][0]["assertion"]["antecedent"]
+    assert antecedent["op"] == "and"
+    refs = {arg["symbol_id"] for arg in antecedent["args"]}
+    assert refs == {"has_passport_provided", "has_proof_of_address_provided"}
