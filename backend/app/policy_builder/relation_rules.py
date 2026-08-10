@@ -67,6 +67,40 @@ def default_action_id(label: str, modality: str = "may") -> str:
     return slug[:64]
 
 
+def normalize_action_label_modality(label: str, modality: str | None) -> tuple[str, str]:
+    """Force positive action labels; move leading negation into modality=must_not.
+
+    LLMs often emit {"label": "not being paid", "modality": "must"} instead of
+    the preferred {"label": "be paid", "modality": "must_not"}.  That produces
+    awkward symbol_ids (must_not_being_paid) and confuses downstream matching.
+    This normalizer is a deterministic safety net used by both composition paths.
+    """
+    lab = (label or "").strip()
+    mod = (modality or "may").lower().strip()
+    if mod not in ("may", "must", "must_not"):
+        mod = "may"
+    if not lab:
+        return lab, mod
+
+    lower = lab.lower()
+    # "not being X" → "be X" + must_not
+    if lower.startswith("not being "):
+        rest = lab[len("not being "):].strip()
+        if rest:
+            if mod != "may":
+                mod = "must_not"
+            return f"be {rest}", mod
+    # Leading "not " / "no " / "never " → strip and force must_not (unless may)
+    for prefix in ("not ", "no ", "never "):
+        if lower.startswith(prefix):
+            stripped = lab[len(prefix):].strip()
+            if stripped:
+                if mod != "may":
+                    mod = "must_not"
+                return stripped, mod
+    return lab, mod
+
+
 def default_group_id(label: str) -> str:
     slug = slug_label(label)
     return (slug or "group")[:64]
@@ -530,6 +564,7 @@ def compose_envelope_from_trees(
         label: str, modality: str = "may", symbol_id: str | None = None, group: dict | None = None,
     ) -> str:
         ensure_group(group)
+        label, modality = normalize_action_label_modality(label, modality)
         sid = symbol_id or canonical_action_id(label, modality)
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
@@ -575,7 +610,9 @@ def compose_envelope_from_trees(
             return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
         if role in ("consequent", "example") and act:
             sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
-            if act.get("modality") == "must_not":
+            # must_not is already encoded in the symbol_id prefix; do not also
+            # wrap with not_ref (that would double-negate).
+            if act.get("modality") == "must_not" and not str(sid).startswith("must_not_"):
                 return not_ref(sid)
             return ref(sid)
         if cond and not act:
@@ -583,7 +620,7 @@ def compose_envelope_from_trees(
             return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
         if act and not cond:
             sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
-            if act.get("modality") == "must_not":
+            if act.get("modality") == "must_not" and not str(sid).startswith("must_not_"):
                 return not_ref(sid)
             return ref(sid)
         if cond and act:
@@ -698,32 +735,45 @@ def compose_envelope_from_trees(
             return
         if op == "ref":
             sid = str(expr.get("symbol_id") or "")
-            # Unconditional TRUE → outcome was the dominant source of
-            # false-positive VALID findings.  Only emit it when the surface
-            # looks like a true unconditional declaration.  Hedged / modal /
-            # list-framed permission language is treated as conditional so
-            # the symbol stays as a declaration only — Phase 3 then abstains
-            # instead of proving a false claim.
+            # Unconditional TRUE → outcome was a dominant source of
+            # false-positive VALID findings when the surface is only a
+            # *hedged* or *conditional* permission.  We still want to emit
+            # a rule for clear standalone grants / facts (e.g. "You can
+            # claim expenses.", "You'll be given all equipment.") so the
+            # module is not incomplete.
+            #
+            # Policy:
+            #   • Strong conditionality / soft-hedge cues → suppress
+            #     (symbol stays as a declaration only; Phase 3 abstains
+            #     instead of proving a free grant that isn't free).
+            #   • Bare permission verbs ("you can", "you may") with no
+            #     condition cues → emit.  These are real policy statements
+            #     on root leaves; dropping them produced incomplete modules
+            #     (missing may_claim_* etc.) and downstream false positives
+            #     when the question compiler fell back to unrelated sinks.
             if looks_like_outcome_symbol(sid):
                 surface_l = (t.surface or "").lower()
-                looks_conditional = any(
-                    cue in surface_l
-                    for cue in (
-                        " must", "must:", "must;",
-                        "if ", "when ", "unless ",
-                        "only if", "provided ", "as long as",
-                        "need ", "need to", "before ",
-                        "eligible", "to be eligible",
-                        # Hedged / soft permission — not a free grant
-                        "in some cases", "in certain cases",
-                        "it's possible", "it is possible",
-                        "may be able", "might be able",
-                        "you can ", "you may ", "you could ",
-                        "you'll need", "you will need", "you need to",
-                        "every time", "provided that",
-                        "possible to", "sometimes",
-                    )
+                strong_condition_cues = (
+                    "if ", "when ", "unless ",
+                    "only if", "provided ", "as long as", "provided that",
+                    "need ", "need to", "before ",
+                    "eligible", "to be eligible",
+                    "in some cases", "in certain cases",
+                    "it's possible", "it is possible",
+                    "may be able", "might be able",
+                    "you'll need", "you will need", "you need to",
+                    "every time", "possible to", "sometimes",
+                    "must:", "must;",  # obligation-list framing
                 )
+                looks_conditional = any(cue in surface_l for cue in strong_condition_cues)
+                # " must" alone is too broad (matches factual "you must not
+                # be paid" style statements we *do* want as rules).  Only
+                # treat " must " as conditional when paired with other
+                # condition words.
+                if not looks_conditional and " must " in surface_l and any(
+                    w in surface_l for w in ("if ", "when ", "unless ", "only ", "before ")
+                ):
+                    looks_conditional = True
                 if not looks_conditional:
                     rule_n += 1
                     rules.append({
@@ -919,6 +969,7 @@ def compose_envelope_from_atoms(
 
     def ensure_action(label: str, modality: str, symbol_id: str | None, group: dict | None) -> str:
         ensure_group(group)
+        label, modality = normalize_action_label_modality(label, modality)
         sid = symbol_id or canonical_action_id(label, modality)
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(

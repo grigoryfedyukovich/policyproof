@@ -34,9 +34,17 @@ _CAR_ATOM_DEFINITIONS = """Definitions:
                Always write label in POSITIVE form; put negation in polarity.
                e.g. clause "you cannot get consent" ->
                  {"label": "consent obtained", "polarity": "negative"}
-  action     - the governed permission / obligation / decision.
+  action     - the governed permission / obligation / decision / status outcome.
                e.g. "renewing the business license" ->
                  {"label": "renew business license", "modality": "may"}
+               Label MUST be positive wording (no leading "not" / "no").
+               Put prohibition in modality=must_not, never in the label.
+               e.g. "you will not be paid" ->
+                 {"label": "be paid", "modality": "must_not"}
+               e.g. "you can claim expenses" ->
+                 {"label": "claim expenses", "modality": "may"}
+               e.g. "you will be given equipment" ->
+                 {"label": "receive equipment", "modality": "must"}
   group      - ONLY set when the condition/action is about an UNFIXED NUMBER of
                people by role ("everyone who has parental responsibility", "all
                directors", "any joint tenant"), not a single fixed party ("the
@@ -57,6 +65,8 @@ _CAR_ATOM_DEFINITIONS = """Definitions:
 
 _CAR_ATOM_HARD_CONSTRAINTS = """Hard constraints:
   - Labels are SHORT (2-5 words), stable English, not snake_case ids.
+  - Action labels are always POSITIVE phrasing; use modality must_not for
+    prohibitions / "will not be X" / "are not paid". Never put "not" in label.
   - Prefer the same short wording if known_labels already lists a prior label
     for the same fact/action/role - do not invent a synonym.
   - Do not invent domain-specific jargon; paraphrase the clause tightly.
