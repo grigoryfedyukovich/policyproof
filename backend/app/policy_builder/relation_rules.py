@@ -699,12 +699,11 @@ def compose_envelope_from_trees(
         if op == "ref":
             sid = str(expr.get("symbol_id") or "")
             # Unconditional TRUE → outcome was the dominant source of
-            # false-positive VALID findings on must:-list documents.  Only
-            # emit it when the surface itself looks like an unconditional
-            # declaration (no residual list / must / if cues).  Otherwise
-            # leave the symbol as a declaration only — Phase 3 will then
-            # correctly abstain or report "no outcome" rather than prove
-            # a false claim.
+            # false-positive VALID findings.  Only emit it when the surface
+            # looks like a true unconditional declaration.  Hedged / modal /
+            # list-framed permission language is treated as conditional so
+            # the symbol stays as a declaration only — Phase 3 then abstains
+            # instead of proving a false claim.
             if looks_like_outcome_symbol(sid):
                 surface_l = (t.surface or "").lower()
                 looks_conditional = any(
@@ -713,8 +712,16 @@ def compose_envelope_from_trees(
                         " must", "must:", "must;",
                         "if ", "when ", "unless ",
                         "only if", "provided ", "as long as",
-                        "need ", "before ",
+                        "need ", "need to", "before ",
                         "eligible", "to be eligible",
+                        # Hedged / soft permission — not a free grant
+                        "in some cases", "in certain cases",
+                        "it's possible", "it is possible",
+                        "may be able", "might be able",
+                        "you can ", "you may ", "you could ",
+                        "you'll need", "you will need", "you need to",
+                        "every time", "provided that",
+                        "possible to", "sometimes",
                     )
                 )
                 if not looks_conditional:
@@ -765,6 +772,18 @@ def compose_envelope_from_trees(
 
         expr = gather_expr(t_idx, tree, "")
         emit_rule_for(tree, expr)
+
+    # Drop unconditional TRUE→outcome rules that collide with a conditional
+    # rule for the same symbol.  Leaving both makes Z3 satisfy VALID by
+    # pinning conditions true — the dominant residual FP after must_list
+    # (e.g. lead "You can claim X" + later "donor must: …").  Prefer the
+    # guarded rules; the unconditional ones are the false-positive engine.
+    override_ids: set[str] = set()
+    for ov in find_unconditional_overrides(rules):
+        for rid in ov.get("unconditional_rule_ids") or []:
+            override_ids.add(str(rid))
+    if override_ids:
+        rules = [r for r in rules if str(r.get("rule_id") or "") not in override_ids]
 
     clean_uf = []
     for uf in unsupported:
