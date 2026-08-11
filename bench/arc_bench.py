@@ -2199,6 +2199,33 @@ _STOPWORDS = frozenset({
     "is", "are", "was", "were", "get", "got", "has", "have", "had",
 })
 
+# Words that flag a label as being about a SPECIFIC OTHER PERSON rather than
+# the implicit default subject (the claimant/applicant themself). "you"/
+# "your"/"his"/"her"/"their" are stripped as stopwords above, so two labels
+# that differ only in WHOSE fact they state -- e.g. "has reached state
+# pension age" (the claimant) vs "partner is under state pension age" (a
+# different person) -- can still hit a high token-Jaccard score on the
+# shared predicate ("state pension age") with nothing left to tell them
+# apart. Confirmed on dev-13: exactly this pair scored 0.5 Jaccard, the
+# in-batch clustering threshold, and merged two different people's facts
+# into one symbol. _cluster() below refuses to merge two items whose
+# labels mention different sets of these markers.
+_DISTINCT_SUBJECT_MARKERS = frozenset({
+    "partner", "spouse", "husband", "wife", "civil partner",
+    "child", "children", "son", "daughter", "stepchild",
+    "parent", "parents", "guardian", "carer",
+    "employer", "landlord", "sponsor", "appointee",
+    "donor", "attorney", "dependant", "dependent",
+    "joint applicant", "co-applicant", "coapplicant",
+    "other person", "another person", "someone else",
+})
+
+
+def _subject_markers(label: str) -> frozenset:
+    """Which _DISTINCT_SUBJECT_MARKERS phrases appear in this raw label."""
+    low = f" {(label or '').lower()} "
+    return frozenset(m for m in _DISTINCT_SUBJECT_MARKERS if f" {m} " in low or low.startswith(f"{m} ") or low.rstrip().endswith(f" {m}"))
+
 
 def _label_tokens(label: str) -> frozenset:
     s = re.sub(r"[^a-z0-9\s]+", " ", (label or "").lower())
@@ -2315,9 +2342,18 @@ def _normalize_vocabulary(
                 parent[rj] = ri
 
         toks = [_label_tokens(it.get("label") or "") for it in items]
+        subjects = [_subject_markers(it.get("label") or "") for it in items]
         merges = 0
         for i in range(len(items)):
             for j in range(i + 1, len(items)):
+                if subjects[i] != subjects[j]:
+                    # Different (or differently-absent) distinct-subject
+                    # markers -- e.g. one label is about "partner", the
+                    # other mentions no other person at all. Never merge
+                    # regardless of Jaccard score: these are facts about
+                    # different people even when the predicate wording
+                    # overlaps heavily.
+                    continue
                 if _token_jaccard(toks[i], toks[j]) >= 0.5:
                     if find(i) != find(j):
                         merges += 1
