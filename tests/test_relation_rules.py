@@ -522,3 +522,73 @@ def test_mixed_root_leaf_keeps_condition_when_relation_is_null() -> None:
     assert assertion == implies(
         ref("has_person_appointed_you"), ref("must_you_are_their_attorney"),
     )
+
+
+def test_bare_third_person_obligation_with_no_condition_extracted_stays_unasserted() -> None:
+    """Regression (dev-104): "Passenger vessels operating on inland
+    waters ... must follow safety standards and requirements." has no
+    if/when/colon-list at all -- the restrictive subject noun phrase IS
+    the implicit condition ("IF a vessel is a passenger vessel operating
+    on inland waters THEN it must follow standards"), but nothing
+    upstream extracts it as one: there's no discourse connective to
+    split on, and the model reported kind=action with no condition.
+
+    GOV.UK's genuine direct-address obligations are addressed to the
+    reader ("You must ...", "We will ..."). A sentence whose own
+    grammatical subject is a third-person category description instead
+    (not you/we/i/there) must not be auto-promoted to an unconditional
+    TRUE -> outcome rule just because the model didn't also report a
+    condition -- that's exactly the shape that produced dev-104's false
+    positive (Finding=VALID for every scenario regardless of whether the
+    boat was actually a qualifying passenger vessel).
+    """
+    text = (
+        "Passenger vessels operating on inland waters - like estuaries, "
+        "lakes and rivers and canals - must follow safety standards and "
+        "requirements."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 1
+
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "follow safety standards and requirements", "modality": "must", "group": None},
+            "relation": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-third-person-obligation", document_id="d-third-person-obligation", span_id="s-third-person-obligation",
+    )
+    assert env["rules"] == []
+    assert env["declarations"] == []
+
+
+def test_direct_address_obligation_with_no_condition_still_emits() -> None:
+    """Sanity check: the dev-104 guard must not swallow genuine
+    unconditional direct-address grants/obligations ("You must ...",
+    "We will ...") -- only third-person category-subject sentences.
+    """
+    text = "You must tell us if your circumstances change."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    # This text DOES have an "if", so it's not the bare-obligation shape
+    # under test here -- use a genuinely bare one instead.
+    text2 = "You must keep records for six years."
+    trees2 = process_text(text2)
+    jobs2 = trees_to_llm_jobs(trees2)
+    assert len(jobs2) == 1
+    answers2 = {
+        jobs2[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "keep records for six years", "modality": "must", "group": None},
+            "relation": None, "unsupported": None,
+        },
+    }
+    env2 = compose_envelope_from_trees(
+        trees=trees2, answers=answers2, jobs=jobs2,
+        proposal_id="p-direct-address", document_id="d-direct-address", span_id="s-direct-address",
+    )
+    assert len(env2["rules"]) == 1

@@ -788,6 +788,27 @@ def compose_envelope_from_trees(
                     w in surface_l for w in ("if ", "when ", "unless ", "only ", "before ")
                 ):
                     looks_conditional = True
+                if not looks_conditional and re.search(r"\b(must|should|shall|needs? to)\b", surface_l):
+                    # Bare declarative "SUBJECT must/should/shall VERB." with
+                    # no if/when/colon-list at all (dev-104: "Passenger
+                    # vessels operating on inland waters ... must follow
+                    # safety standards and requirements." -> the restrictive
+                    # subject NP *is* the condition -- "IF a vessel is a
+                    # passenger vessel operating on inland waters THEN it
+                    # must follow standards" -- but nothing upstream
+                    # extracted it as one, since there's no if/colon for
+                    # discourse.py to split on and the LLM only reported an
+                    # action). GOV.UK's genuine direct-address obligations
+                    # are addressed to the reader ("You must ...", "We
+                    # will ..."); a sentence whose own grammatical subject
+                    # is a third-person category description instead is far
+                    # more likely restrictive/definitional than a blanket
+                    # grant, so treat it the same as an explicit hedge cue.
+                    subject_is_reader = bool(
+                        re.match(r"^\s*(you|your|we|i|there|it)\b", surface_l)
+                    )
+                    if not subject_is_reader:
+                        looks_conditional = True
                 if not looks_conditional:
                     rule_n += 1
                     rules.append({

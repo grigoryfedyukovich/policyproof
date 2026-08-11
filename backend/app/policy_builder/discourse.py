@@ -335,7 +335,8 @@ def build_modal_only_if(m: re.Match, surface: str, depth: int) -> Node:
 
 def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
     """'You may be eligible for: A B C' or 'the following: …'
-    Only fires when the tail looks list-like (short items, no full sentence)."""
+    Only fires when the tail looks list-like (short items, no full sentence).
+    """
     # a colon flanked by digits on both sides is a time/ratio (e.g. "10:30"),
     # never a list introducer — bail out before doing anything else with it.
     if re.search(r"\d\s*$", m.group(1)) and re.match(r"^\s*\d", m.group(2)):
@@ -345,6 +346,34 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
     # reject if tail starts a new full sentence (capital + verb-ish)
     if re.match(r"^[A-Z][a-z]+ (is|are|was|were|can|may|must|will|you|the)\b", tail):
         return Node("atomic", surface)   # let other patterns handle it
+
+    # The tail is itself a complete "if ... " conditional sentence, not a
+    # flat list of independent items -- e.g. "How much you get depends on:
+    # if you have a spare room, Your Housing Benefit could be reduced if
+    # you live in council housing and have a spare bedroom." Splitting on
+    # "and" here (via the comma/and fallback below, or via analyse()'s own
+    # top-level conjunction split once this bails) would sever the "and"
+    # that belongs to the nested if-clause's own antecedent from its "if"
+    # (dev-16/dev-21: this used to get caught upstream by a hardcoded
+    # "how much you get depends on" head pattern that misrouted the whole
+    # sentence into reverse-implication and double-wrapped it; removing
+    # that surfaced this as the next failure point). Hand the tail to
+    # analyse() as a single unit instead of forcing it through the list
+    # splitter -- it already has its own protected "if" handling, and if
+    # nothing matches it stays one atomic clause for the LLM rather than
+    # getting torn apart at an arbitrary "and".
+    if re.match(r"(?i)^if\b", tail):
+        head_node = analyse(head, depth + 1) if head else None
+        tail_node = analyse(tail, depth + 1)
+        all_children = [head_node, tail_node] if head_node else [tail_node]
+        return Node(
+            type="list",
+            surface=surface,
+            children=all_children,
+            connectors=[":"],
+            recipe="list(" + ", ".join(f"{{{i}}}" for i in range(len(all_children))) + ")",
+            meta={"pattern": "colon-list", "head": head},
+        )
 
     # split tail on newlines / bullets / semicolons
     items = re.split(r"\n+|\s*[•*]\s+|\s*;\s+", tail)
@@ -673,7 +702,6 @@ _MODAL_SUBJECT = (
     r"|there\s+(?:may|might|can|could|will)"
     r"|(?:a|an|the)\s+\w[\w\s]{0,40}?\s+(?:is|are|may|can|will|must)"
     r"|your\s+\w[\w\s]{0,30}?\s+(?:is|are|may|can|will|must|could)"
-    r"|how much you get depends on"
     r")"
 )
 

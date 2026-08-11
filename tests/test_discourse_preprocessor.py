@@ -119,3 +119,41 @@ def test_if_you_colon_list_antecedent_keeps_branches_separate() -> None:
     motorcycle_branch = next(c for c in branch_clauses if "motorcycle" in c)
     assert "motorcycle" not in moped_branch
     assert "moped (up to 50cc)" not in motorcycle_branch
+
+
+def test_vacuous_preamble_no_longer_double_wraps_a_complete_inner_rule() -> None:
+    """Regression (dev-16/dev-21): "How much you get depends on: if you
+    have a spare room Your Housing Benefit could be reduced if you live
+    in council or social housing and have a spare bedroom." used to be
+    misrouted through a hardcoded "how much you get depends on" entry in
+    _MODAL_SUBJECT, treating the vacuous topic preamble as the
+    CONSEQUENT of an outer "if" whose antecedent was the entire, already-
+    complete inner rule -- producing (A∧B→C)→C, which defeats sink
+    detection (C appears inside a guard) and forces the item to abort.
+
+    The preamble must now be a plain, ignorable colon-list head, with the
+    real rule text handed on as its own unit (not split across an
+    outer/inner implication pair, and not torn apart at the "and" that
+    belongs to the inner if-clause's own antecedent).
+    """
+    text = (
+        "How much you get depends on: if you have a spare room "
+        "Your Housing Benefit could be reduced if you live in council or "
+        "social housing and have a spare bedroom."
+    )
+    trees = process_text(text)
+    assert len(trees) == 1
+    top = trees[0]
+    assert top.type == "list"
+    assert (top.meta or {}).get("pattern") == "colon-list"
+    jobs = trees_to_llm_jobs(trees)
+    roles = [j["role"] for j in jobs]
+    assert "list_head" in roles
+    # No role should carry the double-wrapped shape where the topic
+    # preamble itself becomes a "consequent" paired with an "if"-pattern
+    # antecedent -- i.e. no job should still be tagged pattern="X if Y"
+    # rooted at this preamble.
+    assert not any(j.get("pattern") == "X if Y" and j["clause"].strip() == "How much you get depends on" for j in jobs)
+    # The nested antecedent's own "and" (council housing AND spare
+    # bedroom) must not be severed from its "if" into a sibling job.
+    assert not any(j["clause"].strip() == "have a spare bedroom." for j in jobs)
