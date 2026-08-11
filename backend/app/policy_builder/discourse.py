@@ -777,8 +777,25 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
      build_must_list),
 
     # colon-introduced lists  (only when the tail is reasonably short / list-like)
+    #
+    # The generic .{10,120}? head excludes bare subject pronouns/role-nouns
+    # ("you:", "we:", "they:", "the donor:") -- anything under 10 chars.
+    # That's the dominant shape for "X if you: [branch A]; [branch B]"
+    # eligibility-exemption text (dev-72): the outer "if" pattern correctly
+    # peels off "you: ..." as the antecedent, but analyse() had no pattern
+    # that would split ITS content further, so the whole multi-branch
+    # antecedent became one opaque, unparseable atomic clause handed to
+    # the LLM as a single call. Recognizing the short closed-class head
+    # lets it split into list items like any other colon list instead.
     ("colon_list",
-     re.compile(r"(?i)^(.{10,120}?):\s*(.+)$", re.S),
+     re.compile(
+         r"(?i)^("
+         r"you|we|they|he|she|it|i"
+         r"|the\s+donor|the\s+applicant|the\s+claimant"
+         r"|.{10,120}?"
+         r"):\s*(.+)$",
+         re.S,
+     ),
      build_list_colon),
 ]
 

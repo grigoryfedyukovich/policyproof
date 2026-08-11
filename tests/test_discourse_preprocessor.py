@@ -70,3 +70,52 @@ def test_must_list_jobs_include_conditions_and_consequent() -> None:
     roles = {job["role"] for job in jobs}
     assert "consequent" in roles
     assert "conjunct" in roles or "antecedent" in roles
+
+
+def test_bare_pronoun_colon_head_splits_into_list_items() -> None:
+    """Regression (dev-72): a colon-introduced list headed by a bare
+    subject pronoun ("you:", not "you must:") was invisible to every
+    list/colon pattern -- must_list requires a modal verb before the
+    colon, and colon_list's generic head requires >=10 chars, which "you"
+    (3 chars) never clears. The whole multi-branch clause then became one
+    opaque atomic leaf, which is what let two unrelated eligibility
+    branches get cross-contaminated during atom extraction. A bare
+    "you:"/"we:"/"they:" head must still split into list items.
+    """
+    text = (
+        "you: want to ride a moped (up to 50cc) and you passed your car "
+        "driving test before 1 February 2001; want to ride a motorcycle "
+        "and have a full moped licence from passing a moped test since "
+        "1 December 1990"
+    )
+    node = process_text(text)[0]
+    assert node.type == "list", f"expected list, got {node.type}"
+    assert (node.meta or {}).get("pattern") == "colon-list"
+    jobs = trees_to_llm_jobs([node])
+    roles = [j["role"] for j in jobs]
+    assert roles.count("list_item") == 2
+    assert "moped" in jobs[1]["clause"]
+    assert "motorcycle" in jobs[2]["clause"]
+
+
+def test_if_you_colon_list_antecedent_keeps_branches_separate() -> None:
+    """Regression (dev-72): after the outer "X if Y" split hands "you:
+    [branch A]; [branch B]" to analyse() as the antecedent, the two
+    branches must come back as two distinct jobs -- not merged into one
+    clause that risks the LLM blending terms from both branches into a
+    single, internally contradictory condition.
+    """
+    text = (
+        "You do not have to take CBT if you: want to ride a moped (up to "
+        "50cc) and you passed your car driving test before 1 February "
+        "2001; want to ride a motorcycle and have a full moped licence "
+        "from passing a moped test since 1 December 1990."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    branch_clauses = [j["clause"] for j in jobs if j["role"] == "list_item"]
+    assert len(branch_clauses) == 2
+    moped_branch = next(c for c in branch_clauses if "moped (up to 50cc)" in c)
+    motorcycle_branch = next(c for c in branch_clauses if "motorcycle" in c)
+    assert "motorcycle" not in moped_branch
+    assert "moped (up to 50cc)" not in motorcycle_branch
