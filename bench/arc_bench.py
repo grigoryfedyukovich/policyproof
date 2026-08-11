@@ -1011,9 +1011,21 @@ def build_question_prompt() -> str:
         "You do not read the scenario's facts into the conclusion. Work like a",
         "compiler frontend; run the stages silently, then emit JSON only.",
         "",
-        "INPUT provides: question text, policy_vocabulary, and outcome_candidates",
-        "(Bool sinks already declared by the policy compiler). Prefer those",
-        "candidates when they match the question.",
+        "INPUT provides: question text, policy_vocabulary, outcome_candidates",
+        "(Bool sinks already declared by the policy compiler), and",
+        "outcome_candidate_rules — for each candidate, the actual rule(s) that",
+        "assert it, rendered as source name + structured English (WHEN/ASSERT).",
+        "",
+        "Judge fit from outcome_candidate_rules, not just the symbol_id text.",
+        "A symbol_id can look like a lexical match for the question while the",
+        "rule that actually defines it says something narrower or different —",
+        "e.g. must_not_hand_over_management_of_the_account LOOKS like it",
+        "answers \"can I pass responsibility to my brother?\" (shares",
+        "\"hand over\"/\"pass\"), but its rule reads \"IF authorised by the Court",
+        "of Protection THEN must not hand over management\" — a prohibition on",
+        "one unilateral act, not a fact about whether responsibility can be",
+        "transferred through the proper channel at all. Read the rule before",
+        "trusting the name.",
         "",
         "═══════════════════════════════════════════════════════════════",
         "STAGE 1 — PARSE THE QUESTION",
@@ -1099,6 +1111,19 @@ def build_question_prompt() -> str:
         "   (none of the sinks is a 'costs incurred' fact; do NOT OR them.",
         "    may_claim_expenses is about reimbursement permission, not whether",
         "    costs exist. Prefer abstain over a forced unrelated match.)",
+        "",
+        'Q: \"I want to pass responsibility of being deputy to my brother. Is',
+        '    this allowed?\"',
+        "   candidates: must_not_hand_over_management_of_the_account,",
+        "               must_inform_court_funds_office",
+        "   rule for must_not_hand_over...: WHEN authorised_by_the_court_of_",
+        "     protection ASSERT NOT must_not_hand_over_management_of_the_account",
+        "   → matched=false, conclusion=false",
+        "   (the symbol name shares words with the question -- \"hand over\" /",
+        "    \"pass responsibility\" -- but its rule is a narrow prohibition on",
+        "    one specific unilateral act, not a fact about whether the deputy",
+        "    role can be transferred at all. Neither candidate states that.",
+        "    Lexical overlap in the name is not evidence; the rule is.)",
         "",
         "Emit exactly this shape (copy translator_id, policy_model_id,",
         "policy_semantic_hash from INPUT):",
@@ -1787,6 +1812,46 @@ def infer_outcome_symbols(module: Any) -> list[str]:
         d.symbol_id for d in module.declarations if getattr(d, "symbol_id", None)
     ]
     return [s for s in declared_order if s in sinks]
+
+
+def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, list[str]]:
+    """For each outcome candidate, render the rule(s) that actually assert
+    it -- source-derived name + structured English (WHEN/ASSERT) -- so the
+    Phase 2b question compiler can judge fit from real rule context instead
+    of just a bare symbol_id.
+
+    This is the fix for the class of bug behind dev-47/dev-65/dev-28: a
+    candidate's symbol_id can look like a plausible lexical match for the
+    question ("must_not_hand_over_management_of_the_account" vs. "can I
+    pass responsibility to my brother?") while the RULE that actually
+    defines it says something narrower or different ("IF authorised by the
+    Court of Protection THEN must not hand over management" -- a
+    prohibition on a specific unilateral act, not a fact about whether
+    responsibility can be transferred through the proper channel at all).
+    Seeing the governing rule, not just the name, is what a human would
+    actually check before treating a candidate as a match.
+
+    Renders at most 3 rules per candidate to keep the prompt bounded when a
+    symbol is asserted by many rules.
+    """
+    from app.dsl.renderer import render_rule  # noqa: PLC0415
+
+    name_map = {
+        d.symbol_id: d.name
+        for d in module.declarations
+        if getattr(d, "symbol_id", None)
+    }
+    candidate_set = set(candidates)
+    context: dict[str, list[str]] = {c: [] for c in candidates}
+    for rule in module.rules:
+        assertion = rule.assertion
+        consequent = (
+            assertion.consequent if assertion.op.value == "implies" else assertion
+        )
+        for sid in _collect_symbol_ids(consequent):
+            if sid in candidate_set and len(context[sid]) < 3:
+                context[sid].append(render_rule(rule, name_map))
+    return {sid: rules for sid, rules in context.items() if rules}
 
 
 def _raw_formalize(
@@ -3117,6 +3182,7 @@ def _raw_encode_question(
         "policy_semantic_hash": module_semantic_hash(module),
         "question":              question_text,
         "outcome_candidates":    outcome_candidates,
+        "outcome_candidate_rules": outcome_candidate_context(module, outcome_candidates),
         "policy_vocabulary":     policy_vocabulary(module),
     }
 
