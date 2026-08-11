@@ -463,3 +463,62 @@ def test_must_list_compose_does_not_emit_true_implies_outcome() -> None:
             assert not (
                 ant.get("op") == "bool" and ant.get("bool_value") is True
             ), f"unexpected TRUE→outcome rule: {r}"
+
+
+def test_ref_fallback_ignores_condition_symbols_that_look_outcome_shaped() -> None:
+    """Regression (dev-41): a root leaf extracted as kind=condition, whose
+    label happens to contain outcome-flavored words ("eligible"), must not
+    be promoted to an unconditional TRUE → outcome rule just because its
+    symbol_id lexically matches looks_like_outcome_symbol(). Only atoms the
+    LLM actually tagged kind=action may become unconditional rules.
+    """
+    text = "There are rules on which donations you can claim Gift Aid on."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 1
+
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "condition",
+            "condition": {"label": "donation eligible for Gift Aid", "polarity": "positive", "group": None},
+            "action": None, "relation": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-cond-outcome", document_id="d-cond-outcome", span_id="s-cond-outcome",
+    )
+    assert env["rules"] == []
+    assert env["declarations"] == []
+
+
+def test_mixed_root_leaf_keeps_condition_when_relation_is_null() -> None:
+    """Regression (dev-26): a self-contained root leaf with BOTH a
+    condition and an action, but no explicit `relation` tag (the model
+    only tags `relation` for clearly self-contained if/then clauses and
+    routinely leaves it null even when condition+action are both present),
+    must still compile to a guarded rule -- not an unconditional action
+    ref with the condition silently discarded.
+    """
+    text = "The person who appointed you is called the 'donor' - you are their 'attorney'."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 1
+
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "mixed",
+            "condition": {"label": "person appointed you", "polarity": "positive", "group": None},
+            "action": {"label": "you are their attorney", "modality": "must", "group": None},
+            "relation": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-mixed-null-rel", document_id="d-mixed-null-rel", span_id="s-mixed-null-rel",
+    )
+    assert len(env["rules"]) == 1
+    assertion = env["rules"][0]["assertion"]
+    assert assertion == implies(
+        ref("has_person_appointed_you"), ref("must_you_are_their_attorney"),
+    )

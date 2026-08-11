@@ -509,6 +509,19 @@ def compose_envelope_from_trees(
     rules: list[dict] = []
     unsupported: list[dict] = []
     rule_n = 0
+    # symbol_ids that were built via ensure_action (a genuine kind="action"
+    # CAR atom), as opposed to ensure_condition (a kind="condition" atom
+    # whose *label* merely happens to contain outcome-flavored words like
+    # "eligible"/"entitled"). looks_like_outcome_symbol() is a pure text
+    # heuristic on the symbol_id and cannot tell these apart -- e.g. a root
+    # topic sentence like "There are rules on which donations you can claim
+    # Gift Aid on" gets extracted as kind=condition (no relation attached),
+    # producing has_donation_eligible_for_gift_aid, which still matches the
+    # "_eligible" substring. Gating the unconditional TRUE->X fallback on
+    # this set instead (see emit_rule_for's "ref" branch) means only atoms
+    # the LLM actually tagged as an action/permission/obligation can ever
+    # become an unconditional rule.
+    action_symbol_ids: set[str] = set()
     # Keep CAR trace for debugging
     car_trace: list[dict] = []
 
@@ -566,6 +579,7 @@ def compose_envelope_from_trees(
         ensure_group(group)
         label, modality = normalize_action_label_modality(label, modality)
         sid = symbol_id or canonical_action_id(label, modality)
+        action_symbol_ids.add(sid)
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
                 sid,
@@ -751,7 +765,7 @@ def compose_envelope_from_trees(
             #     on root leaves; dropping them produced incomplete modules
             #     (missing may_claim_* etc.) and downstream false positives
             #     when the question compiler fell back to unrelated sinks.
-            if looks_like_outcome_symbol(sid):
+            if sid in action_symbol_ids and looks_like_outcome_symbol(sid):
                 surface_l = (t.surface or "").lower()
                 strong_condition_cues = (
                     "if ", "when ", "unless ",
@@ -807,13 +821,30 @@ def compose_envelope_from_trees(
             leaf_path = "0"
         if leaf.is_leaf():
             ans = leaf_answer(t_idx, leaf_path)
-            if ans.get("relation") and ans.get("condition") and ans.get("action"):
+            # NOTE: previously gated on `ans.get("relation")` being truthy,
+            # so a self-contained root leaf that names BOTH a condition and
+            # an action but wasn't also tagged with an explicit relation
+            # (very common -- the prompt only asks for `relation` on fully
+            # self-contained if/then clauses, and models often leave it
+            # null even when condition+action are both clearly present)
+            # fell through to atom_to_expr's generic "cond and act" branch,
+            # which silently DISCARDS the condition and returns a bare
+            # action ref -- turning "if X, [you must] Y" into an
+            # unconditional "Y" that then hit the TRUE->outcome fallback.
+            # Confirmed on dev-26: cond="person appointed you",
+            # act="you are their attorney" (relation=null) collapsed to an
+            # unconditional must_you_are_their_attorney. relation_expr
+            # already treats relation=None as plain sufficiency
+            # (implies(ant, cons)), so simply not requiring `relation` here
+            # is enough to keep the condition without overclaiming
+            # necessity it wasn't told.
+            if ans.get("condition") and ans.get("action"):
                 cid = ensure_condition(ans["condition"]["label"], ans["condition"].get("symbol_id"), ans["condition"].get("group"))
                 aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may", ans["action"].get("symbol_id"), ans["action"].get("group"))
                 ant = not_ref(cid) if ans["condition"].get("polarity") == "negative" else ref(cid)
                 cons = ref(aid)
                 expr = relation_expr(
-                    ant, cons, cid, ans["relation"], ans["condition"].get("polarity") or "positive",
+                    ant, cons, cid, ans.get("relation"), ans["condition"].get("polarity") or "positive",
                 )
                 emit_rule_for(tree, expr)
                 if ans.get("unsupported"):
