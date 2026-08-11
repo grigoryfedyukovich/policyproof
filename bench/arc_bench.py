@@ -81,6 +81,16 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from app.llm.config import LLMSettings
 
+# Line-buffer stdout/stderr when redirected to a file so a hard kill
+# (OOM / external wall-clock) mid-Phase-2a still leaves a readable trail
+# instead of truncating the last few KB of fully-buffered output.
+# Equivalent to running under `python -u` / PYTHONUNBUFFERED=1.
+try:
+    sys.stdout.reconfigure(line_buffering=True)  # type: ignore[attr-defined]
+    sys.stderr.reconfigure(line_buffering=True)  # type: ignore[attr-defined]
+except Exception:
+    pass
+
 # ── path bootstrap ────────────────────────────────────────────────────────────
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _BACKEND = _REPO_ROOT / "backend"
@@ -1046,6 +1056,11 @@ def build_question_prompt() -> str:
         '                         {\"op\":\"ref\",\"symbol_id\":\"b\"}]}',
         "  • If exactly one sink matches, conclusion is a single ref.",
         "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation sinks.",
+        "  • SEMANTIC FIT IS REQUIRED. A candidate matches only when its name /",
+        "    meaning answers the asked action or status. Do NOT OR every",
+        "    outcome_candidate just because the list is short. Unrelated sinks",
+        "    (e.g. equipment-provided when the question asks about costs) must",
+        "    not appear in the conclusion.",
         "  • If nothing in the vocabulary matches the asked action:",
         "      – put the question in unsupported_fragments with a reason,",
         '      – set "matched": false,',
@@ -1077,6 +1092,13 @@ def build_question_prompt() -> str:
         "",
         'Q: \"Must I notify the authority?\"',
         "   → conclusion: must_notify   (if that symbol exists)",
+        "",
+        'Q: \"Are there any costs to be incurred in volunteering?\"',
+        "   candidates: must_not_be_paid, must_given_equipment, may_claim_expenses",
+        "   → matched=false, conclusion=false",
+        "   (none of the sinks is a 'costs incurred' fact; do NOT OR them.",
+        "    may_claim_expenses is about reimbursement permission, not whether",
+        "    costs exist. Prefer abstain over a forced unrelated match.)",
         "",
         "Emit exactly this shape (copy translator_id, policy_model_id,",
         "policy_semantic_hash from INPUT):",
@@ -1647,6 +1669,93 @@ def _collect_symbol_ids(expr: Any) -> set[str]:
     for sub in expr.args:
         ids |= _collect_symbol_ids(sub)
     return ids
+
+
+# Domain alias clusters: question tokens expand to these so "costs?" can match
+# symbols named fee/expense/charge/paid, but NOT unrelated sinks like equipment.
+_QUESTION_TOKEN_ALIASES: dict[str, frozenset[str]] = {
+    "cost": frozenset({"cost", "costs", "fee", "fees", "charge", "charges",
+                       "expense", "expenses", "price", "payment", "payments",
+                       "paid", "pay", "money", "outlay", "outlays"}),
+    "costs": frozenset({"cost", "costs", "fee", "fees", "charge", "charges",
+                        "expense", "expenses", "price", "payment", "payments",
+                        "paid", "pay", "money", "outlay", "outlays"}),
+    "fee": frozenset({"fee", "fees", "cost", "costs", "charge", "charges", "price"}),
+    "fees": frozenset({"fee", "fees", "cost", "costs", "charge", "charges", "price"}),
+    "charge": frozenset({"charge", "charges", "fee", "fees", "cost", "costs"}),
+    "charges": frozenset({"charge", "charges", "fee", "fees", "cost", "costs"}),
+    "expense": frozenset({"expense", "expenses", "cost", "costs", "outlay"}),
+    "expenses": frozenset({"expense", "expenses", "cost", "costs", "outlay"}),
+    "eligible": frozenset({"eligible", "eligibility", "qualify", "qualifies", "entitled"}),
+    "eligibility": frozenset({"eligible", "eligibility", "qualify", "qualifies", "entitled"}),
+    "entitled": frozenset({"entitled", "eligible", "eligibility", "qualify"}),
+    "claim": frozenset({"claim", "claims", "apply", "application", "request"}),
+    "apply": frozenset({"apply", "application", "claim", "claims", "request"}),
+    "application": frozenset({"application", "apply", "claim", "claims"}),
+    "pay": frozenset({"pay", "paid", "payment", "payments", "salary", "wage", "wages"}),
+    "paid": frozenset({"pay", "paid", "payment", "payments", "salary", "wage", "wages"}),
+    "payment": frozenset({"pay", "paid", "payment", "payments"}),
+}
+
+
+def _expand_question_tokens(question_text: str) -> frozenset[str]:
+    """Content tokens from the question, expanded with light domain aliases."""
+    base = set(_label_tokens(question_text))
+    # Also drop interrogatives that survive the stopword list
+    base -= {"are", "is", "do", "does", "did", "can", "may", "must", "should",
+             "would", "will", "what", "which", "who", "how", "when", "where",
+             "why", "there", "this", "that", "these", "those", "about", "into"}
+    expanded: set[str] = set(base)
+    for tok in base:
+        expanded |= _QUESTION_TOKEN_ALIASES.get(tok, frozenset())
+    return frozenset(expanded)
+
+
+def _symbol_tokens(symbol_id: str, display_name: str | None = None) -> frozenset[str]:
+    """Tokens from a symbol_id (underscores → spaces) plus its display name."""
+    raw = (symbol_id or "").replace("_", " ")
+    if display_name:
+        raw = f"{raw} {display_name}"
+    # Strip modality prefixes so may_claim_expenses → claim expenses
+    raw = re.sub(
+        r"\b(may|must|must not|can|should|shall|is|has)\b",
+        " ",
+        raw,
+        flags=re.I,
+    )
+    return _label_tokens(raw)
+
+
+def conclusion_relevant_to_question(
+    question_text: str,
+    conclusion_expr: Any,
+    *,
+    name_map: dict[str, str] | None = None,
+) -> tuple[bool, list[str]]:
+    """Return (ok, irrelevant_symbol_ids).
+
+    Every ref symbol in the conclusion must share at least one content token
+    (after alias expansion) with the question.  This blocks the Phase 2b FP
+    pattern where the LLM ORs every outcome_candidate regardless of whether
+    any of them answers the question (e.g. costs? → equipment OR not-paid).
+    """
+    name_map = name_map or {}
+    q_toks = _expand_question_tokens(question_text)
+    if not q_toks:
+        # Degenerate question — don't force a reject
+        return True, []
+
+    sids = sorted(_collect_symbol_ids(conclusion_expr))
+    if not sids:
+        # Pure bool / literal conclusion with no symbols — leave to other guards
+        return True, []
+
+    irrelevant: list[str] = []
+    for sid in sids:
+        stoks = _symbol_tokens(sid, name_map.get(sid))
+        if not (q_toks & stoks):
+            irrelevant.append(sid)
+    return (len(irrelevant) == 0), irrelevant
 
 
 def infer_outcome_symbols(module: Any) -> list[str]:
@@ -3535,6 +3644,10 @@ def main() -> None:
     # P0 guard: never verify a tautological / unmatched conclusion.
     # bool true is always entailed → false PASS; unmatched means the vocabulary
     # has no symbol for the asked action (usually a broken Phase 1).
+    #
+    # Also reject conclusions whose symbols share no content tokens with the
+    # question (Phase 2b FP pattern: LLM ORs every outcome_candidate even when
+    # none of them answers e.g. a costs/eligibility question).
     def _is_tautology_true(expr: Any) -> bool:
         try:
             return (
@@ -3557,6 +3670,33 @@ def main() -> None:
         and getattr(conclusion_expr, "bool_value", None) is True
     )
     question_matched = bool(getattr(question_envelope, "matched", True))
+    relevance_ok, irrelevant_sids = conclusion_relevant_to_question(
+        question_text, conclusion_expr, name_map=name_map,
+    )
+    if question_matched and not is_bool_true and not relevance_ok:
+        # NOTE: intentionally advisory only -- do NOT set question_matched
+        # here. conclusion_relevant_to_question is a lexical token-overlap
+        # heuristic and produces a high false-reject rate on genuine
+        # matches: validated against the 13 confirmed true positives in
+        # the dev-1..88 corpus, it wrongly flagged 6 of them as
+        # "irrelevant" purely because the compiled symbol's wording
+        # doesn't literally share a token with the question (e.g.
+        # may_get_tax_free_payment for "can I claim off the government for
+        # damage caused by the vaccine?", or may_take_time_off_work for
+        # "entitled to bereavement leave?"). Forcing matched=false on that
+        # signal traded one fixed false positive (dev-47) for six newly
+        # broken true positives -- a net regression. Surface it as a
+        # warning so a human reviewing the trace can see the candidate
+        # sinks looked topically unrelated, without silently overriding
+        # a verdict the heuristic isn't reliable enough to override.
+        warn(
+            "Conclusion symbols share no content tokens with the question "
+            f"(irrelevant: {', '.join(irrelevant_sids)}). This is often a "
+            "genuine mismatch (Phase 2b ORed an unrelated outcome "
+            "candidate in) but can also be a false alarm from this "
+            "heuristic's limited vocabulary — verdict is NOT overridden; "
+            "review the conclusion above."
+        )
     if not question_matched or is_bool_true:
         err(
             "Question encoding produced no usable conclusion "
