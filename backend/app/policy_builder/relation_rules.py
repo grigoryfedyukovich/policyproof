@@ -137,7 +137,7 @@ def relation_from_discourse(discourse: str, pattern: str, parent_type: str) -> s
         return "exception"
     if "before" in d or p == "need_before":
         return "necessary"
-    if "only if" in d:
+    if "only if" in d or p in ("only if", "only_if", "modal_only_if"):
         return "necessary"
     # GOV.UK-style "must:" / "to be eligible… must:" lists — necessary conditions.
     if p == "must_list" or d == "must" or ("must" in d and "list" in p):

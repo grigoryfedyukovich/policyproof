@@ -297,15 +297,40 @@ def build_because(m: re.Match, surface: str, depth: int) -> Node:
     )
 
 def build_only_if(m: re.Match, surface: str, depth: int) -> Node:
-    # "P only if Q"  ≡  P → Q
-    ant, cons = _clean(m.group(1)), _clean(m.group(2))
+    # "P only if Q"  ≡  P → Q  ≡  ¬Q → ¬P
+    # Q is necessary for P.  Children are ordered [condition=Q, action=P] so
+    # _role_for_child assigns role=antecedent to the condition and
+    # role=consequent to the action — matching gather_expr + necessity_implies
+    # (which builds ¬ant → ¬cons).
+    action, condition = _clean(m.group(1)), _clean(m.group(2))
     return Node(
         type="implication",
         surface=surface,
-        children=[analyse(ant, depth + 1), analyse(cons, depth + 1)],
+        children=[analyse(condition, depth + 1), analyse(action, depth + 1)],
         connectors=["only if"],
-        recipe="({0}) → ({1})",
-        meta={"pattern": "only if"},
+        recipe="({1}) only if ({0})",
+        meta={"pattern": "only if", "discourse": "only if"},
+    )
+
+
+def build_modal_only_if(m: re.Match, surface: str, depth: int) -> Node:
+    """'You can/may/must only X if Y' — same necessity polarity as 'X only if Y'.
+
+    Distinct from plain modal_if ('You can X if Y' → sufficiency).  The
+    adverb 'only' before the verb makes the if-clause a necessary condition
+    for the permission/obligation, not a sufficient one.  Without this
+    pattern, modal_if's negative lookbehind only blocks the consecutive
+    token pair 'only if', so 'can only … if …' was misclassified as enables
+    and produced TRUE←condition false positives (dev-19).
+    """
+    action, condition = _clean(m.group(1)), _clean(m.group(2))
+    return Node(
+        type="implication",
+        surface=surface,
+        children=[analyse(condition, depth + 1), analyse(action, depth + 1)],
+        connectors=["only if"],
+        recipe="({1}) only if ({0})",
+        meta={"pattern": "modal_only_if", "discourse": "only if"},
     )
 
 def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
@@ -745,6 +770,20 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     # "… as a result of …"  – treat as causal modifier, keep as single atomic
     # (splitting it usually produces worse chunks than leaving it whole)
     # Intentionally omitted from the cascade; the phrase stays inside its parent.
+
+    # "You can/may/must only X if Y" — necessity, not sufficiency.
+    # Must come before modal_if / modal_if_or: those only block the consecutive
+    # token pair "only if" via (?<!only\s), so "can only … if …" would otherwise
+    # be classified as plain enables and yield false-positive VALID findings.
+    # _MODAL_SUBJECT already consumes the modal verb (… can/may/must), so the
+    # next token we look for is just "only".
+    ("modal_only_if",
+     re.compile(
+         r"(?i)^(" + _MODAL_SUBJECT + r"\s+only\b.+?)"
+         r"\s+\bif\b\s+(.+)$",
+         re.S,
+     ),
+     build_modal_only_if),
 
     # "[consequent] if A, or if B[, or if C …]" — disjunctive antecedent.
     # Must be tried before plain modal_if (which only knows how to peel off
