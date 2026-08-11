@@ -571,11 +571,7 @@ def test_direct_address_obligation_with_no_condition_still_emits() -> None:
     unconditional direct-address grants/obligations ("You must ...",
     "We will ...") -- only third-person category-subject sentences.
     """
-    text = "You must tell us if your circumstances change."
-    trees = process_text(text)
-    jobs = trees_to_llm_jobs(trees)
-    # This text DOES have an "if", so it's not the bare-obligation shape
-    # under test here -- use a genuinely bare one instead.
+    # Bare obligation (no "if") — must still emit a rule.
     text2 = "You must keep records for six years."
     trees2 = process_text(text2)
     jobs2 = trees_to_llm_jobs(trees2)

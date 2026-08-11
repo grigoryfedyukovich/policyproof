@@ -1572,6 +1572,40 @@ def _strip_unknown(obj: dict[str, Any], allowed: frozenset[str]) -> None:
             obj.pop(key)
 
 
+def _bare_unsupported_fragment_shape(raw_dict: dict[str, Any]) -> dict[str, str] | None:
+    """Detect a response that's just {"text"/"fragment": ..., "reason": ...}
+    at the top level instead of a full envelope.
+
+    Confirmed on a live run (dev-29): when the scenario compiler can't map
+    anything in the text to the policy vocabulary, it sometimes reports why
+    in exactly the shape Phase 1's own unsupported_fragments entries use
+    (this is already tolerated *inside* unsupported_fragments via the
+    "fragment"->"text" patch in _normalize_raw -- this is the same model
+    quirk surfacing at the top level instead of nested).
+
+    IMPORTANT: this is diagnostic-only. It exists to turn a confusing wall
+    of 7 unrelated "field required" Pydantic errors into one clear message
+    -- it must NOT be used to synthesize a placeholder envelope that
+    proceeds to verification. _BenchPremiseEnvelope has no "matched"/
+    abstain flag; premise_envelope.premise is taken as-is straight into
+    the Z3 entailment check with no guard. A placeholder bool_value=False
+    premise would make "Rules ∧ FALSE ⊨ Conclusion" vacuously entailed for
+    *any* conclusion -- a new, systematic false-positive class, which is
+    exactly what this whole round of fixes has been about closing. The
+    caller still aborts the item exactly as before; only the error message
+    changes.
+
+    Returns {"text": ..., "reason": ...} when the shape matches, else None.
+    """
+    text = raw_dict.get("text") or raw_dict.get("fragment")
+    if not isinstance(text, str) or not text.strip():
+        return None
+    other_keys = set(raw_dict) - {"text", "fragment", "reason"}
+    if other_keys:
+        return None
+    return {"text": text, "reason": raw_dict.get("reason", "") or ""}
+
+
 def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, Any]:
     """Patch known model quirks in-place before Pydantic validation.
 
@@ -1940,7 +1974,9 @@ def _raw_formalize_car_monolithic(
     """
     from app.llm.schemas import AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
     from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
-    from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
+    from app.policy_builder.relation_rules import (
+        compose_envelope_from_atoms,  # noqa: PLC0415
+    )
     from pydantic import ValidationError  # noqa: PLC0415
 
     user_payload = {
@@ -2657,6 +2693,8 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
     """Parse Condition/Action/Relation atom JSON (legacy Expr shape still accepted)."""
     from app.policy_builder.relation_rules import (  # noqa: PLC0415
         clean_symbol_id_field as _clean_symbol_id_field,
+    )
+    from app.policy_builder.relation_rules import (
         parse_group_field as _parse_group_field,
     )
 
@@ -3133,6 +3171,18 @@ def _raw_translate_scenario(
         raise
 
     _normalize_raw(raw_dict)
+    bare_fragment = _bare_unsupported_fragment_shape(raw_dict)
+    if bare_fragment is not None:
+        # Diagnostic-only -- still raises/aborts exactly as before (see
+        # _bare_unsupported_fragment_shape's docstring for why this must
+        # not synthesize a placeholder premise instead).
+        err(
+            "Scenario encoding could not match the text to the policy "
+            f"vocabulary: {bare_fragment['reason'] or '(no reason given)'}"
+        )
+        raise ValueError(
+            f"Scenario encoding returned no matchable premise: {bare_fragment['text'][:200]}"
+        )
     content = json.dumps(raw_dict, ensure_ascii=False)
 
     try:
@@ -3583,7 +3633,9 @@ def main() -> None:
     ok(f"PolicyModule: {len(module.declarations)} declaration(s), "
        f"{len(module.rules)} rule(s), {len(diagnostics)} diagnostic(s)")
 
-    from app.policy_builder.relation_rules import find_unconditional_overrides  # noqa: PLC0415
+    from app.policy_builder.relation_rules import (
+        find_unconditional_overrides,  # noqa: PLC0415
+    )
     overrides = find_unconditional_overrides(
         [rule.model_dump(mode="json") for rule in module.rules]
     )
