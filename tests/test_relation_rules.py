@@ -127,6 +127,64 @@ def test_compose_envelope_need_before_plus_alternative_does_not_entail_sufficien
     assert all(rule["assertion"] != sufficiency_rule for rule in env["rules"])
 
 
+def test_dangling_colon_list_head_does_not_compose_an_unconditional_rule() -> None:
+    """Regression (dev-119, bench trace archive): a truncated evidence span
+    ending "...You can get the reduced rate on:" with no captured list body
+    used to reach the composer with role="root" (a self-contained clause),
+    which turned an incidental action label into an unconditional
+    "WHEN TRUE ASSERT TRUE IMPLIES may_get_reduced_rate" rule -- true no
+    matter what the scenario says. That rule alone made an unrelated,
+    genuinely-conditional item verify VALID against a gold "no" answer.
+
+    Once discourse.analyse() tags this as a dangling list head, the atom
+    must be suppressed like any other list_head/general atom: no symbol,
+    no rule, from this clause.
+    """
+    text = (
+        "You do not have to pay VAT if you're disabled. "
+        "You can get the reduced rate on:"
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+
+    answers = {
+        "s0_0": {
+            "kind": "condition",
+            "condition": {"label": "disabled", "polarity": "affirmative", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_1": {
+            "kind": "action",
+            "condition": None,
+            "action": {"label": "pay VAT", "modality": "must_not", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        # This is the dangling colon-head atom -- even though the LLM (as it
+        # did in the real trace) returns a plain action here, it must not
+        # survive into a rule because its role is list_head, not root.
+        "s1_": {
+            "kind": "action",
+            "condition": None,
+            "action": {"label": "get reduced rate", "modality": "may", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert "may_get_reduced_rate" not in decl_ids
+
+    # No rule may assert an unconditional (bool-True) guard/antecedent for
+    # the reduced-rate action -- that's the exact shape of the soundness bug.
+    for rule in env["rules"]:
+        consequent = rule["assertion"].get("consequent") or {}
+        assert consequent.get("symbol_id") != "may_get_reduced_rate"
+
+
 def test_modal_only_if_produces_necessity_not_a_false_positive() -> None:
     """End-to-end reproduction of a real dev-19 false positive: "You can only
     make a new claim for Housing Benefit if [housing-status conditions]"

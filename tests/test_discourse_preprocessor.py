@@ -157,3 +157,35 @@ def test_vacuous_preamble_no_longer_double_wraps_a_complete_inner_rule() -> None
     # The nested antecedent's own "and" (council housing AND spare
     # bedroom) must not be severed from its "if" into a sibling job.
     assert not any(j["clause"].strip() == "have a spare bedroom." for j in jobs)
+
+
+def test_dangling_colon_list_head_is_tagged_list_head_not_root() -> None:
+    """Regression (dev-119): an evidence span can be truncated right after
+    a list-introducing colon, e.g. "...You can get the reduced rate on:"
+    with the actual list of items never captured. colon_list requires a
+    non-empty tail, so this never becomes a "list" node -- it used to fall
+    all the way through analyse()'s atomic fallback with role="root" (a
+    self-contained top-level clause), and the composer then compiled it
+    into an unconditional "WHEN TRUE ASSERT TRUE IMPLIES <action>" rule
+    that's true regardless of any scenario fact -- a verified soundness
+    bug (false positive) in the bench trace archive.
+
+    A promised-but-missing list body must be suppressed like any other
+    list head, not treated as a standalone assertion.
+    """
+    text = "You can get the reduced rate on:"
+    trees = process_text(text)
+    assert len(trees) == 1
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 1
+    assert jobs[0]["role"] == "list_head"
+    assert jobs[0]["clause"] == "You can get the reduced rate on"
+
+    # Sanity: a colon list that *does* capture its items is unaffected --
+    # this only fires when the tail never arrived at all.
+    text_with_body = "You can get the reduced rate on: wheelchairs, stairlifts."
+    trees2 = process_text(text_with_body)
+    jobs2 = trees_to_llm_jobs(trees2)
+    roles2 = [j["role"] for j in jobs2]
+    assert roles2[0] == "list_head"
+    assert "list_item" in roles2

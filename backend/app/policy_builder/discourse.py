@@ -868,6 +868,15 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
 
 
 def analyse(text: str, depth: int = 0) -> Node:
+    # A trailing bare colon with nothing after it is a list/definition head
+    # whose body never arrived -- e.g. an evidence span truncated right
+    # after "You can get the reduced rate on:". _clean() strips the colon
+    # below (so `text` looks like a plain declarative sentence by the time
+    # any pattern or the final fallback sees it), so capture this *before*
+    # cleaning. colon_list / must_list still get first shot at it above --
+    # this only matters if nothing recognises a list body and it falls all
+    # the way through to the atomic fallback.
+    dangling_colon_head = bool(re.search(r":\s*$", text))
     text = _clean(text)
     if not text or depth > 5:
         return Node("atomic", text)
@@ -920,7 +929,21 @@ def analyse(text: str, depth: int = 0) -> Node:
         )
 
     # 4. fallback – atomic
-    return Node("atomic", text)
+    # Tag a dangling list/definition head so trees_to_llm_jobs() assigns it
+    # role="list_head" instead of "root": relation_rules.atom_to_expr()
+    # already suppresses list_head atoms (never compiles them into a rule),
+    # which is exactly right here -- a promised-but-missing list body must
+    # not be treated as a self-contained, unconditional action/fact. Without
+    # this tag it was falling through as a bare root clause and compiling
+    # to "WHEN TRUE ASSERT TRUE IMPLIES <action>" -- a soundness bug, verified
+    # against the dev-119 bench trace (root cause of that item's false
+    # positive). NOTE: dev-125 and dev-216 hit the same "TRUE IMPLIES action"
+    # symptom via different paths (an implicit-subject sentence with no
+    # discourse marker at all, and an action-only conjunct that isn't tied
+    # back to its conjunction's guard) -- this fix does not cover those; they
+    # need separate patches.
+    meta = {"pattern": "dangling_colon_head"} if dangling_colon_head else {}
+    return Node("atomic", text, meta=meta)
 
 
 # ---------------------------------------------------------------------------
@@ -998,9 +1021,17 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                                 break
                         if not discourse:
                             discourse = parent_connectors[-1]
-                role = inherited_role or (
-                    _role_for_child(parent, child_index) if parent else "root"
-                )
+                if parent:
+                    role = inherited_role or _role_for_child(parent, child_index)
+                elif (node.meta or {}).get("pattern") == "dangling_colon_head":
+                    # Top-level sentence is itself a dangling list head (no
+                    # parent to inherit list_head from -- the list body was
+                    # never captured at all). Route it through the same
+                    # suppression path as an ordinary list_head instead of
+                    # treating it as a self-contained root clause.
+                    role = inherited_role or "list_head"
+                else:
+                    role = inherited_role or "root"
                 jobs.append({
                     "id": f"s{t_idx}_{path}",
                     "sentence_index": t_idx,
