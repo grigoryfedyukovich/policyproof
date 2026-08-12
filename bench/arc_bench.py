@@ -1888,6 +1888,119 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
     return {sid: rules for sid, rules in context.items() if rules}
 
 
+def _necessity_components(assertion: Any) -> tuple[Any, Any] | None:
+    """If `assertion` is exactly necessity_implies()'s output shape --
+    implies(not(X), not(Y)) -- return (X, Y). Else None.
+
+    This is a *structural* detector, not a tag set at rule-creation time:
+    it never touches relation_rules.py, so it carries zero risk to any of
+    the composition logic validated earlier this session. The tradeoff is
+    a narrow, known false-match risk: a "prohibits" rule whose condition
+    happened to be phrased with negative polarity (e.g. "if you have NOT
+    paid tax, you may not claim") produces the exact same
+    implies(not(X), not(Y)) shape, even though "prohibits" doesn't license
+    the sufficiency direction the way "necessary" does. That's judged an
+    acceptable, narrow risk here specifically *because* the heuristic tier
+    this feeds is never silently merged into a plain PASS -- see
+    build_heuristic_sufficiency_rules and its call site in main().
+    """
+    if getattr(assertion, "op", None) is None or assertion.op.value != "implies":
+        return None
+    ant, cons = assertion.antecedent, assertion.consequent
+    if ant is None or cons is None:
+        return None
+    if ant.op.value != "not" or cons.op.value != "not":
+        return None
+    return ant.arg, cons.arg
+
+
+def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
+    """For each outcome symbol governed ONLY by necessity-shaped rules
+    (see _necessity_components) -- one or more -- build a single companion
+    rule ANDing all their antecedents together and asserting sufficiency:
+    (X_1 ∧ X_2 ∧ ...) IMPLIES Y. Recovers "the stated criteria are also
+    sufficient" as an explicit, separately-tagged, lower-confidence rule.
+
+    This is Option 3 from the recall discussion: a "must: A. B." sentence
+    only licenses necessity (¬(A∧B) → ¬outcome) -- there could be other
+    unstated requirements, so a positive ("yes") proof is never available
+    from that rule alone (dev-40: paid Income Tax = True still can't prove
+    may_claim_back_25p, since the antecedent being false is the only thing
+    the rule says anything about). Rather than silently assuming
+    completeness (which would reopen exactly the soundness question this
+    session's fixes have been closing), the companion rule is built but
+    never used in the primary verification pass -- see main()'s Phase 3
+    handling, which only consults it as an explicit, separately-reported
+    second pass when the primary (sound) pass comes back inconclusive, and
+    reports the result as a distinct verdict tier rather than a plain PASS.
+
+    Scoped conservatively: fires when EVERY rule governing that outcome
+    symbol is necessity-shaped -- i.e. nothing else in the evidence spans
+    already shows there's a *different kind* of information for this
+    symbol (a plain sufficiency rule from unrelated "if" text, a
+    "prohibits"/"exception" rule signalling alternative pathways, etc).
+    Multiple necessity rules for the SAME symbol are common and expected
+    -- GOV.UK eligibility criteria routinely get split across several
+    "must:" sentences that Phase 1 composes as separate rules (dev-40 has
+    exactly two: "The donor must: have paid ..." and "The donor must:
+    have paid the same amount..."). Requiring exactly one governing rule
+    would treat that ordinary split as a red flag and never fire on the
+    single most common shape this feature exists for. What actually
+    signals "there's more to the story" is a governing rule that ISN'T
+    necessity-shaped -- that's still a hard block, unchanged from before.
+
+    This doesn't make the assumption "safe" in any absolute sense (the
+    evidence spans themselves are a partial slice of a larger source
+    page), just narrower than "no other information exists for this
+    symbol at all," which was too strict to fire on the common case.
+    """
+    from app.dsl.ast import Expr, Rule  # noqa: PLC0415
+
+    # Group every rule by which symbol(s) it governs as a consequent.
+    rules_by_symbol: dict[str, list[Any]] = {}
+    for rule in module.rules:
+        assertion = rule.assertion
+        consequent = (
+            assertion.consequent if assertion.op.value == "implies" else assertion
+        )
+        for sid in _collect_symbol_ids(consequent):
+            rules_by_symbol.setdefault(sid, []).append(rule)
+
+    heuristic_rules: list[Any] = []
+    for symbol_id, governing_rules in rules_by_symbol.items():
+        components = [_necessity_components(r.assertion) for r in governing_rules]
+        if any(c is None for c in components):
+            # At least one governing rule is NOT necessity-shaped -- a
+            # real signal of a different kind of information for this
+            # symbol (a separate sufficiency/if rule, an exception, an
+            # alternative pathway). Block entirely, as before.
+            continue
+        antecedents = [c[0] for c in components]
+        consequents = [c[1] for c in components]
+        # All governing rules should be asserting the same outcome symbol
+        # via a structurally-identical consequent (typically a bare
+        # ref(symbol_id)) -- if they don't agree, don't guess at how to
+        # combine them.
+        first_cons_ids = _collect_symbol_ids(consequents[0])
+        if any(_collect_symbol_ids(c) != first_cons_ids for c in consequents[1:]):
+            continue
+        combined_antecedent = (
+            antecedents[0] if len(antecedents) == 1
+            else Expr(op="and", args=tuple(antecedents))
+        )
+        source_ids = "+".join(r.rule_id for r in governing_rules)
+        source_names = "; ".join(r.name for r in governing_rules)
+        heuristic_rules.append(
+            Rule(
+                rule_id=f"{source_ids}-heuristic",
+                name=f"[heuristic — treats stated criteria as complete] {source_names}",
+                assertion=Expr(op="implies", antecedent=combined_antecedent, consequent=consequents[0]),
+                provenance=tuple(p for r in governing_rules for p in r.provenance),
+            ),
+        )
+    return heuristic_rules
+
+
 def _raw_formalize(
     *,
     raw_client: Any,
@@ -1974,9 +2087,7 @@ def _raw_formalize_car_monolithic(
     """
     from app.llm.schemas import AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
     from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
-    from app.policy_builder.relation_rules import (
-        compose_envelope_from_atoms,  # noqa: PLC0415
-    )
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
 
     user_payload = {
@@ -2693,8 +2804,6 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
     """Parse Condition/Action/Relation atom JSON (legacy Expr shape still accepted)."""
     from app.policy_builder.relation_rules import (  # noqa: PLC0415
         clean_symbol_id_field as _clean_symbol_id_field,
-    )
-    from app.policy_builder.relation_rules import (
         parse_group_field as _parse_group_field,
     )
 
@@ -3314,6 +3423,14 @@ def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[st
         ("FAIL", "yes"):     ("FALSE NEGATIVE — incorrect denial (unsound!)", "31"),
         ("DEFERRED", "yes"): ("FALSE NEGATIVE — abstained, not unsound (costs recall)", "33"),
         ("DEFERRED", "no"):  ("TRUE NEGATIVE — correctly deferred", "32"),
+        # Heuristic tier (Option 3): scored SEPARATELY from plain PASS so the
+        # heuristic's own accuracy is visible rather than folded into the
+        # sound-verification accuracy number. A heuristic false positive is
+        # still a soundness violation -- it's just one this session's fixes
+        # deliberately chose to allow, clearly labeled, in exchange for
+        # recall on "must:"-only rule sets. See build_heuristic_sufficiency_rules.
+        ("PASS_HEURISTIC", "yes"): ("TRUE POSITIVE (heuristic) — correct, but relied on an unverified completeness assumption", "36"),
+        ("PASS_HEURISTIC", "no"):  ("FALSE POSITIVE (heuristic) — incorrect approval (unsound; the completeness assumption was wrong)", "31"),
     }
     return table.get((verdict_str, gt))
 
@@ -3633,9 +3750,7 @@ def main() -> None:
     ok(f"PolicyModule: {len(module.declarations)} declaration(s), "
        f"{len(module.rules)} rule(s), {len(diagnostics)} diagnostic(s)")
 
-    from app.policy_builder.relation_rules import (
-        find_unconditional_overrides,  # noqa: PLC0415
-    )
+    from app.policy_builder.relation_rules import find_unconditional_overrides  # noqa: PLC0415
     overrides = find_unconditional_overrides(
         [rule.model_dump(mode="json") for rule in module.rules]
     )
@@ -3912,6 +4027,40 @@ def main() -> None:
             for k, v in ev.refutes_conclusion.items():
                 print(f"    {k} = {v}")
 
+    # ── Heuristic (Option 3) second pass ────────────────────────────────────
+    # Only attempted when the PRIMARY (sound) pass was inconclusive, and only
+    # ever used to potentially add a "yes" -- never to change a VALID or
+    # INVALID primary finding, and never silently merged into a plain PASS.
+    # See build_heuristic_sufficiency_rules for what's being added and why.
+    heuristic_result = None
+    heuristic_rule_ids: list[str] = []
+    if result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED:
+        heuristic_rules = build_heuristic_sufficiency_rules(module)
+        if heuristic_rules:
+            heuristic_module = module.model_copy(
+                update={"rules": [*module.rules, *heuristic_rules]},
+            )
+            candidate_result = verify_claim(
+                claim=claim, module=heuristic_module, timeout_ms=args.solver_timeout_ms,
+            )
+            if candidate_result.finding == Finding.VALID:
+                heuristic_result = candidate_result
+                heuristic_rule_ids = [r.rule_id for r in heuristic_rules]
+                print()
+                warn(
+                    "Primary (sound) verification was inconclusive. Retrying "
+                    f"with {len(heuristic_rules)} heuristic sufficiency rule(s) "
+                    "that treat a stated 'must:' criteria list as complete -- "
+                    "NOT a sound proof. Reported as a separate verdict tier, "
+                    "never merged into a plain PASS."
+                )
+                field("Heuristic Finding", heuristic_result.finding.value)
+                field("Heuristic rules", ", ".join(heuristic_rule_ids))
+            # else: inconclusive or contradictory even with the heuristic
+            # rules added -- discard silently and keep the primary finding.
+            # The heuristic pass must never be able to turn an abstain into
+            # a "no", only ever into a clearly-labeled "yes".
+
     # ── Summary ───────────────────────────────────────────────────────────────
     print()
     print(_c(SEPARATOR, "90"))
@@ -3924,6 +4073,8 @@ def main() -> None:
         verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
     elif result.finding == Finding.INVALID:
         verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
+    elif heuristic_result is not None and heuristic_result.finding == Finding.VALID:
+        verdict_str, verdict_color, verdict_word = "PASS_HEURISTIC", "36", "yes (heuristic)"
     else:
         verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
 

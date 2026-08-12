@@ -136,3 +136,256 @@ def test_outcome_candidate_context_omits_candidates_with_no_rule() -> None:
     module = _build_module([], decls)
     ctx = _arc_bench.outcome_candidate_context(module, ["orphan_symbol"])
     assert ctx == {}
+
+
+def test_bare_unsupported_fragment_shape_detected() -> None:
+    """Regression (dev-29): the scenario compiler sometimes returns a bare
+    {"text": ..., "reason": ...} object instead of the full required
+    envelope when it can't match anything in the text to the policy
+    vocabulary -- the same shape Phase 1's unsupported_fragments entries
+    use, just surfacing at the top level instead of nested. This used to
+    be an opaque wall of 7 unrelated "field required" Pydantic errors.
+    """
+    raw = {
+        "text": "I'm a 35 years old woman ... would have to stop working.",
+        "reason": "The provided text contains ... the policy vocabulary.",
+    }
+    result = _arc_bench._bare_unsupported_fragment_shape(raw)
+    assert result == {"text": raw["text"], "reason": raw["reason"]}
+
+
+def test_bare_unsupported_fragment_shape_ignores_valid_envelopes() -> None:
+    """A genuinely valid envelope (has "premise" alongside the required
+    identity fields) must never be misdetected as the bare-fragment shape.
+    """
+    valid = {
+        "schema_version": "0.2", "translator_id": "t", "policy_model_id": "m",
+        "policy_semantic_hash": "h", "premise": {"op": "bool", "bool_value": True},
+    }
+    assert _arc_bench._bare_unsupported_fragment_shape(valid) is None
+
+
+def test_bare_unsupported_fragment_shape_ignores_other_malformed_responses() -> None:
+    """Regression guard: this detector is intentionally narrow. Other,
+    unrelated malformed shapes (dev-34/dev-89's hallucinated form-field-
+    style objects) must fall through to normal validation error reporting
+    rather than being silently (and wrongly) swallowed by this check.
+    """
+    other_malformed = {"symbolId": "x", "name": "y", "type": "z"}
+    assert _arc_bench._bare_unsupported_fragment_shape(other_malformed) is None
+
+
+def test_bare_unsupported_fragment_detector_never_synthesizes_a_premise() -> None:
+    """Critical safety property: _bare_unsupported_fragment_shape must be
+    purely diagnostic and must NEVER be usable to build a placeholder
+    envelope that continues to verification.
+    _BenchPremiseEnvelope has no "matched"/abstain flag -- the premise it
+    returns is taken as-is straight into the Z3 entailment check with no
+    guard, so a placeholder bool_value=False premise would make
+    "Rules ∧ FALSE ⊨ Conclusion" vacuously entailed for *any* conclusion,
+    silently creating a new, systematic false-positive class. This test
+    locks in that the function's return shape is just {"text", "reason"}
+    -- never anything containing an "op" (Expr) key that could be reused
+    as a premise/conclusion.
+    """
+    raw = {"text": "some unmatched scenario text", "reason": "no match"}
+    result = _arc_bench._bare_unsupported_fragment_shape(raw)
+    assert set(result.keys()) == {"text", "reason"}
+    assert "op" not in result
+    assert "premise" not in result
+    assert "conclusion" not in result
+
+
+def _rule(rule_id, name, assertion):
+    from app.dsl.ast import Rule
+    return Rule(rule_id=rule_id, name=name, assertion=assertion)
+
+
+def test_necessity_components_detects_the_exact_shape() -> None:
+    """_necessity_components must recognize necessity_implies()'s own
+    output shape (implies(not(X), not(Y))) and recover (X, Y).
+
+    necessity_implies() itself returns a plain dict (relation_rules.py's
+    internal composition helpers work on raw dicts, coerced to Expr only
+    once they land in a validated Rule/PolicyModule) -- go through a Rule
+    the same way the real pipeline does, rather than feeding the raw dict
+    straight to the detector.
+    """
+    from app.policy_builder.relation_rules import necessity_implies, ref
+
+    ant, cons = ref("a"), ref("b")
+    rule = _rule("r-001", "test", necessity_implies(ant, cons))
+    result = _arc_bench._necessity_components(rule.assertion)
+    assert result is not None
+    x, y = result
+    assert x.symbol_id == "a"
+    assert y.symbol_id == "b"
+
+
+def test_necessity_components_ignores_plain_sufficiency_rules() -> None:
+    """A plain sufficiency rule (implies(X, Y), no negation at all) must
+    not be misdetected as necessity-shaped.
+    """
+    from app.dsl.ast import Expr
+    from app.policy_builder.relation_rules import ref
+
+    assertion = Expr(op="implies", antecedent=ref("a"), consequent=ref("b"))
+    assert _arc_bench._necessity_components(assertion) is None
+
+
+def test_necessity_components_ignores_single_negation_shapes() -> None:
+    """"prohibits" (implies(ant, NOT cons)) and "exception"
+    (implies(NOT ant, cons)) each negate only ONE side -- neither must be
+    misdetected as the necessity (double-negation) shape.
+    """
+    from app.dsl.ast import Expr
+    from app.policy_builder.relation_rules import ref, not_ref
+
+    prohibits = Expr(op="implies", antecedent=ref("a"), consequent=not_ref("b"))
+    exception = Expr(op="implies", antecedent=not_ref("a"), consequent=ref("b"))
+    assert _arc_bench._necessity_components(prohibits) is None
+    assert _arc_bench._necessity_components(exception) is None
+
+
+def test_heuristic_sufficiency_rule_built_for_sole_governing_necessity_rule() -> None:
+    """Regression (dev-40): "The donor must: have paid Income Tax" ->
+    necessity only -- the premise "has_paid_income_tax=True" alone can
+    never prove may_claim_back_donation_refund, only ever fail to
+    disprove it. When this is the ONLY rule governing that outcome
+    symbol, a heuristic sufficiency companion must be built.
+    """
+    from app.dsl.ast import PolicyModule
+    from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, ref
+
+    r001 = _rule(
+        "r-001", "The donor must: have paid at least as much in Income Tax",
+        necessity_implies(ref("has_paid_income_tax"), ref("may_claim_back_donation_refund")),
+    )
+    decls = [
+        bool_symbol_decl("has_paid_income_tax", name="paid Income Tax", description="x", span_id="s"),
+        bool_symbol_decl("may_claim_back_donation_refund", name="claim back donation refund", description="x", span_id="s"),
+    ]
+    module = PolicyModule(module_id="m1", declarations=decls, rules=[r001])
+
+    heuristics = _arc_bench.build_heuristic_sufficiency_rules(module)
+    assert len(heuristics) == 1
+    h = heuristics[0]
+    assert h.rule_id == "r-001-heuristic"
+    assert h.assertion.op.value == "implies"
+    assert h.assertion.antecedent.symbol_id == "has_paid_income_tax"
+    assert h.assertion.consequent.symbol_id == "may_claim_back_donation_refund"
+
+
+def test_heuristic_sufficiency_rule_withheld_when_another_rule_also_governs() -> None:
+    """Sole-governor guard: if a SECOND rule already asserts the same
+    outcome symbol, there's visible evidence of "more to the story" for
+    that symbol -- the heuristic companion must not be built.
+    """
+    from app.dsl.ast import Expr, PolicyModule
+    from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, ref
+
+    r001 = _rule(
+        "r-001", "The donor must: have paid Income Tax",
+        necessity_implies(ref("has_paid_income_tax"), ref("may_claim_back_donation_refund")),
+    )
+    r002 = _rule(
+        "r-002", "Some other rule about the same outcome",
+        Expr(op="implies", antecedent=ref("other_condition"), consequent=ref("may_claim_back_donation_refund")),
+    )
+    decls = [
+        bool_symbol_decl("has_paid_income_tax", name="paid Income Tax", description="x", span_id="s"),
+        bool_symbol_decl("other_condition", name="other condition", description="x", span_id="s"),
+        bool_symbol_decl("may_claim_back_donation_refund", name="claim back donation refund", description="x", span_id="s"),
+    ]
+    module = PolicyModule(module_id="m2", declarations=decls, rules=[r001, r002])
+    assert _arc_bench.build_heuristic_sufficiency_rules(module) == []
+
+
+def test_heuristic_sufficiency_combines_multiple_necessity_rules_for_same_symbol() -> None:
+    """Regression (dev-40, real run): GOV.UK eligibility criteria routinely
+    get split across several "must:" sentences that Phase 1 composes as
+    SEPARATE necessity rules for the same outcome symbol -- dev-40's
+    actual composed module has exactly two ("The donor must: have paid at
+    least as much..." and "The donor must: have paid the same amount or
+    more..."), both governing may_claim_back_25p. The original "exactly
+    one governing rule" guard treated this ordinary split as a red flag
+    and never fired -- the single most common shape this feature exists
+    for. All governing rules being necessity-shaped (not "exactly one
+    rule total") is the right signal: this must now combine both
+    antecedents via AND into one heuristic sufficiency rule.
+    """
+    from app.dsl.ast import PolicyModule
+    from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, ref
+
+    r001 = _rule(
+        "r-001", "The donor must: have paid at least as much in Income Tax",
+        necessity_implies(ref("has_paid_income_tax"), ref("may_claim_back_25p")),
+    )
+    r002 = _rule(
+        "r-002", "The donor must: make a Gift Aid declaration",
+        necessity_implies(ref("has_made_gift_aid_declaration"), ref("may_claim_back_25p")),
+    )
+    decls = [
+        bool_symbol_decl("has_paid_income_tax", name="paid Income Tax", description="x", span_id="s"),
+        bool_symbol_decl("has_made_gift_aid_declaration", name="made Gift Aid declaration", description="x", span_id="s"),
+        bool_symbol_decl("may_claim_back_25p", name="claim back 25p", description="x", span_id="s"),
+    ]
+    module = PolicyModule(module_id="m3", declarations=decls, rules=[r001, r002])
+
+    heuristics = _arc_bench.build_heuristic_sufficiency_rules(module)
+    assert len(heuristics) == 1
+    h = heuristics[0]
+    assert h.rule_id == "r-001+r-002-heuristic"
+    assert h.assertion.op.value == "implies"
+    assert h.assertion.antecedent.op.value == "and"
+    antecedent_symbol_ids = {a.symbol_id for a in h.assertion.antecedent.args}
+    assert antecedent_symbol_ids == {"has_paid_income_tax", "has_made_gift_aid_declaration"}
+    assert h.assertion.consequent.symbol_id == "may_claim_back_25p"
+
+
+def test_heuristic_pass_flips_inconclusive_to_valid_but_never_creates_a_false_no() -> None:
+    """End-to-end safety property, run against the real verifier (not just
+    the rule-building functions): the heuristic pass must recover a VALID
+    finding for a scenario that genuinely satisfies the necessary
+    condition (dev-40's exact shape), but must never even be attempted --
+    let alone flip anything -- when the primary pass is already
+    conclusive (here: the necessary condition is explicitly false, so the
+    primary pass correctly returns INVALID and stays INVALID).
+    """
+    from app.dsl.ast import Claim, PolicyModule
+    from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, ref, not_ref
+    from app.verifier.models import Finding
+    from app.verifier.verification import verify_claim
+
+    r001 = _rule(
+        "r-001", "The donor must: have paid Income Tax",
+        necessity_implies(ref("has_paid_income_tax"), ref("may_claim_back_donation_refund")),
+    )
+    decls = [
+        bool_symbol_decl("has_paid_income_tax", name="paid Income Tax", description="x", span_id="s"),
+        bool_symbol_decl("may_claim_back_donation_refund", name="claim back donation refund", description="x", span_id="s"),
+    ]
+    module = PolicyModule(module_id="m1", declarations=decls, rules=[r001])
+
+    # Positive case: condition satisfied -> primary inconclusive, heuristic recovers VALID.
+    claim_yes = Claim(
+        claim_id="c-001", premise=ref("has_paid_income_tax"),
+        conclusion=ref("may_claim_back_donation_refund"), source_text="paid tax",
+    )
+    primary_yes = verify_claim(claim=claim_yes, module=module, timeout_ms=5000)
+    assert primary_yes.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED
+    heuristics = _arc_bench.build_heuristic_sufficiency_rules(module)
+    heuristic_module = module.model_copy(update={"rules": [*module.rules, *heuristics]})
+    secondary_yes = verify_claim(claim=claim_yes, module=heuristic_module, timeout_ms=5000)
+    assert secondary_yes.finding == Finding.VALID
+
+    # Negative case: condition explicitly false -> primary already INVALID,
+    # heuristic pass would not even be consulted by main()'s guard
+    # (result.finding == SATISFIABLE_BUT_NOT_ENTAILED), and even if it
+    # were, must not turn this into anything other than INVALID/abstain.
+    claim_no = Claim(
+        claim_id="c-002", premise=not_ref("has_paid_income_tax"),
+        conclusion=ref("may_claim_back_donation_refund"), source_text="did not pay tax",
+    )
+    primary_no = verify_claim(claim=claim_no, module=module, timeout_ms=5000)
+    assert primary_no.finding == Finding.INVALID
