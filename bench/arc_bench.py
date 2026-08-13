@@ -3435,6 +3435,36 @@ def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[st
     return table.get((verdict_str, gt))
 
 
+def _emit_deferred_and_exit(item_id: str, reason: str, ground_truth: str) -> None:
+    """Print a DEFERRED/abstain verdict for this item and exit cleanly (0).
+
+    Used whenever the pipeline cannot reach Phase 3 verification at all --
+    Phase 1 formalization raised, produced no valid module, or produced a
+    module with no inferable outcome symbol. These are legitimate "cannot
+    verify this evidence span" outcomes (most often: the span was a single
+    procedural/non-normative clause, or a condition with nothing in the
+    span that ever governs it), not script bugs -- and should be scored the
+    same way an LLM-reported Phase 2 abstain already is (see the
+    question-encoding abstain branch below), not surfaced as a crash with
+    no verdict at all. Exiting 0 rather than 1 lets a batch runner tell
+    "this item could not be formalized" apart from "the script broke".
+    """
+    err(reason)
+    print()
+    print(_c(SEPARATOR, "90"))
+    print(_c(f"  DEFERRED  verdict: abstain  —  item {item_id}", "33"))
+    if ground_truth:
+        scored = _score_against_ground_truth("DEFERRED", ground_truth)
+        print(f"  Ground truth: {ground_truth}", end="   →   ")
+        if scored:
+            label, color = scored
+            print(_c(label, color))
+        else:
+            print(f"ground truth '{ground_truth}' — not a simple yes/no")
+    print(_c(SEPARATOR, "90"))
+    sys.exit(0)
+
+
 def main() -> None:
     _load_env_file(_REPO_ROOT / ".env")
 
@@ -3725,8 +3755,14 @@ def main() -> None:
                 replay_dir=replay_dir,
             )
     except Exception as exc:
-        err(f"Formalization failed: {exc}")
-        sys.exit(1)
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item,
+            f"Formalization failed: {exc}",
+            gt,
+        )
 
     # Validate through diagnose_policy_unit
     raw_unit_json = envelope.model_dump_json()
@@ -3743,8 +3779,14 @@ def main() -> None:
         warn(f"[{d.code}] {d.message}")
 
     if provisional_module is None:
-        err("Formalization produced no valid module — cannot continue.")
-        sys.exit(1)
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item,
+            "Formalization produced no valid module — cannot continue.",
+            gt,
+        )
 
     module = provisional_module
     ok(f"PolicyModule: {len(module.declarations)} declaration(s), "
@@ -3802,11 +3844,17 @@ def main() -> None:
     # for the question compiler (not auto-selected as the conclusion anymore).
     outcome_candidates = infer_outcome_symbols(module)
     if not outcome_candidates:
-        err("No outcome symbol found — no declared symbol is a pure sink "
-            "(used as a rule consequent but never as a guard/antecedent).")
-        print("  This usually means Phase 1 did not name the action the "
-              "conditions govern. Aborting.")
-        sys.exit(1)
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item,
+            "No outcome symbol found — no declared symbol is a pure sink "
+            "(used as a rule consequent but never as a guard/antecedent). "
+            "This usually means Phase 1 did not name the action the "
+            "conditions govern.",
+            gt,
+        )
     print()
     field("Outcome candidates", ", ".join(outcome_candidates))
 

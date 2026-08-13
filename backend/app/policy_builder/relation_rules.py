@@ -1055,27 +1055,53 @@ def compose_envelope_from_trees(
 
     # Keep only symbols referenced by a rule (drops junk like
     # must_make_important_decisions from elaboration heads).
+    dropped_decls = [
+        d for d in decls_by_id.values()
+        if d.get("kind") == "symbol" and d.get("symbol_id") not in used_ids
+    ]
     live_decls = [
         d for d in decls_by_id.values()
         if d.get("kind") != "symbol"
         or d.get("symbol_id") in used_ids
     ]
 
-    # A suppression (hedge cue / mixed-conjunction check above) is a
-    # deliberate "don't assert this" -- fine as long as *something* else
-    # in the module survives, or the atom-level unsupported/ambiguity
-    # already explains an empty result. It only needs to surface at all
-    # when it's the sole reason the module would otherwise be empty and
-    # unexplained (see PolicyUnitEnvelope's empty-unit validator) --
-    # deduplicated by text since the same clause can be suppressed once
-    # per role it plays (e.g. once as a root leaf, once inside a
-    # conjunction) without needing more than one explanation.
-    if not rules and not clean_uf and suppressed:
-        seen_text: set[str] = set()
-        for s in suppressed:
-            if s["text"] not in seen_text:
-                seen_text.add(s["text"])
-                clean_uf.append(s)
+    # If the envelope would otherwise end up completely empty -- no live
+    # declarations, no rules, nothing already reported via clean_uf --
+    # PolicyUnitEnvelope.no_silent_empty_output rejects it outright with no
+    # explanation of what happened. Two independent things can cause that:
+    #   - `suppressed` (above): an action/rule that WAS captured but was
+    #     deliberately not asserted (hedge cue, mixed-conjunction check,
+    #     negated-ref hedge scrutiny).
+    #   - `dropped_decls`: a condition-only atom that was captured but
+    #     never used as a guard/antecedent by anything else in the span
+    #     (bench archive: dev-232/253/256/257/258/260/268/273/281, all a
+    #     lone standalone fact/colon-list item with no governing rule
+    #     anywhere else in the same evidence span).
+    # `suppressed` already carries a more specific, sentence-level
+    # explanation (see above) and takes priority when both are present --
+    # dropped_decls is only surfaced when suppressed has nothing to say,
+    # so a real suppression's explanation doesn't get diluted by also
+    # listing every incidentally-orphaned condition it happened to leave
+    # behind.
+    if not live_decls and not rules and not clean_uf:
+        if suppressed:
+            seen_text: set[str] = set()
+            for s in suppressed:
+                if s["text"] not in seen_text:
+                    seen_text.add(s["text"])
+                    clean_uf.append(s)
+        elif dropped_decls:
+            for d in dropped_decls:
+                label = d.get("name") or d.get("symbol_id") or "extracted fact"
+                clean_uf.append({
+                    "text": str(label),
+                    "reason": (
+                        "Extracted as a standalone fact/condition, but no "
+                        "rule in this evidence span uses it as a guard or "
+                        "asserts an action/outcome from it -- nothing to "
+                        "verify."
+                    ),
+                })
 
     return {
         "schema_version": "0.2",
@@ -1254,10 +1280,30 @@ def compose_envelope_from_atoms(
     for rule in rules:
         _symbol_ids_in_expr(rule.get("assertion"), used_ids)
 
+    dropped_decls = [
+        d for d in decls_by_id.values()
+        if d.get("kind") == "symbol" and d.get("symbol_id") not in used_ids
+    ]
     live_decls = [
         d for d in decls_by_id.values()
         if d.get("kind") != "symbol" or d.get("symbol_id") in used_ids
     ]
+
+    # See matching comment in compose_envelope_from_trees: don't let a
+    # filtered-to-nothing envelope silently fail PolicyUnitEnvelope's
+    # no_silent_empty_output check with no explanation -- report what was
+    # dropped and why instead.
+    if not live_decls and not rules and not clean_uf and dropped_decls:
+        for d in dropped_decls:
+            label = d.get("name") or d.get("symbol_id") or "extracted fact"
+            clean_uf.append({
+                "text": str(label),
+                "reason": (
+                    "Extracted as a standalone fact/condition, but no rule "
+                    "in this evidence span uses it as a guard or asserts an "
+                    "action/outcome from it -- nothing to verify."
+                ),
+            })
 
     return {
         "schema_version": "0.2",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.llm.schemas import PolicyUnitEnvelope
 from app.policy_builder.discourse import process_text, trees_to_llm_jobs
 from app.policy_builder.relation_rules import (
     compose_envelope_from_atoms,
@@ -668,6 +669,75 @@ def test_compose_envelope_from_atoms_condition_only_produces_no_rule() -> None:
     assert env["rules"] == []
 
 
+def test_compose_envelope_from_atoms_lone_orphan_condition_reports_unsupported_not_empty() -> None:
+    """Regression test for a real crash (bench archive dev-232/253/256/257/
+    258/260/268/273/281): when an evidence span's ONLY atom is a bare
+    condition with nothing else in the span to govern it, the "drop unused
+    symbols" cleanup used to leave declarations/rules/ambiguities/
+    unsupported_fragments ALL empty. PolicyUnitEnvelope.no_silent_empty_output
+    (app.llm.schemas) rejects that outright, and bench/arc_bench.py's Phase 1
+    exception handler treated the resulting ValidationError as a fatal
+    sys.exit(1) -- 9 of the 25 crashed items in that archive were exactly
+    this shape (all a lone standalone condition, distinct from the
+    suppressed-hedge-action shape the `suppressed` list above covers). The
+    dropped fact must now be reported as an unsupported_fragment instead of
+    silently vanishing, so the envelope is non-empty and PolicyUnitEnvelope
+    validates.
+    """
+    atoms = [_car_atom(condition={"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None})]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert env["declarations"] == []
+    assert env["rules"] == []
+    assert len(env["unsupported_fragments"]) == 1
+    assert env["unsupported_fragments"][0]["text"] == "is a UK resident"
+    # The real-world failure surface: this must pass the actual schema the
+    # bench harness validates envelopes against, not just look reasonable.
+    PolicyUnitEnvelope(**env)
+
+
+def test_compose_envelope_from_atoms_orphan_condition_still_dropped_when_span_has_other_content() -> None:
+    """Guard against over-fixing: the empty-envelope fallback must only
+    kick in when it's the ONLY thing in the span. When a genuine rule is
+    also present, an unrelated unused condition should still be silently
+    dropped as noise (the original, intentional "drops junk like
+    must_make_important_decisions from elaboration heads" behavior) rather
+    than padded into a spurious unsupported_fragment.
+    """
+    atoms = [
+        _car_atom(condition={"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None}),
+        _car_atom(action={"label": "opt out of the open register", "modality": "may", "symbol_id": None, "group": None}),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert len(env["rules"]) == 1
+    decl_ids = {d.get("symbol_id") for d in env["declarations"]}
+    assert decl_ids == {"may_opt_out_of_the_open_register"}  # only the used one survives
+    assert "has_is_a_uk_resident" not in decl_ids  # the orphan condition is still dropped as noise
+    assert env["unsupported_fragments"] == []  # and NOT turned into a fake unsupported entry
+    PolicyUnitEnvelope(**env)
+
+
+def test_compose_envelope_from_atoms_orphan_procedure_reports_unsupported_not_empty() -> None:
+    """Regression test for the other half of the same bench-archive bug
+    class (dev-228/246/255/259/264/266/269/271/274): an evidence span whose
+    only atom is a non-normative/procedural clause with no condition or
+    action at all. This already produced an unsupported_fragment (the atom
+    itself was tagged unsupported upstream), so PolicyUnitEnvelope validated
+    -- but the resulting PolicyModule then had 0 declarations and 0 rules,
+    which crashed bench/arc_bench.py's infer_outcome_symbols() check
+    instead (see the corresponding arc_bench.py fix). This test just locks
+    in that the envelope itself stays valid for this shape.
+    """
+    atoms = [_car_atom(unsupported={
+        "text": "Use the OISC Adviser Finder to find a registered adviser near you.",
+        "reason": "procedural step, not a condition or action",
+    })]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert env["declarations"] == []
+    assert env["rules"] == []
+    assert len(env["unsupported_fragments"]) == 1
+    PolicyUnitEnvelope(**env)
+
+
 def test_compose_envelope_from_atoms_prohibits_negates_the_action() -> None:
     atoms = [
         _car_atom(
@@ -893,6 +963,71 @@ def test_bare_third_person_obligation_with_no_condition_extracted_stays_unassert
     )
     assert env["rules"] == []
     assert env["declarations"] == []
+
+
+def test_compose_envelope_from_trees_lone_orphan_condition_reports_unsupported_not_empty() -> None:
+    """Tree-path counterpart of the atoms-path regression above (bench
+    archive dev-232): a single-leaf tree whose only atom is a bare
+    condition must not produce a fully-empty, schema-rejected envelope.
+    """
+    text = "You are a UK resident."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 1
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "condition",
+            "condition": {"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-orphan-condition", document_id="d-orphan-condition", span_id="s-orphan-condition",
+    )
+    assert env["declarations"] == []
+    assert env["rules"] == []
+    assert len(env["unsupported_fragments"]) == 1
+    PolicyUnitEnvelope(**env)
+
+
+def test_compose_envelope_from_trees_suppressed_action_takes_priority_over_orphan_condition() -> None:
+    """When a span has BOTH a suppressed action (hedge cue) and an
+    unrelated orphan condition, and nothing else survives, only the
+    suppressed-action explanation should be reported -- not a second,
+    redundant unsupported_fragment for the orphan condition too. One
+    accurate explanation is enough to satisfy PolicyUnitEnvelope; padding
+    it with every incidentally-dropped fact would just be noise.
+    """
+    text_condition = "You are a UK resident."
+    text_suppressed = (
+        "Passenger vessels operating on inland waters must follow safety "
+        "standards and requirements."
+    )
+    trees = process_text(text_condition) + process_text(text_suppressed)
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 2
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "condition",
+            "condition": {"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "unsupported": None,
+        },
+        jobs[1]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "follow safety standards and requirements", "modality": "must", "group": None},
+            "relation": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-both", document_id="d-both", span_id="s-both",
+    )
+    assert env["declarations"] == []
+    assert env["rules"] == []
+    assert len(env["unsupported_fragments"]) == 1
+    assert env["unsupported_fragments"][0]["text"] == text_suppressed
+    PolicyUnitEnvelope(**env)
 
 
 def test_direct_address_obligation_with_no_condition_still_emits() -> None:
