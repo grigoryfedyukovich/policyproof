@@ -71,6 +71,46 @@ def test_same_distinct_subject_marker_on_both_sides_still_merges() -> None:
     assert sid1 == sid2
 
 
+def test_distinct_degree_labels_are_never_batch_merged() -> None:
+    """Regression (dev-119, bench trace archive): "pay VAT" (a full-
+    exemption fact, modality=must_not) and "pay reduced VAT" (a partial-
+    rate fact, modality=must) share every other token ("pay", "vat"), so
+    they score 0.667 token-Jaccard once "reduced" is the only difference
+    -- well above the 0.5 in-batch merge threshold. _cluster() collapsed
+    them onto one symbol_id, and the "must" side (no compensating
+    not_ref() logic exists for that direction, unlike the must/must_not
+    collision case) then asserted "if over 60, full VAT exemption" for a
+    fact that was actually only a partial discount -- a genuine soundness
+    bug, not a display issue, since the wrong symbol_id reaches Z3. They
+    must never be collapsed to the same symbol regardless of score.
+    """
+    answers = {
+        "a1": {"condition": None, "action": {"label": "pay VAT", "modality": "must_not"}},
+        "a2": {"condition": None, "action": {"label": "pay reduced VAT", "modality": "must"}},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    full_sid = result["pay vat"]
+    reduced_sid = result["pay reduced vat"]
+    assert full_sid != reduced_sid
+    assert result["_metrics"]["batch_merges"] == 0
+
+
+def test_same_distinct_degree_marker_on_both_sides_still_merges() -> None:
+    """Two paraphrases that BOTH explicitly name the same degree/amount
+    marker ("reduced") should still be free to merge on Jaccard score --
+    the guard only blocks merges where the marker sets DIFFER, same as
+    the analogous subject-marker sanity check above.
+    """
+    answers = {
+        "a1": {"condition": None, "action": {"label": "pay reduced VAT", "modality": "must"}},
+        "a2": {"condition": None, "action": {"label": "pay a reduced rate of VAT", "modality": "must"}},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    sid1 = result["pay reduced vat"]
+    sid2 = result["pay a reduced rate of vat"]
+    assert sid1 == sid2
+
+
 def _build_module(rules, decls):
     from app.dsl.ast import PolicyModule
     return PolicyModule(module_id="m-test", declarations=decls, rules=rules)
@@ -239,7 +279,7 @@ def test_necessity_components_ignores_single_negation_shapes() -> None:
     misdetected as the necessity (double-negation) shape.
     """
     from app.dsl.ast import Expr
-    from app.policy_builder.relation_rules import ref, not_ref
+    from app.policy_builder.relation_rules import not_ref, ref
 
     prohibits = Expr(op="implies", antecedent=ref("a"), consequent=not_ref("b"))
     exception = Expr(op="implies", antecedent=not_ref("a"), consequent=ref("b"))
@@ -353,7 +393,7 @@ def test_heuristic_pass_flips_inconclusive_to_valid_but_never_creates_a_false_no
     primary pass correctly returns INVALID and stays INVALID).
     """
     from app.dsl.ast import Claim, PolicyModule
-    from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, ref, not_ref
+    from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, not_ref, ref
     from app.verifier.models import Finding
     from app.verifier.verification import verify_claim
 

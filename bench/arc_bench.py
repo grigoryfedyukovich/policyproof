@@ -2439,6 +2439,35 @@ def _subject_markers(label: str) -> frozenset:
     return frozenset(m for m in _DISTINCT_SUBJECT_MARKERS if f" {m} " in low or low.startswith(f"{m} ") or low.rstrip().endswith(f" {m}"))
 
 
+# Words that flag a label as being about a DIFFERENT DEGREE/AMOUNT of the
+# same underlying action, not the same fact reworded. "pay VAT" and "pay
+# reduced VAT" share every other token ("pay", "vat"), so token-Jaccard on
+# just those two labels scores 0.667 -- well above the 0.5 in-batch merge
+# threshold -- and _cluster() below collapsed them onto one symbol.
+# Confirmed on dev-119 (bench trace archive): the merged symbol then made
+# "if you're over 60 [you pay a REDUCED rate], you must_not_pay_vat" --
+# asserting a full exemption for a fact that was actually only a partial
+# discount, a genuine soundness bug (not merely a display issue -- the
+# same wrong symbol_id reaches Z3). Unlike _DISTINCT_SUBJECT_MARKERS
+# (different *people*), this is about different *amounts* of the same
+# obligation -- "reduced" doesn't reword "pay VAT", it changes what's
+# being asserted. _cluster() refuses to merge two items whose labels
+# mention different sets of these markers, same mechanism as the subject
+# guard above.
+_DISTINCT_DEGREE_MARKERS = frozenset({
+    "reduced", "partial", "part", "full", "half", "double", "increased",
+    "decreased", "lower", "higher", "additional", "extra", "minimum",
+    "maximum", "backdated", "advance", "interim", "temporary",
+    "provisional", "standard rate", "zero rate", "zero-rated", "discounted",
+})
+
+
+def _degree_markers(label: str) -> frozenset:
+    """Which _DISTINCT_DEGREE_MARKERS phrases appear in this raw label."""
+    low = f" {(label or '').lower()} "
+    return frozenset(m for m in _DISTINCT_DEGREE_MARKERS if f" {m} " in low or low.startswith(f"{m} ") or low.rstrip().endswith(f" {m}"))
+
+
 def _label_tokens(label: str) -> frozenset:
     s = re.sub(r"[^a-z0-9\s]+", " ", (label or "").lower())
     return frozenset(tok for tok in s.split() if tok and tok not in _STOPWORDS)
@@ -2555,6 +2584,7 @@ def _normalize_vocabulary(
 
         toks = [_label_tokens(it.get("label") or "") for it in items]
         subjects = [_subject_markers(it.get("label") or "") for it in items]
+        degrees = [_degree_markers(it.get("label") or "") for it in items]
         merges = 0
         for i in range(len(items)):
             for j in range(i + 1, len(items)):
@@ -2565,6 +2595,14 @@ def _normalize_vocabulary(
                     # regardless of Jaccard score: these are facts about
                     # different people even when the predicate wording
                     # overlaps heavily.
+                    continue
+                if degrees[i] != degrees[j]:
+                    # Same guard, different axis: different (or differently-
+                    # absent) degree/amount markers -- e.g. one label says
+                    # "reduced", the other doesn't. These are facts about
+                    # different *amounts* of the same obligation even when
+                    # the predicate wording overlaps heavily -- never merge
+                    # regardless of Jaccard score.
                     continue
                 if _token_jaccard(toks[i], toks[j]) >= 0.5:
                     if find(i) != find(j):
@@ -2804,6 +2842,8 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
     """Parse Condition/Action/Relation atom JSON (legacy Expr shape still accepted)."""
     from app.policy_builder.relation_rules import (  # noqa: PLC0415
         clean_symbol_id_field as _clean_symbol_id_field,
+    )
+    from app.policy_builder.relation_rules import (
         parse_group_field as _parse_group_field,
     )
 
