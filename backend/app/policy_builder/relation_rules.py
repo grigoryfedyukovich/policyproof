@@ -509,6 +509,24 @@ def compose_envelope_from_trees(
     rules: list[dict] = []
     unsupported: list[dict] = []
     rule_n = 0
+    # Clauses whose only rule was suppressed by a hedge cue / mixed-
+    # conjunction check below (see emit_rule_for's ref branch and
+    # gather_expr's conjunction/list branch) -- kept separately from
+    # `unsupported` (which is only ever populated from an atom's own
+    # ans["unsupported"], i.e. the LLM explicitly saying it couldn't
+    # translate something) so the common case (some other rule survives)
+    # doesn't get cluttered with routine, working-as-intended suppressions.
+    # Only folded into the returned unsupported_fragments if the envelope
+    # would otherwise end up completely empty -- PolicyUnitEnvelope
+    # requires a non-empty policy unit to explicitly report ambiguity or
+    # unsupported content, and a suppression is exactly that: content that
+    # existed but wasn't confident enough to assert. Confirmed on dev-125/
+    # dev-216 (bench trace archive): once the false-positive-causing
+    # unconditional grant is correctly suppressed and nothing else in the
+    # (very short, single/few-sentence) evidence span survives, the item
+    # hard-crashed at schema validation instead of composing to a safe,
+    # legitimately-empty module.
+    suppressed: list[dict] = []
     # symbol_ids that were built via ensure_action (a genuine kind="action"
     # CAR atom), as opposed to ensure_condition (a kind="condition" atom
     # whose *label* merely happens to contain outcome-flavored words like
@@ -771,6 +789,14 @@ def compose_envelope_from_trees(
                 _plain_ref_symbol(e) not in action_sids for e in child_exprs
             )
             if role_hint == "root" and action_sids and has_condition_sibling:
+                suppressed.append({
+                    "text": node.surface,
+                    "reason": (
+                        "action shares a bare 'and' with a condition-shaped "
+                        "sibling but nothing marks them as antecedent/"
+                        "consequent -- not asserted as an unconditional grant"
+                    ),
+                })
                 child_exprs = [
                     e for e in child_exprs
                     if _plain_ref_symbol(e) not in action_sids
@@ -811,8 +837,38 @@ def compose_envelope_from_trees(
             for arg in expr["args"]:
                 emit_rule_for(t, arg)
             return
-        if op == "ref":
-            sid = str(expr.get("symbol_id") or "")
+        if op == "ref" or (
+            op == "not"
+            and isinstance(expr.get("arg"), dict)
+            and expr["arg"].get("op") == "ref"
+        ):
+            # A bare top-level negation of a plain ref (not_ref(sid)) was
+            # falling through every branch above -- silently dropped, no
+            # rule, no error. atom_to_expr already deliberately produces
+            # this shape (see the "must_not is already encoded in the
+            # symbol_id prefix" comment above) specifically to correct a
+            # vocab-normalize collision: when two atoms with the same
+            # label text but opposite modality (must vs must_not) get
+            # canonicalized to the *same* symbol_id, the must_not side is
+            # wrapped in not_ref() instead of getting its own "must_not_"
+            # id. That correction is right, but with nothing downstream
+            # consuming it, the correcting fact vanished -- exactly the
+            # kind of silent gap this whole function exists to avoid.
+            # Confirmed on dev-125 (bench trace archive): "Customers do
+            # not pay duty..." collapsed onto operators' must_pay_
+            # gambling_duties symbol as not_ref(...) and was dropped
+            # entirely, leaving the module with zero rules (a hard
+            # "empty policy unit" schema-validation crash) once the
+            # operators' own unconditional grant was correctly suppressed
+            # elsewhere. A negated ref needs exactly the same hedge
+            # scrutiny as a plain one (it's still an unconditional claim
+            # about the same kind of action/outcome symbol) -- only what
+            # gets asserted as the consequent differs (the ref, or its
+            # negation), so both shapes share the check below.
+            sid = str(
+                (expr.get("symbol_id") if op == "ref" else expr["arg"].get("symbol_id"))
+                or ""
+            )
             # Unconditional TRUE → outcome was a dominant source of
             # false-positive VALID findings when the surface is only a
             # *hedged* or *conditional* permission.  We still want to emit
@@ -893,6 +949,14 @@ def compose_envelope_from_trees(
                             expr,
                         ),
                         "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
+                    })
+                else:
+                    suppressed.append({
+                        "text": t.surface,
+                        "reason": (
+                            "hedged/restrictive obligation with no captured "
+                            "guard -- not asserted as an unconditional grant"
+                        ),
                     })
             return
 
@@ -996,6 +1060,22 @@ def compose_envelope_from_trees(
         if d.get("kind") != "symbol"
         or d.get("symbol_id") in used_ids
     ]
+
+    # A suppression (hedge cue / mixed-conjunction check above) is a
+    # deliberate "don't assert this" -- fine as long as *something* else
+    # in the module survives, or the atom-level unsupported/ambiguity
+    # already explains an empty result. It only needs to surface at all
+    # when it's the sole reason the module would otherwise be empty and
+    # unexplained (see PolicyUnitEnvelope's empty-unit validator) --
+    # deduplicated by text since the same clause can be suppressed once
+    # per role it plays (e.g. once as a root leaf, once inside a
+    # conjunction) without needing more than one explanation.
+    if not rules and not clean_uf and suppressed:
+        seen_text: set[str] = set()
+        for s in suppressed:
+            if s["text"] not in seen_text:
+                seen_text.add(s["text"])
+                clean_uf.append(s)
 
     return {
         "schema_version": "0.2",

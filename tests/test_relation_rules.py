@@ -220,6 +220,126 @@ def test_have_to_bare_declarative_third_person_subject_suppressed() -> None:
     assert env["rules"] == []
 
 
+def test_negated_ref_from_vocab_merge_collision_gets_hedge_checked_not_dropped() -> None:
+    """Regression (dev-125, re-run after the fix above, bench trace
+    archive): once the false-positive-causing "Gambling operators have to
+    pay gambling duties" atom is correctly suppressed, the item still
+    crashed -- a *different*, pre-existing gap. arc_bench.py's vocabulary
+    normalizer can canonicalize two atoms with the same label text but
+    opposite modality (must vs must_not) onto the *same* symbol_id --
+    here, "pay gambling duties" (must) and "pay gambling duties"
+    (must_not) both got symbol_id="must_pay_gambling_duties". atom_to_expr
+    already has a deliberate, correct compensation for exactly this (see
+    the "must_not is already encoded in the symbol_id prefix" comment):
+    it wraps the must_not side in not_ref(sid) instead of minting a
+    separate id. But emit_rule_for's dispatch only recognised a bare
+    "ref" op at the top level -- a bare "not" fell through every branch
+    and was silently dropped, so "Customers do not pay duty" (the one
+    piece of evidence that actually supports gold="no") never became a
+    rule at all, and the module ended up completely empty (a hard
+    "empty policy unit" schema-validation crash, since nothing else in
+    the evidence survived either).
+    """
+    text_operators = (
+        "Gambling operators (for example, betting shops and websites, "
+        "casinos or slot machine owners) have to pay gambling duties on "
+        "profits they make from gambling."
+    )
+    text_customers = (
+        "Customers do not pay duty on their stake (what they bet or pay "
+        "to play) or winnings."
+    )
+    trees1 = process_text(text_operators)
+    jobs1 = trees_to_llm_jobs(trees1)
+    trees2 = process_text(text_customers)
+    jobs2 = trees_to_llm_jobs(trees2)
+    assert len(jobs1) == 1 and len(jobs2) == 1
+
+    # Simulate the vocab-merge collision directly: both atoms explicitly
+    # carry the *same* symbol_id despite opposite modality, exactly as
+    # arc_bench.py's _normalize_vocabulary can produce.
+    answers1 = {
+        jobs1[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "pay gambling duties", "modality": "must", "symbol_id": "must_pay_gambling_duties", "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    answers2 = {
+        jobs2[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "pay gambling duties", "modality": "must_not", "symbol_id": "must_pay_gambling_duties", "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+
+    # Compose the customers sentence alone: the operators atom is suppressed
+    # by the hedge check either way, so isolating the customers sentence
+    # directly tests whether its not_ref(...) survives emit_rule_for.
+    env = compose_envelope_from_trees(
+        trees=trees2, answers=answers2, jobs=jobs2,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert "must_pay_gambling_duties" in decl_ids
+    assert len(env["rules"]) == 1
+    consequent = env["rules"][0]["assertion"]["consequent"]
+    assert consequent == {"op": "not", "arg": {"op": "ref", "symbol_id": "must_pay_gambling_duties"}}
+
+
+def test_fully_suppressed_module_reports_unsupported_instead_of_crashing() -> None:
+    """Regression (dev-216, re-run after the fix above, bench trace
+    archive): once the false-positive-causing action ref is correctly
+    dropped from the root-level mixed conjunction (see the fix above) and
+    nothing else in this short, single-sentence evidence span survives,
+    the composed envelope had zero declarations, zero rules, zero
+    unsupported_fragments and zero ambiguities -- which PolicyUnitEnvelope
+    correctly rejects ("empty policy unit must explicitly report ambiguity
+    or unsupported content"), turning a safe, working-as-intended
+    suppression into a hard Phase-1 crash instead of a graceful abstain.
+    The suppression itself needs to be reported as the reason the module
+    is empty, but only when it actually is the *only* reason -- a
+    suppression alongside other surviving rules should stay unreported
+    (see test_root_level_condition_action_conjunction_not_flattened_
+    unconditionally above, which asserts on rules directly and would
+    catch unsupported_fragments changing shape unexpectedly there too).
+    """
+    text = (
+        "Anything posted or couriered to you from another country goes "
+        "through customs to check it is not banned or restricted and you "
+        "pay the right tax and duty on it."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+
+    answers = {}
+    for j in jobs:
+        answers[j["id"]] = {
+            "kind": "condition", "condition": {"label": "placeholder", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        }
+    tax_jid = next(j["id"] for j in jobs if j["clause"] == "you pay the right tax")
+    answers[tax_jid] = {
+        "kind": "action", "condition": None,
+        "action": {"label": "pay tax", "modality": "must", "symbol_id": None, "group": None},
+        "relation": None, "declarations": [], "expr": None, "unsupported": None,
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+    assert env["declarations"] == []
+    assert env["rules"] == []
+    # The module is legitimately empty (nothing survived), but that must
+    # be *explained*, not silently returned -- PolicyUnitEnvelope's own
+    # validator requires this, and this is exactly the shape it checks.
+    assert len(env["unsupported_fragments"]) == 1
+    assert env["unsupported_fragments"][0]["text"] == text
+    from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
+    PolicyUnitEnvelope.model_validate(env)
+
+
 def test_root_level_condition_action_conjunction_not_flattened_unconditionally() -> None:
     """Regression (dev-216, bench trace archive): "X, and you Y" joined by
     a bare "and" (no if/when) compiles to a flat conjunction node. Treating
