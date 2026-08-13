@@ -643,6 +643,22 @@ def compose_envelope_from_trees(
             return ref(sid)
         return None
 
+    def _plain_ref_symbol(e: dict) -> str | None:
+        """symbol_id of a bare ref(...) or not_ref(...) Expr, else None.
+
+        Used by the conjunction/list branch below to tell a plain fact
+        reference apart from a compound sub-expression (implies/and/or) --
+        only plain refs are candidates for the mixed condition+action
+        check, since a compound child already carries its own structure.
+        """
+        if not isinstance(e, dict):
+            return None
+        if e.get("op") == "ref":
+            return e.get("symbol_id")
+        if e.get("op") == "not" and isinstance(e.get("arg"), dict) and e["arg"].get("op") == "ref":
+            return e["arg"].get("symbol_id")
+        return None
+
     def gather_expr(t_idx: int, node: Any, path: str, role_hint: str = "root") -> dict | None:
         if node.is_leaf():
             ans = leaf_answer(t_idx, path)
@@ -713,6 +729,54 @@ def compose_envelope_from_trees(
             # is worse than occasionally being too strict on a genuinely
             # disjunctive colon-list (rarer, and usually phrased with an
             # explicit "or" instead, which routes to build_disjunction).
+            #
+            # But a flat AND that mixes a condition-shaped sibling with an
+            # action/outcome-shaped sibling, *at the root* (role_hint ==
+            # "root" -- i.e. this conjunction is not itself already sitting
+            # inside a real antecedent/consequent pair), almost always
+            # encodes an implicit "if X, you Y" that nothing upstream
+            # marked as antecedent/consequent -- the clauses only share a
+            # parent "and" (dev-216: "...check it is not banned or
+            # restricted and you pay the right tax..." -> flattening keeps
+            # must_pay_tax's ref in the AND, and emit_rule_for's per-arg
+            # recursion then treats it exactly like a bare, unconditional
+            # standalone action leaf and grants it no matter what -- a
+            # verified false positive). Restricting to role_hint == "root"
+            # matters: the *same* mix of condition-shaped and action-
+            # shaped refs is completely normal and correct inside an
+            # already-guarded consequent (e.g. "NOT consulted -> unfair
+            # dismissal AND may go to tribunal" -- both conjuncts are
+            # correctly gated by the real antecedent already; dropping the
+            # action ref there was a regression this restriction avoids --
+            # confirmed against dev-111/144/162/176/188/194/209 in the
+            # bench trace archive, which all rely on exactly this shape).
+            #
+            # We don't have enough information to know the sibling
+            # condition is really *this* action's guard (and a weak/near-
+            # universal condition wouldn't buy real soundness even if we
+            # guessed right), so -- consistent with the hedge-
+            # cue policy in emit_rule_for below -- drop the action ref(s)
+            # from the flat AND rather than either granting them
+            # unconditionally or inventing a guard we can't stand behind.
+            # The symbol stays a declaration only; Phase 3 abstains instead
+            # of proving a grant the evidence didn't actually establish as
+            # unconditional. Conjunctions of only conditions, or only
+            # actions (genuine standalone multi-part grants), are
+            # untouched.
+            action_sids = {
+                sid for e in child_exprs
+                if (sid := _plain_ref_symbol(e)) and sid in action_symbol_ids
+            }
+            has_condition_sibling = any(
+                _plain_ref_symbol(e) not in action_sids for e in child_exprs
+            )
+            if role_hint == "root" and action_sids and has_condition_sibling:
+                child_exprs = [
+                    e for e in child_exprs
+                    if _plain_ref_symbol(e) not in action_sids
+                ]
+                if not child_exprs:
+                    return None
             return {"op": "and", "args": child_exprs}
         if node.type == "elaboration":
             return child_exprs[-1]
@@ -788,7 +852,10 @@ def compose_envelope_from_trees(
                     w in surface_l for w in ("if ", "when ", "unless ", "only ", "before ")
                 ):
                     looks_conditional = True
-                if not looks_conditional and re.search(r"\b(must|should|shall|needs? to)\b", surface_l):
+                if not looks_conditional and re.search(
+                    r"\b(must|should|shall|needs?\s+to|has\s+to|have\s+to|had\s+to)\b",
+                    surface_l,
+                ):
                     # Bare declarative "SUBJECT must/should/shall VERB." with
                     # no if/when/colon-list at all (dev-104: "Passenger
                     # vessels operating on inland waters ... must follow
@@ -804,6 +871,12 @@ def compose_envelope_from_trees(
                     # is a third-person category description instead is far
                     # more likely restrictive/definitional than a blanket
                     # grant, so treat it the same as an explicit hedge cue.
+                    # "have to"/"has to"/"had to" are the same deontic
+                    # obligation as "must" (dev-125: "Gambling operators
+                    # ... have to pay gambling duties" was missed by the
+                    # must|should|shall|need-to alternation and slipped
+                    # through as an unconditional TRUE->must_pay_gambling_
+                    # duties rule -- a verified false positive).
                     subject_is_reader = bool(
                         re.match(r"^\s*(you|your|we|i|there|it)\b", surface_l)
                     )

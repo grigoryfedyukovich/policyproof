@@ -185,6 +185,157 @@ def test_dangling_colon_list_head_does_not_compose_an_unconditional_rule() -> No
         assert consequent.get("symbol_id") != "may_get_reduced_rate"
 
 
+def test_have_to_bare_declarative_third_person_subject_suppressed() -> None:
+    """Regression (dev-125, bench trace archive): "have to"/"has to" is the
+    same deontic obligation as "must", but the bare-declarative hedge check
+    only recognised must|should|shall|need(s) to -- so a third-person-
+    subject sentence phrased with "have to" slipped past it and was
+    compiled as an unconditional "WHEN TRUE ASSERT TRUE IMPLIES
+    must_pay_gambling_duties" rule, true no matter what the scenario says
+    (a verified false positive: gold was "no" -- the scenario's subject was
+    not a gambling operator).
+    """
+    text = (
+        "Gambling operators (for example, betting shops and websites, "
+        "casinos or slot machine owners) have to pay gambling duties on "
+        "profits they make from gambling."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 1 and jobs[0]["role"] == "root"
+
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "pay gambling duties", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert "must_pay_gambling_duties" not in decl_ids
+    assert env["rules"] == []
+
+
+def test_root_level_condition_action_conjunction_not_flattened_unconditionally() -> None:
+    """Regression (dev-216, bench trace archive): "X, and you Y" joined by
+    a bare "and" (no if/when) compiles to a flat conjunction node. Treating
+    that conjunction as "AND of independent facts" (the normal, correct
+    reading for e.g. a checklist "must show A, and B") let an action ref
+    that's really only *implicitly* conditional on its sibling escape as
+    an unconditional "WHEN TRUE ASSERT TRUE IMPLIES must_pay_tax" rule --
+    true regardless of any scenario fact (a verified false positive; gold
+    was "no").
+
+    We can't safely guess the sibling condition is really this action's
+    guard (it's often only weakly/incidentally related), so the action ref
+    is dropped from the flat AND instead -- the symbol stays a declaration
+    only, and Phase 3 abstains rather than proving an unconditional grant
+    the evidence never actually established.
+    """
+    text = (
+        "Anything posted or couriered to you from another country goes "
+        "through customs to check it is not banned or restricted and you "
+        "pay the right tax and duty on it."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    roles = {j["id"]: j["role"] for j in jobs}
+    assert set(roles.values()) == {"conjunct"}
+
+    answers = {}
+    for jid in roles:
+        answers[jid] = {
+            "kind": "condition", "condition": {"label": "placeholder", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        }
+    # Overwrite the "you pay the right tax" conjunct with its real action answer.
+    tax_jid = next(jid for jid, j in ((j["id"], j) for j in jobs) if j["clause"] == "you pay the right tax")
+    answers[tax_jid] = {
+        "kind": "action", "condition": None,
+        "action": {"label": "pay tax", "modality": "must", "symbol_id": None, "group": None},
+        "relation": None, "declarations": [], "expr": None, "unsupported": None,
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert "must_pay_tax" not in decl_ids
+    for rule in env["rules"]:
+        assert rule["assertion"].get("consequent", {}).get("symbol_id") != "must_pay_tax"
+
+
+def test_action_inside_already_guarded_consequent_conjunction_is_kept() -> None:
+    """Negative case for the dev-216 fix above (regression check against
+    dev-111 in the bench trace archive, which hits the same underlying
+    shape -- a genuine implication whose consequent conjunction mixes a
+    condition-shaped ref and an action-shaped ref): this is completely
+    normal and correct when the conjunction is already the consequent of a
+    real antecedent -- "if you don't consult employees, [it's unfair] AND
+    [you may be taken to tribunal]" is properly guarded by the "if"
+    already. The dev-216 fix must only apply to a *root-level*, ungoverned
+    conjunction (role_hint == "root"); applying it inside an already-
+    guarded consequent silently dropped a legitimate, correctly-
+    conditioned action ref -- an initial version of the fix did exactly
+    this (caught by replaying dev-111's real evidence+LLM-answers from the
+    bench trace archive) and was fixed by adding the role_hint == "root"
+    restriction, which this test locks in.
+    """
+    text = (
+        "If you do not consult employees, the redundancies are unfair and "
+        "you may be taken to a tribunal."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    role_by_clause = {j["clause"]: j["role"] for j in jobs}
+    assert role_by_clause.get("you do not consult employees") == "antecedent"
+
+    def ans(kind, **kw):
+        base = {
+            "kind": kind, "condition": None, "action": None, "relation": None,
+            "declarations": [], "expr": None, "unsupported": None,
+        }
+        base.update(kw)
+        return base
+
+    answers = {}
+    for j in jobs:
+        c = j["clause"]
+        if "not consult employees" in c:
+            answers[j["id"]] = ans("condition", condition={"label": "consult employees", "polarity": "negative", "symbol_id": None, "group": None})
+        elif "unfair" in c:
+            answers[j["id"]] = ans("condition", condition={"label": "redundancies made are unfair", "polarity": "positive", "symbol_id": None, "group": None})
+        elif "tribunal" in c:
+            answers[j["id"]] = ans("action", action={"label": "be taken to an employment tribunal", "modality": "may", "symbol_id": None, "group": None})
+        else:
+            answers[j["id"]] = ans("condition", condition={"label": "placeholder", "polarity": "positive", "symbol_id": None, "group": None})
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    # The action ref must survive -- it's already properly guarded by the
+    # real "if you do not consult" antecedent, unlike the dev-216 case.
+    assert "may_be_taken_to_an_employment_tribunal" in decl_ids
+    found = False
+    for rule in env["rules"]:
+        assertion = rule["assertion"]
+        if assertion.get("op") != "implies":
+            continue
+        cons = assertion.get("consequent") or {}
+        if cons.get("op") == "and":
+            sids = {a.get("symbol_id") for a in cons.get("args", [])}
+            if "may_be_taken_to_an_employment_tribunal" in sids:
+                found = True
+    assert found, "the tribunal action must remain inside the guarded consequent, not be stripped out"
+
+
 def test_modal_only_if_produces_necessity_not_a_false_positive() -> None:
     """End-to-end reproduction of a real dev-19 false positive: "You can only
     make a new claim for Housing Benefit if [housing-status conditions]"
