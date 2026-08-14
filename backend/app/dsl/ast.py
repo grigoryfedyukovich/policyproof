@@ -460,6 +460,11 @@ class GroupMember(FrozenModel):
 
     member_id: str
     values: tuple[tuple[str, bool], ...] = ()
+    # Optional free-text note the scenario compiler sometimes attaches when
+    # documenting an inferred/synthetic member. Harmless; ignored by the
+    # solver. Added so extra="forbid" does not reject otherwise-valid
+    # group_instantiations that include a brief explanation.
+    text: str | None = None
 
     @model_validator(mode="after")
     def values_valid(self) -> GroupMember:

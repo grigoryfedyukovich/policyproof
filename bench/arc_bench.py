@@ -961,6 +961,10 @@ def build_premise_prompt() -> str:
         "  • \"I want to change the surname\" does NOT establish has_consent,",
         "    may_change_surname, or may_apply_to_court.",
         "  • Unknown / unmentioned symbols stay out of the premise entirely.",
+        "  • Silently normalize / ignore minor grammatical noise in the",
+        "    scenario text (typos, subject-verb agreement slips like",
+        "    \"am been\" for \"have been\"). Do not refuse or leave the",
+        "    premise empty solely because of minor grammar errors.",
         "",
         "WRONG:",
         '  scenario: \"I am a guardian. I want to change his surname.\"',
@@ -993,6 +997,12 @@ def build_premise_prompt() -> str:
         "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
         "",
         render_unsupported_fragment_card(),
+        "",
+        "NEGATIVE EXAMPLES — do not do these:",
+        "  • Do not echo INPUT fields (scenario, policy_vocabulary, …) back.",
+        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
+        "  • Do not return a PolicyModule-shaped envelope (declarations/formula).",
+        "  • Return premise / group_instantiations / … at the TOP LEVEL, nothing else.",
         "",
         "Return ONLY the JSON object — no prose, no stage notes.",
     ])
@@ -1144,6 +1154,19 @@ def build_question_prompt() -> str:
         "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
         "",
         render_unsupported_fragment_card(),
+        "",
+        "NEGATIVE EXAMPLES — do not do these:",
+        "  • Do not echo INPUT fields (question, outcome_candidates, …) back.",
+        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
+        "  • Do not return a PolicyModule-shaped envelope (declarations/formula).",
+        "  • Return matched / conclusion / … at the TOP LEVEL, nothing else.",
+        "",
+        "WEAK / TANGENTIAL EVIDENCE:",
+        "  If the only surviving outcome candidate is lexically adjacent but",
+        "  substantively different from what the question asks (e.g. a question",
+        "  about \"annual investment allowance\" vs a candidate about \"owned",
+        "  before use in business\"), return matched=false. Prefer abstain over",
+        "  a forced near-miss match.",
         "",
         "Return ONLY the JSON object — no prose, no stage notes.",
     ])
@@ -1464,6 +1487,14 @@ def _raw_call(
     return content
 
 
+# Common op-name aliases models invent for Expr nodes. Keys are wrong names;
+# values are the canonical ExprOp token. Applied to node["op"] before the
+# field-alias pass in _normalize_expr_dict. Seeded only from observed typos
+# (do not invent synonyms the model has never produced).
+_EXPR_OP_ALIASES: dict[str, str] = {
+    "boolean_not": "not",  # confirmed on syllo-0
+}
+
 # Common field-name aliases models invent for Expr nodes. Keys are wrong names;
 # values are the canonical AST field. Applied recursively before validation.
 _EXPR_FIELD_ALIASES: dict[str, str] = {
@@ -1500,6 +1531,10 @@ def _normalize_expr_dict(node: Any) -> None:
     """Recursively patch Expr-shaped dicts to match ast.Expr field names."""
     if not isinstance(node, dict):
         return
+    # Normalize invented op names before field aliases (aliases key off op).
+    raw_op = node.get("op")
+    if isinstance(raw_op, str) and raw_op in _EXPR_OP_ALIASES:
+        node["op"] = _EXPR_OP_ALIASES[raw_op]
     op = node.get("op")
 
     # Rename known alias keys → canonical, without clobbering an existing field.
@@ -1542,6 +1577,239 @@ def _normalize_expr_dict(node: Any) -> None:
     if isinstance(args, list):
         for item in args:
             _normalize_expr_dict(item)
+
+
+# Top-level fields allowed on Phase 2 bench envelopes (used to strip stray keys).
+_BENCH_PREMISE_ENVELOPE_FIELDS = frozenset({
+    "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+    "premise", "group_instantiations", "ambiguities", "unsupported_fragments",
+})
+_BENCH_QUESTION_ENVELOPE_FIELDS = frozenset({
+    "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+    "question_kind", "matched", "conclusion", "ambiguities", "unsupported_fragments",
+})
+
+
+def _coerce_phase2_envelope(
+    raw_dict: dict[str, Any],
+    *,
+    kind: str,
+) -> dict[str, Any]:
+    """Deterministic shape repairs for known Phase-2 LLM response quirks.
+
+    Applied before schema validation. Does not call an LLM. Handles:
+      1. Answer nested under an invented top-level "result" key (echo-INPUT pattern).
+      2. Bare boolean where a premise/conclusion Expr is required.
+      3. Stray unrecognized top-level keys (strip rather than reject).
+    """
+    if not isinstance(raw_dict, dict):
+        return raw_dict
+
+    # 1. Lift nested "result" if it looks like the real envelope payload.
+    result = raw_dict.get("result")
+    if isinstance(result, dict):
+        expected = (
+            ("premise",) if kind == "premise"
+            else ("conclusion", "matched")
+        )
+        if any(k in result for k in expected) and not any(k in raw_dict for k in expected):
+            promoted = dict(result)
+            for id_key in (
+                "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+            ):
+                if id_key in raw_dict and id_key not in promoted:
+                    promoted[id_key] = raw_dict[id_key]
+            raw_dict = promoted
+
+    # 2. Bare boolean → wrap as Expr bool node under the expected field.
+    if kind == "premise":
+        if isinstance(raw_dict.get("premise"), bool):
+            raw_dict["premise"] = {"op": "bool", "bool_value": raw_dict["premise"]}
+        elif "premise" not in raw_dict:
+            if isinstance(raw_dict.get("bool_value"), bool) and raw_dict.get("op") == "bool":
+                expr = {k: raw_dict.pop(k) for k in list(raw_dict.keys())
+                        if k in ("op", "bool_value", "symbol_id", "arg", "args",
+                                 "left", "right", "antecedent", "consequent")}
+                if expr:
+                    raw_dict["premise"] = expr
+            elif set(raw_dict.keys()) <= {
+                "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+                "value", "answer", "bool", "bool_value",
+            }:
+                for k in ("value", "answer", "bool", "bool_value"):
+                    if isinstance(raw_dict.get(k), bool):
+                        raw_dict["premise"] = {"op": "bool", "bool_value": raw_dict.pop(k)}
+                        break
+
+    if kind == "question":
+        if isinstance(raw_dict.get("conclusion"), bool):
+            raw_dict["conclusion"] = {
+                "op": "bool", "bool_value": raw_dict["conclusion"],
+            }
+
+    # 3. Strip unrecognized top-level keys (narrow: Phase-2 envelopes only).
+    allowed = (
+        _BENCH_PREMISE_ENVELOPE_FIELDS if kind == "premise"
+        else _BENCH_QUESTION_ENVELOPE_FIELDS
+    )
+    for key in list(raw_dict.keys()):
+        if key not in allowed:
+            raw_dict.pop(key)
+
+    return raw_dict
+
+
+def _filter_vocabulary_for_text(
+    vocab: dict[str, Any],
+    text: str,
+    *,
+    always_keep_groups: bool = True,
+) -> dict[str, Any]:
+    """Drop vocabulary symbols that share no content tokens with `text`.
+
+    Reuses the Phase-2b lexical-overlap heuristic (_label_tokens /
+    _symbol_tokens / _expand_question_tokens) so we don't invent a second
+    relevance measure. Always keeps groups (small, needed for STAGE 4B).
+    If filtering would remove *everything*, return the original vocab
+    unchanged so the model still has something to work with.
+    """
+    if not text or not vocab:
+        return vocab
+    q_toks = _expand_question_tokens(text)
+    if not q_toks:
+        return vocab
+
+    symbols = list(vocab.get("symbols") or [])
+    kept_symbols = []
+    for sym in symbols:
+        sid = sym.get("symbol_id") or ""
+        name = sym.get("name") or ""
+        stoks = _symbol_tokens(sid, name)
+        for alias in sym.get("aliases") or []:
+            stoks |= _label_tokens(str(alias))
+        if q_toks & stoks:
+            kept_symbols.append(sym)
+
+    if not kept_symbols and symbols:
+        return vocab
+
+    out = dict(vocab)
+    out["symbols"] = kept_symbols
+    if not always_keep_groups:
+        out["groups"] = list(vocab.get("groups") or [])
+    return out
+
+
+def _wrap_non_dict_phase2_response(raw: Any) -> dict[str, Any]:
+    """Wrap a non-dict Phase-2 response so it still flows into the normal
+    validate/repair path instead of aborting unrepaired.
+
+    Observed shape (dev-230-style): the whole response is a bare `true`/
+    `false` (or some other non-object JSON value) rather than an envelope
+    object. Wrapping it as `{"_raw_value": raw}` guarantees the subsequent
+    `_BenchPremiseEnvelope`/`_BenchQuestionEnvelope` validation fails with a
+    clear "field required" style error (since none of the required fields
+    are present) and falls into the existing repair-pass except block --
+    with the actual raw value still visible to the repair prompt under
+    "_raw_value", rather than silently discarded. "_raw_value" is never a
+    real envelope field, so `_coerce_phase2_envelope`'s stray-key stripping
+    would otherwise just delete it -- callers should NOT run it through
+    `_coerce_phase2_envelope` before validation for that reason (see call
+    sites: the dict branch normalizes/coerces, the non-dict branch here
+    does not).
+    """
+    return {"_raw_value": raw}
+
+
+def _cap_outcome_candidate_rules(
+    rules_by_candidate: dict[str, list[str]],
+    *,
+    max_candidates: int = 12,
+    question_text: str = "",
+) -> dict[str, list[str]]:
+    """Bound candidate *count* (rules-per-candidate already capped at 3).
+
+    `infer_outcome_symbols` returns candidates in module declaration order,
+    which has no relationship to relevance for the current question -- for
+    a large module (this is the dev-238 timeout shape: ~48 symbols) a blind
+    positional truncation can just as easily drop the one candidate that
+    actually matters as keep it. When `question_text` is given, prioritize
+    candidates whose symbol_id or rendered rule text shares a token with the
+    question (same lexical-overlap approach as `_filter_vocabulary_for_text`
+    / the Phase-2b matching heuristic), keeping the rest in their original
+    order as filler if there's room left. Falls back to plain positional
+    truncation when no question text is given or nothing overlaps at all --
+    never raise, never drop everything.
+    """
+    if len(rules_by_candidate) <= max_candidates:
+        return rules_by_candidate
+
+    items = list(rules_by_candidate.items())
+    q_toks = _expand_question_tokens(question_text) if question_text else frozenset()
+    if not q_toks:
+        return dict(items[:max_candidates])
+
+    def _overlap(entry: tuple[str, list[str]]) -> int:
+        sid, rule_lines = entry
+        toks = set(_symbol_tokens(sid))
+        for line in rule_lines:
+            toks |= _label_tokens(line)
+        return len(q_toks & toks)
+
+    scored = [(_overlap(entry), idx, entry) for idx, entry in enumerate(items)]
+    # Highest overlap first; original declaration order as tiebreaker so
+    # candidates with equal (including zero) relevance don't get reshuffled.
+    scored.sort(key=lambda t: (-t[0], t[1]))
+    if scored[0][0] == 0:
+        # Nothing overlaps the question at all -- relevance ranking would be
+        # noise, not signal. Fall back to plain positional truncation.
+        return dict(items[:max_candidates])
+    return dict(entry for _, _, entry in scored[:max_candidates])
+
+
+def build_phase2_repair_prompt(*, kind: str) -> str:
+    """Shared Phase-2 repair prompt for premise (2a) or question (2b) envelopes."""
+    if kind == "premise":
+        role = "scenario compiler"
+        target = "premise Expr envelope"
+        shape = (
+            '{"schema_version","translator_id","policy_model_id",'
+            '"policy_semantic_hash","premise","group_instantiations",'
+            '"ambiguities","unsupported_fragments"}'
+        )
+        field_hint = "premise"
+    else:
+        role = "question compiler"
+        target = "conclusion Expr envelope"
+        shape = (
+            '{"schema_version","translator_id","policy_model_id",'
+            '"policy_semantic_hash","question_kind","matched","conclusion",'
+            '"ambiguities","unsupported_fragments"}'
+        )
+        field_hint = "conclusion / matched"
+
+    return "\n".join([
+        f"You are a {role} repairer. You receive:",
+        f"  1. original_text — the source scenario or question paragraph",
+        f"  2. candidate_envelope — an invalid {target} JSON from a prior attempt",
+        "  3. validation_error — why the candidate failed schema validation",
+        "",
+        f"Return a corrected {target} that satisfies the schema.",
+        "",
+        "Rules:",
+        "  • Copy translator_id, policy_model_id, policy_semantic_hash from the",
+        "    candidate (or from INPUT identity fields) when present.",
+        f"  • Put {field_hint} at the TOP LEVEL — do not nest under \"result\"",
+        "    or any other key.",
+        "  • Do not echo INPUT fields (scenario/question/policy_vocabulary/…)",
+        "    back into the response.",
+        "  • Do not return a PolicyModule shape (declarations / formula / rules).",
+        f"  • Emit exactly: {shape}",
+        "  • Return ONLY the JSON object — no prose, no markdown.",
+        "",
+        "INPUT is a JSON object with keys original_text, candidate_envelope,",
+        "and validation_error.",
+    ])
 
 
 # Allowed top-level fields on formalize IR objects (ast.Rule / decls / fragments).
@@ -1678,6 +1946,9 @@ def _normalize_raw(raw: dict[str, Any], fallback_text: str = "") -> dict[str, An
                 member["member_id"] = member.pop("id")
             if "name" in member and "member_id" not in member:
                 member["member_id"] = member.pop("name")
+            # note → text (optional GroupMember annotation)
+            if "note" in member and "text" not in member:
+                member["text"] = member.pop("note")
             values = member.get("values")
             if isinstance(values, dict):
                 # model gave {"attr": true, ...} instead of [["attr", true], ...]
@@ -3410,25 +3681,36 @@ def _raw_translate_scenario(
         ambiguities: list[dict[str, Any]] = Field(default_factory=list)
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
+    full_vocab = policy_vocabulary(module)
+    filtered_vocab = _filter_vocabulary_for_text(full_vocab, scenario_text)
+
     user_payload = {
         "translator_id":        translator_id,
         "policy_model_id":      module.module_id,
         "policy_semantic_hash": module_semantic_hash(module),
         "scenario":              scenario_text,
-        "policy_vocabulary":     policy_vocabulary(module),
+        "policy_vocabulary":     filtered_vocab,
     }
 
-    content = _raw_call(
-        raw_client,
-        model=model,
-        system_prompt=build_premise_prompt(),
-        user_payload=user_payload,
-        timeout=timeout,
-        trace_label="scenario",
-        run_dir=run_dir,
-        call_counter=call_counter,
-        replay_dir=replay_dir,
-    )
+    def _once() -> str:
+        return _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=build_premise_prompt(),
+            user_payload=user_payload,
+            timeout=timeout,
+            trace_label="scenario",
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
+
+    try:
+        content = _once()
+    except (TimeoutError, OSError, ConnectionError) as exc:
+        # One automatic retry on timeout / transport failure only.
+        err(f"Scenario encoding timed out or failed transport ({exc}); retrying once …")
+        content = _once()
 
     try:
         raw_dict = json.loads(content)
@@ -3436,12 +3718,20 @@ def _raw_translate_scenario(
         err(f"Scenario encoding response is not valid JSON: {exc}")
         raise
 
-    _normalize_raw(raw_dict)
+    if isinstance(raw_dict, dict):
+        _normalize_raw(raw_dict)
+        raw_dict = _coerce_phase2_envelope(raw_dict, kind="premise")
+    else:
+        # e.g. the whole response was a bare `true`/`false` rather than an
+        # envelope object (observed shape: dev-230). Don't give up here --
+        # wrap it so it flows into the normal validate/repair path below
+        # instead of a hard, unrepaired abort. The raw value is preserved
+        # under a marker key so the repair prompt still sees what the model
+        # actually said, not just "everything was missing".
+        err(f"Scenario encoding response is not a JSON object (got {type(raw_dict).__name__}); will attempt repair")
+        raw_dict = _wrap_non_dict_phase2_response(raw_dict)
     bare_fragment = _bare_unsupported_fragment_shape(raw_dict)
     if bare_fragment is not None:
-        # Diagnostic-only -- still raises/aborts exactly as before (see
-        # _bare_unsupported_fragment_shape's docstring for why this must
-        # not synthesize a placeholder premise instead).
         err(
             "Scenario encoding could not match the text to the policy "
             f"vocabulary: {bare_fragment['reason'] or '(no reason given)'}"
@@ -3453,12 +3743,46 @@ def _raw_translate_scenario(
 
     try:
         return _BenchPremiseEnvelope.model_validate_json(content)
-    except ValidationError as exc:
+    except ValidationError as first_exc:
         err("Scenario encoding failed schema validation:")
-        for e in exc.errors():
+        for e in first_exc.errors():
             loc = " → ".join(str(x) for x in e["loc"])
             print(f"    [{loc}]  {e['msg']}")
-        raise
+        # LLM repair fallback (mirrors _raw_formalize_repair).
+        err("Attempting Phase 2a repair pass …")
+        repair_payload = {
+            "original_text": scenario_text,
+            "candidate_envelope": raw_dict,
+            "validation_error": first_exc.errors(),
+        }
+        try:
+            repair_content = _raw_call(
+                raw_client,
+                model=model,
+                system_prompt=build_phase2_repair_prompt(kind="premise"),
+                user_payload=repair_payload,
+                timeout=timeout,
+                trace_label="scenario_repair",
+                run_dir=run_dir,
+                call_counter=call_counter,
+                replay_dir=replay_dir,
+            )
+            repair_dict = json.loads(repair_content)
+            if not isinstance(repair_dict, dict):
+                raise ValueError("repair response is not a JSON object")
+            for k in (
+                "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+            ):
+                if k not in repair_dict or repair_dict[k] in (None, "", []):
+                    repair_dict[k] = raw_dict.get(k) or user_payload.get(k)
+            _normalize_raw(repair_dict)
+            repair_dict = _coerce_phase2_envelope(repair_dict, kind="premise")
+            return _BenchPremiseEnvelope.model_validate_json(
+                json.dumps(repair_dict, ensure_ascii=False)
+            )
+        except Exception as repair_exc:
+            err(f"Scenario repair also failed: {repair_exc}")
+            raise first_exc from repair_exc
 
 
 def _raw_encode_question(
@@ -3492,27 +3816,41 @@ def _raw_encode_question(
         ambiguities: list[dict[str, Any]] = Field(default_factory=list)
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
+    full_vocab = policy_vocabulary(module)
+    filtered_vocab = _filter_vocabulary_for_text(full_vocab, question_text)
+    rules_ctx = _cap_outcome_candidate_rules(
+        outcome_candidate_context(module, outcome_candidates),
+        question_text=question_text,
+    )
+
     user_payload = {
         "translator_id":        translator_id,
         "policy_model_id":      module.module_id,
         "policy_semantic_hash": module_semantic_hash(module),
         "question":              question_text,
         "outcome_candidates":    outcome_candidates,
-        "outcome_candidate_rules": outcome_candidate_context(module, outcome_candidates),
-        "policy_vocabulary":     policy_vocabulary(module),
+        "outcome_candidate_rules": rules_ctx,
+        "policy_vocabulary":     filtered_vocab,
     }
 
-    content = _raw_call(
-        raw_client,
-        model=model,
-        system_prompt=build_question_prompt(),
-        user_payload=user_payload,
-        timeout=timeout,
-        trace_label="question",
-        run_dir=run_dir,
-        call_counter=call_counter,
-        replay_dir=replay_dir,
-    )
+    def _once() -> str:
+        return _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=build_question_prompt(),
+            user_payload=user_payload,
+            timeout=timeout,
+            trace_label="question",
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
+
+    try:
+        content = _once()
+    except (TimeoutError, OSError, ConnectionError) as exc:
+        err(f"Question encoding timed out or failed transport ({exc}); retrying once …")
+        content = _once()
 
     try:
         raw_dict = json.loads(content)
@@ -3520,17 +3858,58 @@ def _raw_encode_question(
         err(f"Question encoding response is not valid JSON: {exc}")
         raise
 
-    _normalize_raw(raw_dict)
+    if isinstance(raw_dict, dict):
+        _normalize_raw(raw_dict)
+        raw_dict = _coerce_phase2_envelope(raw_dict, kind="question")
+    else:
+        # Same rationale as the premise path above (dev-230-style shape) --
+        # wrap and let it flow into validate/repair rather than aborting
+        # unrepaired.
+        err(f"Question encoding response is not a JSON object (got {type(raw_dict).__name__}); will attempt repair")
+        raw_dict = _wrap_non_dict_phase2_response(raw_dict)
     content = json.dumps(raw_dict, ensure_ascii=False)
 
     try:
         return _BenchQuestionEnvelope.model_validate_json(content)
-    except ValidationError as exc:
+    except ValidationError as first_exc:
         err("Question encoding failed schema validation:")
-        for e in exc.errors():
+        for e in first_exc.errors():
             loc = " → ".join(str(x) for x in e["loc"])
             print(f"    [{loc}]  {e['msg']}")
-        raise
+        err("Attempting Phase 2b repair pass …")
+        repair_payload = {
+            "original_text": question_text,
+            "candidate_envelope": raw_dict,
+            "validation_error": first_exc.errors(),
+        }
+        try:
+            repair_content = _raw_call(
+                raw_client,
+                model=model,
+                system_prompt=build_phase2_repair_prompt(kind="question"),
+                user_payload=repair_payload,
+                timeout=timeout,
+                trace_label="question_repair",
+                run_dir=run_dir,
+                call_counter=call_counter,
+                replay_dir=replay_dir,
+            )
+            repair_dict = json.loads(repair_content)
+            if not isinstance(repair_dict, dict):
+                raise ValueError("repair response is not a JSON object")
+            for k in (
+                "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+            ):
+                if k not in repair_dict or repair_dict[k] in (None, "", []):
+                    repair_dict[k] = raw_dict.get(k) or user_payload.get(k)
+            _normalize_raw(repair_dict)
+            repair_dict = _coerce_phase2_envelope(repair_dict, kind="question")
+            return _BenchQuestionEnvelope.model_validate_json(
+                json.dumps(repair_dict, ensure_ascii=False)
+            )
+        except Exception as repair_exc:
+            err(f"Question repair also failed: {repair_exc}")
+            raise first_exc from repair_exc
 
 
 # ── env checks ────────────────────────────────────────────────────────────────
@@ -3596,15 +3975,19 @@ def _emit_deferred_and_exit(item_id: str, reason: str, ground_truth: str) -> Non
     """Print a DEFERRED/abstain verdict for this item and exit cleanly (0).
 
     Used whenever the pipeline cannot reach Phase 3 verification at all --
-    Phase 1 formalization raised, produced no valid module, or produced a
-    module with no inferable outcome symbol. These are legitimate "cannot
-    verify this evidence span" outcomes (most often: the span was a single
-    procedural/non-normative clause, or a condition with nothing in the
-    span that ever governs it), not script bugs -- and should be scored the
-    same way an LLM-reported Phase 2 abstain already is (see the
-    question-encoding abstain branch below), not surfaced as a crash with
-    no verdict at all. Exiting 0 rather than 1 lets a batch runner tell
-    "this item could not be formalized" apart from "the script broke".
+    Phase 1 formalization raised, produced no valid module, produced a
+    module with no inferable outcome symbol, or Phase 2a/2b scenario or
+    question encoding exhausted the repair pass (including a malformed
+    group_instantiations payload) without producing a valid envelope. These
+    are legitimate "cannot verify this evidence span" outcomes (most often:
+    the span was a single procedural/non-normative clause, a condition with
+    nothing in the span that ever governs it, or a Phase 2 response the
+    repair pass still couldn't coerce into schema), not script bugs -- and
+    should be scored the same way an LLM-reported Phase 2 abstain already is
+    (see the question-encoding abstain branch below), not surfaced as a
+    crash with no verdict at all. Exiting 0 rather than 1 lets a batch
+    runner tell "this item could not be formalized" apart from "the script
+    broke".
     """
     err(reason)
     print()
@@ -3851,6 +4234,7 @@ def main() -> None:
     print()
 
     proposal_id = str(uuid.uuid4())
+    from pydantic import ValidationError  # noqa: PLC0415
     try:
         if args.formalize_mode == "preprocess":
             print("  Preprocess mode: split → per-clause LLM → compose …")
@@ -3911,7 +4295,7 @@ def main() -> None:
                 call_counter=call_counter,
                 replay_dir=replay_dir,
             )
-    except Exception as exc:
+    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError) as exc:
         gt = ""
         if answers and not item.get("not_answerable"):
             gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
@@ -3953,10 +4337,16 @@ def main() -> None:
     overrides = find_unconditional_overrides(
         [rule.model_dump(mode="json") for rule in module.rules]
     )
-    for item in overrides:
-        cond_ids = ", ".join(item["conditional_rule_ids"])
-        uncond_ids = ", ".join(item["unconditional_rule_ids"])
-        if item["shape"] == "redundant":
+    for override in overrides:
+        # NOTE: was `for item in overrides:` -- `item` is the benchmark
+        # item dict used for the rest of main() (scenario_text = item[...]
+        # right after Phase 1 finishes), so reusing that name here silently
+        # shadowed it for every subsequent line once this loop ran even
+        # once, crashing with KeyError('scenario') on any item that has an
+        # UNCONDITIONAL_OVERRIDE warning. Renamed; no other behavior change.
+        cond_ids = ", ".join(override["conditional_rule_ids"])
+        uncond_ids = ", ".join(override["unconditional_rule_ids"])
+        if override["shape"] == "redundant":
             detail = (
                 f"already forced by {uncond_ids} regardless — {cond_ids}'s "
                 f"condition never actually matters"
@@ -3967,7 +4357,7 @@ def main() -> None:
                 f"would apply — {cond_ids}'s condition is being silently "
                 f"pinned rather than left to the scenario"
             )
-        warn(f"[UNCONDITIONAL_OVERRIDE] {item['symbol_id']}: {detail}")
+        warn(f"[UNCONDITIONAL_OVERRIDE] {override['symbol_id']}: {detail}")
 
     if module.declarations:
         subheader("Declarations")
@@ -4046,9 +4436,15 @@ def main() -> None:
             call_counter=call_counter,
             replay_dir=replay_dir,
         )
-    except Exception as exc:
-        err(f"Scenario encoding failed: {exc}")
-        sys.exit(1)
+    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError) as exc:
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item,
+            f"Scenario encoding failed: {exc}",
+            gt,
+        )
 
     for uf in premise_envelope.unsupported_fragments:
         warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
@@ -4070,7 +4466,14 @@ def main() -> None:
             for e in exc.errors():
                 loc = " → ".join(str(x) for x in e["loc"])
                 print(f"    [{loc}]  {e['msg']}")
-            sys.exit(1)
+            gt = ""
+            if answers and not item.get("not_answerable"):
+                gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+            _emit_deferred_and_exit(
+                args.item,
+                f"Scenario group_instantiations failed schema validation: {exc}",
+                gt,
+            )
         for gi in group_instantiations:
             if gi.members:
                 detail = f"{len(gi.members)} member(s): " + ", ".join(
@@ -4102,9 +4505,15 @@ def main() -> None:
             call_counter=call_counter,
             replay_dir=replay_dir,
         )
-    except Exception as exc:
-        err(f"Question encoding failed: {exc}")
-        sys.exit(1)
+    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError) as exc:
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item,
+            f"Question encoding failed: {exc}",
+            gt,
+        )
 
     for uf in question_envelope.unsupported_fragments:
         warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
