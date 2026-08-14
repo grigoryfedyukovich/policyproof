@@ -2439,33 +2439,32 @@ def _subject_markers(label: str) -> frozenset:
     return frozenset(m for m in _DISTINCT_SUBJECT_MARKERS if f" {m} " in low or low.startswith(f"{m} ") or low.rstrip().endswith(f" {m}"))
 
 
-# Words that flag a label as being about a DIFFERENT DEGREE/AMOUNT of the
-# same underlying action, not the same fact reworded. "pay VAT" and "pay
-# reduced VAT" share every other token ("pay", "vat"), so token-Jaccard on
-# just those two labels scores 0.667 -- well above the 0.5 in-batch merge
-# threshold -- and _cluster() below collapsed them onto one symbol.
-# Confirmed on dev-119 (bench trace archive): the merged symbol then made
-# "if you're over 60 [you pay a REDUCED rate], you must_not_pay_vat" --
-# asserting a full exemption for a fact that was actually only a partial
-# discount, a genuine soundness bug (not merely a display issue -- the
-# same wrong symbol_id reaches Z3). Unlike _DISTINCT_SUBJECT_MARKERS
-# (different *people*), this is about different *amounts* of the same
-# obligation -- "reduced" doesn't reword "pay VAT", it changes what's
-# being asserted. _cluster() refuses to merge two items whose labels
-# mention different sets of these markers, same mechanism as the subject
-# guard above.
-_DISTINCT_DEGREE_MARKERS = frozenset({
-    "reduced", "partial", "part", "full", "half", "double", "increased",
-    "decreased", "lower", "higher", "additional", "extra", "minimum",
-    "maximum", "backdated", "advance", "interim", "temporary",
-    "provisional", "standard rate", "zero rate", "zero-rated", "discounted",
-})
-
-
-def _degree_markers(label: str) -> frozenset:
-    """Which _DISTINCT_DEGREE_MARKERS phrases appear in this raw label."""
-    low = f" {(label or '').lower()} "
-    return frozenset(m for m in _DISTINCT_DEGREE_MARKERS if f" {m} " in low or low.startswith(f"{m} ") or low.rstrip().endswith(f" {m}"))
+# NOTE: degree/amount used to have its own phrase-list guard here
+# (_DISTINCT_DEGREE_MARKERS / _degree_markers, added for dev-119: "pay
+# VAT" and "pay reduced VAT" share every other token, scoring 0.667
+# token-Jaccard -- above the 0.5 merge threshold -- and _cluster() below
+# collapsed them onto one symbol, asserting a full VAT exemption for what
+# was actually only a partial discount, a genuine soundness bug since the
+# wrong symbol_id reaches Z3). That list has been retired and folded into
+# the general _DISTINGUISHING_MODIFIER_TOKENS / _token_diff_distinguishes
+# mechanism below: every degree word it named ("reduced", "partial",
+# "full", "half", "double", "increased", "decreased", "lower", "higher",
+# "additional", "extra", "minimum", "maximum", "discounted", "part") is
+# now a plain member of that token set, and its temporal cousins
+# ("backdated", "advance", "interim", "temporary", "provisional") already
+# lived there too. Its two multi-word entries ("standard rate", "zero
+# rate"/"zero-rated") aren't literal single tokens, but their meaningful
+# component words ("standard", "zero") are members, and the tokenizer
+# below splits the hyphen in "zero-rated" into "zero" + "rated" anyway --
+# so a label pair differing only on "standard rate" vs "zero rate" still
+# has a distinguishing token in the symmetric diff. Confirmed this
+# subsumption doesn't regress the degree regression tests before
+# retiring the list (see test_arc_bench_vocab.py). Kept separate:
+# _DISTINCT_SUBJECT_MARKERS above, and the action-modality/
+# condition-polarity guard further down -- neither is a "modifier word"
+# in this sense (one names WHO the fact is about, the other is a
+# structured field, not a token), so folding them into this list would be
+# a bad unification rather than a clean one.
 
 
 def _label_tokens(label: str) -> frozenset:
@@ -2479,6 +2478,110 @@ def _token_jaccard(a: frozenset, b: frozenset) -> float:
     inter = len(a & b)
     union = len(a | b)
     return inter / union if union else 0.0
+
+
+# Tokens that, when present in one label but not the other (token-level
+# symmetric difference), mean the two labels assert different facts even
+# if Jaccard is high. This is the general rule O recommended in place of
+# enumerating a new phrase list per crash: covers temporal qualifiers and
+# degree/amount words (this set is the superset that _DISTINCT_DEGREE_
+# MARKERS was folded into -- see the note above _label_tokens) as a
+# single "modifier" word class, checked by symmetric token-diff rather
+# than by phrase-matching each label separately. Numbers are handled
+# separately via digit detection (not a list at all) so "at least 50
+# employees" never merges with "at least 5 employees" regardless of
+# whether the specific numbers involved were ever seen before.
+# _DISTINCT_SUBJECT_MARKERS remains a separate phrase-level guard --
+# multi-word referent phrases ("civil partner", "joint applicant") don't
+# decompose safely into single tokens (e.g. "other"/"another"/"co" alone
+# are too generic to be reliable signals), and WHO a fact is about is a
+# different phenomenon from WHAT/WHEN it asserts, so unifying it here
+# would be a forced, not a clean, consolidation.
+_DISTINGUISHING_MODIFIER_TOKENS = frozenset({
+    # Temporal / ordering
+    "before", "after", "during", "prior", "subsequent", "backdated",
+    "advance", "interim", "temporary", "provisional", "previous",
+    "former", "current", "future", "past", "ongoing", "retrospective",
+    "retroactive", "ahead", "earlier", "later", "already", "yet",
+    # Negation / modal / exclusivity scope in the label TEXT itself (the
+    # structured modality/polarity FIELDS are guarded separately, below
+    # in _cluster -- this only catches negation words an LLM left inline
+    # in a label instead of moving into the modality/polarity field).
+    "not", "never", "no", "none", "without", "except", "unless",
+    "only", "solely", "exclusively", "cannot", "must", "shall",
+    # Degree / amount (subsumes the retired _DISTINCT_DEGREE_MARKERS)
+    "reduced", "partial", "part", "full", "half", "double", "increased",
+    "decreased", "lower", "higher", "additional", "extra", "minimum",
+    "maximum", "discounted", "zero", "standard",
+})
+
+
+def _is_number_token(tok: str) -> bool:
+    """True if the token contains a digit (thresholds, counts, rates)."""
+    return any(c.isdigit() for c in tok)
+
+
+def _token_diff_distinguishes(a: frozenset, b: frozenset) -> bool:
+    """True when the symmetric token diff contains a number or modifier.
+
+    Blocks high-Jaccard false merges such as:
+      - "claim backdated" vs "claim"  (temporal)
+      - "at least 50 employees" vs "at least 5 employees"  (numeric)
+      - residual single-token degree/negation differences not already
+        caught by the phrase-level subject/degree marker sets.
+    """
+    diff = a ^ b
+    if not diff:
+        return False
+    for tok in diff:
+        if _is_number_token(tok) or tok in _DISTINGUISHING_MODIFIER_TOKENS:
+            return True
+    return False
+
+
+# Negation/modal scope, structured-field version -- ACTIONS ONLY. dev-125
+# already fixed one specific must/must_not symbol-id collision downstream
+# (in atom_to_expr, relation_rules.py -- see the comment there), but that
+# downstream correction only handles the case where the *merged* id
+# happens to land on the must_not-prefixed form; a merge that lands on
+# the plain form instead has no equivalent correction and silently
+# reasserts the wrong obligation. The robust fix is not to let the merge
+# happen in the first place when the action's STRUCTURED modality field
+# differs -- this is the same failure shape as subject/degree (two
+# genuinely different facts share enough wording to score high
+# token-Jaccard), just on an axis that lives in a field rather than the
+# label text, so raw label wording can be identical on both sides:
+#   {"label": "pay VAT", "modality": "must_not"}
+#   {"label": "pay the VAT", "modality": "must"}
+# This pair scores 1.0 token-Jaccard on labels differing only by a
+# stopword, and neither the subject phrase guard nor the token-diff guard
+# above can see a field. must/must_not/may are three genuinely different
+# deontic facts here (_match_label_to_concept bakes modality into the
+# symbol_id prefix for any novel action label -- "not obligated to pay"
+# and "obligated to not pay" are not each other's negation), so
+# _cluster() refuses to merge two ACTION items whose modality differs,
+# same mechanism as the other guards.
+#
+# Deliberately NOT extended to conditions/polarity: unlike modality,
+# polarity never participates in a condition's symbol_id at all --
+# _match_label_to_concept(role="condition") doesn't even look at it, and
+# the atom-extraction contract requires the SAME positive-form label for
+# a fact and its negation ("Always write label in POSITIVE form; put
+# negation in polarity"), with atom_to_expr() wrapping not_ref(sid)
+# purely from the per-atom polarity field downstream, independent of
+# whatever symbol_id ended up assigned. Sharing one symbol_id between
+# "has reached state pension age" (positive) and the same label
+# (negative) is therefore correct by design, not a collision -- adding a
+# polarity guard here would force the SAME predicate into two
+# symbol_ids, i.e. manufacture exactly the recall-damaging duplicate
+# other agents are separately investigating (see Task 2 write-up), not
+# fix a soundness bug.
+def _negation_scope(item: dict, role: str) -> str:
+    """Normalized modality for action items; conditions are unguarded."""
+    if role != "action":
+        return ""
+    mod = str(item.get("modality") or "may").lower()
+    return mod if mod in ("may", "must", "must_not") else "may"
 
 
 def _normalize_vocabulary(
@@ -2584,7 +2687,7 @@ def _normalize_vocabulary(
 
         toks = [_label_tokens(it.get("label") or "") for it in items]
         subjects = [_subject_markers(it.get("label") or "") for it in items]
-        degrees = [_degree_markers(it.get("label") or "") for it in items]
+        scopes = [_negation_scope(it, role) for it in items]
         merges = 0
         for i in range(len(items)):
             for j in range(i + 1, len(items)):
@@ -2596,13 +2699,22 @@ def _normalize_vocabulary(
                     # different people even when the predicate wording
                     # overlaps heavily.
                     continue
-                if degrees[i] != degrees[j]:
-                    # Same guard, different axis: different (or differently-
-                    # absent) degree/amount markers -- e.g. one label says
-                    # "reduced", the other doesn't. These are facts about
-                    # different *amounts* of the same obligation even when
-                    # the predicate wording overlaps heavily -- never merge
-                    # regardless of Jaccard score.
+                if scopes[i] != scopes[j]:
+                    # Structured-field guard, actions only: modality
+                    # (may/must/must_not) differs -- e.g. one item is
+                    # "must_not pay VAT", the other "must pay VAT". Labels
+                    # can be near-identical or even byte-identical here, so
+                    # no label-token check could ever catch this. Never
+                    # merge regardless of Jaccard score: these are three
+                    # distinct deontic facts, not negations of one another.
+                    # (Always false for conditions -- see _negation_scope.)
+                    continue
+                # General token-diff guard: numbers or modifier-class tokens
+                # present in only one label (temporal, degree, or negation
+                # words left inline in the label text) block the merge even
+                # when Jaccard ≥ 0.5. Layers on top of the phrase-level
+                # subject guard and the structured-field scope guard above.
+                if _token_diff_distinguishes(toks[i], toks[j]):
                     continue
                 if _token_jaccard(toks[i], toks[j]) >= 0.5:
                     if find(i) != find(j):

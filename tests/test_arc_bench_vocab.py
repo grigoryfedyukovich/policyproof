@@ -111,6 +111,123 @@ def test_same_distinct_degree_marker_on_both_sides_still_merges() -> None:
     assert sid1 == sid2
 
 
+def test_temporal_qualifier_labels_are_never_batch_merged() -> None:
+    """Generalized clustering guard: temporal qualifier in the token-level
+    diff must block a merge. "claim backdated" vs "claim" share the token
+    "claim"; without the general distinguisher they would merge on high
+    Jaccard even though one asserts backdating and the other does not.
+    """
+    answers = {
+        "a1": {"condition": {"label": "claim backdated"}, "action": None},
+        "a2": {"condition": {"label": "claim"}, "action": None},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    assert result["claim backdated"] != result["claim"]
+    assert result["_metrics"]["batch_merges"] == 0
+
+
+def test_before_after_temporal_labels_are_never_batch_merged() -> None:
+    """"before registration" vs "after registration" differ only on the
+    temporal axis; token Jaccard on the shared "registration" is high
+    enough that a bare Jaccard merge would collapse them.
+    """
+    answers = {
+        "a1": {"condition": {"label": "before registration"}, "action": None},
+        "a2": {"condition": {"label": "after registration"}, "action": None},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    assert result["before registration"] != result["after registration"]
+    assert result["_metrics"]["batch_merges"] == 0
+
+
+def test_numeric_threshold_labels_are_never_batch_merged() -> None:
+    """Generalized clustering guard: a number in the token-level symmetric
+    difference must block a merge. "at least 50 employees" and "at least
+    5 employees" share every non-numeric token; without digit detection
+    they would merge despite asserting different thresholds.
+    """
+    answers = {
+        "a1": {"condition": {"label": "at least 50 employees"}, "action": None},
+        "a2": {"condition": {"label": "at least 5 employees"}, "action": None},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    assert result["at least 50 employees"] != result["at least 5 employees"]
+    assert result["_metrics"]["batch_merges"] == 0
+
+
+def test_same_numeric_threshold_paraphrases_still_merge() -> None:
+    """Sanity: two labels that both state the *same* numeric threshold
+    (and otherwise paraphrase with Jaccard ≥ 0.5) must still be free to
+    merge — the numeric guard only fires when the *numbers differ*.
+    """
+    answers = {
+        "a1": {"condition": {"label": "at least 50 employees"}, "action": None},
+        "a2": {"condition": {"label": "at least 50 employees employed"}, "action": None},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    assert result["at least 50 employees"] == result["at least 50 employees employed"]
+    assert result["_metrics"]["batch_merges"] == 1
+
+
+def test_distinct_action_modality_is_never_batch_merged() -> None:
+    """Negation/modal-scope pass beyond the must/must_not collision fixed
+    downstream for dev-125 (relation_rules.atom_to_expr): "pay VAT"
+    (modality=must_not) and "pay the VAT" (modality=must) differ by only
+    a stopword in the label text ("the"), so token-Jaccard is 1.0 and
+    neither the subject phrase guard nor the general token-diff guard
+    (which only sees label tokens, not fields) can catch this. Confirmed
+    this collapses onto one symbol_id without the field-level guard,
+    silently discarding whichever side's obligation lost the coin flip on
+    which label was "shortest" -- the same soundness shape as dev-119
+    (wrong symbol_id reaches Z3), just triggered by a structured field
+    instead of a label word.
+    """
+    answers = {
+        "a1": {"condition": None, "action": {"label": "pay VAT", "modality": "must_not"}},
+        "a2": {"condition": None, "action": {"label": "pay the VAT", "modality": "must"}},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    assert result["pay vat"] != result["pay the vat"]
+    assert result["_metrics"]["batch_merges"] == 0
+
+
+def test_same_action_modality_paraphrases_still_merge() -> None:
+    """Sanity: two action paraphrases that both carry the SAME modality
+    must still be free to merge on Jaccard score -- the modality guard
+    only blocks merges where the modality actually differs.
+    """
+    answers = {
+        "a1": {"condition": None, "action": {"label": "pay VAT", "modality": "must"}},
+        "a2": {"condition": None, "action": {"label": "pay the VAT", "modality": "must"}},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    assert result["pay vat"] == result["pay the vat"]
+    assert result["_metrics"]["batch_merges"] == 1
+
+
+def test_condition_polarity_is_deliberately_not_guarded() -> None:
+    """Documents a deliberate asymmetry so a future pass doesn't "fix" it
+    by analogy to the action-modality guard above: unlike modality,
+    polarity never participates in a condition's symbol_id at all
+    (_match_label_to_concept(role="condition") doesn't look at it), and
+    the atom-extraction contract requires the SAME positive-form label
+    for a fact and its negation ("has reached state pension age" with
+    polarity=positive vs polarity=negative), with atom_to_expr() wrapping
+    not_ref(sid) purely from the per-atom polarity field downstream.
+    Sharing one symbol_id here is correct by design -- blocking the merge
+    on differing polarity would fragment one predicate into two
+    symbol_ids, manufacturing exactly the kind of recall-damaging
+    duplicate the DUPLICATE_DECLARATION_NAME investigation is about
+    (see bench/AGENT3_FINDINGS.md), not fixing a soundness bug.
+    """
+    answers = {
+        "a1": {"condition": {"label": "has reached state pension age", "polarity": "positive"}, "action": None},
+        "a2": {"condition": {"label": "has reached state pension age", "polarity": "negative"}, "action": None},
+    }
+    result = _arc_bench._normalize_vocabulary(answers)
+    assert result["has reached state pension age"] is not None
+
+
 def _build_module(rules, decls):
     from app.dsl.ast import PolicyModule
     return PolicyModule(module_id="m-test", declarations=decls, rules=rules)
