@@ -763,12 +763,13 @@ def test_compose_envelope_from_atoms_unsupported_fragment_is_kept() -> None:
 def test_colon_list_antecedent_requires_all_items_not_just_the_last() -> None:
     """Regression test for a real bug: a colon-introduced checklist
     ("provide the following: A, and B") used to be treated the same as
-    "elaboration" (for example / e.g. / including) — take the LAST child
-    only. That's right for elaboration (an example doesn't add a
-    requirement) but wrong for a list of jointly-required items: "provide
-    the following: your passport, and proof of address" silently dropped
-    the passport requirement, keeping only proof of address. A list must
-    conjoin (AND) all its items instead.
+    "elaboration" (for example / e.g. / including) — take only one child
+    (the general claim, child 0 -- see test_elaboration_keeps_general_claim_
+    not_example below). That's right for elaboration (an example doesn't
+    add a requirement) but wrong for a list of jointly-required items:
+    "provide the following: your passport, and proof of address" must not
+    silently drop the passport requirement. A list must conjoin (AND) all
+    its items instead.
     """
     text = "You are eligible if you provide the following: your passport, and proof of address."
     trees = process_text(text)
@@ -1052,3 +1053,289 @@ def test_direct_address_obligation_with_no_condition_still_emits() -> None:
         proposal_id="p-direct-address", document_id="d-direct-address", span_id="s-direct-address",
     )
     assert len(env2["rules"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Task 1 -- elaboration wrong-child fix (dev-164, blast radius of 22 items)
+# ---------------------------------------------------------------------------
+
+
+def test_elaboration_keeps_general_claim_not_example() -> None:
+    """Regression for the wrong-child elaboration bug (dev-164, bench trace
+    archive). discourse.build_for_example's own docstring: "Child 0 is the
+    general claim; child 1+ are illustrative instances. Recipe keeps the
+    general claim as the primary FOL." gather_expr's elaboration handling
+    did the opposite (child_exprs[-1]), silently discarding the real rule
+    and composing only the trailing example -- dev-164's module composed
+    to an empty policy unit instead of the real conditional.
+
+    This case has a genuinely compound head (an "if" clause split into its
+    own implication node by discourse.py, not a single leaf) -- see
+    test_elaboration_bare_leaf_head_is_not_recovered_by_this_fix below for
+    the important limitation this shape does NOT hit.
+    """
+    text = (
+        "You must register to vote if you're asked to do so and you meet the "
+        "conditions for registering, for example you're 16 or over and you're "
+        "British or a national of an EU or Commonwealth country."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert trees[0].type == "elaboration"
+    assert trees[0].children[0].type == "implication"
+
+    answers = {
+        "s0_0.0": {
+            "kind": "condition",
+            "condition": {
+                "label": "meet the conditions for registering", "polarity": "positive",
+                "symbol_id": None, "group": None,
+            },
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_0.1": {
+            "kind": "action", "condition": None,
+            "action": {"label": "register to vote", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_1": {
+            "kind": "condition",
+            "condition": {
+                "label": "16 or over and British or EU/Commonwealth national", "polarity": "positive",
+                "symbol_id": None, "group": None,
+            },
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-elab", document_id="d-elab", span_id="s-elab",
+    )
+    assert len(env["rules"]) == 1
+    assert env["rules"][0]["assertion"] == implies(
+        ref("has_meet_the_conditions_for_registering"),
+        ref("must_register_to_vote"),
+    )
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert decl_ids == {"has_meet_the_conditions_for_registering", "must_register_to_vote"}
+    assert not any("16_or_over" in sid for sid in decl_ids)  # example dropped as noise, not asserted
+    PolicyUnitEnvelope(**env)
+
+
+def test_elaboration_bare_leaf_head_is_not_recovered_by_this_fix() -> None:
+    """Characterizes a real limitation of the child_exprs[0] fix, found while
+    stress-testing beyond dev-164's single verified shape (per the "go
+    beyond A's single-item verification" instruction).
+
+    When an elaboration's head is a BARE LEAF (no further if/when/because/
+    etc. split -- e.g. "you work with hazardous chemicals, for example you
+    must wear a respirator") rather than dev-164's compound "implication"
+    head, atom_to_expr's role="general" branch unconditionally returns None
+    for it (see the "must NOT become a must_*/may_* symbol... must_make_
+    important_decisions" comment a few lines above gather_expr, and the
+    matching arc_bench.py atom-extraction instruction: "general -> emit
+    NOTHING ... the concrete example leaf carries the real action"). That
+    suppression is deliberate and fires regardless of the [0] vs [-1]
+    choice -- it exists to stop vague topic-sentence heads like "you must
+    make important decisions" from becoming false-positive rules. But it
+    means the [0] fix does NOT recover a bare-leaf head even when that
+    head genuinely was the real, specific rule (not vague framing): with
+    the head filtered to None, child_exprs[0] resolves to the FIRST
+    example, not the head -- an improvement over the old code's LAST
+    example, but the head's content is still lost either way.
+
+    This is a real, separate gap from the one Task 1 fixes -- flagged here
+    as a known limitation (not fixed by this change) rather than papered
+    over. Closing it would require either loosening atom_to_expr's
+    role="general" handling or the matching arc_bench.py prompt guidance,
+    which risks reintroducing the "important decisions" false positive
+    that guidance was written to prevent -- a real design tradeoff, not a
+    one-line fix, and out of scope here.
+    """
+    text = (
+        "You must complete extra safety training because you work with hazardous "
+        "chemicals, for example you must wear a respirator at all times."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    # root is "because" (implication); the elaboration is nested inside its
+    # antecedent slot -- confirms the [0] vs [-1] bug is reachable at any
+    # tree depth, not just at the root as in dev-164.
+    assert trees[0].type == "implication"
+    assert trees[0].children[0].type == "elaboration"
+    assert trees[0].children[0].children[0].is_leaf()  # bare-leaf head, unlike dev-164
+
+    answers = {
+        "s0_0.0": {
+            "kind": "condition",
+            "condition": {"label": "work with hazardous chemicals", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_0.1": {
+            "kind": "action", "condition": None,
+            "action": {"label": "wear a respirator at all times", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_1": {
+            "kind": "action", "condition": None,
+            "action": {"label": "complete extra safety training", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-elab-leaf", document_id="d-elab-leaf", span_id="s-elab-leaf",
+    )
+    # Documents CURRENT (still limited) behavior: the real condition
+    # ("has_work_with_hazardous_chemicals") never appears anywhere -- the
+    # general-role head was suppressed regardless of the [0] fix, and the
+    # example became the antecedent instead.
+    assert len(env["rules"]) == 1
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert "has_work_with_hazardous_chemicals" not in decl_ids
+    assert env["rules"][0]["assertion"]["antecedent"] == ref("must_wear_a_respirator_at_all_times")
+    PolicyUnitEnvelope(**env)
+
+
+# ---------------------------------------------------------------------------
+# Task 2 -- bare universal categoricals (arc_bench.py prompt-level fix)
+# ---------------------------------------------------------------------------
+#
+# The actual fix for Task 2 lives entirely in arc_bench.py's atom-extraction
+# instruction text (an LLM prompt), which cannot be meaningfully unit
+# tested without an LLM in the loop. The two tests below only lock in that
+# compose_envelope_from_atoms handles the resulting atom shape (condition +
+# action + relation="enables") correctly -- they do NOT and cannot verify
+# that the model actually follows the new prompt guidance. That requires a
+# live or replayed run (see Acceptance criteria / syllo re-verification,
+# not done here -- no replay archive was included in this bundle).
+
+
+def test_bare_universal_categorical_composes_to_implication() -> None:
+    """"All men are mortal" extracted with the new prompt guidance (condition
+    + action + relation="enables", instead of a floating relation=null
+    condition the composer has nothing to attach) must compose to a real
+    rule, not silently vanish.
+    """
+    atoms = [
+        _car_atom(
+            condition={"label": "is a man", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "be mortal", "modality": "must", "symbol_id": None, "group": None},
+            relation="enables",
+        ),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p-cat", document_id="d-cat", span_id="s-cat")
+    assert len(env["rules"]) == 1
+    assert env["rules"][0]["assertion"] == implies(ref("is_a_man"), ref("must_be_mortal"))
+    PolicyUnitEnvelope(**env)
+
+
+def test_bare_categorical_with_co_occurring_explicit_rule() -> None:
+    """When a redundant explicit if/then sentence already covers the same
+    content as the bare categorical (the syllo items' actual shape -- "All
+    men are mortal" alongside "If an individual is a man, then that
+    individual is mortal"), both may compose; the module must not end up
+    empty either way.
+    """
+    atoms = [
+        _car_atom(
+            condition={"label": "is a man", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "be mortal", "modality": "must", "symbol_id": None, "group": None},
+            relation="enables",
+        ),
+        _car_atom(
+            condition={"label": "individual is a man", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "individual is mortal", "modality": "must", "symbol_id": None, "group": None},
+            relation="enables",
+        ),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p-cat2", document_id="d-cat2", span_id="s-cat2")
+    assert len(env["rules"]) >= 1
+    PolicyUnitEnvelope(**env)
+
+
+# ---------------------------------------------------------------------------
+# Task 3 -- necessity-relation double-negation hardening
+# ---------------------------------------------------------------------------
+
+
+def test_necessity_implies_collapses_redundant_self_nested_wrapping() -> None:
+    """dev-166 shape, reproduced at the necessity_implies level (not just a
+    cosmetic negate_expr tweak).
+
+    Root cause: when gather_expr recurses into an "implication" node whose
+    OWN antecedent slot is itself another necessity-relation implication
+    for the SAME consequent (e.g. "need X before (Y only if Z)" nesting,
+    or equivalent duplicate phrasing across two connected clauses), `ant`
+    arrives at the outer necessity_implies() call already a compound
+    implies(...) dict instead of a plain ref/not. Naively negating and
+    re-wrapping it (negate_expr just wraps a non-"not" expr in one more
+    "not") produces the exact triple-negated shape dev-166 reported:
+    "NOT (NOT be_16_to_19_funded IMPLIES NOT get_help_with_cost...) IMPLIES
+    NOT get_help_with_cost...". A candidate fix that only changes
+    negate_expr's handling of chained not(not(ref)) does NOT touch this --
+    verified: it produces byte-identical output to the original for this
+    exact input, because there's no "not"-of-"not" chain here at all, just
+    a "not" wrapping a whole "implies" sub-expression.
+
+    The real fix (necessity_implies itself): when `ant` is already
+    implies(P, ¬cons) for the SAME cons being asserted now, the outer
+    necessity claim is a provable tautological restatement of `ant` --
+    verified by truth table for every P/cons assignment -- so collapse
+    back to `ant` unchanged instead of re-wrapping. This keeps the target
+    symbol out of any nested antecedent/guard position, so it stays a
+    legitimate pure sink for infer_outcome_symbols downstream.
+    """
+    X = ref("be_16_to_19_funded")
+    Y = ref("may_get_help_with_cost_of_term_time_accommodation")
+    inner = necessity_implies(X, Y)
+    assert inner == implies(not_ref("be_16_to_19_funded"), not_ref("may_get_help_with_cost_of_term_time_accommodation"))
+
+    outer = necessity_implies(inner, Y)
+    # Must collapse back to the clean inner rule, not nest further.
+    assert outer == inner
+    # Explicitly rule out the reported triple-negation shape: Y (or ¬Y)
+    # must not appear buried inside the antecedent.
+    assert outer["antecedent"] == not_ref("be_16_to_19_funded")
+    assert outer["antecedent"].get("op") != "implies"
+
+
+def test_necessity_implies_unrelated_nested_antecedent_is_unaffected() -> None:
+    """Guard against over-fixing: the collapse above must only fire when
+    `ant`'s own consequent matches THIS call's cons. A genuinely different
+    nested necessity condition for the same eventual outcome (two distinct
+    requirements, not a redundant restatement) must not be silently
+    dropped -- confirmed this shape is reachable via real text ("need X
+    before (Y only if Z)" with X != Z) and is deliberately left as today's
+    (still nested, not further "fixed") behavior rather than risk an
+    unproven simplification -- see the "symmetric case is NOT a general
+    tautology" note on necessity_implies.
+    """
+    unrelated_inner = necessity_implies(ref("has_z"), ref("may_y"))
+    outer = necessity_implies(ref("has_x"), unrelated_inner)
+    # cons is compound here (not ant) -- the untouched, still-open path.
+    assert outer != unrelated_inner
+    assert outer["antecedent"] == not_ref("has_x")
+
+
+def test_necessity_relation_does_not_overclaim_on_no_exceptions_sentence() -> None:
+    """syllo-2 shape: "There are no known exceptions to the rule that all men
+    are mortal" states no relation at all, but was hallucinated as
+    relation="necessary" (fabricating "only men are mortal" -- nowhere
+    stated). The arc_bench.py prompt now explicitly forbids relation=
+    "necessary" for this phrasing. Compose-level check: a standalone
+    condition atom with relation=None (the correct extraction) must not
+    silently vanish -- it becomes an explicit diagnostic (unsupported/
+    declaration-only), matching the existing orphan-condition contract,
+    not a fabricated necessity rule.
+    """
+    atoms = [
+        _car_atom(condition={"label": "is a man", "polarity": "positive", "symbol_id": None, "group": None}),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p-syllo", document_id="d-syllo", span_id="s-syllo")
+    assert env["rules"] == []
+    assert not any(
+        r for r in env.get("rules", [])
+        if r.get("assertion", {}).get("antecedent") == not_ref("is_a_man")
+    )
+    PolicyUnitEnvelope(**env)

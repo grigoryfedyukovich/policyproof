@@ -187,7 +187,33 @@ def necessity_implies(ant: dict, cons: dict) -> dict:
     may be other unstated requirements besides X, so X alone reaching Y
     would be an invented, unsupported claim. Equivalent by contrapositive to
     "cons -> ant" (the outcome being permitted implies the condition held).
+
+    Guard against re-wrapping an already-necessity-shaped `ant` (dev-166):
+    when a nested "implication" node's antecedent slot is itself another
+    necessity relation for this SAME cons -- e.g. gather_expr recursing
+    into "need X before (Y only if Z)" -- `ant` arrives here as
+    implies(P, ¬cons) instead of a plain ref/not. Naively negating it would
+    give implies(¬(P → ¬cons), ¬cons), i.e. ¬(P → ¬cons) -> ¬cons, printed
+    as a triple-negated wrapper. That is NOT just uglier: it re-buries
+    `cons` inside a nested antecedent, which is exactly what defeats
+    infer_outcome_symbols' purely structural "pure sink" heuristic
+    downstream (bench/arc_bench.py:1820) even though nothing new is being
+    asserted. It also happens to be a general tautology -- for ANY P,
+    (P → ¬cons) is logically equivalent to ((P ∧ cons) → ¬cons), which is
+    exactly what naively negating and re-wrapping produces (verified by
+    truth table for every P/cons assignment) -- so collapsing back to the
+    inner `ant` unchanged preserves the identical logical content while
+    keeping the clean, single-negation shape the heuristic expects. Only
+    valid when `ant`'s own consequent is this cons's negation; the
+    symmetric case (cons already compound) is NOT a general tautology
+    (checked -- it fails for some assignments) and is left untouched.
     """
+    if (
+        isinstance(ant, dict)
+        and ant.get("op") == "implies"
+        and ant.get("consequent") == negate_expr(cons)
+    ):
+        return ant
     return implies(negate_expr(ant), negate_expr(cons))
 
 
@@ -724,7 +750,8 @@ def compose_envelope_from_trees(
 
         child_exprs: list[dict] = []
         for i, ch in enumerate(node.children):
-            # elaboration/list: last child is often the concrete example action
+            # elaboration: child 0 is the general claim, 1+ are examples.
+            # list: child 0 is the list head, 1+ are the enumerated items.
             child_role = role_hint
             if node.type == "elaboration":
                 child_role = "general" if i == 0 else "example"
@@ -805,7 +832,17 @@ def compose_envelope_from_trees(
                     return None
             return {"op": "and", "args": child_exprs}
         if node.type == "elaboration":
-            return child_exprs[-1]
+            # Child 0 is the general claim; child 1+ are illustrative
+            # examples (see discourse.py's build_for_example docstring).
+            # The general claim is the primary FOL content -- an example
+            # doesn't add or replace a requirement, so it must not be what
+            # survives composition. Using [-1] here silently discarded the
+            # real rule and kept only the trailing example (verified false
+            # negative on dev-164: "meet conditions -> must register to
+            # vote" was dropped entirely, leaving an empty module, because
+            # only the "e.g. 16 or over and British..." example clause
+            # composed). [0] is correct.
+            return child_exprs[0]
         if node.type == "quantified":
             return child_exprs[0]
         return child_exprs[0]
