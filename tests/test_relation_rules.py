@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+from app.dsl.ast import PolicyModule
+from app.dsl.canonicalize import canonicalize_rule
+from app.dsl.typecheck import validate_module
 from app.llm.schemas import PolicyUnitEnvelope
 from app.policy_builder.discourse import process_text, trees_to_llm_jobs
 from app.policy_builder.relation_rules import (
+    action_display_name,
     compose_envelope_from_atoms,
     compose_envelope_from_trees,
     default_action_id,
     default_condition_id,
     find_unconditional_overrides,
     implies,
+    known_labels_from_declarations,
+    looks_like_outcome_symbol,
     necessity_implies,
     negate_expr,
     not_ref,
@@ -1339,3 +1345,165 @@ def test_necessity_relation_does_not_overclaim_on_no_exceptions_sentence() -> No
         if r.get("assertion", {}).get("antecedent") == not_ref("is_a_man")
     )
     PolicyUnitEnvelope(**env)
+
+
+# ---------------------------------------------------------------------------
+# DUPLICATE_DECLARATION_NAME -- same action label, different modality
+# ---------------------------------------------------------------------------
+#
+# Found live on dev-166 (bench trace archive): one evidence span says "You
+# may be able to get help with the cost of accommodation", another (a
+# stricter "must:" list) implies a "must" requirement for the same
+# underlying action. default_action_id() correctly puts these on different
+# symbol_ids (may_get_help_with_accommodation_cost vs
+# must_get_help_with_accommodation_cost -- genuinely different facts) but
+# both rendered with the identical bare declaration name "get help with
+# accommodation cost", which typecheck.py's TypeEnvironment.from_module
+# treats as a hard validation error (declaration *names* must be globally
+# unique, not just symbol_ids) -- making the whole compiled PolicyModule
+# POLICY_MODEL_INVALID from a naming collision alone, even though both
+# rules were themselves correct.
+
+
+def test_action_display_name_disambiguates_by_modality() -> None:
+    may_name = action_display_name("get help with accommodation cost", "may")
+    must_name = action_display_name("get help with accommodation cost", "must")
+    must_not_name = action_display_name("get help with accommodation cost", "must_not")
+    assert len({may_name, must_name, must_not_name}) == 3
+    # Base label content still fully recoverable, not obscured -- these are
+    # display names for humans to read, not opaque hashes.
+    assert "get help with accommodation cost" in may_name
+    assert "get help with accommodation cost" in must_name
+    assert "get help with accommodation cost" in must_not_name
+
+
+def test_known_labels_from_declarations_strips_modality_prefix() -> None:
+    """The LLM must only ever see the bare label as a wording hint -- never
+    the modality folded into label text, since the extraction schema keeps
+    label and modality as separate fields (normalize_action_label_modality)
+    and instructs the model to write labels with no modality/negation
+    baked in. action_display_name's prefix is compose-internal only.
+    """
+    decls = [
+        {
+            "kind": "symbol", "symbol_id": "may_get_help_with_accommodation_cost",
+            "name": action_display_name("get help with accommodation cost", "may"),
+        },
+        {
+            "kind": "symbol", "symbol_id": "must_get_help_with_accommodation_cost",
+            "name": action_display_name("get help with accommodation cost", "must"),
+        },
+        {"kind": "symbol", "symbol_id": "has_16_to_19_funded", "name": "16 to 19 funded"},
+    ]
+    hints = known_labels_from_declarations(decls)
+    # Deduplicated to the one bare label, no "may"/"must" prefix leaked in,
+    # and no duplicate entries even though two different symbol_ids fed in.
+    assert hints["actions"] == ["get help with accommodation cost"]
+    assert hints["conditions"] == ["16 to 19 funded"]
+
+
+def test_compose_envelope_from_atoms_same_action_different_modality_does_not_collide() -> None:
+    """Reproduces dev-166's actual shape via compose_envelope_from_atoms:
+    two atoms, same action label, different modality, from what would be
+    two different evidence spans in the same document. Must validate
+    cleanly -- no DUPLICATE_DECLARATION_NAME.
+    """
+    atoms = [
+        _car_atom(
+            condition={
+                "label": "studying further education course far from home", "polarity": "positive",
+                "symbol_id": None, "group": None,
+            },
+            action={
+                "label": "get help with accommodation cost", "modality": "may",
+                "symbol_id": None, "group": None,
+            },
+            relation="enables",
+        ),
+        _car_atom(
+            condition={"label": "16 to 19 funded", "polarity": "negative", "symbol_id": None, "group": None},
+            action={
+                "label": "get help with accommodation cost", "modality": "must",
+                "symbol_id": None, "group": None,
+            },
+            relation="necessary",
+        ),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p-dup", document_id="d-dup", span_id="s-dup")
+    envelope = PolicyUnitEnvelope(**env)
+    names_by_sid = {d.symbol_id: d.name for d in envelope.declarations}
+    assert names_by_sid["may_get_help_with_accommodation_cost"] != names_by_sid["must_get_help_with_accommodation_cost"]
+    assert len({d.name.casefold().strip() for d in envelope.declarations}) == len(envelope.declarations)
+
+    module = PolicyModule(
+        module_id="m-dup",
+        source_document_ids=("d-dup",),
+        declarations=tuple(envelope.declarations),
+        rules=tuple(canonicalize_rule(r) for r in envelope.rules),
+    )
+    validate_module(module)  # must not raise DSLValidationError
+
+
+def test_compose_envelope_from_trees_same_action_different_modality_does_not_collide() -> None:
+    """Same shape, through the tree-based compose path (a separate
+    ensure_action closure) -- both entry points must be fixed, not just one.
+    """
+    text_a = "You may get help with the cost of accommodation if you are studying far from home."
+    text_b = "You must get help with the cost of accommodation if you are 16 to 19 funded."
+    trees_a = process_text(text_a)
+    jobs_a = trees_to_llm_jobs(trees_a)
+    trees_b = process_text(text_b)
+    jobs_b = trees_to_llm_jobs(trees_b)
+
+    def answers_for(jobs: list[dict], modality: str) -> dict:
+        out = {}
+        for j in jobs:
+            if j["role"] == "antecedent":
+                out[j["id"]] = {
+                    "kind": "condition",
+                    "condition": {"label": "studying far from home", "polarity": "positive", "symbol_id": None, "group": None},
+                    "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+                }
+            else:
+                out[j["id"]] = {
+                    "kind": "action", "condition": None,
+                    "action": {"label": "get help with the cost of accommodation", "modality": modality, "symbol_id": None, "group": None},
+                    "relation": None, "declarations": [], "expr": None, "unsupported": None,
+                }
+        return out
+
+    env_a = compose_envelope_from_trees(
+        trees=trees_a, answers=answers_for(jobs_a, "may"), jobs=jobs_a,
+        proposal_id="p-dup-a", document_id="d-dup", span_id="s-dup-a",
+    )
+    env_b = compose_envelope_from_trees(
+        trees=trees_b, answers=answers_for(jobs_b, "must"), jobs=jobs_b,
+        proposal_id="p-dup-b", document_id="d-dup", span_id="s-dup-b",
+    )
+    all_decls = [
+        *PolicyUnitEnvelope(**env_a).declarations,
+        *PolicyUnitEnvelope(**env_b).declarations,
+    ]
+    action_decls = [d for d in all_decls if looks_like_outcome_symbol(d.symbol_id)]
+    assert len(action_decls) == 2
+    assert len({d.name.casefold().strip() for d in action_decls}) == 2  # no collision
+
+    # Each compose_envelope_from_trees call restarts its own rule numbering
+    # (r-001, ...) since it composes one span in isolation -- renumbering
+    # across spans is intake.py's job at merge time, not something this
+    # test needs to exercise. Give rules unique ids so validate_module's
+    # unrelated "duplicate rule id" check doesn't mask the thing actually
+    # under test here (declaration name uniqueness).
+    all_rules = [
+        canonicalize_rule(r.model_copy(update={"rule_id": f"{prefix}-{r.rule_id}"}))
+        for prefix, env in (("a", env_a), ("b", env_b))
+        for r in PolicyUnitEnvelope(**env).rules
+    ]
+
+    module = PolicyModule(
+        module_id="m-dup-2",
+        source_document_ids=("d-dup",),
+        declarations=tuple({d.symbol_id: d for d in all_decls}.values()),
+        rules=tuple(all_rules),
+    )
+    validate_module(module)  # must not raise DSLValidationError

@@ -67,6 +67,56 @@ def default_action_id(label: str, modality: str = "may") -> str:
     return slug[:64]
 
 
+_MODALITY_NAME_PREFIX = {"must": "must ", "must_not": "must not ", "may": "may "}
+
+
+def action_display_name(label: str, modality: str) -> str:
+    """Human-facing declaration name for an action, prefixed with its modality.
+
+    default_action_id() already puts two actions that share a base label but
+    differ in modality on different symbol_ids (may_X vs must_X vs
+    must_not_X) -- correctly, since "you may X" and "you must X" are
+    different facts. But validate_module additionally requires every
+    declaration's *name* to be globally unique too (typecheck.py's
+    TypeEnvironment.from_module: "duplicate declaration name"), and a bare,
+    modality-free name collides across exactly this case. Confirmed live on
+    dev-166 (bench trace archive): may_get_help_with_accommodation_cost and
+    must_get_help_with_accommodation_cost both rendered as the identical
+    bare name "get help with accommodation cost" (label alone, no
+    modality), which made the whole compiled PolicyModule invalid
+    downstream (POLICY_MODEL_INVALID) purely from the naming collision --
+    both rules were themselves correct.
+
+    Prefixing the modality here disambiguates the name on exactly the axis
+    the symbol_id already does, guaranteeing no future collision wherever
+    the same base action recurs with a different modality (a common, valid
+    pattern: one evidence span says "may", a stricter/later one says
+    "must") -- not just within one compose call, but across every span and
+    base-module declaration a later intake merge could bring together,
+    since it's fixed at the point the name is minted rather than only
+    detected-and-patched on local collision.
+
+    known_labels_from_declarations() strips this prefix back off before
+    feeding the name to the LLM as a wording-consistency hint, so the model
+    still only ever sees the bare label -- it must never see the modality
+    folded into label text, since the extraction schema keeps label and
+    modality as separate fields (see normalize_action_label_modality) and
+    the model is instructed to write labels with no modality/negation
+    baked in.
+    """
+    prefix = _MODALITY_NAME_PREFIX.get((modality or "may").lower(), "")
+    lab = label.strip()
+    return f"{prefix}{lab}"[:60] if lab else ""
+
+
+def _strip_action_display_prefix(name: str) -> str:
+    """Inverse of action_display_name -- recover the bare label for hints."""
+    for prefix in sorted(_MODALITY_NAME_PREFIX.values(), key=len, reverse=True):
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return name
+
+
 def normalize_action_label_modality(label: str, modality: str | None) -> tuple[str, str]:
     """Force positive action labels; move leading negation into modality=must_not.
 
@@ -331,9 +381,20 @@ def known_labels_from_declarations(declaration_dicts: Iterable[dict]) -> dict[st
                 groups.append(name)
         elif kind == "symbol":
             symbol_id = str(decl.get("symbol_id") or "")
-            bucket = actions if looks_like_outcome_symbol(symbol_id) else conditions
-            if name not in bucket:
-                bucket.append(name)
+            if looks_like_outcome_symbol(symbol_id):
+                # action names carry a modality prefix (see
+                # action_display_name) so they stay globally unique in
+                # validate_module -- strip it back off here so the LLM only
+                # ever sees the bare label, never modality folded into
+                # label text (label and modality are separate fields in
+                # the extraction schema; leaking the prefix in would
+                # confuse that separation and break the exact-label-reuse
+                # matching this hint exists to support).
+                bucket, bucket_name = actions, _strip_action_display_prefix(name)
+            else:
+                bucket, bucket_name = conditions, name
+            if bucket_name not in bucket:
+                bucket.append(bucket_name)
     return {"conditions": conditions, "actions": actions, "groups": groups}
 
 
@@ -627,7 +688,7 @@ def compose_envelope_from_trees(
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
                 sid,
-                name=label.strip()[:60] or sid,
+                name=action_display_name(label, modality) or sid,
                 description=f"Whether the agent may/must: {label.strip()}." if label else sid,
                 span_id=span_id,
                 display=_display_for(sid),
@@ -1241,7 +1302,7 @@ def compose_envelope_from_atoms(
         sid = symbol_id or canonical_action_id(label, modality)
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
-                sid, name=label.strip()[:60] or sid,
+                sid, name=action_display_name(label, modality) or sid,
                 description=f"Whether the agent may/must: {label.strip()}." if label else sid,
                 span_id=span_id, display=_display_for(sid),
             )
