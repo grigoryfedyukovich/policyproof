@@ -2471,6 +2471,28 @@ def build_atom_prompt() -> str:
         "               overclaims. For \"There are no exceptions to All X are Y\" do",
         '               NOT emit relation=\"necessary\"; leave relation null (the',
         "               categorical itself already covers the content).",
+        "",
+        "  Two mistakes seen in practice on relation, worth contrasting directly:",
+        "",
+        "  (1) WRONG TYPE on an otherwise-correct root atom — same sentence shape,",
+        '      sampling variance flips "enables" and "necessary":',
+        '        "All men are mortal." (role=root)',
+        '        WRONG:   relation: "necessary"   ← composes to NOT man IMPLIES NOT',
+        '                 mortal, i.e. "only men are mortal" — affirms the converse,',
+        "                 a fallacy the source never states.",
+        '        CORRECT: relation: "enables"      ← man IMPLIES mortal, the actual claim.',
+        '        Cue: a bare "All X are Y" / "Every X is Y" is sufficiency, not',
+        '        necessity, even though X is required for Y in some loose sense.',
+        '        Necessity needs its OWN explicit cue in the text — "X only if Y",',
+        '        "need Y before X" — not just that X happens to entail Y.',
+        "",
+        "  (2) WRONG ROLE — filling relation on a non-root atom because the clause",
+        "      itself still sounds conditional, ignoring what INPUT.role says:",
+        '        clause: "you meet the conditions for registering" (role=antecedent)',
+        '        WRONG:   relation: "necessary"   ← role is antecedent, not root; this',
+        "                 field is not yours to fill here no matter how the clause reads.",
+        '        CORRECT: relation: null           ← the parent already carries the',
+        "                 conditional; your job here is kind=condition only.",
         "  procedure  — forms, URLs, filing steps → kind=procedure, unsupported set.",
         "",
         "Role (from INPUT) — honour strictly. The preprocessor can hand you any of",
@@ -3226,8 +3248,24 @@ def _learn_vocab_from_answers(
 # file's existing app.* import convention.
 
 
-def _parse_atom_response(content: str) -> dict[str, Any]:
-    """Parse Condition/Action/Relation atom JSON (legacy Expr shape still accepted)."""
+def _parse_atom_response(content: str, role: str | None = None) -> dict[str, Any]:
+    """Parse Condition/Action/Relation atom JSON (legacy Expr shape still accepted).
+
+    `role` is the discourse role this atom was extracted for (e.g. "root",
+    "antecedent", "consequent", "scope") -- the same value already sent to
+    the model in the request payload's "role" field. Passing it here lets
+    this function enforce, deterministically, the instruction the prompt
+    already states but cannot force on its own: "relation -- ONLY fill when
+    role=root". Composition (gather_expr / atom_to_expr in relation_rules.py)
+    never reads `relation` for a non-root leaf today, so a model that fills
+    it anyway is currently harmless by accident, not by design -- confirmed
+    live on 6 syllo-corpus atoms with role="scope" carrying relation=
+    "necessary" despite the prompt saying not to. That's exactly the kind of
+    fragility that turns into a live bug the moment anything downstream
+    starts trusting the field more broadly. Nulling it out here, at parse
+    time, removes the dependency on every future consumer remembering not
+    to read it.
+    """
     from app.policy_builder.relation_rules import (  # noqa: PLC0415
         clean_symbol_id_field as _clean_symbol_id_field,
     )
@@ -3304,7 +3342,16 @@ def _parse_atom_response(content: str) -> dict[str, Any]:
             "necessary", "enables", "prohibits", "alternative",
             "exception", "obligation",
         ):
+            warn(f"Atom response: invalid relation value {relation!r} dropped (not in the documented enum)")
             relation = None
+    # "relation -- ONLY fill when role=root" is a rule the prompt states but
+    # cannot enforce; confirmed live that the model doesn't reliably follow
+    # it (see docstring above). Composition already ignores this field for
+    # non-root roles, but don't leave that as the only thing stopping a
+    # stray value from being trusted -- null it out at the source instead
+    # of relying on every future reader of this dict to remember not to.
+    if relation is not None and role and role != "root":
+        relation = None
 
     kind = (raw.get("kind") or "").lower()
     if kind not in ("condition", "action", "procedure", "mixed", "legacy"):
@@ -3477,7 +3524,7 @@ def _raw_formalize_preprocess(
             replay_dir=replay_dir,
         )
         try:
-            parsed = _parse_atom_response(content)
+            parsed = _parse_atom_response(content, role=role)
         except Exception as exc:
             warn(f"Atom {job['id']} parse failed ({exc}); treating as unsupported")
             parsed = {
@@ -3969,6 +4016,32 @@ def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[st
         ("PASS_HEURISTIC", "no"):  ("FALSE POSITIVE (heuristic) — incorrect approval (unsound; the completeness assumption was wrong)", "31"),
     }
     return table.get((verdict_str, gt))
+
+
+def _undeclared_group_reference(conclusion_expr: Any, module: Any) -> str | None:
+    """If `conclusion_expr` is a forall/exists over a group_id that isn't in
+    `module`'s declared GroupDecls, return that group_id; else None.
+
+    Confirmed live (syllo-8): the question compiler encoded "Do all
+    athletes in this study need water?" as {"op": "forall", "group_id":
+    "_all_athletes_study", "attribute": "must_need_water"} against a
+    policy_vocabulary with "groups": [] -- the group_id was invented
+    outright. Z3 already catches this downstream as POLICY_MODEL_INVALID,
+    so this was already a safe failure (costs recall, not soundness), but
+    there's no reason to make the solver do the work of telling us the
+    same thing a direct vocabulary lookup can tell us here, for a clearer
+    diagnostic and one fewer round trip.
+    """
+    from app.llm.services import policy_vocabulary  # noqa: PLC0415
+
+    op = getattr(getattr(conclusion_expr, "op", None), "value", getattr(conclusion_expr, "op", None))
+    if op not in ("forall", "exists"):
+        return None
+    declared_group_ids = {g["group_id"] for g in policy_vocabulary(module).get("groups", [])}
+    referenced_group_id = getattr(conclusion_expr, "group_id", None)
+    if referenced_group_id not in declared_group_ids:
+        return referenced_group_id
+    return None
 
 
 def _emit_deferred_and_exit(item_id: str, reason: str, ground_truth: str) -> None:
@@ -4523,6 +4596,20 @@ def main() -> None:
     field("Question kind", getattr(question_envelope, "question_kind", "?"))
     field("Matched", str(getattr(question_envelope, "matched", True)))
     field("Conclusion", render_expr(conclusion_expr, name_map=name_map))
+
+    # Guard: a forall/exists conclusion referencing a group_id that was never
+    # declared in this module (see _undeclared_group_reference).
+    undeclared_gid = _undeclared_group_reference(conclusion_expr, module)
+    if undeclared_gid is not None:
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item,
+            f"Question conclusion references undeclared group {undeclared_gid!r} "
+            f"(forall/exists over a group_id absent from policy_vocabulary.groups)",
+            gt,
+        )
 
     # P0 guard: never verify a tautological / unmatched conclusion.
     # bool true is always entailed → false PASS; unmatched means the vocabulary
