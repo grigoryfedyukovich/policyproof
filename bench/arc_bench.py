@@ -975,6 +975,23 @@ def build_premise_prompt() -> str:
         '  premise:  {\"op\":\"bool\",\"bool_value\":true}',
         "  unsupported_fragments: identity + intent text",
         "",
+        "WRONG:",
+        '  scenario: \"My mother is unable to manage her finances but I care for her.\"',
+        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"may_help_make_decisions\"}   ← hallucinated;',
+        "            caring for someone is not the same as holding the formal permission",
+        "",
+        "CORRECT:",
+        '  scenario: \"My mother is unable to manage her finances but I care for her.\"',
+        '  premise:  {\"op\":\"bool\",\"bool_value\":true}',
+        "  unsupported_fragments: identity + caregiving-relationship text",
+        "",
+        "Informal caregiving, family-relationship, or helping language (\"I care for\",",
+        "\"I look after\", \"I help her with\") does NOT establish a formal may_*/must_*",
+        "permission, even when it echoes the action symbol's own wording. The symbol",
+        "only becomes a legitimate premise fact when the scenario states the permission,",
+        "obligation, or status ITSELF as already holding — not an action or relationship",
+        "that merely sounds related to it.",
+        "",
         "CORRECT:",
         '  scenario: \"Everyone with parental responsibility has consented.\"',
         '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_consent\"}',
@@ -3699,6 +3716,240 @@ def _raw_formalize_repair(
         raise
 
 
+def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dict[str, Any]:
+    """Return a copy of `expr` with every bare positive ref to any of
+    `symbol_ids` replaced by `{"op":"bool","bool_value":true}` (vacuously
+    true -- unconstrained, the same fallback Phase 2a already uses when it
+    can't ground a fact at all). Used for the Issue 1b confirmatory
+    re-verify: does `Rules ∧ Premise ⊨ Conclusion` still hold with the
+    unwarranted sink fact's contribution removed, or was it actually
+    load-bearing for the PASS? No tree simplification is done (e.g. an
+    `and` left with a tautological TRUE conjunct isn't collapsed) -- Z3
+    handles that equivalence itself at verify time, so there's no need to
+    hand-simplify here. Tracks `not` scope exactly like
+    `_bare_positive_outcome_sink_refs` does and deliberately leaves a
+    `not`-wrapped ref to a flagged symbol untouched -- that shape was never
+    flagged as a bare positive in the first place, so stripping it too
+    would silently change the premise's meaning beyond what the guard
+    actually found suspect.
+    """
+    def walk(node: Any, under_not: bool) -> Any:
+        if not isinstance(node, dict):
+            return node
+        op = node.get("op")
+        if op == "ref":
+            sid = node.get("symbol_id") or ""
+            if not under_not and sid in symbol_ids:
+                return {"op": "bool", "bool_value": True}
+            return node
+        if op == "not":
+            return {**node, "arg": walk(node.get("arg"), not under_not)}
+        out = dict(node)
+        if out.get("args"):
+            out["args"] = [walk(c, under_not) for c in out["args"]]
+        for key in ("left", "right", "antecedent", "consequent", "arg"):
+            if out.get(key) is not None:
+                out[key] = walk(out[key], under_not)
+        return out
+
+    return walk(expr, False)
+
+
+def _bare_positive_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
+    """Collect every symbol_id referenced as a bare POSITIVE ref (i.e. not
+    wrapped in `not`) whose id looks like a permission/obligation sink
+    (`looks_like_outcome_symbol`). Operates on a plain dict -- e.g.
+    `premise.model_dump()` at the real call site, or a literal dict in
+    tests -- so this is testable without a pydantic import.
+
+    This is the structural half of the soundness-fix-plan.md Issue 1
+    guard: a premise that asserts a may_*/must_* sink directly, with
+    nothing in the scenario grounding it, is exactly the shape that
+    produced a real false PASS (dev-26) and a second, equally unsound one
+    (dev-15). Scope note: premises in this DSL are flat fact conjunctions,
+    not general logical formulas -- rules (implies) live in the policy
+    module, not the scenario -- so this only tracks polarity through a
+    direct `not`, not full De Morgan scope through every connective. If a
+    premise Expr ever legitimately needs `implies`/`eq` at the top level,
+    this will need revisiting.
+    """
+    from app.policy_builder.relation_rules import looks_like_outcome_symbol  # noqa: PLC0415
+
+    found: list[str] = []
+
+    def walk(node: Any, under_not: bool) -> None:
+        if not isinstance(node, dict):
+            return
+        op = node.get("op")
+        if op == "ref":
+            sid = node.get("symbol_id") or ""
+            if not under_not and looks_like_outcome_symbol(sid):
+                found.append(sid)
+            return
+        if op == "not":
+            walk(node.get("arg"), not under_not)
+            return
+        for child in node.get("args") or []:
+            walk(child, under_not)
+        for key in ("left", "right", "antecedent", "consequent", "arg"):
+            if node.get(key) is not None:
+                walk(node[key], under_not)
+
+    walk(expr, False)
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for sid in found:
+        if sid not in seen:
+            seen.add(sid)
+            ordered.append(sid)
+    return ordered
+
+
+def _premise_sink_grounded_in_scenario(
+    symbol_id: str, scenario_text: str, vocab: dict[str, Any],
+) -> bool:
+    """Does the scenario text actually corroborate this outcome-sink
+    symbol, or does the guard have only the bare symbol_id to go on (the
+    dev-26/dev-15 hallucination shape)?
+
+    Reuses the same token-overlap heuristic Phase 2b's own "conclusion
+    shares no content tokens with the question" check already relies on,
+    rather than inventing a second matcher. This matters for calibration,
+    not just code reuse: this whole document family (the mortality/
+    reptile syllogism set) uses the may_*/must_* prefix for plain factual
+    properties too, not just genuine deontic permissions -- e.g. a
+    scenario literally stating "X is mortal" legitimately grounds
+    `must_be_mortal`. A guard keyed only on the symbol_id's prefix shape,
+    with no real corroboration check, would false-flag that whole class
+    of currently-correct premises on this corpus. Checking token overlap
+    against the symbol's own label/description (not just presence of the
+    symbol_id) is what tells the dev-26 case ("I care for her" against
+    `may_help_make_decisions` -- no real overlap) apart from the
+    syllo-34 case ("X is mortal" against `must_be_mortal` -- real overlap).
+    """
+    label = ""
+    for sym in vocab.get("symbols", []):
+        if sym.get("symbol_id") == symbol_id:
+            label = sym.get("name") or sym.get("description") or ""
+            break
+    if not label:
+        return False
+    scenario_toks = _expand_question_tokens(scenario_text)
+    label_toks = _symbol_tokens(symbol_id, label)
+    return bool(scenario_toks & label_toks)
+
+
+def _finalize_premise_envelope(
+    envelope: Any,
+    *,
+    scenario_text: str,
+    vocab: dict[str, Any],
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    run_dir: Path | None,
+    call_counter: list[int],
+    replay_dir: Path | None,
+) -> Any:
+    """soundness-fix-plan.md Issue 1b: the deterministic backstop behind
+    the prompt rule in build_premise_prompt() ("never use outcome/
+    permission sinks as premise facts unless the scenario explicitly
+    states the permission already holds"). The prompt rule alone was
+    confirmed insufficient -- the model violates it on surface patterns
+    (caregiving language, etc.) the one prompt example doesn't cover, and
+    a violation here can flip a real "no" into a false "yes" (dev-26),
+    which is a strictly worse failure than anything else Phase 2 guards
+    against today (everything else fails safe, into an abstain).
+
+    One targeted repair round-trip on first offense, naming the specific
+    symbol_id and quoting the broken rule -- the same kind of specific,
+    item-grounded feedback that's already worked better than a generic
+    retry elsewhere in this pipeline. If the premise still asserts an
+    unwarranted sink after that (or the repair call itself fails), this
+    does NOT raise or abort the item -- a scenario can state other, real
+    facts alongside an ungrounded one, and throwing the whole premise away
+    would lose those too. Instead it flags the envelope
+    (`unwarranted_sink_symbols`) so the Phase 3 verdict logic downstream
+    can downgrade a PASS that turns out to actually depend on the
+    unwarranted fact, while leaving an unaffected PASS alone.
+    """
+    premise_dict = envelope.premise.model_dump()
+    suspects = [
+        sid for sid in _bare_positive_outcome_sink_refs(premise_dict)
+        if not _premise_sink_grounded_in_scenario(sid, scenario_text, vocab)
+    ]
+    if not suspects:
+        return envelope
+
+    warn(
+        "Premise asserts outcome/permission sink(s) as a raw fact with no "
+        f"scenario grounding found: {', '.join(suspects)}. Attempting a "
+        "targeted repair pass …"
+    )
+    rule_text = (
+        "Never use outcome / permission sinks (may_*, must_*) as premise "
+        "facts unless the scenario explicitly states that the permission "
+        "already holds."
+    )
+    repair_payload = {
+        "original_text": scenario_text,
+        "candidate_envelope": json.loads(envelope.model_dump_json()),
+        "validation_error": [
+            {
+                "loc": ["premise"],
+                "msg": (
+                    f"symbol_id '{sid}' is asserted as a bare positive fact, "
+                    f"but the rule it must follow is: {rule_text!r} Point to "
+                    "the exact scenario text that states this permission or "
+                    "obligation already holds, or remove it from the premise."
+                ),
+            }
+            for sid in suspects
+        ],
+    }
+    try:
+        repair_content = _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=build_phase2_repair_prompt(kind="premise"),
+            user_payload=repair_payload,
+            timeout=timeout,
+            trace_label="scenario_sink_repair",
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
+        repair_dict = json.loads(repair_content)
+        if not isinstance(repair_dict, dict):
+            raise ValueError("repair response is not a JSON object")
+        for k in ("schema_version", "translator_id", "policy_model_id", "policy_semantic_hash"):
+            if k not in repair_dict or repair_dict[k] in (None, "", []):
+                repair_dict[k] = getattr(envelope, k)
+        _normalize_raw(repair_dict)
+        repair_dict = _coerce_phase2_envelope(repair_dict, kind="premise")
+        new_envelope = type(envelope).model_validate(repair_dict)
+    except Exception as repair_exc:
+        err(f"Premise sink repair pass failed: {repair_exc}")
+        envelope.unwarranted_sink_symbols = suspects
+        return envelope
+
+    new_premise_dict = new_envelope.premise.model_dump()
+    still_suspect = [
+        sid for sid in _bare_positive_outcome_sink_refs(new_premise_dict)
+        if not _premise_sink_grounded_in_scenario(sid, scenario_text, vocab)
+    ]
+    if still_suspect:
+        warn(
+            "Premise still asserts unwarranted sink fact(s) after repair: "
+            f"{', '.join(still_suspect)}. A PASS depending on this will be "
+            "downgraded to abstain rather than accepted."
+        )
+        new_envelope.unwarranted_sink_symbols = still_suspect
+    else:
+        ok("Premise sink repair pass resolved the unwarranted fact(s).")
+    return new_envelope
+
+
 def _raw_translate_scenario(
     *,
     raw_client: Any,
@@ -3727,6 +3978,11 @@ def _raw_translate_scenario(
         group_instantiations: list[dict[str, Any]] = Field(default_factory=list)
         ambiguities: list[dict[str, Any]] = Field(default_factory=list)
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
+        # Populated by _finalize_premise_envelope, never by the model's own
+        # JSON -- soundness-fix-plan.md Issue 1b. Empty unless a bare
+        # positive may_*/must_* premise fact survived a targeted repair
+        # pass with no scenario grounding found for it.
+        unwarranted_sink_symbols: list[str] = Field(default_factory=list)
 
     full_vocab = policy_vocabulary(module)
     filtered_vocab = _filter_vocabulary_for_text(full_vocab, scenario_text)
@@ -3788,8 +4044,21 @@ def _raw_translate_scenario(
         )
     content = json.dumps(raw_dict, ensure_ascii=False)
 
+    def _finalize(envelope: Any) -> Any:
+        return _finalize_premise_envelope(
+            envelope,
+            scenario_text=scenario_text,
+            vocab=filtered_vocab,
+            raw_client=raw_client,
+            model=model,
+            timeout=timeout,
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
+
     try:
-        return _BenchPremiseEnvelope.model_validate_json(content)
+        return _finalize(_BenchPremiseEnvelope.model_validate_json(content))
     except ValidationError as first_exc:
         err("Scenario encoding failed schema validation:")
         for e in first_exc.errors():
@@ -3834,9 +4103,9 @@ def _raw_translate_scenario(
                     repair_dict[k] = raw_dict.get(k) or user_payload.get(k)
             _normalize_raw(repair_dict)
             repair_dict = _coerce_phase2_envelope(repair_dict, kind="premise")
-            return _BenchPremiseEnvelope.model_validate_json(
+            return _finalize(_BenchPremiseEnvelope.model_validate_json(
                 json.dumps(repair_dict, ensure_ascii=False)
-            )
+            ))
         except Exception as repair_exc:
             err(f"Scenario repair also failed: {repair_exc}")
             raise first_exc from repair_exc
@@ -4195,6 +4464,7 @@ def main() -> None:
         from app.dsl.ast import (
             Claim,
             EnumDecl,
+            Expr,
             GroupDecl,
             GroupInstantiation,
             SymbolDecl,
@@ -4535,6 +4805,13 @@ def main() -> None:
     for uf in premise_envelope.unsupported_fragments:
         warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
 
+    # soundness-fix-plan.md Issue 1b: symbol_ids _finalize_premise_envelope
+    # flagged as asserted-but-ungrounded even after a targeted repair pass.
+    # Checked again once we know whether the final verdict would be a PASS
+    # (below) -- only downgrades if the fact turns out to actually be
+    # load-bearing for the entailment, not just present.
+    unwarranted_sink_symbols = list(getattr(premise_envelope, "unwarranted_sink_symbols", []))
+
     premise_expr = premise_envelope.premise
     ok("premise encoded")
     field("Premise", render_expr(premise_expr, name_map=name_map))
@@ -4741,6 +5018,38 @@ def main() -> None:
             for k, v in ev.refutes_conclusion.items():
                 print(f"    {k} = {v}")
 
+    # ── soundness-fix-plan.md Issue 1b: confirmatory re-verify ────────────────
+    # Only fires when there's actually something to downgrade (a PASS) and a
+    # reason to distrust it (an unwarranted sink survived Phase 2a's repair
+    # pass). Checks whether the fact was actually load-bearing rather than
+    # downgrading on presence alone -- a scenario can state other, real facts
+    # alongside an ungrounded one, and those should still earn a PASS.
+    sink_load_bearing = False
+    if result.finding == Finding.VALID and unwarranted_sink_symbols:
+        stripped_premise = Expr.model_validate(
+            _strip_symbols_from_expr(premise_expr.model_dump(), unwarranted_sink_symbols)
+        )
+        confirmatory_claim = claim.model_copy(update={"premise": stripped_premise})
+        confirmatory_result = verify_claim(
+            claim=confirmatory_claim, module=module, timeout_ms=args.solver_timeout_ms,
+        )
+        if confirmatory_result.finding != Finding.VALID:
+            sink_load_bearing = True
+            warn(
+                "PASS depends on the unwarranted sink fact(s) flagged during "
+                f"Phase 2a ({', '.join(unwarranted_sink_symbols)}): a "
+                "confirmatory re-verify with those fact(s) removed found "
+                f"{confirmatory_result.finding.value}, not VALID. Downgrading "
+                "to abstain rather than accepting this PASS."
+            )
+        else:
+            ok(
+                "Unwarranted sink fact(s) flagged during Phase 2a "
+                f"({', '.join(unwarranted_sink_symbols)}) were not actually "
+                "load-bearing for this PASS -- a confirmatory re-verify "
+                "without them still found VALID."
+            )
+
     # ── Heuristic (Option 3) second pass ────────────────────────────────────
     # Only attempted when the PRIMARY (sound) pass was inconclusive, and only
     # ever used to potentially add a "yes" -- never to change a VALID or
@@ -4783,7 +5092,7 @@ def main() -> None:
     if answers and not item.get("not_answerable"):
         ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
 
-    if result.finding == Finding.VALID:
+    if result.finding == Finding.VALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
     elif result.finding == Finding.INVALID:
         verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"

@@ -325,6 +325,177 @@ def test_filter_vocabulary_falls_back_when_nothing_matches(arc) -> None:
     assert len(filtered["symbols"]) == 1
 
 
+# ── Issue 1 (soundness-fix-plan.md): premise-sink guard ───────────────────────
+#
+# dev-26 produced a real false PASS: the premise encoder asserted
+# `may_help_make_decisions` as a bare fact from caregiving language ("I care
+# for her") that never actually stated the permission holds. dev-15 is the
+# same shape. The prompt rule alone (build_premise_prompt) was confirmed
+# insufficient -- these three functions are the deterministic backstop.
+#
+# Calibration note, load-bearing for this guard and not just incidental
+# coverage: this whole document family (mortality/reptile syllogisms) uses
+# the may_*/must_* prefix for plain FACTS too (e.g. "is mortal" ->
+# `must_be_mortal`), not just genuine deontic permissions. A guard keyed
+# only on the symbol_id's shape, without a real corroboration check, would
+# false-flag that entire class of currently-correct premises (confirmed
+# live: syllo-34's "An entity X is mortal" -> `must_be_mortal`). Both
+# negative tests below are therefore as load-bearing as the positive ones.
+
+def test_bare_positive_outcome_sink_ref_is_flagged(arc) -> None:
+    expr = {"op": "ref", "symbol_id": "may_help_make_decisions"}
+    assert arc._bare_positive_outcome_sink_refs(expr) == ["may_help_make_decisions"]
+
+
+def test_negated_outcome_sink_ref_is_not_flagged(arc) -> None:
+    expr = {"op": "not", "arg": {"op": "ref", "symbol_id": "may_help_make_decisions"}}
+    assert arc._bare_positive_outcome_sink_refs(expr) == []
+
+
+def test_non_sink_symbol_is_not_flagged(arc) -> None:
+    expr = {"op": "ref", "symbol_id": "has_consent"}
+    assert arc._bare_positive_outcome_sink_refs(expr) == []
+
+
+def test_bare_positive_outcome_sink_found_nested_in_conjunction(arc) -> None:
+    expr = {
+        "op": "and",
+        "args": [
+            {"op": "ref", "symbol_id": "has_consent"},
+            {"op": "ref", "symbol_id": "must_be_mortal"},
+        ],
+    }
+    assert arc._bare_positive_outcome_sink_refs(expr) == ["must_be_mortal"]
+
+
+def test_dev_15_shape_mixed_negated_and_bare_sink(arc) -> None:
+    """Replays dev-15's actual premise shape: a negated fact conjoined with
+    a bare-positive permission sink. Only the bare positive one is caught."""
+    expr = {
+        "op": "and",
+        "args": [
+            {"op": "not", "arg": {"op": "ref", "symbol_id": "must_not_hand_over"}},
+            {"op": "ref", "symbol_id": "may_take_child_abroad_over_3_months"},
+        ],
+    }
+    assert arc._bare_positive_outcome_sink_refs(expr) == [
+        "may_take_child_abroad_over_3_months"
+    ]
+
+
+def test_strip_replaces_flagged_sink_with_vacuous_true(arc) -> None:
+    expr = {"op": "ref", "symbol_id": "must_be_mortal"}
+    out = arc._strip_symbols_from_expr(expr, ["must_be_mortal"])
+    assert out == {"op": "bool", "bool_value": True}
+
+
+def test_strip_only_touches_the_flagged_symbol(arc) -> None:
+    expr = {
+        "op": "and",
+        "args": [
+            {"op": "ref", "symbol_id": "has_consent"},
+            {"op": "ref", "symbol_id": "must_be_mortal"},
+        ],
+    }
+    out = arc._strip_symbols_from_expr(expr, ["must_be_mortal"])
+    assert out == {
+        "op": "and",
+        "args": [
+            {"op": "ref", "symbol_id": "has_consent"},
+            {"op": "bool", "bool_value": True},
+        ],
+    }
+
+
+def test_strip_leaves_negated_ref_untouched(arc) -> None:
+    """A not-wrapped ref was never flagged by _bare_positive_outcome_sink_refs
+    in the first place, so stripping must not touch it either -- silently
+    changing a part of the premise the guard never actually found suspect
+    would be a different, unintended transformation."""
+    expr = {"op": "not", "arg": {"op": "ref", "symbol_id": "must_be_mortal"}}
+    out = arc._strip_symbols_from_expr(expr, ["must_be_mortal"])
+    assert out == {"op": "not", "arg": {"op": "ref", "symbol_id": "must_be_mortal"}}
+
+
+def test_syllo_34_fact_flavored_sink_is_grounded(arc) -> None:
+    """The calibration case: must_X is this corpus's uniform prefix for
+    plain facts too, not just permissions. A scenario directly stating the
+    fact must ground it."""
+    vocab = {"symbols": [{"symbol_id": "must_be_mortal", "name": "is mortal", "aliases": []}]}
+    assert arc._premise_sink_grounded_in_scenario(
+        "must_be_mortal", "An entity X is mortal", vocab
+    ) is True
+
+
+def test_dev_26_caregiving_language_does_not_ground_the_sink(arc) -> None:
+    vocab = {
+        "symbols": [
+            {"symbol_id": "may_help_make_decisions", "name": "may help make decisions", "aliases": []}
+        ]
+    }
+    assert arc._premise_sink_grounded_in_scenario(
+        "may_help_make_decisions",
+        "My mother is unable to manage her finances but I care for her.",
+        vocab,
+    ) is False
+
+
+def test_explicit_permission_statement_grounds_the_sink(arc) -> None:
+    vocab = {
+        "symbols": [{"symbol_id": "may_make_decisions", "name": "may make decisions", "aliases": []}]
+    }
+    assert arc._premise_sink_grounded_in_scenario(
+        "may_make_decisions",
+        "I already hold an EPA and may make decisions for her.",
+        vocab,
+    ) is True
+
+
+def test_symbol_absent_from_vocab_is_not_grounded(arc) -> None:
+    """Fails safe: if the symbol isn't even in the vocabulary the corroboration
+    check has nothing to match against, so it must not be treated as grounded."""
+    vocab = {"symbols": []}
+    assert arc._premise_sink_grounded_in_scenario(
+        "must_be_mortal", "An entity X is mortal", vocab
+    ) is False
+
+
+def test_dev_26_end_to_end_flag_then_strip(arc) -> None:
+    premise = {"op": "ref", "symbol_id": "may_help_make_decisions"}
+    vocab = {
+        "symbols": [
+            {"symbol_id": "may_help_make_decisions", "name": "may help make decisions", "aliases": []}
+        ]
+    }
+    scenario = "My mother is unable to manage her finances but I care for her."
+    suspects = [
+        sid for sid in arc._bare_positive_outcome_sink_refs(premise)
+        if not arc._premise_sink_grounded_in_scenario(sid, scenario, vocab)
+    ]
+    assert suspects == ["may_help_make_decisions"]
+    assert arc._strip_symbols_from_expr(premise, suspects) == {
+        "op": "bool", "bool_value": True,
+    }
+
+
+def test_syllo_34_end_to_end_never_flagged(arc) -> None:
+    premise = {"op": "ref", "symbol_id": "must_be_mortal"}
+    vocab = {"symbols": [{"symbol_id": "must_be_mortal", "name": "is mortal", "aliases": []}]}
+    scenario = "An entity X is mortal"
+    suspects = [
+        sid for sid in arc._bare_positive_outcome_sink_refs(premise)
+        if not arc._premise_sink_grounded_in_scenario(sid, scenario, vocab)
+    ]
+    assert suspects == []
+
+
+def test_premise_prompt_has_second_wrong_correct_pair_for_caregiving_language(arc) -> None:
+    prompt = arc.build_premise_prompt()
+    assert "may_help_make_decisions" in prompt
+    assert "I care for her" in prompt
+    assert "caregiving" in prompt.lower()
+
+
 # ── Task 5 / prompts: smoke that guidance strings are present ─────────────────
 
 def test_premise_prompt_mentions_grammar_noise(arc) -> None:
