@@ -3800,7 +3800,17 @@ def _raw_translate_scenario(
         repair_payload = {
             "original_text": scenario_text,
             "candidate_envelope": raw_dict,
-            "validation_error": first_exc.errors(),
+            # Not first_exc.errors() directly -- Pydantic embeds the raw
+            # exception object in ctx.error for any error raised from a
+            # custom validator's `raise ValueError(...)` (exactly what
+            # "enum requires enum_id and enum_member" is), and that's not
+            # JSON-serializable. json.loads(first_exc.json()) is Pydantic's
+            # own JSON-safe serialization of the same error detail --
+            # confirmed live (dev-14): the raw .errors() call here crashed
+            # the repair pass itself with "Object of type ValueError is
+            # not JSON serializable", before the repair LLM call ever went
+            # out, masking whatever the repair might otherwise have fixed.
+            "validation_error": json.loads(first_exc.json()),
         }
         try:
             repair_content = _raw_call(
@@ -3927,7 +3937,10 @@ def _raw_encode_question(
         repair_payload = {
             "original_text": question_text,
             "candidate_envelope": raw_dict,
-            "validation_error": first_exc.errors(),
+            # See the identical fix + comment in _raw_translate_scenario's
+            # scenario-repair path above -- same bug, same fix, confirmed
+            # live on this exact function (dev-14).
+            "validation_error": json.loads(first_exc.json()),
         }
         try:
             repair_content = _raw_call(

@@ -579,3 +579,84 @@ def test_undeclared_group_reference_checks_exists_too() -> None:
     module = PolicyModule(module_id="m-exists", declarations=[], rules=[])
     conclusion = Expr.exists(group_id="nonexistent_group", attribute="has_agreed")
     assert _arc_bench._undeclared_group_reference(conclusion, module) == "nonexistent_group"
+
+
+# ---------------------------------------------------------------------------
+# Repair-pass payload construction -- ValidationError must be JSON-safe
+# before being embedded in a payload arc_bench.py sends to _raw_call
+# (which json.dumps()s it). Regression for dev-14: the question-repair and
+# scenario-repair paths both built repair_payload["validation_error"] from
+# first_exc.errors() directly. Pydantic embeds the raw exception object in
+# ctx.error for any error raised from a custom validator's `raise
+# ValueError(...)` -- exactly what Expr's "enum requires enum_id and
+# enum_member" check is -- and that's not JSON-serializable. This crashed
+# the repair pass itself ("Object of type ValueError is not JSON
+# serializable") before the repair LLM call ever went out, masking
+# whatever the repair might otherwise have fixed. The fix, applied at both
+# call sites (arc_bench.py's _raw_translate_scenario and
+# _raw_encode_question): json.loads(first_exc.json()) instead of
+# first_exc.errors() -- Pydantic's own JSON-safe serialization of the same
+# error detail.
+# ---------------------------------------------------------------------------
+
+
+def test_expr_enum_validator_raises_a_plain_valueerror_wrapped_by_pydantic() -> None:
+    """Confirms the actual production trigger, not just a lookalike: Expr's
+    real validator is what dev-14 hit, via a plain `raise ValueError(...)`
+    inside a model_validator, which is exactly the shape Pydantic embeds
+    unserialized in ctx.error.
+    """
+    from pydantic import ValidationError
+
+    from app.dsl.ast import Expr
+
+    try:
+        Expr(op="enum", enum_id=None, enum_member="must_not_make_decision")
+        raise AssertionError("expected a ValidationError")
+    except ValidationError as exc:
+        errors = exc.errors()
+        assert isinstance(errors[0]["ctx"]["error"], ValueError)
+
+
+def test_raw_errors_are_not_json_serializable_confirming_the_bug_mechanism() -> None:
+    import json
+
+    import pytest
+    from pydantic import ValidationError
+
+    from app.dsl.ast import Expr
+
+    try:
+        Expr(op="enum", enum_id=None, enum_member="x")
+        raise AssertionError("expected a ValidationError")
+    except ValidationError as exc:
+        with pytest.raises(TypeError, match="not JSON serializable"):
+            json.dumps({"validation_error": exc.errors()})
+
+
+def test_json_loads_exc_json_is_the_fix_and_stays_json_serializable() -> None:
+    import json
+
+    from pydantic import ValidationError
+
+    from app.dsl.ast import Expr
+
+    try:
+        Expr(op="enum", enum_id=None, enum_member="x")
+        raise AssertionError("expected a ValidationError")
+    except ValidationError as exc:
+        safe = json.loads(exc.json())
+        payload = json.dumps({"validation_error": safe})  # must not raise
+        assert "enum requires enum_id and enum_member" in payload
+        # The raw exception must not survive into the serialized form --
+        # it's stringified, not dropped, so the diagnostic detail is kept.
+        assert isinstance(safe[0]["ctx"]["error"], str)
+
+
+def test_arc_bench_repair_payload_sites_use_json_safe_validation_errors() -> None:
+    """Guards against a regression back to the raw .errors() call at either
+    of the two repair-payload construction sites in arc_bench.py.
+    """
+    src = (Path(_arc_bench.__file__)).read_text(encoding="utf-8")
+    assert '"validation_error": first_exc.errors()' not in src
+    assert src.count('"validation_error": json.loads(first_exc.json())') == 2
