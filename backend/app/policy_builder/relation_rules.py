@@ -994,7 +994,7 @@ def compose_envelope_from_trees(
                     "it's possible", "it is possible",
                     "may be able", "might be able",
                     "you'll need", "you will need", "you need to",
-                    "every time", "possible to", "sometimes",
+                    "possible to", "sometimes",
                     "must:", "must;",  # obligation-list framing
                 )
                 looks_conditional = any(cue in surface_l for cue in strong_condition_cues)
@@ -1003,6 +1003,22 @@ def compose_envelope_from_trees(
                 # treat " must " as conditional when paired with other
                 # condition words.
                 if not looks_conditional and " must " in surface_l and any(
+                    w in surface_l for w in ("if ", "when ", "unless ", "only ", "before ")
+                ):
+                    looks_conditional = True
+                # "every time" alone is too broad too -- it's ordinary
+                # per-occurrence phrasing ("you get 25p every time someone
+                # donates £1") far more often than it's a hedge ("every
+                # time you apply, if you meet the criteria..."). Confirmed
+                # live (dev-40): "You can claim back 25p every time an
+                # individual donates £1... This is called Gift Aid" was
+                # wrongly suppressed on "every time" alone, silently
+                # dropping the one rule most directly relevant to the
+                # question asked, cascading into a Phase 2b match failure
+                # and an avoidable abstain. Same treatment as " must "
+                # immediately above: only a hedge when paired with an
+                # actual condition word.
+                if not looks_conditional and "every time" in surface_l and any(
                     w in surface_l for w in ("if ", "when ", "unless ", "only ", "before ")
                 ):
                     looks_conditional = True

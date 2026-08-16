@@ -1507,3 +1507,73 @@ def test_compose_envelope_from_trees_same_action_different_modality_does_not_col
         rules=tuple(all_rules),
     )
     validate_module(module)  # must not raise DSLValidationError
+
+
+# ---------------------------------------------------------------------------
+# emit_rule_for's hedge-suppression cue list -- "every time" narrowed
+# ---------------------------------------------------------------------------
+#
+# Found analyzing dev-40 (bench trace archive): "You can claim back 25p
+# every time an individual donates £1 to your charity... This is called
+# Gift Aid." was silently dropped -- "every time" alone was treated as a
+# hedge cue (same bucket as "you may be able to", "in some cases"), even
+# though here it's ordinary per-occurrence phrasing, not a signal of an
+# unstated exception. The dropped rule was the one most directly relevant
+# to a real question in that item; losing it cascaded into a Phase 2b
+# match failure and an avoidable abstain. Narrowed to the same pattern
+# already used for " must " a few lines above: only a hedge when paired
+# with an actual condition word.
+
+
+def test_every_time_alone_does_not_suppress_an_unconditional_root_action() -> None:
+    text = (
+        "You can claim back 25p every time an individual donates £1 to your "
+        "charity or community amateur sports club (CASC)."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "claim back donation credit", "modality": "may", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-everytime", document_id="d-everytime", span_id="s-everytime",
+    )
+    assert len(env["rules"]) == 1
+    assert env["rules"][0]["assertion"] == implies(
+        {"op": "bool", "bool_value": True}, ref("may_claim_back_donation_credit"),
+    )
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert "may_claim_back_donation_credit" in decl_ids
+    PolicyUnitEnvelope(**env)
+
+
+def test_every_time_paired_with_a_real_hedge_word_still_suppresses() -> None:
+    """The narrowing must not throw out genuine hedges -- "every time" next
+    to an actual condition word ("if"/"when"/"unless"/"only"/"before")
+    should still suppress, same as the existing " must " pairing check.
+    Uses a clause discourse.py keeps as a single root leaf (unlike an
+    actual "if"/"when" clause, which correctly becomes its own antecedent
+    via a different mechanism entirely) so this specifically exercises the
+    hedge-check path under test, not implication-splitting.
+    """
+    text = "You may claim the allowance every time before the deadline."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert trees[0].type == "atomic"
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "claim the allowance", "modality": "may", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-everytime-hedge", document_id="d-everytime-hedge", span_id="s-everytime-hedge",
+    )
+    assert env["rules"] == []
