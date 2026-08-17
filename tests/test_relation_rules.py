@@ -1261,6 +1261,201 @@ def test_bare_categorical_with_co_occurring_explicit_rule() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Finding 1 -- role=scope gating (compose_envelope_from_trees, the
+# "preprocess" formalize-mode path -- confirmed via trace analysis to be
+# the path every real syllo run actually exercises, unlike the atoms-list
+# tests above).
+#
+# Root cause, confirmed by direct inspection of discourse.py's output: a
+# bare universal categorical ("All X are Y.", "No X are Y.") is parsed as a
+# `quantified` tree whose single child carries role="scope", not "root".
+# The Task-2 prompt fix above teaches the model to extract a full
+# condition+action+relation triple for this shape -- but on the syllo
+# corpus roughly half of all quantified-categorical clauses still came
+# back with only ONE half (a bare condition, or a bare action), because a
+# prompt instruction is guidance, not a guarantee. Two confirmed
+# consequences of a lone half reaching compose_envelope_from_trees's tree
+# loop, before this fix:
+#   - a lone condition: silently dropped, module ends up with nothing to
+#     show for the clause and no explanation (~half of all "No outcome
+#     symbol found" aborts across two 71-item syllo runs).
+#   - a lone action: silently composed into an UNCONDITIONAL TRUE->action
+#     rule via the gather_expr("quantified") -> child_exprs[0] -> bare ref
+#     fallback -- confirmed on syllo-4 ("All snakes are reptiles." ->
+#     "TRUE IMPLIES be reptiles") and directly responsible for syllo-20's
+#     false PASS on a "not answerable from source text" item. This is
+#     strictly worse than the dropped-condition case: a soundness bug, not
+#     just a recall loss.
+#
+# The fix has two parts, both exercised below: (1) the prompt-level Role ->
+# scope guidance now leads with the categorical-implication shape and
+# demands both halves, with a worked WRONG/CORRECT example (see (3) in the
+# atom-extraction instructions) -- not unit-testable, same caveat as Task
+# 2 above. (2) A structural fallback in compose_envelope_from_trees's tree
+# loop: when a quantified leaf comes back with only one of
+# condition/action, it's now recorded as a suppressed/unsupported fragment
+# and the loop `continue`s -- it does NOT fall through to gather_expr's
+# lossy generic handling anymore. This is the part these tests verify
+# directly, using the REAL discourse-tree pipeline (process_text +
+# trees_to_llm_jobs), not hand-built fixtures -- so a future change to how
+# discourse.py classifies these sentences would be caught here too.
+
+
+def test_quantified_scope_role_confirmed_for_bare_categorical() -> None:
+    """Structural precondition this whole fix responds to: process_text
+    really does produce role=scope under a quantified parent for a bare
+    "No X have Y." sentence. If this ever stops being true, the rest of
+    this section's assumptions need revisiting.
+    """
+    trees = process_text("No reptiles have fur.")
+    jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 1
+    assert jobs[0]["role"] == "scope"
+    assert jobs[0]["parent_type"] == "quantified"
+    assert jobs[0]["parent_connectors"] == ["No"]
+
+
+def test_quantified_condition_only_no_longer_silently_vanishes() -> None:
+    trees = process_text("No reptiles have fur.")
+    jobs = trees_to_llm_jobs(trees)
+    jid = jobs[0]["id"]
+    answers = {
+        jid: {
+            "kind": "condition",
+            "condition": {"label": "has fur", "polarity": "negative", "symbol_id": None, "group": None},
+            "action": None,
+            "relation": None,
+            "declarations": [],
+            "expr": None,
+            "unsupported": None,
+        }
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-f1a", document_id="d-f1a", span_id="s-f1a",
+    )
+    assert env["rules"] == []
+    assert any(
+        "quantified categorical clause extracted only a condition" in f.get("reason", "")
+        for f in env.get("unsupported_fragments", [])
+    ), env.get("unsupported_fragments")
+
+
+def test_quantified_action_only_no_longer_leaks_unconditional_rule() -> None:
+    """The critical regression test: this is Finding 2's exact mechanism
+    (syllo-4, syllo-20) -- an action-only quantified leaf must NOT compose
+    to an unconditional TRUE->action rule anymore.
+    """
+    trees = process_text("All men are mortal.")
+    jobs = trees_to_llm_jobs(trees)
+    jid = jobs[0]["id"]
+    answers = {
+        jid: {
+            "kind": "action",
+            "condition": None,
+            "action": {"label": "be mortal", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None,
+            "declarations": [],
+            "expr": None,
+            "unsupported": None,
+        }
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-f1b", document_id="d-f1b", span_id="s-f1b",
+    )
+    assert env["rules"] == [], env["rules"]
+    assert any(
+        "quantified categorical clause extracted only an action" in f.get("reason", "")
+        for f in env.get("unsupported_fragments", [])
+    ), env.get("unsupported_fragments")
+    PolicyUnitEnvelope(**env)
+
+
+def test_quantified_snakes_reptiles_exact_syllo4_shape_no_longer_leaks() -> None:
+    """Replays syllo-4's exact observed shape end to end."""
+    trees = process_text("All snakes are reptiles.")
+    jobs = trees_to_llm_jobs(trees)
+    jid = jobs[0]["id"]
+    answers = {
+        jid: {
+            "kind": None,
+            "condition": None,
+            "action": {"label": "be reptiles", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None,
+            "declarations": [],
+            "expr": None,
+            "unsupported": None,
+        }
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-f1c", document_id="d-f1c", span_id="s-f1c",
+    )
+    assert env["rules"] == [], env["rules"]
+
+
+def test_quantified_both_halves_present_composes_to_real_rule() -> None:
+    """The recovery path: once the model follows the new prompt guidance
+    and returns both halves, the pre-existing quantified-leaf unwrap (this
+    session did not need to touch this part) produces a real, correctly-
+    conditioned rule -- not the bare unconditional ref the corpus showed
+    before.
+    """
+    trees = process_text("No reptiles have fur.")
+    jobs = trees_to_llm_jobs(trees)
+    jid = jobs[0]["id"]
+    answers = {
+        jid: {
+            "kind": "mixed",
+            "condition": {"label": "is a reptile", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "have fur", "modality": "must", "symbol_id": None, "group": None},
+            "relation": "enables",
+            "declarations": [],
+            "expr": None,
+            "unsupported": None,
+        }
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-f1d", document_id="d-f1d", span_id="s-f1d",
+    )
+    assert len(env["rules"]) == 1
+    assert len(env["declarations"]) == 2
+    assertion = env["rules"][0]["assertion"]
+    assert assertion["op"] == "implies"
+    assert assertion["antecedent"]["op"] == "ref"  # a real condition, not bool_value=True
+    PolicyUnitEnvelope(**env)
+
+
+def test_quantified_both_present_no_relation_still_defaults_to_sufficiency() -> None:
+    """Confirms the new elif (which only fires when exactly one side is
+    missing) doesn't shadow the pre-existing both-present path, including
+    its relation=None -> sufficiency default.
+    """
+    trees = process_text("No reptiles have fur.")
+    jobs = trees_to_llm_jobs(trees)
+    jid = jobs[0]["id"]
+    answers = {
+        jid: {
+            "kind": "mixed",
+            "condition": {"label": "is a reptile", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "have fur", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None,
+            "declarations": [],
+            "expr": None,
+            "unsupported": None,
+        }
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-f1e", document_id="d-f1e", span_id="s-f1e",
+    )
+    assert len(env["rules"]) == 1
+    assert env["rules"][0]["assertion"]["op"] == "implies"
+
+
+# ---------------------------------------------------------------------------
 # Task 3 -- necessity-relation double-negation hardening
 # ---------------------------------------------------------------------------
 

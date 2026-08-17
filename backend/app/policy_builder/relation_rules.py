@@ -1122,6 +1122,57 @@ def compose_envelope_from_trees(
                 if ans.get("unsupported"):
                     unsupported.append(ans["unsupported"])
                 continue
+            # Defensive fallback, not the primary fix: the atom-extraction
+            # prompt (Role -> scope (a), "SCOPE ATOM MISSING HALF ITS
+            # CONTENT") now tells the model explicitly to extract BOTH
+            # condition and action for exactly this shape ("men are
+            # mortal.", "reptiles have fur.", "snakes are reptiles." all hit
+            # this branch), but that's still a prompt asking an LLM to do
+            # the right thing, not a guarantee -- confirmed pre-fix on the
+            # syllo corpus that roughly half of all quantified-categorical
+            # clauses composed to zero declarations and zero rules with no
+            # trace of why, because whichever single half survived (just a
+            # condition, or just an action) has nothing here to pair it
+            # with and falls straight through to gather_expr's generic
+            # "quantified" handling below, which returns child_exprs[0] --
+            # a bare, unlinked ref. Surface the loss instead of letting it
+            # stay invisible: if exactly one of condition/action is present
+            # on this quantified leaf, note it as suppressed content (same
+            # list the hedge-suppression and root-conjunction guards
+            # already report through) before falling through to the lossy
+            # path, so a human reading the trace can see a rule was
+            # attempted here and dropped, not just that the module came up
+            # short with no explanation.
+            elif tree.type == "quantified" and (ans.get("condition") or ans.get("action")):
+                have = "condition" if ans.get("condition") else "action"
+                missing = "action" if have == "condition" else "condition"
+                have_article = "an" if have == "action" else "a"
+                missing_article = "an" if missing == "action" else "a"
+                suppressed.append({
+                    "text": tree.surface,
+                    "reason": (
+                        f"quantified categorical clause extracted only {have_article} "
+                        f"{have}, no {missing_article} {missing} -- cannot compose into "
+                        "a rule linking the quantified category to a predicate; not "
+                        "asserted"
+                    ),
+                })
+                # Must `continue`, not just record and fall through: without
+                # this, the action-only case still reaches gather_expr's
+                # generic "quantified" -> child_exprs[0] -> bare ref below,
+                # which emit_rule_for then turns into exactly the
+                # unconditional TRUE->action rule this whole fix exists to
+                # stop (confirmed by this fix's own test suite catching it
+                # -- the diagnostic was firing correctly but the dangerous
+                # rule was ALSO still being emitted alongside it until this
+                # `continue` was added). The condition-only case doesn't
+                # strictly need this (gather_expr's fallback for a bare
+                # condition ref never reaches emit_rule_for's unconditional-
+                # rule branch, since that branch is gated on
+                # action_symbol_ids), but skip it too for both shapes
+                # uniformly -- there is nothing left here worth composing
+                # either way once it's been recorded as suppressed.
+                continue
 
         expr = gather_expr(t_idx, tree, "")
         emit_rule_for(tree, expr)
