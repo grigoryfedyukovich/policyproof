@@ -823,3 +823,76 @@ def test_premise_sink_grounded_check_is_sentence_local_not_a_whole_scenario_veto
     assert _arc_bench._premise_sink_grounded_in_scenario(
         "may_claim_back_25p", scenario, vocab,
     ) is True
+
+
+# ---------------------------------------------------------------------------
+# _bare_ref_symbols -- premise/conclusion self-reference, past outcome
+# sinks specifically
+# ---------------------------------------------------------------------------
+#
+# soundness-fix-plan.md Issue 1's guard is scoped to may_*/must_* "outcome
+# sink" symbols (looks_like_outcome_symbol) -- confirmed live (dev-104)
+# that the identical failure happens on a PLAIN CONDITION symbol too: the
+# premise directly asserted `is_a_passenger_ship = TRUE` (not a may_*/
+# must_* symbol at all, so the outcome-sink guard never looked at it), and
+# the conclusion being verified was that exact same symbol -- a self-
+# referential, trivially "entailed" false PASS with nothing to do with the
+# rules. Generalizes detection to any symbol, keyed on the actual danger
+# (premise and conclusion sharing a bare-ref symbol), not the symbol's
+# naming convention.
+
+
+def test_bare_ref_symbols_collects_regardless_of_outcome_shape() -> None:
+    """Unlike _bare_outcome_sink_refs, a plain condition symbol like
+    is_a_passenger_ship (no may_/must_/etc. prefix) must still be
+    collected -- this function has no outcome-symbol filter at all.
+    """
+    expr = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "is_a_passenger_ship"},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "has_low_income"}},
+    ]}
+    assert _arc_bench._bare_ref_symbols(expr) == {"is_a_passenger_ship", "has_low_income"}
+
+
+def test_premise_conclusion_self_reference_dev_104_shape() -> None:
+    """The exact dev-104 mechanism: premise and conclusion both directly
+    reference the same plain condition symbol.
+    """
+    from app.dsl.ast import Expr
+
+    premise = Expr.ref("is_a_passenger_ship")
+    conclusion = Expr.ref("is_a_passenger_ship")
+    overlap = _arc_bench._bare_ref_symbols(premise.model_dump()) & _arc_bench._bare_ref_symbols(
+        conclusion.model_dump()
+    )
+    assert overlap == {"is_a_passenger_ship"}
+
+
+def test_premise_conclusion_no_self_reference_when_symbols_differ() -> None:
+    """Must not flag when the premise and conclusion reference different
+    symbols, even if the premise contains several real facts -- the
+    ordinary, legitimate shape of most claims.
+    """
+    from app.dsl.ast import Expr
+
+    premise = Expr(op="and", args=[Expr.ref("has_paid_income_tax"), Expr.ref("has_low_income")])
+    conclusion = Expr.ref("may_claim_benefit")
+    overlap = _arc_bench._bare_ref_symbols(premise.model_dump()) & _arc_bench._bare_ref_symbols(
+        conclusion.model_dump()
+    )
+    assert overlap == set()
+
+
+def test_premise_conclusion_self_reference_detects_negative_polarity_too() -> None:
+    """The premise/conclusion overlap must be caught regardless of
+    polarity on either side, matching _bare_ref_symbols' polarity-
+    agnostic collection.
+    """
+    from app.dsl.ast import Expr
+
+    premise = Expr(op="not", arg=Expr.ref("is_a_passenger_ship"))
+    conclusion = Expr.ref("is_a_passenger_ship")
+    overlap = _arc_bench._bare_ref_symbols(premise.model_dump()) & _arc_bench._bare_ref_symbols(
+        conclusion.model_dump()
+    )
+    assert overlap == {"is_a_passenger_ship"}

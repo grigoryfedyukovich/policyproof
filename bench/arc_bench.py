@@ -3785,9 +3785,9 @@ def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dic
     scope limit, same as the detection side: a doubly-negated occurrence
     (`not(not(ref(X)))`) only has its inner `not(ref(X))` replaced, leaving
     a stray outer `not(true)` -- i.e. a hard FALSE -- rather than a fully
-    neutralized TRUE. Premises in this DSL are flat fact conjunctions in
-    every real example seen so far, so this doesn't arise in practice;
-    revisit if that stops being true.
+    neutralized TRUE. Premises are flat fact conjunctions in every real
+    example seen so far, so this doesn't arise in practice; revisit if
+    that stops being true.
     """
     def walk(node: Any) -> Any:
         if not isinstance(node, dict):
@@ -3812,6 +3812,52 @@ def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dic
         return out
 
     return walk(expr)
+
+
+def _bare_ref_symbols(expr: dict[str, Any]) -> set[str]:
+    """All symbol_ids referenced as a bare ref (any polarity, any depth of
+    `not` wrapping) anywhere in `expr` -- no outcome-symbol filtering, no
+    ordering, just the set. Generalizes the same walk `_bare_outcome_sink_
+    refs` does, minus its `looks_like_outcome_symbol` filter.
+
+    Exists for one specific use: catching the soundness-fix-plan.md Issue
+    1 failure (a premise trivially predetermining the very conclusion
+    being tested) on a symbol that ISN'T shaped like a deontic permission
+    sink at all. Confirmed live (dev-104): the premise directly asserted
+    `is_a_passenger_ship = TRUE` -- a plain condition symbol, not a
+    may_*/must_* one, so `_bare_outcome_sink_refs`'s filter never looks at
+    it -- and the conclusion being verified was that exact same symbol.
+    `Rules ∧ Premise` trivially "entails" a conclusion the premise already
+    states outright, a false PASS with nothing to do with the rules at
+    all -- the danger here is the self-reference between premise and
+    conclusion, not the symbol's naming convention. See the call site
+    (main(), right after conclusion_expr is known) for how this feeds the
+    same `unwarranted_sink_symbols` list and the same strip +
+    confirmatory-reverify machinery `_bare_outcome_sink_refs` already
+    feeds, regardless of which detector flagged the symbol.
+    """
+    found: set[str] = set()
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        op = node.get("op")
+        if op == "ref":
+            sid = node.get("symbol_id") or ""
+            if sid:
+                found.add(sid)
+            return
+        if op == "not":
+            walk(node.get("arg"))
+            return
+        for child in node.get("args") or []:
+            walk(child)
+        for key in ("left", "right", "antecedent", "consequent", "arg"):
+            if node.get(key) is not None:
+                walk(node[key])
+
+    walk(expr)
+    return found
 
 
 def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
@@ -5025,6 +5071,26 @@ def main() -> None:
             f"(forall/exists over a group_id absent from policy_vocabulary.groups)",
             gt,
         )
+
+    # Guard: soundness-fix-plan.md Issue 1, generalized past outcome-sink
+    # symbols specifically (see _bare_ref_symbols). A symbol referenced as
+    # a bare ref in BOTH the premise and the conclusion makes the claim
+    # self-referential regardless of what the symbol is named -- flag it
+    # the same way _bare_outcome_sink_refs's matches already get flagged,
+    # feeding the same confirmatory-reverify below.
+    conclusion_self_ref_symbols = _bare_ref_symbols(premise_expr.model_dump()) & _bare_ref_symbols(
+        conclusion_expr.model_dump()
+    )
+    for sid in sorted(conclusion_self_ref_symbols):
+        if sid not in unwarranted_sink_symbols:
+            unwarranted_sink_symbols.append(sid)
+            warn(
+                f"Premise and conclusion both directly reference {sid!r} as a "
+                "bare fact: the premise may be trivially predetermining the "
+                "very conclusion being tested, regardless of whether that "
+                "symbol looks like a permission/obligation sink. Flagging for "
+                "confirmatory re-verify."
+            )
 
     # P0 guard: never verify a tautological / unmatched conclusion.
     # bool true is always entailed → false PASS; unmatched means the vocabulary

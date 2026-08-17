@@ -1147,12 +1147,11 @@ def compose_envelope_from_trees(
                 have = "condition" if ans.get("condition") else "action"
                 missing = "action" if have == "condition" else "condition"
                 have_article = "an" if have == "action" else "a"
-                missing_article = "an" if missing == "action" else "a"
                 suppressed.append({
                     "text": tree.surface,
                     "reason": (
                         f"quantified categorical clause extracted only {have_article} "
-                        f"{have}, no {missing_article} {missing} -- cannot compose into "
+                        f"{have}, no {missing} -- cannot compose into "
                         "a rule linking the quantified category to a predicate; not "
                         "asserted"
                     ),
