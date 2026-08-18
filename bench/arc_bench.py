@@ -3860,6 +3860,61 @@ def _bare_ref_symbols(expr: dict[str, Any]) -> set[str]:
     return found
 
 
+def _bare_negative_modality_ref(conclusion: dict[str, Any]) -> str | None:
+    """If `conclusion` is a bare positive ref to a symbol declared with
+    `must_not` modality, return its symbol_id; otherwise None.
+
+    Root cause this exists for: this DSL declares `must_not_X` as its own
+    first-class symbol (`default_action_id`, `relation_rules.py`) rather
+    than as `not(ref(must_X))` -- "you may X" and "you must not X" are
+    different facts, correctly given different symbol_ids. But that means
+    a bare `{"op": "ref", "symbol_id": "must_not_be_a_human"}` conclusion
+    found `VALID` proves a NEGATIVE fact ("must not be a human" holds) --
+    reporting that as "yes" is backwards for a plainly-phrased affirmative
+    question ("Is granite a human?"). Confirmed live on 5 items in one
+    104-item run (syllo-10, 31, 32, 46, 64), all sharing this exact shape.
+
+    `default_action_id` guarantees every action symbol_id starts with
+    exactly one of "must_not_", "must_", or "may_" -- there is no
+    "may_not_" prefix path in that function -- so checking the literal
+    "must_not_" prefix is a reliable, by-construction signal here, not a
+    fragile guess at naming convention. Only fires on a *bare* ref (not
+    `not(ref(...))`, and not nested inside `and`/`or`) -- those shapes
+    aren't what any of the 5 confirmed cases looked like, and guessing
+    beyond the observed shape risks flipping something that didn't need
+    it.
+
+    Distinct from `_bare_outcome_sink_refs` above: that function flags a
+    symbol appearing in the PREMISE with no scenario grounding (Issue 1 --
+    the premise is hallucinating a fact). This one looks at the CONCLUSION
+    after a sound derivation, and asks whether the derived fact's own
+    polarity was correctly translated into the reported yes/no word -- a
+    completely different failure mode from a different bug class, that
+    happens to share this file's general "check the Expr shape before
+    trusting it" approach.
+    """
+    if not isinstance(conclusion, dict) or conclusion.get("op") != "ref":
+        return None
+    sid = conclusion.get("symbol_id") or ""
+    return sid if sid.startswith("must_not_") else None
+
+
+# Negation cues checked against the RAW question text (not the matched
+# symbol) before flipping a verdict -- a question can legitimately be
+# phrased negatively itself ("Must the tenant NOT sublet?"), in which case
+# a VALID must_not_* match is already answering "yes" correctly and must
+# not be flipped. None of the 5 confirmed real failures contained any of
+# these cues; seeded from that observation, not guessed.
+_QUESTION_NEGATION_CUES = (
+    " not ", "n't", "never", "cannot", "can't", "won't", "without",
+)
+
+
+def _question_text_has_negation_cue(question_text: str) -> bool:
+    q = f" {(question_text or '').lower()} "
+    return any(cue in q for cue in _QUESTION_NEGATION_CUES)
+
+
 def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
     """Collect every symbol_id referenced as a bare ref (positive OR
     negative -- `ref(X)` unwrapped, or `not(ref(X))`) whose id looks like a
@@ -5292,7 +5347,65 @@ def main() -> None:
     if answers and not item.get("not_answerable"):
         ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
 
+    # A VALID finding on a bare must_not_* conclusion proves a NEGATIVE
+    # fact -- reported as "yes" by the branches below unless caught here.
+    # See _bare_negative_modality_ref's docstring for why this check is
+    # reliable rather than a guess, and why it's gated on the question
+    # text having no negation cue of its own (a legitimately
+    # negatively-phrased question matching a must_not_* symbol is
+    # correctly answering "yes" and must not be flipped).
+    #
+    # Distinct from the sink_load_bearing guard just above: that one
+    # catches a PREMISE hallucinating a fact (Issue 1, both polarities
+    # now). This one catches a CONCLUSION that was soundly derived --
+    # sink_load_bearing is false, the derivation is trusted -- but whose
+    # own negative polarity got reported as the wrong yes/no word. Applied
+    # only to the case that would otherwise become a plain PASS; the
+    # symmetric case (Finding.INVALID on a must_not_* conclusion) has no
+    # confirmed real instance to seed a fix from, so it's left alone
+    # rather than guessed at.
+    #
+    # Primary (sound) and heuristic findings are deliberately handled
+    # differently here, not just checked once and treated the same way:
+    # a primary VALID is a sound proof, so a detected polarity mismatch
+    # can be confidently reclassified as FAIL/no. A heuristic VALID is
+    # explicitly NOT a sound proof to begin with (see the heuristic pass
+    # above -- "never merged into a plain PASS, never turns abstain into
+    # a no") -- stacking "heuristic, and also polarity-corrected" would
+    # hand out MORE confidence than either weakness alone justifies.  So a
+    # polarity mismatch on the heuristic path doesn't get promoted to a
+    # confident "no"; it just discards the heuristic result and falls
+    # through to DEFERRED, same as if the heuristic pass hadn't found
+    # anything usable.
+    primary_polarity_flip = None
     if result.finding == Finding.VALID and not sink_load_bearing:
+        negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
+        if negative_sid and not _question_text_has_negation_cue(question_text):
+            primary_polarity_flip = negative_sid
+            warn(
+                f"Conclusion '{negative_sid}' is a negative-modality fact "
+                "(must_not_*) proven VALID -- that means the negative holds, "
+                "not the affirmative. The question is not itself phrased "
+                "negatively, so reporting this as FAIL/no rather than the "
+                "naive PASS/yes a bare VALID finding would otherwise give."
+            )
+
+    if heuristic_result is not None and heuristic_result.finding == Finding.VALID:
+        heuristic_negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
+        if heuristic_negative_sid and not _question_text_has_negation_cue(question_text):
+            warn(
+                f"Heuristic conclusion '{heuristic_negative_sid}' is a "
+                "negative-modality fact (must_not_*) -- an already-unsound "
+                "heuristic match on top of a polarity mismatch is not "
+                "confident enough to report either way. Discarding the "
+                "heuristic result rather than reporting yes (wrong polarity) "
+                "or no (more confidence than this tier ever earns)."
+            )
+            heuristic_result = None
+
+    if primary_polarity_flip is not None:
+        verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
+    elif result.finding == Finding.VALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
     elif result.finding == Finding.INVALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
