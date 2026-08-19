@@ -123,6 +123,12 @@ DEFAULT_TRACE_DIR = "./bench/traces"
 # nothing to indicate the ten extra minutes that happened between them.
 _LLM_CALL_TIMINGS: list[float] = []
 
+# Per-call token usage (prompt / completion / total). Populated alongside
+# timings for every _raw_call(). Values may be provider-reported or, when
+# the API omits usage (or the call is replayed), a lightweight estimate
+# from character length (~4 chars/token). Aggregate printed at end of run.
+_LLM_TOKEN_STATS: list[dict[str, int | bool]] = []
+
 # A single call slower than this gets a visible ⚠ marker next to its
 # elapsed-time field, so an anomaly is scannable without doing arithmetic
 # on timestamps. Not a timeout — purely a display threshold. Chosen well
@@ -1462,6 +1468,71 @@ def _load_replay_response(replay_dir: Path, trace_label: str) -> str:
     )
 
 
+
+def _estimate_tokens_from_text(text: str) -> int:
+    """Rough token count when the provider does not report usage.
+
+    ~4 characters per token is a common rule of thumb for English + JSON
+    mixed prompts. Intentionally coarse — good enough for aggregate cost
+    visibility, not for billing.
+    """
+    if not text:
+        return 0
+    return max(1, (len(text) + 3) // 4)
+
+
+def _extract_token_usage(
+    *,
+    response: Any,
+    prompt_text: str,
+    completion_text: str,
+    replayed: bool,
+) -> dict[str, int | bool]:
+    """Pull prompt/completion/total tokens from a chat completion response.
+
+    Handles OpenAI-compatible ``response.usage`` objects (attribute or dict)
+    and Ollama-style fields when present. Falls back to character-based
+    estimates when usage is missing (replay, some local servers).
+    """
+    prompt_t: int | None = None
+    completion_t: int | None = None
+    total_t: int | None = None
+
+    usage = None if response is None else getattr(response, "usage", None)
+    if usage is not None:
+        if isinstance(usage, dict):
+            prompt_t = usage.get("prompt_tokens") or usage.get("input_tokens")
+            completion_t = usage.get("completion_tokens") or usage.get("output_tokens")
+            total_t = usage.get("total_tokens")
+        else:
+            prompt_t = getattr(usage, "prompt_tokens", None) or getattr(usage, "input_tokens", None)
+            completion_t = getattr(usage, "completion_tokens", None) or getattr(usage, "output_tokens", None)
+            total_t = getattr(usage, "total_tokens", None)
+
+    # Some local servers put token counts on the response root (e.g. Ollama).
+    if response is not None and prompt_t is None:
+        prompt_t = getattr(response, "prompt_eval_count", None)
+        if completion_t is None:
+            completion_t = getattr(response, "eval_count", None)
+
+    estimated = False
+    if prompt_t is None:
+        prompt_t = _estimate_tokens_from_text(prompt_text)
+        estimated = True
+    if completion_t is None:
+        completion_t = _estimate_tokens_from_text(completion_text)
+        estimated = True
+    if total_t is None:
+        total_t = int(prompt_t) + int(completion_t)
+
+    return {
+        "prompt_tokens": int(prompt_t),
+        "completion_tokens": int(completion_t),
+        "total_tokens": int(total_t),
+        "estimated": bool(estimated or replayed),
+    }
+
+
 def _raw_call(
     client: Any,
     *,
@@ -1525,6 +1596,7 @@ def _raw_call(
 
     # ── call (or replay) ─────────────────────────────────────────────────────
     call_start = time.monotonic()
+    response = None
     if replay_dir is not None:
         content = _load_replay_response(replay_dir, trace_label)
     else:
@@ -1540,6 +1612,16 @@ def _raw_call(
     elapsed = time.monotonic() - call_start
     _LLM_CALL_TIMINGS.append(elapsed)
 
+    # Token accounting: prefer provider usage; fall back to a cheap char-based
+    # estimate so replay / usage-less endpoints still yield aggregate stats.
+    token_info = _extract_token_usage(
+        response=response,
+        prompt_text=combined,
+        completion_text=content,
+        replayed=replay_dir is not None,
+    )
+    _LLM_TOKEN_STATS.append(token_info)
+
     # ── print response ─────────────────────────────────────────────────────
     print()
     elapsed_str = f"{elapsed:.1f}s"
@@ -1547,6 +1629,13 @@ def _raw_call(
         elapsed_str += f"  ⚠ SLOW (> {_SLOW_CALL_WARN_SECONDS:.0f}s — no retry/error here;"
         elapsed_str += " likely an external stall, e.g. local model reload/eviction)"
     field("Elapsed", elapsed_str)
+    tok_src = "est." if token_info.get("estimated") else "api"
+    field(
+        "Tokens",
+        f"prompt={token_info['prompt_tokens']}  "
+        f"completion={token_info['completion_tokens']}  "
+        f"total={token_info['total_tokens']}  ({tok_src})",
+    )
     label = f"raw response #{n} — {trace_label}"
     label += " (REPLAYED, before parsing)" if replay_dir is not None else " (exact, before parsing)"
     print(f"  ── {label} ──")
@@ -1563,7 +1652,8 @@ def _raw_call(
             json.dumps({"call": n, "phase": trace_label,
                         "response_id": None if replay_dir is not None else getattr(response, "id", None),
                         "raw_content": content, "replayed": replay_dir is not None,
-                        "elapsed_seconds": round(elapsed, 3)},
+                        "elapsed_seconds": round(elapsed, 3),
+                        "tokens": token_info},
                        indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
@@ -2544,8 +2634,7 @@ def build_atom_prompt() -> str:
         "    sampling variance flips enables and necessary:",
         '    "All men are mortal." (role=root)',
         '    WRONG:   relation: "necessary"   ← composes to NOT man IMPLIES NOT mortal —',
-        '             affirms the converse ("only men are mortal"), a fallacy the source',
-        "             never states.",
+        "             affirms the converse, a fallacy the source never states.",
         '    CORRECT: relation: "enables"      ← man IMPLIES mortal, the actual claim.',
         "    Cue: a bare All X are Y is sufficiency, not necessity, even though X is",
         "    loosely \"required\" for Y. Necessity needs its OWN cue in the text.",
@@ -3782,21 +3871,27 @@ def _raw_formalize_repair(
 
 
 def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dict[str, Any]:
-    """Return a copy of `expr` with every bare *positive* ref to any of
-    `symbol_ids` (`ref(X)` unwrapped -- not under `not`) replaced by
+    """Return a copy of `expr` with every bare ref to any of `symbol_ids`
+    -- `ref(X)` unwrapped, or `not(ref(X))` -- replaced by
     `{"op":"bool","bool_value":true}` (vacuously true -- unconstrained, the
     same fallback Phase 2a already uses when it can't ground a fact at
     all). Used for the Issue 1b confirmatory re-verify: does the original
-    finding still hold with the unwarranted sink fact's contribution
-    removed, or was it actually load-bearing? No tree simplification is
-    done (e.g. an `and` left with a tautological TRUE conjunct isn't
-    collapsed) -- Z3 handles that equivalence itself at verify time.
+    finding (VALID for a PASS, or INVALID for a FAIL) still hold with the
+    unwarranted sink fact's contribution removed, or was it actually
+    load-bearing? No tree simplification is done (e.g. an `and` left with
+    a tautological TRUE conjunct isn't collapsed) -- Z3 handles that
+    equivalence itself at verify time, so there's no need to hand-simplify
+    here.
 
-    Mirrors `_bare_positive_outcome_sink_refs`: only positive-polarity bare
-    refs are flagged and therefore only those are stripped. A not-wrapped
-    ref was never flagged by the detector, so stripping must not touch it
-    either -- silently changing a part of the premise the guard never
-    found suspect would be an unintended transformation.
+    Mirrors `_bare_outcome_sink_refs`: a flagged symbol_id is neutralized
+    regardless of which polarity it was actually asserted in, since the
+    detection side flags on presence, not on a specific polarity. Known
+    scope limit, same as the detection side: a doubly-negated occurrence
+    (`not(not(ref(X)))`) only has its inner `not(ref(X))` replaced, leaving
+    a stray outer `not(true)` -- i.e. a hard FALSE -- rather than a fully
+    neutralized TRUE. Premises are flat fact conjunctions in every real
+    example seen so far, so this doesn't arise in practice; revisit if
+    that stops being true.
     """
     def walk(node: Any) -> Any:
         if not isinstance(node, dict):
@@ -3808,13 +3903,9 @@ def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dic
                 return {"op": "bool", "bool_value": True}
             return node
         if op == "not":
-            # Leave not(ref(X)) untouched -- it was never flagged as a
-            # bare-positive sink. Recurse only for nested non-ref structure
-            # under the not (e.g. not(and(...))); do not walk a direct ref
-            # child or it would get stripped and become not(true).
             arg = node.get("arg")
-            if isinstance(arg, dict) and arg.get("op") == "ref":
-                return node
+            if isinstance(arg, dict) and arg.get("op") == "ref" and (arg.get("symbol_id") or "") in symbol_ids:
+                return {"op": "bool", "bool_value": True}
             return {**node, "arg": walk(arg)}
         out = dict(node)
         if out.get("args"):
@@ -3928,23 +4019,35 @@ def _question_text_has_negation_cue(question_text: str) -> bool:
     return any(cue in q for cue in _QUESTION_NEGATION_CUES)
 
 
-def _bare_positive_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
-    """Collect every symbol_id referenced as a bare *positive* ref
-    (`ref(X)` unwrapped -- not under `not`) whose id looks like a
+def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
+    """Collect every symbol_id referenced as a bare ref (positive OR
+    negative -- `ref(X)` unwrapped, or `not(ref(X))`) whose id looks like a
     permission/obligation sink (`looks_like_outcome_symbol`). Operates on a
     plain dict -- e.g. `premise.model_dump()` at the real call site, or a
     literal dict in tests -- so this is testable without a pydantic import.
 
     This is the structural half of the soundness-fix-plan.md Issue 1
-    guard: a premise that asserts a may_*/must_* sink directly (positive
-    polarity), with nothing in the scenario grounding it, is exactly the
-    shape that produced a real false PASS (dev-26) and a second, equally
-    unsound one (dev-15). Only the positive-polarity shape is flagged:
-    a not-wrapped outcome ref is left alone (the detector and the strip
-    pass stay in lockstep). Scope note: premises in this DSL are flat fact
-    conjunctions, not general logical formulas -- rules (implies) live in
-    the policy module, not the scenario -- so this only looks for a bare
-    positive ref, not full De Morgan scope through every connective.
+    guard: a premise that asserts a may_*/must_* sink directly, with
+    nothing in the scenario grounding it, is exactly the shape that
+    produced a real false PASS (dev-26) and a second, equally unsound one
+    (dev-15). Originally only checked the positive-polarity shape (`ref(X)`
+    unwrapped) -- confirmed live (dev-40) that the identical failure
+    happens in the negative direction too: a premise asserting `NOT
+    may_claim_back_25p` with no scenario grounding forced Finding.INVALID
+    trivially (the premise directly contains the negated conclusion),
+    producing a confident, wrong "no" on a "yes" item -- an active FALSE
+    NEGATIVE, not merely a missed one. Both polarities are equally capable
+    of predetermining the very conclusion being tested, so a bare ref is
+    now flagged regardless of how many `not`s wrap it -- polarity doesn't
+    change whether the premise is doing something it shouldn't (hard-
+    coding an outcome symbol's value with no textual basis), only which
+    verdict direction it can corrupt. Scope note: premises in this DSL are
+    flat fact conjunctions, not general logical formulas -- rules
+    (implies) live in the policy module, not the scenario -- so this only
+    looks for a ref reached through zero or more direct `not` wrappers, not
+    full De Morgan scope through every connective. If a premise Expr ever
+    legitimately needs `implies`/`eq` at the top level, this will need
+    revisiting.
     """
     from app.policy_builder.relation_rules import looks_like_outcome_symbol  # noqa: PLC0415
 
@@ -3960,7 +4063,7 @@ def _bare_positive_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
                 found.append(sid)
             return
         if op == "not":
-            # Do not walk into not -- negated refs are not bare-positive sinks.
+            walk(node.get("arg"))
             return
         for child in node.get("args") or []:
             walk(child)
@@ -3976,12 +4079,6 @@ def _bare_positive_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
             seen.add(sid)
             ordered.append(sid)
     return ordered
-
-
-# Backwards-compatible alias used by older call sites / docs that still
-# name the broader polarity-agnostic helper. Positive-only is the contract
-# the tests and strip pass enforce.
-_bare_outcome_sink_refs = _bare_positive_outcome_sink_refs
 
 
 def _premise_sink_grounded_in_scenario(
@@ -4635,6 +4732,10 @@ def _emit_deferred_and_exit(
             "llm_call_count": len(_LLM_CALL_TIMINGS),
             "llm_time_seconds": round(sum(_LLM_CALL_TIMINGS), 3) if _LLM_CALL_TIMINGS else 0.0,
             "llm_slowest_call_seconds": round(max(_LLM_CALL_TIMINGS), 3) if _LLM_CALL_TIMINGS else 0.0,
+            "llm_prompt_tokens": sum(int(s["prompt_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
+            "llm_completion_tokens": sum(int(s["completion_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
+            "llm_total_tokens": sum(int(s["total_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
+            "llm_token_stats_estimated": any(s.get("estimated") for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else False,
         })
     except Exception as log_exc:  # pragma: no cover - best-effort logging
         warn(f"Failed to log early-abstain run: {log_exc}")
@@ -4843,6 +4944,7 @@ def main() -> None:
     # since arc_bench.py's own module state would otherwise persist across a
     # hypothetical multi-item in-process call.
     _LLM_CALL_TIMINGS.clear()
+    _LLM_TOKEN_STATS.clear()
 
     # ── PHASE 1 — Formalize evidence spans → PolicyModule ─────────────────────
     header("PHASE 1 — Formalize evidence spans → PolicyModule")
@@ -5497,6 +5599,18 @@ def main() -> None:
         if slowest_s > _SLOW_CALL_WARN_SECONDS:
             llm_time_str += "  ⚠ see the slow-call marker(s) above"
         field("LLM time", llm_time_str)
+    if _LLM_TOKEN_STATS:
+        sum_prompt = sum(int(s["prompt_tokens"]) for s in _LLM_TOKEN_STATS)
+        sum_comp = sum(int(s["completion_tokens"]) for s in _LLM_TOKEN_STATS)
+        sum_total = sum(int(s["total_tokens"]) for s in _LLM_TOKEN_STATS)
+        n_est = sum(1 for s in _LLM_TOKEN_STATS if s.get("estimated"))
+        tok_str = (
+            f"prompt={sum_prompt}  completion={sum_comp}  total={sum_total}  "
+            f"across {len(_LLM_TOKEN_STATS)} call(s)"
+        )
+        if n_est:
+            tok_str += f"  ({n_est} estimated)"
+        field("LLM tokens", tok_str)
 
     print(_c(SEPARATOR, "90"))
 
@@ -5557,6 +5671,10 @@ def main() -> None:
                 "llm_call_count": len(_LLM_CALL_TIMINGS),
                 "llm_time_seconds": round(sum(_LLM_CALL_TIMINGS), 3),
                 "llm_slowest_call_seconds": round(max(_LLM_CALL_TIMINGS), 3) if _LLM_CALL_TIMINGS else 0.0,
+                "llm_prompt_tokens": sum(int(s["prompt_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
+                "llm_completion_tokens": sum(int(s["completion_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
+                "llm_total_tokens": sum(int(s["total_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
+                "llm_token_stats_estimated": any(s.get("estimated") for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else False,
             }
         )
         field("Report", str(report_path))
