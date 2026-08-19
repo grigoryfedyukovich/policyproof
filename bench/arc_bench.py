@@ -73,6 +73,7 @@ import os
 import re
 import sys
 import textwrap
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -108,6 +109,26 @@ DEFAULT_BASE = "./ConditionalQA-master/v1_0"
 MAX_CHARS_DEFAULT = 10_000
 INDENT = "  "
 DEFAULT_TRACE_DIR = "./bench/traces"
+
+# Per-call wall-clock timings (seconds) for every _raw_call() this process
+# makes. Reset at the start of each item's run (see main()) — batch_run.py
+# gives each item its own subprocess, so there is never cross-item
+# contamination, but a single arc_bench.py invocation can still make many
+# calls (atom extraction ×N, premise, question, repairs) and this is the
+# one place all of them funnel through. Exists to answer "why did this item
+# take so long" directly from the trace instead of by diffing trace_dir
+# timestamps across a whole batch after the fact — a slow LOCAL model call
+# with no retries, no errors, and small input is otherwise invisible: the
+# trace shows a normal-looking request and a normal-looking response with
+# nothing to indicate the ten extra minutes that happened between them.
+_LLM_CALL_TIMINGS: list[float] = []
+
+# A single call slower than this gets a visible ⚠ marker next to its
+# elapsed-time field, so an anomaly is scannable without doing arithmetic
+# on timestamps. Not a timeout — purely a display threshold. Chosen well
+# above normal local-model latency (single-digit seconds even for the
+# longest rendered prompts) so it only fires on genuine outliers.
+_SLOW_CALL_WARN_SECONDS = 30.0
 
 # Models known to handle the DSL's nested schema reliably.
 # Both 8B general-purpose models (llama3.1, mistral) and all coder variants
@@ -1465,6 +1486,14 @@ def _raw_call(
     Prints the request and response to the terminal and saves them to
     run_dir when provided (this still happens in replay mode, so a replayed
     run can itself be traced/re-replayed).
+
+    Every call is timed (wall-clock, including replay reads) and recorded
+    into the module-level _LLM_CALL_TIMINGS list, printed as an "Elapsed"
+    field, and persisted as elapsed_seconds in the response trace JSON. A
+    call slower than _SLOW_CALL_WARN_SECONDS gets a visible ⚠ marker: a slow
+    LOCAL call with a well-formed response and no retries is otherwise
+    invisible in the trace — nothing about the request or response looks
+    unusual, only the gap between them does.
     """
     call_counter[0] += 1
     n = call_counter[0]
@@ -1495,6 +1524,7 @@ def _raw_call(
         )
 
     # ── call (or replay) ─────────────────────────────────────────────────────
+    call_start = time.monotonic()
     if replay_dir is not None:
         content = _load_replay_response(replay_dir, trace_label)
     else:
@@ -1507,9 +1537,16 @@ def _raw_call(
             timeout=timeout,
         )
         content = response.choices[0].message.content or ""
+    elapsed = time.monotonic() - call_start
+    _LLM_CALL_TIMINGS.append(elapsed)
 
     # ── print response ─────────────────────────────────────────────────────
     print()
+    elapsed_str = f"{elapsed:.1f}s"
+    if elapsed > _SLOW_CALL_WARN_SECONDS:
+        elapsed_str += f"  ⚠ SLOW (> {_SLOW_CALL_WARN_SECONDS:.0f}s — no retry/error here;"
+        elapsed_str += " likely an external stall, e.g. local model reload/eviction)"
+    field("Elapsed", elapsed_str)
     label = f"raw response #{n} — {trace_label}"
     label += " (REPLAYED, before parsing)" if replay_dir is not None else " (exact, before parsing)"
     print(f"  ── {label} ──")
@@ -1525,7 +1562,8 @@ def _raw_call(
         (run_dir / f"{n:02d}-{trace_label}-response.json").write_text(
             json.dumps({"call": n, "phase": trace_label,
                         "response_id": None if replay_dir is not None else getattr(response, "id", None),
-                        "raw_content": content, "replayed": replay_dir is not None},
+                        "raw_content": content, "replayed": replay_dir is not None,
+                        "elapsed_seconds": round(elapsed, 3)},
                        indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
@@ -4759,6 +4797,11 @@ def main() -> None:
 
     # Shared state for call numbering across phases
     call_counter: list[int] = [0]
+    # Fresh per-item run; batch_run.py gives each item its own subprocess so
+    # this is never contaminated across items, but clear explicitly anyway
+    # since arc_bench.py's own module state would otherwise persist across a
+    # hypothetical multi-item in-process call.
+    _LLM_CALL_TIMINGS.clear()
 
     # ── PHASE 1 — Formalize evidence spans → PolicyModule ─────────────────────
     header("PHASE 1 — Formalize evidence spans → PolicyModule")
@@ -5401,6 +5444,17 @@ def main() -> None:
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
 
+    if _LLM_CALL_TIMINGS:
+        total_llm_s = sum(_LLM_CALL_TIMINGS)
+        slowest_s = max(_LLM_CALL_TIMINGS)
+        llm_time_str = (
+            f"{total_llm_s:.1f}s total across {len(_LLM_CALL_TIMINGS)} call(s), "
+            f"slowest {slowest_s:.1f}s"
+        )
+        if slowest_s > _SLOW_CALL_WARN_SECONDS:
+            llm_time_str += "  ⚠ see the slow-call marker(s) above"
+        field("LLM time", llm_time_str)
+
     print(_c(SEPARATOR, "90"))
 
 
@@ -5441,6 +5495,8 @@ def main() -> None:
                 "formalize_mode": args.formalize_mode,
                 "model": model_label,
                 "policy_semantic_hash": policy_hash,
+                "llm_call_count": len(_LLM_CALL_TIMINGS),
+                "llm_time_seconds": round(sum(_LLM_CALL_TIMINGS), 3),
             },
         )
         store.log_run(
@@ -5455,6 +5511,9 @@ def main() -> None:
                 "model": model_label,
                 "report_path": str(report_path),
                 "trace_dir": str(artifact_dir),
+                "llm_call_count": len(_LLM_CALL_TIMINGS),
+                "llm_time_seconds": round(sum(_LLM_CALL_TIMINGS), 3),
+                "llm_slowest_call_seconds": round(max(_LLM_CALL_TIMINGS), 3) if _LLM_CALL_TIMINGS else 0.0,
             }
         )
         field("Report", str(report_path))
