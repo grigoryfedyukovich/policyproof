@@ -619,6 +619,74 @@ def test_relation_expr_prohibits_negates_the_action_not_the_condition() -> None:
     assert got != implies(ant, not_ref("has_prior_conviction"))
 
 
+def test_relation_expr_prohibits_does_not_double_negate_a_must_not_action() -> None:
+    """Regression test for a real unsound result (SylloQA bench, syllo-64,
+    2026-08-19): "no philosopher will live forever" extracts as
+    condition="is a philosopher", action="will live forever" with
+    modality="must_not" (the action itself already IS the prohibition),
+    relation="prohibits". The old code always did
+    implies(ant, negate_expr(cons)) regardless of the action's own
+    modality, so this compiled to "is_a_philosopher IMPLIES NOT
+    must_not_will_live_forever" -- "philosophers are NOT prohibited from
+    living forever", the exact opposite of the source sentence. Z3 then
+    soundly proved that wrong rule's negated conclusion, producing a
+    confident PASS/yes verdict against a gold answer of "no".
+
+    When action_modality="must_not" is passed through, "prohibits" must
+    leave cons untouched -- the prohibition is already there.
+    """
+    ant = ref("is_a_philosopher")
+    cons = ref("must_not_will_live_forever")
+    got = relation_expr(
+        ant, cons, "is_a_philosopher", "prohibits", "positive",
+        action_modality="must_not",
+    )
+    assert got == implies(ant, cons)
+    assert got != implies(ant, negate_expr(cons))
+    assert got != implies(ant, not_ref("must_not_will_live_forever"))
+
+    # A "may"/"must" action has no baked-in negation, so prohibits must
+    # still negate it -- confirms the fix is scoped to must_not only, not
+    # a blanket "never negate" regression.
+    may_cons = ref("may_hold_licence")
+    still_negates = relation_expr(
+        ant, may_cons, "is_a_philosopher", "prohibits", "positive",
+        action_modality="may",
+    )
+    assert still_negates == implies(ant, negate_expr(may_cons))
+
+
+def test_compose_envelope_from_trees_prohibits_must_not_action_stays_a_prohibition() -> None:
+    """End-to-end reproduction of the syllo-64 bug via the real discourse-tree
+    path (compose_envelope_from_trees), not just the relation_expr unit.
+    "No philosopher will live forever." must compile to a rule that still
+    prohibits philosophers from living forever, not one that permits it.
+    """
+    text = "No philosopher will live forever."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+
+    answers = {
+        "s0_0": {
+            "kind": "mixed",
+            "condition": {"label": "is a philosopher", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "will live forever", "modality": "must_not", "symbol_id": None, "group": None},
+            "relation": "prohibits", "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+
+    assert len(env["rules"]) == 1
+    assertion = env["rules"][0]["assertion"]
+    assert assertion == implies(ref("is_a_philosopher"), ref("must_not_will_live_forever"))
+    # The bug's exact wrong shape -- must not reappear.
+    assert assertion != implies(ref("is_a_philosopher"), not_ref("must_not_will_live_forever"))
+
+
 def _car_atom(condition=None, action=None, relation=None, unsupported=None) -> dict:
     return {"condition": condition, "action": action, "relation": relation, "unsupported": unsupported}
 
@@ -1577,3 +1645,79 @@ def test_every_time_paired_with_a_real_hedge_word_still_suppresses() -> None:
         proposal_id="p-everytime-hedge", document_id="d-everytime-hedge", span_id="s-everytime-hedge",
     )
     assert env["rules"] == []
+
+
+# ---------------------------------------------------------------------------
+# Quantified categorical clauses that extract only half their content
+# (condition-only or action-only) -- defensive fallback alongside the
+# arc_bench.py prompt fix for bare universal categoricals.
+# ---------------------------------------------------------------------------
+#
+# The prompt now tells the model to extract BOTH condition and action for
+# a bare categorical ("All men are mortal.", no explicit if/then), but
+# that's a prompt asking an LLM to do the right thing, not a guarantee --
+# confirmed pre-fix that roughly half of quantified-categorical clauses on
+# the syllo corpus composed to zero declarations and zero rules with no
+# trace of why. Whichever single half survived fell through to gather_expr's
+# generic "quantified" handling, which returns child_exprs[0] -- a bare,
+# unlinked ref. For the action-only shape specifically, that bare ref then
+# hit the unconditional TRUE->outcome fallback -- a genuinely dangerous
+# result (a fabricated, unconditionally-true rule), not just a silent
+# no-op like the condition-only shape produces.
+
+
+def test_quantified_categorical_action_only_does_not_become_unconditional_rule() -> None:
+    """The dangerous shape: action-only extraction on a bare quantified
+    categorical must NOT fall through to an unconditional TRUE->action
+    rule -- it must be recorded as suppressed content instead.
+    """
+    text = "All men are mortal."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert trees[0].type == "quantified"
+
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "action", "condition": None,
+            "action": {"label": "be mortal", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-quant-action", document_id="d-quant-action", span_id="s-quant-action",
+    )
+    assert env["rules"] == []
+    assert env["declarations"] == []
+    assert len(env["unsupported_fragments"]) == 1
+    reason = env["unsupported_fragments"][0]["reason"]
+    assert "extracted only an action" in reason
+    assert "no condition" in reason
+    PolicyUnitEnvelope(**env)
+
+
+def test_quantified_categorical_condition_only_is_recorded_not_silently_dropped() -> None:
+    """The less dangerous but still-lossy shape: condition-only extraction
+    must also be visibly recorded, not silently vanish with no trace.
+    """
+    text = "All men are mortal."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "condition", "action": None,
+            "condition": {"label": "is a man", "polarity": "positive", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-quant-cond", document_id="d-quant-cond", span_id="s-quant-cond",
+    )
+    assert env["rules"] == []
+    assert len(env["unsupported_fragments"]) == 1
+    reason = env["unsupported_fragments"][0]["reason"]
+    assert "extracted only a condition" in reason
+    assert "no action" in reason
+    PolicyUnitEnvelope(**env)

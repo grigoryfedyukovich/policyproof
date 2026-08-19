@@ -4566,7 +4566,13 @@ def _undeclared_group_reference(conclusion_expr: Any, module: Any) -> str | None
     return None
 
 
-def _emit_deferred_and_exit(item_id: str, reason: str, ground_truth: str) -> None:
+def _emit_deferred_and_exit(
+    item_id: str,
+    reason: str,
+    ground_truth: str,
+    formalize_mode: str = "",
+    model_label: str = "",
+) -> None:
     """Print a DEFERRED/abstain verdict for this item and exit cleanly (0).
 
     Used whenever the pipeline cannot reach Phase 3 verification at all --
@@ -4583,6 +4589,18 @@ def _emit_deferred_and_exit(item_id: str, reason: str, ground_truth: str) -> Non
     crash with no verdict at all. Exiting 0 rather than 1 lets a batch
     runner tell "this item could not be formalized" apart from "the script
     broke".
+
+    Also best-effort logs this run to experiments/runs.jsonl before exiting.
+    Regression fix (confirmed live on the syllo-aug-18 SylloQA batch: 32 of
+    66 items abstained via this exact function and NONE of them were in
+    runs.jsonl -- every logged entry came from the run reaching the
+    unrelated log_run() call at the bottom of main(), which sys.exit(0)
+    here always skipped). Any report/aggregation built on runs.jsonl was
+    silently blind to roughly half of all completed runs, systematically
+    undercounting abstentions. No HTML report or policy-hash is produced
+    here (there is often no valid PolicyModule yet at this point) -- only
+    the run manifest, with "finding": "NOT_REACHED" to distinguish these
+    from a real Z3 Finding so downstream consumers can't confuse the two.
     """
     err(reason)
     print()
@@ -4597,6 +4615,36 @@ def _emit_deferred_and_exit(item_id: str, reason: str, ground_truth: str) -> Non
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
     print(_c(SEPARATOR, "90"))
+    try:
+        try:
+            from experiment_store import LocalExperimentStore  # noqa: PLC0415
+        except ImportError:
+            import sys as _sys
+            _bench_dir = Path(__file__).resolve().parent
+            if str(_bench_dir) not in _sys.path:
+                _sys.path.insert(0, str(_bench_dir))
+            from experiment_store import LocalExperimentStore  # noqa: PLC0415
+
+        store = LocalExperimentStore(_REPO_ROOT / "experiments")
+        run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}_{item_id}"
+        store.log_run({
+            "item_id": item_id,
+            "run_id": run_id,
+            "policy_semantic_hash": None,
+            "finding": "NOT_REACHED",
+            "verdict": "DEFERRED",
+            "gold": ground_truth,
+            "formalize_mode": formalize_mode,
+            "model": model_label,
+            "abort_reason": reason,
+            "report_path": None,
+            "trace_dir": None,
+            "llm_call_count": len(_LLM_CALL_TIMINGS),
+            "llm_time_seconds": round(sum(_LLM_CALL_TIMINGS), 3) if _LLM_CALL_TIMINGS else 0.0,
+            "llm_slowest_call_seconds": round(max(_LLM_CALL_TIMINGS), 3) if _LLM_CALL_TIMINGS else 0.0,
+        })
+    except Exception as log_exc:  # pragma: no cover - best-effort logging
+        warn(f"Failed to log early-abstain run: {log_exc}")
     sys.exit(0)
 
 
@@ -4904,6 +4952,7 @@ def main() -> None:
             args.item,
             f"Formalization failed: {exc}",
             gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
     # Validate through diagnose_policy_unit
@@ -4928,6 +4977,7 @@ def main() -> None:
             args.item,
             "Formalization produced no valid module — cannot continue.",
             gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
     module = provisional_module
@@ -5002,6 +5052,7 @@ def main() -> None:
             "This usually means Phase 1 did not name the action the "
             "conditions govern.",
             gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
         )
     print()
     field("Outcome candidates", ", ".join(outcome_candidates))
@@ -5045,6 +5096,7 @@ def main() -> None:
             args.item,
             f"Scenario encoding failed: {exc}",
             gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
     for uf in premise_envelope.unsupported_fragments:
@@ -5081,6 +5133,7 @@ def main() -> None:
                 args.item,
                 f"Scenario group_instantiations failed schema validation: {exc}",
                 gt,
+                formalize_mode=args.formalize_mode, model_label=model_label,
             )
         for gi in group_instantiations:
             if gi.members:
@@ -5121,6 +5174,7 @@ def main() -> None:
             args.item,
             f"Question encoding failed: {exc}",
             gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
     for uf in question_envelope.unsupported_fragments:
@@ -5144,6 +5198,7 @@ def main() -> None:
             f"Question conclusion references undeclared group {undeclared_gid!r} "
             f"(forall/exists over a group_id absent from policy_vocabulary.groups)",
             gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
     # Guard: soundness-fix-plan.md Issue 1, generalized past outcome-sink
@@ -5223,27 +5278,22 @@ def main() -> None:
             "review the conclusion above."
         )
     if not question_matched or is_bool_true:
-        err(
-            "Question encoding produced no usable conclusion "
-            f"(matched={question_matched}, tautology_true={is_bool_true}). "
-            "Abstaining — will not treat Rules ⊨ TRUE as a PASS."
-        )
-        print()
-        print(_c(SEPARATOR, "90"))
         ground_truth = ""
         if answers and not item.get("not_answerable"):
             ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
-        print(_c(f"  DEFERRED  verdict: abstain  —  item {args.item}", "33"))
-        if ground_truth:
-            scored = _score_against_ground_truth("DEFERRED", ground_truth)
-            print(f"  Ground truth: {ground_truth}", end="   →   ")
-            if scored:
-                label, color = scored
-                print(_c(label, color))
-            else:
-                print(f"ground truth '{ground_truth}' — not a simple yes/no")
-        print(_c(SEPARATOR, "90"))
-        sys.exit(0)
+        # Routed through _emit_deferred_and_exit (rather than the
+        # print-and-sys.exit(0) this used to duplicate inline) so this
+        # abstain path is also logged to experiments/runs.jsonl. This was
+        # the single most common way syllo-aug-18 items went unlogged
+        # (e.g. syllo-0: matched=False here, never reached log_run()).
+        _emit_deferred_and_exit(
+            args.item,
+            "Question encoding produced no usable conclusion "
+            f"(matched={question_matched}, tautology_true={is_bool_true}). "
+            "Abstaining — will not treat Rules ⊨ TRUE as a PASS.",
+            ground_truth,
+            formalize_mode=args.formalize_mode, model_label=model_label,
+        )
 
     claim = Claim(
         claim_id    = "c-001",

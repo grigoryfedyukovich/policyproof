@@ -227,6 +227,32 @@ def negate_expr(expr: dict) -> dict:
     return {"op": "not", "arg": expr}
 
 
+def _prohibits_already_negative(action_modality: str | None) -> bool:
+    """True when the *action's own* modality already encodes the prohibition.
+
+    An action extracted with modality "must_not" (e.g. "will live forever"
+    from "no philosopher will live forever") already means "must not do
+    this" -- ensure_action's canonical_action_id bakes that into the
+    symbol itself (must_not_<label>) and its declaration name ("must not
+    <label>"). If a "prohibits" relation is layered on top of that same
+    action, negating `cons` a second time flips the assertion to "this is
+    NOT prohibited" -- the opposite of what the source clause states.
+
+    Confirmed live (SylloQA bench trace, syllo-64, 2026-08-19): "no
+    philosopher will live forever" (condition="is a philosopher",
+    action="will live forever" modality="must_not", relation="prohibits")
+    compiled to "is_a_philosopher IMPLIES NOT must_not_will_live_forever"
+    ("philosophers are NOT prohibited from living forever"). Z3 then
+    soundly proved that (wrong) rule's negated conclusion, producing a
+    confident PASS/yes verdict against a gold answer of "no" -- the only
+    unsound result in a 66-item run. Only "must_not" is a collision;
+    "may"/"must" actions have no baked-in negation, so "prohibits" negating
+    them is correct (e.g. "prohibits" + "may hold a licence" -> "may NOT
+    hold a licence").
+    """
+    return (action_modality or "").strip().lower() == "must_not"
+
+
 def necessity_implies(ant: dict, cons: dict) -> dict:
     """ant is a NECESSARY -- not necessarily SUFFICIENT -- condition for cons.
 
@@ -272,7 +298,14 @@ def necessity_implies(ant: dict, cons: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def relation_expr(ant: dict, cons: dict, cid: str, relation: str | None, condition_polarity: str) -> dict:
+def relation_expr(
+    ant: dict,
+    cons: dict,
+    cid: str,
+    relation: str | None,
+    condition_polarity: str,
+    action_modality: str | None = None,
+) -> dict:
     """Compile one self-contained (condition, action, relation) atom into an Expr.
 
     Shared by compose_envelope_from_trees' self-contained-leaf special case
@@ -286,10 +319,16 @@ def relation_expr(ant: dict, cons: dict, cid: str, relation: str | None, conditi
     (respecting condition_polarity); cid is the RAW condition symbol_id,
     needed separately because "alternative" always negates the raw
     condition regardless of how the LLM phrased its polarity (see below).
+    action_modality is the RAW action modality string ("may"/"must"/
+    "must_not") behind `cons`, when the caller has it to hand -- needed
+    separately because "prohibits" must not double-negate an action whose
+    own modality already is must_not (see _prohibits_already_negative).
     """
     if relation == "exception":
         return implies({"op": "not", "arg": ant}, cons)
     if relation == "prohibits":
+        if _prohibits_already_negative(action_modality):
+            return implies(ant, cons)
         return implies(ant, negate_expr(cons))
     if relation == "alternative":
         # "if NOT condition then action" -- always negates the raw fact,
@@ -797,6 +836,24 @@ def compose_envelope_from_trees(
             # necessary (need…before / only if): necessity only, ¬ant -> ¬cons.
             # enables (plain if / because / provided that / as long as): sufficiency only.
             if rel == "prohibits":
+                # NOTE: currently unreachable -- relation_from_discourse()
+                # (the only assigner of `rel` above) never returns
+                # "prohibits" for any input (checked exhaustively; it only
+                # yields "exception"/"necessary"/"enables"/None), so this
+                # branch cannot fire via the normal discourse-driven path.
+                # Fixed defensively anyway, matching relation_expr's
+                # "prohibits" guard (see _prohibits_already_negative), in
+                # case a future discourse marker (e.g. "is prohibited
+                # from") starts mapping here -- but this is NOT confirmed
+                # live the way the relation_expr fix (syllo-64) is; no
+                # regression test added for it since there's no reachable
+                # input to test against real behavior.
+                cons_modality = None
+                if node.children[1].is_leaf():
+                    cons_action = leaf_answer(t_idx, child_path(1)).get("action") or {}
+                    cons_modality = cons_action.get("modality")
+                if _prohibits_already_negative(cons_modality):
+                    return implies(ant, cons)
                 return implies(ant, negate_expr(cons))
             if rel == "necessary":
                 return necessity_implies(ant, cons)
@@ -1117,10 +1174,61 @@ def compose_envelope_from_trees(
                 cons = ref(aid)
                 expr = relation_expr(
                     ant, cons, cid, ans.get("relation"), ans["condition"].get("polarity") or "positive",
+                    action_modality=ans["action"].get("modality"),
                 )
                 emit_rule_for(tree, expr)
                 if ans.get("unsupported"):
                     unsupported.append(ans["unsupported"])
+                continue
+            # Defensive fallback, not the primary fix: the atom-extraction
+            # prompt (Role -> scope (a), "SCOPE ATOM MISSING HALF ITS
+            # CONTENT") now tells the model explicitly to extract BOTH
+            # condition and action for exactly this shape ("men are
+            # mortal.", "reptiles have fur.", "snakes are reptiles." all hit
+            # this branch), but that's still a prompt asking an LLM to do
+            # the right thing, not a guarantee -- confirmed pre-fix on the
+            # syllo corpus that roughly half of all quantified-categorical
+            # clauses composed to zero declarations and zero rules with no
+            # trace of why, because whichever single half survived (just a
+            # condition, or just an action) has nothing here to pair it
+            # with and falls straight through to gather_expr's generic
+            # "quantified" handling below, which returns child_exprs[0] --
+            # a bare, unlinked ref. Surface the loss instead of letting it
+            # stay invisible: if exactly one of condition/action is present
+            # on this quantified leaf, note it as suppressed content (same
+            # list the hedge-suppression and root-conjunction guards
+            # already report through) before falling through to the lossy
+            # path, so a human reading the trace can see a rule was
+            # attempted here and dropped, not just that the module came up
+            # short with no explanation.
+            elif tree.type == "quantified" and (ans.get("condition") or ans.get("action")):
+                have = "condition" if ans.get("condition") else "action"
+                missing = "action" if have == "condition" else "condition"
+                have_article = "an" if have == "action" else "a"
+                suppressed.append({
+                    "text": tree.surface,
+                    "reason": (
+                        f"quantified categorical clause extracted only {have_article} "
+                        f"{have}, no {missing} -- cannot compose into "
+                        "a rule linking the quantified category to a predicate; not "
+                        "asserted"
+                    ),
+                })
+                # Must `continue`, not just record and fall through: without
+                # this, the action-only case still reaches gather_expr's
+                # generic "quantified" -> child_exprs[0] -> bare ref below,
+                # which emit_rule_for then turns into exactly the
+                # unconditional TRUE->action rule this whole fix exists to
+                # stop (confirmed by this fix's own test suite catching it
+                # -- the diagnostic was firing correctly but the dangerous
+                # rule was ALSO still being emitted alongside it until this
+                # `continue` was added). The condition-only case doesn't
+                # strictly need this (gather_expr's fallback for a bare
+                # condition ref never reaches emit_rule_for's unconditional-
+                # rule branch, since that branch is gated on
+                # action_symbol_ids), but skip it too for both shapes
+                # uniformly -- there is nothing left here worth composing
+                # either way once it's been recorded as suppressed.
                 continue
 
         expr = gather_expr(t_idx, tree, "")
@@ -1338,7 +1446,10 @@ def compose_envelope_from_atoms(
             aid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
             ant = not_ref(cid) if cond.get("polarity") == "negative" else ref(cid)
             cons = ref(aid)
-            expr = relation_expr(ant, cons, cid, atom.get("relation"), cond.get("polarity") or "positive")
+            expr = relation_expr(
+                ant, cons, cid, atom.get("relation"), cond.get("polarity") or "positive",
+                action_modality=act.get("modality"),
+            )
             rule_n += 1
             rules.append({
                 "rule_id": f"r-{rule_n:03d}",
