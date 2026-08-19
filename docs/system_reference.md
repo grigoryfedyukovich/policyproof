@@ -54,7 +54,18 @@ The bench maps:
 
 ## Canonical execution path
 
-`bench/arc_bench.py` is the only documented system entry point. It supports live local execution and offline replay. Library modules under `backend/app/` are implementation surfaces, not alternate product entry points.
+`bench/arc_bench.py` is the only documented system entry point. It supports live local execution and offline replay. Library modules under `backend/app/` are implementation surfaces, not alternate product entry points. The `policyproof` CLI is development utility tooling only.
+
+## Artifacts written by a run
+
+Two distinct outcomes:
+
+| Outcome | When | Artifacts |
+|---------|------|-----------|
+| Full completion (Phase 3 reached) | Live or replay run produces a scored verdict (`PASS` / `FAIL` / `PASS_HEURISTIC` / late `DEFERRED`) | Content-addressed policy dump `experiments/policies/policy_<semantic_hash>.json`, HTML report under the run directory, and a row in `experiments/runs.jsonl` |
+| Early abstain | Guard or phase exit before a policy module is finalized (e.g. unmatched question, irreparable premise sink) | Run manifest row in `experiments/runs.jsonl` only — **no** policy hash and **no** HTML report |
+
+Early-DEFERRED accounting is intentional: an abstain before formalization must not invent a policy hash or a report that implies a completed verify path.
 
 ## Modes of execution
 

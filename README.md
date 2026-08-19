@@ -4,11 +4,13 @@
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
-The **canonical entry point for experiments** is the terminal harness:
+The **only benchmark / system entry point** is the terminal harness:
 
 ```bash
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
 ```
+
+`policyproof` (the package CLI) provides **development smoke-test and utility commands only** (`demo`, `llm-status`, `render-module`, `verify-json`); it is not an alternate product or experiment entry point.
 
 There is **no** multi-tenant SaaS app, OIDC/RBAC, FastAPI product API, or browser review/annotate UI in this tree. Those surfaces were removed; recover them only from [git history](https://github.com/grigoryfedyukovich/policyproof/commit/5d48cd0f11ab9dae47655a6f2df4e43d10b5a273) if needed.
 
@@ -113,7 +115,9 @@ python bench/arc_bench.py \
 
 Design notes: `bench/BENCH_SPEC.md`, `bench/BENCH_TUTORIAL.md`.
 
-## Kernel CLI
+## Development CLI (utilities only)
+
+Not a system entry point — use `bench/arc_bench.py` for experiments.
 
 ```bash
 policyproof demo                          # deterministic park-policy findings
@@ -129,7 +133,6 @@ policyproof verify-json module.json claim.json
 | [docs/index.md](docs/index.md) | Doc map |
 | [docs/system_reference.md](docs/system_reference.md) | Kernel subsystems |
 | [docs/policyproof_vs_arc_analysis.md](docs/policyproof_vs_arc_analysis.md) | Mapping to the ARc paper |
-| [docs/policyproof_middle_path_audit_updated.md](docs/policyproof_middle_path_audit_updated.md) | Transition / deletion plan |
 
 ## Relation to ARc and LINC
 

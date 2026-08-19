@@ -1,15 +1,10 @@
-"""Independent solver adapters used outside the primary Z3 compiler."""
+"""Optional secondary solver adapters (cvc5).
 
-from app.solvers.cvc5_runner import (
-    CVC5Rechecker,
-    RecheckStatus,
-    SecondarySolverRecheck,
-    ValidityRechecker,
-)
+Z3 is the mandatory kernel solver (via ``app.compiler``). cvc5 bindings are
+an optional assurance extra. Import concrete symbols from their modules::
 
-__all__ = [
-    "CVC5Rechecker",
-    "RecheckStatus",
-    "SecondarySolverRecheck",
-    "ValidityRechecker",
-]
+    from app.solvers.cvc5_runner import CVC5Rechecker
+
+This package initializer intentionally does not re-export cvc5 classes so
+``import app.solvers`` does not require the optional cvc5 dependency.
+"""

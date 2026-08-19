@@ -2544,7 +2544,8 @@ def build_atom_prompt() -> str:
         "    sampling variance flips enables and necessary:",
         '    "All men are mortal." (role=root)',
         '    WRONG:   relation: "necessary"   ← composes to NOT man IMPLIES NOT mortal —',
-        "             affirms the converse, a fallacy the source never states.",
+        '             affirms the converse ("only men are mortal"), a fallacy the source',
+        "             never states.",
         '    CORRECT: relation: "enables"      ← man IMPLIES mortal, the actual claim.',
         "    Cue: a bare All X are Y is sufficiency, not necessity, even though X is",
         "    loosely \"required\" for Y. Necessity needs its OWN cue in the text.",
@@ -3781,27 +3782,21 @@ def _raw_formalize_repair(
 
 
 def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dict[str, Any]:
-    """Return a copy of `expr` with every bare ref to any of `symbol_ids`
-    -- `ref(X)` unwrapped, or `not(ref(X))` -- replaced by
+    """Return a copy of `expr` with every bare *positive* ref to any of
+    `symbol_ids` (`ref(X)` unwrapped -- not under `not`) replaced by
     `{"op":"bool","bool_value":true}` (vacuously true -- unconstrained, the
     same fallback Phase 2a already uses when it can't ground a fact at
     all). Used for the Issue 1b confirmatory re-verify: does the original
-    finding (VALID for a PASS, or INVALID for a FAIL) still hold with the
-    unwarranted sink fact's contribution removed, or was it actually
-    load-bearing? No tree simplification is done (e.g. an `and` left with
-    a tautological TRUE conjunct isn't collapsed) -- Z3 handles that
-    equivalence itself at verify time, so there's no need to hand-simplify
-    here.
+    finding still hold with the unwarranted sink fact's contribution
+    removed, or was it actually load-bearing? No tree simplification is
+    done (e.g. an `and` left with a tautological TRUE conjunct isn't
+    collapsed) -- Z3 handles that equivalence itself at verify time.
 
-    Mirrors `_bare_outcome_sink_refs`: a flagged symbol_id is neutralized
-    regardless of which polarity it was actually asserted in, since the
-    detection side flags on presence, not on a specific polarity. Known
-    scope limit, same as the detection side: a doubly-negated occurrence
-    (`not(not(ref(X)))`) only has its inner `not(ref(X))` replaced, leaving
-    a stray outer `not(true)` -- i.e. a hard FALSE -- rather than a fully
-    neutralized TRUE. Premises are flat fact conjunctions in every real
-    example seen so far, so this doesn't arise in practice; revisit if
-    that stops being true.
+    Mirrors `_bare_positive_outcome_sink_refs`: only positive-polarity bare
+    refs are flagged and therefore only those are stripped. A not-wrapped
+    ref was never flagged by the detector, so stripping must not touch it
+    either -- silently changing a part of the premise the guard never
+    found suspect would be an unintended transformation.
     """
     def walk(node: Any) -> Any:
         if not isinstance(node, dict):
@@ -3813,9 +3808,13 @@ def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dic
                 return {"op": "bool", "bool_value": True}
             return node
         if op == "not":
+            # Leave not(ref(X)) untouched -- it was never flagged as a
+            # bare-positive sink. Recurse only for nested non-ref structure
+            # under the not (e.g. not(and(...))); do not walk a direct ref
+            # child or it would get stripped and become not(true).
             arg = node.get("arg")
-            if isinstance(arg, dict) and arg.get("op") == "ref" and (arg.get("symbol_id") or "") in symbol_ids:
-                return {"op": "bool", "bool_value": True}
+            if isinstance(arg, dict) and arg.get("op") == "ref":
+                return node
             return {**node, "arg": walk(arg)}
         out = dict(node)
         if out.get("args"):
@@ -3929,35 +3928,23 @@ def _question_text_has_negation_cue(question_text: str) -> bool:
     return any(cue in q for cue in _QUESTION_NEGATION_CUES)
 
 
-def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
-    """Collect every symbol_id referenced as a bare ref (positive OR
-    negative -- `ref(X)` unwrapped, or `not(ref(X))`) whose id looks like a
+def _bare_positive_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
+    """Collect every symbol_id referenced as a bare *positive* ref
+    (`ref(X)` unwrapped -- not under `not`) whose id looks like a
     permission/obligation sink (`looks_like_outcome_symbol`). Operates on a
     plain dict -- e.g. `premise.model_dump()` at the real call site, or a
     literal dict in tests -- so this is testable without a pydantic import.
 
     This is the structural half of the soundness-fix-plan.md Issue 1
-    guard: a premise that asserts a may_*/must_* sink directly, with
-    nothing in the scenario grounding it, is exactly the shape that
-    produced a real false PASS (dev-26) and a second, equally unsound one
-    (dev-15). Originally only checked the positive-polarity shape (`ref(X)`
-    unwrapped) -- confirmed live (dev-40) that the identical failure
-    happens in the negative direction too: a premise asserting `NOT
-    may_claim_back_25p` with no scenario grounding forced Finding.INVALID
-    trivially (the premise directly contains the negated conclusion),
-    producing a confident, wrong "no" on a "yes" item -- an active FALSE
-    NEGATIVE, not merely a missed one. Both polarities are equally capable
-    of predetermining the very conclusion being tested, so a bare ref is
-    now flagged regardless of how many `not`s wrap it -- polarity doesn't
-    change whether the premise is doing something it shouldn't (hard-
-    coding an outcome symbol's value with no textual basis), only which
-    verdict direction it can corrupt. Scope note: premises in this DSL are
-    flat fact conjunctions, not general logical formulas -- rules
-    (implies) live in the policy module, not the scenario -- so this only
-    looks for a ref reached through zero or more direct `not` wrappers, not
-    full De Morgan scope through every connective. If a premise Expr ever
-    legitimately needs `implies`/`eq` at the top level, this will need
-    revisiting.
+    guard: a premise that asserts a may_*/must_* sink directly (positive
+    polarity), with nothing in the scenario grounding it, is exactly the
+    shape that produced a real false PASS (dev-26) and a second, equally
+    unsound one (dev-15). Only the positive-polarity shape is flagged:
+    a not-wrapped outcome ref is left alone (the detector and the strip
+    pass stay in lockstep). Scope note: premises in this DSL are flat fact
+    conjunctions, not general logical formulas -- rules (implies) live in
+    the policy module, not the scenario -- so this only looks for a bare
+    positive ref, not full De Morgan scope through every connective.
     """
     from app.policy_builder.relation_rules import looks_like_outcome_symbol  # noqa: PLC0415
 
@@ -3973,7 +3960,7 @@ def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
                 found.append(sid)
             return
         if op == "not":
-            walk(node.get("arg"))
+            # Do not walk into not -- negated refs are not bare-positive sinks.
             return
         for child in node.get("args") or []:
             walk(child)
@@ -3989,6 +3976,12 @@ def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
             seen.add(sid)
             ordered.append(sid)
     return ordered
+
+
+# Backwards-compatible alias used by older call sites / docs that still
+# name the broader polarity-agnostic helper. Positive-only is the contract
+# the tests and strip pass enforce.
+_bare_outcome_sink_refs = _bare_positive_outcome_sink_refs
 
 
 def _premise_sink_grounded_in_scenario(

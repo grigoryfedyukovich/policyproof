@@ -1,19 +1,11 @@
-from app.verifier.models import Evidence, Finding, VerificationResult
-from app.verifier.refinement import (
-    AnswerRefinementResult,
-    RefinementStatus,
-    build_refinement_feedback,
-    refine_answer,
-)
-from app.verifier.verification import verify_claim
+"""Claim verification against a typed PolicyModule.
 
-__all__ = [
-    "Evidence",
-    "Finding",
-    "VerificationResult",
-    "AnswerRefinementResult",
-    "RefinementStatus",
-    "build_refinement_feedback",
-    "refine_answer",
-    "verify_claim",
-]
+Import concrete symbols from their modules, e.g.::
+
+    from app.verifier.models import Finding, VerificationResult
+    from app.verifier.verification import verify_claim
+
+This package initializer intentionally does not re-export implementation
+symbols so importing a leaf module does not eagerly pull the full
+verifier/solver graph.
+"""
