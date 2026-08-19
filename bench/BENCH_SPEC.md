@@ -121,7 +121,7 @@ Gold answer is printed for the operator only; it is not passed to later phases.
 
 ---
 
-### Phase 1 — Formalize conditions → PolicyModule
+### Phase 1 — Formalize evidence → PolicyModule
 
 **Input:** ConditionalQA `evidences` (annotator spans that support the answer).
 If empty, fall back to the source document truncated to `--max-chars`.
@@ -135,7 +135,7 @@ relevant provisions. Full documents introduce unrelated rules and bury sinks.
 
 | Mode | Behavior |
 |------|----------|
-| `monolithic` | One LLM call on the whole evidence block → freeform PolicyDSL rules directly (necessity/sufficiency left to the model's judgement on each call) |
+| `monolithic` | One LLM call on the whole evidence block → freeform PolicyDSL, using the prompt's explicit rule guidance for necessity vs. sufficiency |
 | `car_monolithic` | One LLM call on the whole evidence block, but asking for a LIST of self-contained CAR atoms (condition/action/relation) instead of freeform PolicyDSL → `app.policy_builder.relation_rules.compose_envelope_from_atoms`. Same call-count as `monolithic`, same deterministic necessity-vs-sufficiency compilation as `preprocess` — the atom must state its own relation since there's no discourse tree to supply it. Shares `CAR_LIST_PROMPT` / `AtomListEnvelope` with production's `PolicyUnitFormalizationService.propose_via_car_monolithic`. |
 | `preprocess` | Split discourse tree → per-clause CAR atoms → vocab normalize → deterministic compose |
 
@@ -189,7 +189,7 @@ warning — implementation choice should stay explicit in logs.
 This is the engineering payoff of typed rules (`guard` / assertion with
 `implies`) over flat SMT strings.
 
-**Output:** `PolicyModule` with ≥1 declaration and ≥1 rule, or abort.
+**Output:** `PolicyModule` with ≥1 declaration and ≥1 rule, or a safe `DEFERRED`/abort path.
 
 ---
 
@@ -264,7 +264,12 @@ measured without that leakage; learning is explicit and opt-in.
 
 ---
 
-## Tracing
+## Tracing and run accounting
+
+Every LLM call records elapsed wall-clock time in the run trace. Calls over the configured slow-call threshold are marked for inspection. The harness also records aggregate LLM call count, total LLM time, and slowest-call time in the run manifest.
+
+Early `DEFERRED` exits are logged to `experiments/runs.jsonl` before the process exits, so abstentions are not silently omitted from experiment accounting. Pre-verification abstentions do not require a policy hash or HTML report because no validated `PolicyModule` may exist yet.
+
 
 Each run under `bench/traces/<timestamp>_<item>/` may include:
 
@@ -280,7 +285,7 @@ Disable with `--no-trace`.
 
 - **Single LLM, no ensemble** — weaker than paper 3/3 agreement.
 - **Evidence spans only** — may miss context if annotations are sparse.
-- **Multiple sinks** — needs an explicit policy (disjunction vs first).
+- **Multiple sinks** — structurally identified sink candidates can be ambiguous; unresolved multi-sink cases should abstain rather than silently invent a target.
 - **No multi-round solver feedback** — single pass.
 - **`--vocab-learn` can memorize errors** — only enable on trusted runs.
 - **Model sensitivity** — prefer ≥14B non-coder instruct models for nested DSL.
@@ -298,3 +303,39 @@ Disable with `--no-trace`.
 | `bench/policy_vocab.json` | Optional / learned lexicon |
 | `BENCH_TUTORIAL.md` | Operator guide |
 | `BENCH_DESIGN.svg` | Pipeline diagram |
+
+
+---
+
+## Local artifacts
+
+The retained bench has two local artifact helpers:
+
+### `bench/report.py`
+
+`generate_html_report(...)` writes `report.html` next to the run traces. The current
+report contains run metadata, gold comparison, source evidence, composed rules, the
+scenario, premise, conclusion, optional extra JSON, and collapsible raw trace files.
+It is deliberately self-contained HTML and does not require a server. Solver witnesses
+or unsat-core details are included only when the caller passes them through the optional
+`extra` payload; they are not a separate renderer contract.
+
+A report is a **Phase-3/completed-run artifact**. Early `DEFERRED` exits may have no
+report because there may be no validated policy, premise, or conclusion to render.
+
+### `bench/experiment_store.py`
+
+`LocalExperimentStore` stores:
+
+- `experiments/policies/policy_<semantic_hash>.json` — content-addressed policy dumps;
+- `experiments/runs.jsonl` — append-only run manifests.
+
+The run logger is intentionally filesystem-only; no database driver is required. Early
+`DEFERRED` exits use the same manifest path so benchmark accounting does not lose
+abstentions that terminate before Phase 3.
+
+### Replay stability
+
+`--replay-dir` reuses the existing per-call trace files. New report/store fields may add
+metadata, but replay must not rename or reinterpret the existing raw request/response
+trace filenames without an intentional benchmark-spec revision.

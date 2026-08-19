@@ -10,7 +10,7 @@ The **canonical entry point for experiments** is the terminal harness:
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
 ```
 
-There is **no** multi-tenant SaaS app, OIDC/RBAC, FastAPI product API, or browser review/annotate UI in this tree. Those surfaces were removed; recover them only from git history if needed.
+There is **no** multi-tenant SaaS app, OIDC/RBAC, FastAPI product API, or browser review/annotate UI in this tree. Those surfaces were removed; recover them only from [git history](https://github.com/grigoryfedyukovich/policyproof/commit/5d48cd0f11ab9dae47655a6f2df4e43d10b5a273) if needed.
 
 ## Trust boundary
 

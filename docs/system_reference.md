@@ -39,7 +39,6 @@ Never trusted as authority: free-form model prose, unvalidated identifiers, unre
 | Documents | Normalization and span model | `app.documents.{models,normalization}` |
 | LLM | Structured providers and closed schemas | `app.llm.*` |
 | Bench | One-shot QA experiments, reports, run log | `bench/arc_bench.py`, `report.py`, `experiment_store.py` |
-| CLI | Local smoke helpers only | `app.cli` |
 
 ## Verdict semantics (library)
 
@@ -53,12 +52,15 @@ The bench maps:
 | `INVALID` | `FAIL` (no) |
 | Other / abstain | `DEFERRED` (or labeled heuristic tier when enabled) |
 
+## Canonical execution path
+
+`bench/arc_bench.py` is the only documented system entry point. It supports live local execution and offline replay. Library modules under `backend/app/` are implementation surfaces, not alternate product entry points.
+
 ## Modes of execution
 
 | Mode | Requirements |
 |------|----------------|
 | Kernel unit tests | `pip install -e '.[dev]'` |
-| Deterministic demo | `policyproof demo` |
 | Live bench | ConditionalQA data + Ollama (or compatible) via `.env` |
 | Offline bench | `--replay-dir` with recorded traces |
 

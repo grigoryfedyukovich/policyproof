@@ -2,16 +2,20 @@
 
 ## Start here
 
-1. [README](../README.md) — install, bench, non-goals
-2. [System reference](system_reference.md) — kernel subsystems
-3. [Bench spec](../bench/BENCH_SPEC.md) — one-item harness design
-4. [Bench tutorial](../bench/BENCH_TUTORIAL.md) — running experiments
+1. [README](../README.md) — installation and canonical bench entry point
+2. [System reference](system_reference.md) — retained scientific kernel and bench path
+3. [Bench spec](../bench/BENCH_SPEC.md) — one-item harness design and phase contracts
+4. [Bench tutorial](../bench/BENCH_TUTORIAL.md) — running live and replayed experiments
 
 ## Research context
 
-- [PolicyProof vs ARc](policyproof_vs_arc_analysis.md) — correspondence to the Automated Reasoning checks paper (product UI claims in older sections are historical; the live tree is the middle-path kernel)
-- [Middle-path transition plan](policyproof_middle_path_audit_updated.md) — what was deleted and why
+- [PolicyProof vs ARc](policyproof_vs_arc_analysis.md) — correspondence to the Automated Reasoning checks paper, scoped to the retained kernel and benchmark
 
-## Out of scope in this tree
+## Scope of this documentation set
 
-Enterprise deployment, OIDC, multi-tenant storage, product `/review` UI, and skill-verification corpora were removed in 0.12.0.
+PolicyProof 0.12 is documented as a terminal research harness plus scientific kernel.
+The active path is `bench/arc_bench.py`; replay mode is the canonical no-network acceptance path.
+Retired web/server, tenancy, database, authentication, review/annotation, and skill-verification surfaces are not part of the active architecture and are not documented here.
+
+The middle-path transition audit that informed the 0.12 deletion sequence is an external
+working document, not a repository documentation artifact.

@@ -1,7 +1,7 @@
 # ConditionalQA × PolicyProof — Benchmark Tutorial
 
 Run one QA item from the ARc evaluation dataset through PolicyProof end-to-end
-in the terminal (no server, no database).
+through the terminal bench runner. The harness does not require a server or database.
 
 ---
 
@@ -180,7 +180,7 @@ python bench/arc_bench.py \
 
 ### Phase 0
 
-Confirm model, timeout (≥180s for local), and trace dir before waiting.
+Confirm model, timeout (≥180s for local), and trace directory before the run. The harness emits per-call timing, with slow calls highlighted for diagnosis.
 
 ### Phase 1
 
@@ -222,8 +222,7 @@ Abstain is **not** a soundness violation. `VALID` on gold `"no"` is.
 
 ### Offline artifacts
 
-Every run (live or replayed) writes these after Phase 3, printed as the last
-lines of output:
+A completed Phase-3 run writes these artifacts:
 
 ```
 Report          : bench/traces/<timestamp>_dev-2/report.html
@@ -231,11 +230,15 @@ Policy hash     : <module_semantic_hash>
 Experiment log  : experiments/runs.jsonl
 ```
 
+Early `DEFERRED` exits (for example, failed formalization or an unmatched
+question target) are still recorded in `experiments/runs.jsonl`, but they do not
+pretend to have a policy hash or solver report when Phase 3 was never reached.
+
 | Artifact | Location | What it's for |
 |----------|----------|----------------|
 | `report.html` | `<trace_dir>/report.html` | Single-file HTML: verdict vs. gold, composed rules, premise/conclusion, collapsible raw LLM traces |
 | `policy_<hash>.json` | `experiments/policies/` | Content-addressed dump of the `PolicyModule`, keyed by `module_semantic_hash` |
-| `runs.jsonl` | `experiments/runs.jsonl` | One appended JSON record per run: item ID, policy hash, finding, verdict, gold, model, report/trace paths |
+| `runs.jsonl` | `experiments/runs.jsonl` | One appended JSON record per run, including early `DEFERRED` exits and LLM timing metadata |
 
 Artifact generation is best-effort — a failure here is logged as a warning
 and does not change the verdict or fail the run. See `bench/report.py` and
@@ -284,5 +287,5 @@ policyproof/
 
 ## Design docs
 
-- **BENCH_SPEC.md** — full phase contracts, findings, vocab rules  
+- **BENCH_SPEC.md** — phase contracts, findings, vocabulary rules, run accounting  
 - **BENCH_DESIGN.svg** — visual pipeline (conditions ∥ scenario → Z3 → verdict vs held-out answer)
