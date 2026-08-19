@@ -1,5 +1,10 @@
-from app.policy_builder.coverage import SourceCoverageReport, compute_source_coverage
-from app.policy_builder.diffing import PolicySemanticDiff, compare_policy_models
+"""Policy formalization helpers used by the research harness and kernel demos.
+
+Retained surface: discourse preprocessing, CAR/relation composition, module
+composition, linting, and policy-unit intake diagnostics. Product orchestration
+(builds, workers, publication, review UI, retrieval) has been removed.
+"""
+
 from app.policy_builder.intake import (
     AcceptedPolicyUnit,
     DiagnosticSeverity,
@@ -11,10 +16,6 @@ from app.policy_builder.intake import (
 from app.policy_builder.linting import LintFinding, Severity, lint_module
 
 __all__ = [
-    "SourceCoverageReport",
-    "compute_source_coverage",
-    "PolicySemanticDiff",
-    "compare_policy_models",
     "AcceptedPolicyUnit",
     "DiagnosticSeverity",
     "PolicyUnitIntakeError",

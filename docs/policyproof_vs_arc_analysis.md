@@ -1,5 +1,8 @@
 # PolicyProof vs. ARc Paper — Coverage Analysis
 
+> **Note (0.12 middle path):** PolicyProof’s *live tree* is a research kernel + `bench/arc_bench.py`. Enterprise UI, tenancy, and product APIs described in older drafts of this document are **not** present in HEAD. The scientific correspondence to ARc (PMC-style formalization, AV-style claim check, SMT, conservative findings) still applies to the retained kernel.
+
+
 ## Executive Summary
 
 PolicyProof is a research-grade implementation of the same core idea as the ARc paper

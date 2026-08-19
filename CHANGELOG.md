@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.12.0 — Middle-path research kernel (2026-08-14)
+
+### Removed
+- Multi-tenant storage, Postgres migrations, RLS/tenant facades
+- OIDC/RBAC/security middleware
+- FastAPI application (`app.main`, `app.api`), review/annotate HTML
+- Evaluation governance, annotation product, skill-verification package
+- Product policy-builder orchestration (builds, workers, publication, review UI, retrieval, …)
+- Playwright e2e suite and enterprise deploy compose docs in-tree
+
+### Retained
+- Typed PolicyDSL, Z3 compiler, verifier (`verify_claim`), LLM structured providers
+- Discourse / relation_rules formalize helpers used by the bench
+- `bench/arc_bench.py` as the primary experiment entry point
+
+### Added
+- `bench/report.py` — offline single-file HTML reports
+- `bench/experiment_store.py` — content-addressed policy dumps + `experiments/runs.jsonl`
+- Minimal `policyproof` CLI: `demo`, `llm-status`, `render-module`, `verify-json`
+
+### Note
+Historical entries below describe the pre-0.12 product-oriented tree and may reference modules that no longer exist.
+
+---
+
 ## Unreleased
 
 - Added bounded, scenario-instantiated universal/existential quantification to the DSL: `GroupDecl` declares a named collection of boolean attributes with no fixed cardinality (e.g. "everyone with parental responsibility"); `ExprOp.FORALL`/`EXISTS` reference a group and attribute only, with no bound-variable name, so alpha-equivalence is a non-issue by construction. Actual membership is supplied per scenario via `GroupInstantiation` attached to a `Claim` — an unknown per-member attribute compiles to a free variable, matching the existing "silence means free, not false" semantics for ordinary symbols. `forall`/`exists` are **claim-only**: `validate_rule` rejects them inside any `Rule`, since `compile_policy` compiles a module once and reuses it across many claims, but a group's cardinality is only known per-claim — the correct pattern is a flat aggregate boolean in the rule, with the quantifier appearing only in a claim's premise. Decidable by construction: `forall`/`exists` always unrolls to a finite `And`/`Or` over the claim's instantiated members (vacuous `True`/`False` on an empty group); real Z3 `ForAll`/`Exists` is never invoked. Implemented across the full stack — `z3_compiler.py`, the independent (non-Z3) `evaluator.py` cross-check, `smtlib_compiler.py`'s cvc5 cross-check path, and `renderer.py` — plus three downstream files (`hashes.py`, `composition.py`, `diffing.py`) that exhaustively pattern-match over `Declaration` and needed a `GroupDecl` branch. Covered by `tests/test_dsl_groups_quantifiers.py`.

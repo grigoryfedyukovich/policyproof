@@ -1,38 +1,41 @@
 # Contributing to PolicyProof
 
-PolicyProof contains a formal verification trust boundary. Changes to the DSL, typechecker, canonicalization, compiler, verifier, semantic hashing, publication gates, tenant isolation, or evidence formats require stronger review than ordinary application changes.
+PolicyProof is a **research kernel**. The trust boundary is formal: DSL, typechecker, compiler, verifier, and semantic hashing. Prefer changes that keep that boundary small and testable.
 
-## Development setup
+## Setup
 
 ```bash
-python -m pip install -e '.[dev,operations,enterprise]'
+python -m pip install -e '.[dev,llm]'
 pytest
-ruff check .
-ruff format --check .
+ruff check backend bench
+ruff format --check backend bench
 mypy backend
+policyproof demo
 ```
 
-## Change requirements
+## What to change carefully
 
-- Add tests for every changed invariant and failure state.
-- Prefer deterministic parameterized or metamorphic tests over large opaque snapshots.
-- Do not weaken a conservative error, ambiguity, unknown, or abstention path to improve recall without a specification change.
-- Preserve semantic-hash and wire-format compatibility, or document and version the migration.
-- Keep fixture, human, and live-provider evidence explicitly separated.
-- Add or update requirement traceability and release notes for trust-boundary changes.
-- Never put credentials, real benchmark labels, or sensitive source documents in the repository.
+- `backend/app/dsl/`, `compiler/`, `verifier/` — core soundness path
+- Finding taxonomy and conservative abstention behavior
+- Semantic hashes and PolicyModule wire format (document migrations)
 
-## Pull-request evidence
+## What belongs in bench, not the kernel
 
-A pull request should state:
+- Dataset-specific prompting for ConditionalQA
+- Report HTML layout and experiment logging
+- Batch runners and paper metrics CSVs
 
-1. the invariant or capability changed;
-2. the relevant specification or ADR;
-3. the new tests and negative cases;
-4. compatibility and migration impact;
-5. security, tenant-isolation, and empirical-claim impact;
-6. commands used to validate the change.
+## Pull requests
 
-## Review expectations
+1. State the invariant or capability changed.
+2. Add or update unit tests under `tests/` for kernel changes.
+3. If you touch formalization, note impact on `bench/arc_bench.py` (prefer `--replay-dir` for CI).
+4. Do not reintroduce FastAPI, tenancy, OIDC, or product review UIs without an explicit architecture decision.
 
-Changes to formal semantics require two reviewers, including one reviewer familiar with the solver kernel. Changes to authentication, RLS, release attestation, or hidden-benchmark handling require a security or evaluation-governance reviewer.
+## Local checks
+
+```bash
+pytest tests/ -q
+policyproof demo
+python -c "from app.verifier.verification import verify_claim; print('ok')"
+```

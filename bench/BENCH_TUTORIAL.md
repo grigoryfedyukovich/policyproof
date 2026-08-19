@@ -220,6 +220,27 @@ facts (e.g. does not say consent was obtained).
 
 Abstain is **not** a soundness violation. `VALID` on gold `"no"` is.
 
+### Offline artifacts
+
+Every run (live or replayed) writes these after Phase 3, printed as the last
+lines of output:
+
+```
+Report          : bench/traces/<timestamp>_dev-2/report.html
+Policy hash     : <module_semantic_hash>
+Experiment log  : experiments/runs.jsonl
+```
+
+| Artifact | Location | What it's for |
+|----------|----------|----------------|
+| `report.html` | `<trace_dir>/report.html` | Single-file HTML: verdict vs. gold, composed rules, premise/conclusion, collapsible raw LLM traces |
+| `policy_<hash>.json` | `experiments/policies/` | Content-addressed dump of the `PolicyModule`, keyed by `module_semantic_hash` |
+| `runs.jsonl` | `experiments/runs.jsonl` | One appended JSON record per run: item ID, policy hash, finding, verdict, gold, model, report/trace paths |
+
+Artifact generation is best-effort — a failure here is logged as a warning
+and does not change the verdict or fail the run. See `bench/report.py` and
+`bench/experiment_store.py`.
+
 ---
 
 ## Troubleshooting
@@ -246,12 +267,16 @@ policyproof/
         relation_rules.py       # relation classification + rule construction
   bench/
     arc_bench.py
+    batch_run.py                # crash-resilient multi-item batch runner
+    report.py                   # single-file HTML report writer
+    experiment_store.py         # content-addressed policy dumps + run log
     nl2logic_preprocessor.py    # thin compat shim → app.policy_builder.discourse
     policy_vocab.json          # optional; default empty concepts
     BENCH_SPEC.md
     BENCH_TUTORIAL.md
     BENCH_DESIGN.svg
     traces/                    # gitignored
+  experiments/                 # gitignored — policies/ + runs.jsonl
   ConditionalQA-master/v1_0/
 ```
 

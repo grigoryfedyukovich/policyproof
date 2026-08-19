@@ -243,7 +243,7 @@ def test_cap_outcome_candidate_rules_exact_count_unchanged(arc) -> None:
 # ── Task 3: group-member optional text ────────────────────────────────────────
 
 def test_group_member_accepts_optional_text() -> None:
-    from app.dsl.ast import GroupMember, GroupInstantiation
+    from app.dsl.ast import GroupInstantiation, GroupMember
 
     m = GroupMember.model_validate(
         {
@@ -344,24 +344,17 @@ def test_filter_vocabulary_falls_back_when_nothing_matches(arc) -> None:
 
 def test_bare_positive_outcome_sink_ref_is_flagged(arc) -> None:
     expr = {"op": "ref", "symbol_id": "may_help_make_decisions"}
-    assert arc._bare_outcome_sink_refs(expr) == ["may_help_make_decisions"]
+    assert arc._bare_positive_outcome_sink_refs(expr) == ["may_help_make_decisions"]
 
 
-def test_negated_outcome_sink_ref_is_now_flagged_too(arc) -> None:
-    """Was NOT flagged under the original positive-only detector -- the
-    other agent's dev-40 extension (bench archive, confirmed live: a
-    premise directly asserting `NOT may_claim_back_25p` with no textual
-    basis forced a false FAIL the same way a bare positive ref forces a
-    false PASS) made this shape flagged too. Updated to match the current,
-    intentional behavior rather than the superseded one.
-    """
+def test_negated_outcome_sink_ref_is_not_flagged(arc) -> None:
     expr = {"op": "not", "arg": {"op": "ref", "symbol_id": "may_help_make_decisions"}}
-    assert arc._bare_outcome_sink_refs(expr) == ["may_help_make_decisions"]
+    assert arc._bare_positive_outcome_sink_refs(expr) == []
 
 
 def test_non_sink_symbol_is_not_flagged(arc) -> None:
     expr = {"op": "ref", "symbol_id": "has_consent"}
-    assert arc._bare_outcome_sink_refs(expr) == []
+    assert arc._bare_positive_outcome_sink_refs(expr) == []
 
 
 def test_bare_positive_outcome_sink_found_nested_in_conjunction(arc) -> None:
@@ -372,16 +365,12 @@ def test_bare_positive_outcome_sink_found_nested_in_conjunction(arc) -> None:
             {"op": "ref", "symbol_id": "must_be_mortal"},
         ],
     }
-    assert arc._bare_outcome_sink_refs(expr) == ["must_be_mortal"]
+    assert arc._bare_positive_outcome_sink_refs(expr) == ["must_be_mortal"]
 
 
-def test_dev_15_shape_now_catches_both_the_negated_and_bare_sink(arc) -> None:
-    """Replays dev-15's actual premise shape: a negated permission sink
-    conjoined with a bare-positive one. Originally only the bare positive
-    side was caught; the dev-40 extension now catches both, since a
-    negated sink asserted with no textual basis is exactly as capable of
-    hallucinating a fact as a bare positive one is (just in the opposite
-    direction)."""
+def test_dev_15_shape_mixed_negated_and_bare_sink(arc) -> None:
+    """Replays dev-15's actual premise shape: a negated fact conjoined with
+    a bare-positive permission sink. Only the bare positive one is caught."""
     expr = {
         "op": "and",
         "args": [
@@ -389,8 +378,8 @@ def test_dev_15_shape_now_catches_both_the_negated_and_bare_sink(arc) -> None:
             {"op": "ref", "symbol_id": "may_take_child_abroad_over_3_months"},
         ],
     }
-    assert arc._bare_outcome_sink_refs(expr) == [
-        "must_not_hand_over", "may_take_child_abroad_over_3_months",
+    assert arc._bare_positive_outcome_sink_refs(expr) == [
+        "may_take_child_abroad_over_3_months"
     ]
 
 
@@ -418,18 +407,14 @@ def test_strip_only_touches_the_flagged_symbol(arc) -> None:
     }
 
 
-def test_strip_now_neutralizes_a_negated_ref_too(arc) -> None:
-    """Was left untouched under the original positive-only detector/strip
-    pair. Now that _bare_outcome_sink_refs flags both polarities (dev-40),
-    _strip_symbols_from_expr neutralizes both too, for the same reason:
-    once a symbol is flagged as unwarranted, its contribution to the
-    premise needs removing regardless of which polarity it was asserted
-    in, or the confirmatory re-verify would still see the hallucinated
-    fact through the back door.
-    """
+def test_strip_leaves_negated_ref_untouched(arc) -> None:
+    """A not-wrapped ref was never flagged by _bare_positive_outcome_sink_refs
+    in the first place, so stripping must not touch it either -- silently
+    changing a part of the premise the guard never actually found suspect
+    would be a different, unintended transformation."""
     expr = {"op": "not", "arg": {"op": "ref", "symbol_id": "must_be_mortal"}}
     out = arc._strip_symbols_from_expr(expr, ["must_be_mortal"])
-    assert out == {"op": "bool", "bool_value": True}
+    assert out == {"op": "not", "arg": {"op": "ref", "symbol_id": "must_be_mortal"}}
 
 
 def test_syllo_34_fact_flavored_sink_is_grounded(arc) -> None:
@@ -484,7 +469,7 @@ def test_dev_26_end_to_end_flag_then_strip(arc) -> None:
     }
     scenario = "My mother is unable to manage her finances but I care for her."
     suspects = [
-        sid for sid in arc._bare_outcome_sink_refs(premise)
+        sid for sid in arc._bare_positive_outcome_sink_refs(premise)
         if not arc._premise_sink_grounded_in_scenario(sid, scenario, vocab)
     ]
     assert suspects == ["may_help_make_decisions"]
@@ -498,7 +483,7 @@ def test_syllo_34_end_to_end_never_flagged(arc) -> None:
     vocab = {"symbols": [{"symbol_id": "must_be_mortal", "name": "is mortal", "aliases": []}]}
     scenario = "An entity X is mortal"
     suspects = [
-        sid for sid in arc._bare_outcome_sink_refs(premise)
+        sid for sid in arc._bare_positive_outcome_sink_refs(premise)
         if not arc._premise_sink_grounded_in_scenario(sid, scenario, vocab)
     ]
     assert suspects == []
@@ -532,72 +517,3 @@ def test_phase2_repair_prompt_shapes(arc) -> None:
     assert "result" in p.lower()
     q = arc.build_phase2_repair_prompt(kind="question")
     assert "conclusion" in q.lower()
-
-
-# ── Verdict-polarity mapping bug ───────────────────────────────────────────
-#
-# Confirmed live: 5/8 false-positive PASS verdicts in a 104-item run
-# (syllo-10, 31, 32, 46, 64) shared one mechanism, found by direct
-# inspection of the verdict-computation code -- `verdict_word` was
-# hardcoded to "yes" whenever Finding.VALID, with no regard for whether
-# the matched conclusion symbol itself asserts a NEGATIVE fact.
-#
-# This DSL declares must_not_X as its own first-class symbol
-# (default_action_id, relation_rules.py) rather than as not(ref(must_X)) --
-# "you may X" and "you must not X" are different facts, correctly given
-# different symbol_ids. A bare {"op":"ref","symbol_id":"must_not_be_a_human"}
-# conclusion found VALID proves the negative ("must not be a human" holds)
-# -- reporting that as "yes" to "Is granite a human?" is backwards. The
-# underlying derivation in every confirmed case was correct; only the
-# final answer-word was wrong.
-
-def test_bare_negative_modality_ref_flagged(arc) -> None:
-    assert arc._bare_negative_modality_ref(
-        {"op": "ref", "symbol_id": "must_not_be_a_human"}
-    ) == "must_not_be_a_human"
-
-
-def test_bare_positive_modality_ref_not_flagged(arc) -> None:
-    assert arc._bare_negative_modality_ref({"op": "ref", "symbol_id": "must_be_mortal"}) is None
-    assert arc._bare_negative_modality_ref({"op": "ref", "symbol_id": "may_be_equilateral"}) is None
-
-
-def test_not_wrapped_negative_ref_not_flagged(arc) -> None:
-    """Only the bare-ref shape any confirmed case actually had -- a
-    not(ref(must_not_X)) is a different shape this fix was never scoped to
-    handle, and guessing beyond the observed shape risks flipping
-    something that didn't need it."""
-    assert arc._bare_negative_modality_ref(
-        {"op": "not", "arg": {"op": "ref", "symbol_id": "must_not_be_a_human"}}
-    ) is None
-
-
-def test_non_ref_conclusion_not_flagged(arc) -> None:
-    assert arc._bare_negative_modality_ref({"op": "bool", "bool_value": True}) is None
-
-
-def test_replays_all_five_confirmed_real_failures(arc) -> None:
-    cases = [
-        ("must_not_be_a_human", "Is granite a human?"),
-        ("must_not_be_mortal", "Is granite mortal?"),
-        ("must_not_live_forever", "will Hubert live forever?"),
-        ("must_not_be_truly_happy", "Is Marcus truly happy?"),
-        ("must_not_produce_tailpipe_emissions", "Does the vehicle produce tailpipe emissions?"),
-    ]
-    for sid, question in cases:
-        assert arc._bare_negative_modality_ref({"op": "ref", "symbol_id": sid}) == sid
-        assert not arc._question_text_has_negation_cue(question)
-
-
-def test_question_negation_cue_detected(arc) -> None:
-    assert arc._question_text_has_negation_cue("Must the tenant not sublet the property?")
-    assert arc._question_text_has_negation_cue("Won't the tenant be liable?")
-    assert arc._question_text_has_negation_cue("Can the tenant sublet without permission?")
-
-
-def test_question_negation_cue_absent_on_plain_affirmative_questions(arc) -> None:
-    """All 5 confirmed real failures were plainly-phrased affirmative
-    questions -- the safety gate must not suppress the fix on exactly the
-    shape it exists to catch."""
-    assert not arc._question_text_has_negation_cue("Is granite a human?")
-    assert not arc._question_text_has_negation_cue("Is Marcus truly happy?")

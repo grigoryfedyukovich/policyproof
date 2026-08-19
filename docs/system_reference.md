@@ -1,91 +1,67 @@
-# PolicyProof system reference
+# PolicyProof system reference (middle path, 0.12)
 
 ## Purpose
 
-PolicyProof converts natural-language policies and claims into a constrained typed representation, reviews and publishes immutable policy models, and verifies claims using symbolic reasoning. Language models propose formalizations; deterministic code and solvers decide whether those proposals are acceptable and what follows logically.
+Research kernel for neurosymbolic policy formalization and verification:
+
+1. Turn policy **evidence** into a typed `PolicyModule`.
+2. Turn a **scenario** and **question** into a typed `Claim` (premise + conclusion).
+3. Decide `Rules ∧ Premise ⊨ Conclusion` with Z3 and emit a conservative `Finding`.
+
+Primary driver: `bench/arc_bench.py`. Inspectability: per-run HTML report + content-addressed policy JSON + trace directory.
 
 ## Trust boundary
 
 ```text
-source bytes
-  -> deterministic normalization and source spans
-  -> structured-output policy proposals
-  -> schema, provenance, type, complexity, and composition checks
-  -> human review and policy tests
-  -> immutable published policy version
+source bytes / evidence spans
+  → normalize_document (stable spans)
+  → LLM structured envelopes (PolicyUnit / CAR atoms)
+  → diagnose_policy_unit, composition, lint, typecheck
+  → PolicyModule + module_semantic_hash
 
-natural-language claim
-  -> independent typed translations
-  -> hash binding and deterministic validation
-  -> semantic alignment
-  -> Z3 verification
-  -> independent evaluator and optional cvc5 replay
-  -> conservative verdict and replayable evidence bundle
+natural-language scenario / question
+  → premise Expr, conclusion Expr (schema-bound)
+  → verify_claim
+  → Finding + evidence (cores / models) + report.html
 ```
 
-The following are never trusted as authority: model prose, model confidence, raw OCR text below confidence thresholds, unreviewed rules, stale policy hashes, unvalidated identifiers, and solver results that fail independent evidence checks.
+Never trusted as authority: free-form model prose, unvalidated identifiers, unreviewed product “publish” gates (removed), or solver results that fail independent checks when high-assurance mode is enabled.
 
-## Main subsystems
+## Subsystems
 
-| Subsystem | Responsibility | Principal modules |
-|---|---|---|
-| DSL | Closed AST, sorts, declarations, rules, claims, hashes, rendering | `app.dsl.*` |
-| Compiler | Z3 terms, SMT-LIB export, exact model decoding | `app.compiler.*` |
-| Verification | Verdict precedence, evidence, alignment, ensembles, refinement | `app.verifier.*` |
-| Documents | Normalization, spans, sections, tables, references, PDF/OCR provenance | `app.documents.*` |
-| Policy builder | Unit intake, builds, composition, review, lint, tests, publication | `app.policy_builder.*` |
-| Providers | Structured-output and embedding adapters | `app.llm.*`, `embedding_provider.py` |
-| Evaluation | Corpus, benchmarks, certification, annotation, drift, attestations | `app.evaluation.*` |
-| Storage | SQLite/PostgreSQL repositories, tenant facade, migrations, audit chain | `app.storage.*` |
-| Security | HMAC/OIDC verification, membership, RBAC, revocation, middleware | `app.security.*` |
-| Operations | Process isolation, telemetry, health, containers, CLI | `app.runtime.*`, `app.observability.*` |
+| Subsystem | Responsibility | Modules |
+|-----------|----------------|---------|
+| DSL | Closed AST, sorts, rules, claims, hashes, render | `app.dsl.*` |
+| Compiler | Z3 terms, SMT-LIB, model decode, AST evaluator | `app.compiler.*` |
+| Solvers | Optional cvc5 validity recheck | `app.solvers.cvc5_runner` |
+| Verifier | Findings, `verify_claim`, alignment/ensemble/bundles (library) | `app.verifier.*` |
+| Formalize helpers | Discourse split, CAR compose, lint, unit intake | `app.policy_builder.{discourse,relation_rules,composition,linting,intake}` |
+| Documents | Normalization and span model | `app.documents.{models,normalization}` |
+| LLM | Structured providers and closed schemas | `app.llm.*` |
+| Bench | One-shot QA experiments, reports, run log | `bench/arc_bench.py`, `report.py`, `experiment_store.py` |
+| CLI | Local smoke helpers only | `app.cli` |
 
-## Verdict semantics
+## Verdict semantics (library)
 
-Verdicts are evaluated in a strict order:
+Evaluated in a strict order inside `verify_claim` (see `app.verifier.models.Finding`), including complexity / validation failures, impossible premises, invalid, valid, satisfiable-but-not-entailed, and solver unknown.
 
-1. `TOO_COMPLEX` or `POLICY_MODEL_INVALID` when deterministic validation cannot safely proceed.
-2. `IMPOSSIBLE_PREMISES` when the premises contradict the policy.
-3. `INVALID` when the premises are possible but the conclusion contradicts the policy.
-4. `VALID` when the conclusion is entailed and independent checks succeed.
-5. `SATISFIABLE_BUT_NOT_ENTAILED` when both the conclusion and its negation are possible.
-6. `SOLVER_UNKNOWN` when a required solver query or high-assurance replay cannot decide.
-7. `INTERNAL_VALIDATION_ERROR` when independent evidence disagrees with the primary reasoning path.
+The bench maps:
 
-Translation-level outcomes such as ambiguity, unsupported text, and missing translations are handled before logical verdicts are approved.
+| Finding | Bench verdict |
+|---------|---------------|
+| `VALID` | `PASS` (yes) |
+| `INVALID` | `FAIL` (no) |
+| Other / abstain | `DEFERRED` (or labeled heuristic tier when enabled) |
 
-## Policy lifecycle
+## Modes of execution
 
-```text
-INGESTED DOCUMENT
-  -> DRAFT BUILD
-  -> span formalization jobs
-  -> symbol composition and conflict resolution
-  -> DRAFT POLICY VERSION
-  -> rule/declaration review
-  -> mandatory tests and source-coverage checks
-  -> PUBLISHED immutable version
-  -> ARCHIVED when superseded
-```
+| Mode | Requirements |
+|------|----------------|
+| Kernel unit tests | `pip install -e '.[dev]'` |
+| Deterministic demo | `policyproof demo` |
+| Live bench | ConditionalQA data + Ollama (or compatible) via `.env` |
+| Offline bench | `--replay-dir` with recorded traces |
 
-A published version cannot be edited in place. Changes create a child version and a semantic diff.
+## Explicitly removed (0.12)
 
-## Evidence model
-
-Evidence may contain:
-
-- sufficient policy rule IDs and unsat cores;
-- satisfying and refuting assignments;
-- independent AST-evaluator status;
-- primary and secondary solver statuses;
-- exact SMT-LIB queries;
-- policy semantic hash, claim IDs, source references, and provider metadata;
-- immutable bundle and audit-chain hashes.
-
-## Deployment modes
-
-- **Local research:** SQLite, disabled authentication, deterministic fixtures.
-- **Controlled pilot:** PostgreSQL, required authentication, real providers, strict review/test publication gates.
-- **Enterprise:** OIDC, forced RLS, isolated workers, managed secrets, signed releases, monitoring and recovery controls.
-
-Local mode is intentionally convenient but is not evidence of production isolation or model accuracy.
+`app.security`, `app.storage`, `app.api`, `app.main`, `app.web`, `app.evaluation`, `app.skill_verification`, `app.domain`, product policy-builder orchestration (builds/workers/publication/review/…), `e2e/`, and enterprise deploy docs.

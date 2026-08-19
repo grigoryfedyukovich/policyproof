@@ -60,7 +60,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_ARC_BENCH = Path(__file__).resolve().parent / "arc_bench.py"

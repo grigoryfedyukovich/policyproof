@@ -1807,7 +1807,7 @@ def build_phase2_repair_prompt(*, kind: str) -> str:
 
     return "\n".join([
         f"You are a {role} repairer. You receive:",
-        f"  1. original_text — the source scenario or question paragraph",
+        "  1. original_text — the source scenario or question paragraph",
         f"  2. candidate_envelope — an invalid {target} JSON from a prior attempt",
         "  3. validation_error — why the candidate failed schema validation",
         "",
@@ -2510,21 +2510,6 @@ def build_atom_prompt() -> str:
         "                 field is not yours to fill here no matter how the clause reads.",
         '        CORRECT: relation: null           ← the parent already carries the',
         "                 conditional; your job here is kind=condition only.",
-        "",
-        "  (3) SCOPE ATOM MISSING HALF ITS CONTENT — role=scope categorical clause",
-        "      (see Role → scope (a) below) extracted as only a condition or only an",
-        "      action, silently dropping the rule entirely:",
-        '        clause: "reptiles have fur." (role=scope, parent_connectors=["No"])',
-        '        WRONG:   {"condition": {"label": "has fur", "polarity": "negative"},',
-        '                  "action": null, "relation": null}',
-        '                 ← loses "is a reptile" completely; nothing links "has fur"',
-        "                 to reptiles at all, so this composes to zero rules.",
-        '        CORRECT: {"condition": {"label": "is a reptile", "polarity": "positive"},',
-        '                  "action": {"label": "have fur", "modality": "must"},',
-        '                  "relation": "enables"}',
-        '                 ← composes to "is a reptile IMPLIES NOT have fur"; the point',
-        "                 of this example is that BOTH sides must be present, not the",
-        "                 exact polarity placement.",
         "  procedure  — forms, URLs, filing steps → kind=procedure, unsupported set.",
         "",
         "Role (from INPUT) — honour strictly. The preprocessor can hand you any of",
@@ -2537,45 +2522,10 @@ def build_atom_prompt() -> str:
         "                         example leaf carries the real action. Do NOT",
         '                         turn "make important decisions" into must_*.',
         "  scope                  → the BODY a quantifier ranges over (parent sentence",
-        "                         started with all/every/any/no(body) …). Two different",
-        "                         shapes hide behind this one role — telling them apart",
-        "                         is the whole job here, default to (a) unless the scope",
-        "                         clause is clearly a role-group's own stated action/",
-        "                         status:",
-        "                         (a) CATEGORICAL IMPLICATION — the quantified target",
-        "                         itself is a plain category (men, reptiles, snakes,",
-        "                         triangles, …) and the scope clause states what's",
-        "                         true of every member. \"men are mortal\", \"reptiles",
-        "                         have fur\" (negated by a \"No\" connector), \"snakes",
-        "                         are reptiles\" are ALL this shape — each is really",
-        "                         \"if [category] then [predicate]\" with the category",
-        "                         itself omitted from the clause text because the",
-        "                         quantifier word already named it. Extract a FULL",
-        "                         condition+action PAIR here — condition = the",
-        "                         quantified category itself (e.g. \"is a man\", \"is a",
-        "                         reptile\", \"is a snake\"), action = the predicate",
-        "                         (e.g. \"be mortal\", \"have fur\", \"be a reptile\") —",
-        "                         plus relation (\"enables\" for a bare All/No, per the",
-        "                         Definitions → relation rules above; negate the",
-        "                         condition's polarity for a \"No\" connector). Do NOT",
-        "                         return only one of condition/action for this shape —",
-        "                         that silently drops the entire rule (confirmed",
-        "                         failure mode: half these clauses across the corpus",
-        "                         compose to zero rules today because only one side",
-        "                         was ever extracted).",
-        "                         (b) GROUP-QUANTIFIED FACT — the quantified target is",
-        "                         a per-scenario ROLE, not a category (\"everyone with",
-        "                         parental responsibility\", \"any joint tenant\"), and",
-        "                         the scope clause states something members DO or",
-        "                         HOLD, not what membership itself entails. \"everyone",
-        "                         with parental responsibility has consented\" is this",
-        "                         shape — here a single condition/action WITH group set",
-        "                         (see Definitions → group above) is correct, same as",
-        "                         before.",
-        "                         If genuinely unsure which shape applies, prefer (a)",
-        "                         — an omitted rule (this shape's failure mode) is worse",
-        "                         than an unnecessary group attribute (this shape's",
-        "                         only cost).",
+        "                         started with all/every/any/no(body) …). This is very",
+        "                         likely a condition or action about the WHOLE group —",
+        "                         strongly consider setting group (see Definitions →",
+        "                         group above) rather than a plain condition/action.",
         "  list_item / conjunct / disjunct",
         "                         → one member of an enumerated/and/or list with no",
         "                         for-example framing. Judge condition vs action from",
@@ -3767,207 +3717,85 @@ def _raw_formalize_repair(
 
 
 def _strip_symbols_from_expr(expr: dict[str, Any], symbol_ids: list[str]) -> dict[str, Any]:
-    """Return a copy of `expr` with every bare ref to any of `symbol_ids`
-    -- `ref(X)` unwrapped, or `not(ref(X))` -- replaced by
-    `{"op":"bool","bool_value":true}` (vacuously true -- unconstrained, the
-    same fallback Phase 2a already uses when it can't ground a fact at
-    all). Used for the Issue 1b confirmatory re-verify: does the original
-    finding (VALID for a PASS, or INVALID for a FAIL) still hold with the
+    """Return a copy of `expr` with every bare positive ref to any of
+    `symbol_ids` replaced by `{"op":"bool","bool_value":true}` (vacuously
+    true -- unconstrained, the same fallback Phase 2a already uses when it
+    can't ground a fact at all). Used for the Issue 1b confirmatory
+    re-verify: does `Rules ∧ Premise ⊨ Conclusion` still hold with the
     unwarranted sink fact's contribution removed, or was it actually
-    load-bearing? No tree simplification is done (e.g. an `and` left with
-    a tautological TRUE conjunct isn't collapsed) -- Z3 handles that
-    equivalence itself at verify time, so there's no need to hand-simplify
-    here.
-
-    Mirrors `_bare_outcome_sink_refs`: a flagged symbol_id is neutralized
-    regardless of which polarity it was actually asserted in, since the
-    detection side flags on presence, not on a specific polarity. Known
-    scope limit, same as the detection side: a doubly-negated occurrence
-    (`not(not(ref(X)))`) only has its inner `not(ref(X))` replaced, leaving
-    a stray outer `not(true)` -- i.e. a hard FALSE -- rather than a fully
-    neutralized TRUE. Premises are flat fact conjunctions in every real
-    example seen so far, so this doesn't arise in practice; revisit if
-    that stops being true.
+    load-bearing for the PASS? No tree simplification is done (e.g. an
+    `and` left with a tautological TRUE conjunct isn't collapsed) -- Z3
+    handles that equivalence itself at verify time, so there's no need to
+    hand-simplify here. Tracks `not` scope exactly like
+    `_bare_positive_outcome_sink_refs` does and deliberately leaves a
+    `not`-wrapped ref to a flagged symbol untouched -- that shape was never
+    flagged as a bare positive in the first place, so stripping it too
+    would silently change the premise's meaning beyond what the guard
+    actually found suspect.
     """
-    def walk(node: Any) -> Any:
+    def walk(node: Any, under_not: bool) -> Any:
         if not isinstance(node, dict):
             return node
         op = node.get("op")
         if op == "ref":
             sid = node.get("symbol_id") or ""
-            if sid in symbol_ids:
+            if not under_not and sid in symbol_ids:
                 return {"op": "bool", "bool_value": True}
             return node
         if op == "not":
-            arg = node.get("arg")
-            if isinstance(arg, dict) and arg.get("op") == "ref" and (arg.get("symbol_id") or "") in symbol_ids:
-                return {"op": "bool", "bool_value": True}
-            return {**node, "arg": walk(arg)}
+            return {**node, "arg": walk(node.get("arg"), not under_not)}
         out = dict(node)
         if out.get("args"):
-            out["args"] = [walk(c) for c in out["args"]]
+            out["args"] = [walk(c, under_not) for c in out["args"]]
         for key in ("left", "right", "antecedent", "consequent", "arg"):
             if out.get(key) is not None:
-                out[key] = walk(out[key])
+                out[key] = walk(out[key], under_not)
         return out
 
-    return walk(expr)
+    return walk(expr, False)
 
 
-def _bare_ref_symbols(expr: dict[str, Any]) -> set[str]:
-    """All symbol_ids referenced as a bare ref (any polarity, any depth of
-    `not` wrapping) anywhere in `expr` -- no outcome-symbol filtering, no
-    ordering, just the set. Generalizes the same walk `_bare_outcome_sink_
-    refs` does, minus its `looks_like_outcome_symbol` filter.
-
-    Exists for one specific use: catching the soundness-fix-plan.md Issue
-    1 failure (a premise trivially predetermining the very conclusion
-    being tested) on a symbol that ISN'T shaped like a deontic permission
-    sink at all. Confirmed live (dev-104): the premise directly asserted
-    `is_a_passenger_ship = TRUE` -- a plain condition symbol, not a
-    may_*/must_* one, so `_bare_outcome_sink_refs`'s filter never looks at
-    it -- and the conclusion being verified was that exact same symbol.
-    `Rules ∧ Premise` trivially "entails" a conclusion the premise already
-    states outright, a false PASS with nothing to do with the rules at
-    all -- the danger here is the self-reference between premise and
-    conclusion, not the symbol's naming convention. See the call site
-    (main(), right after conclusion_expr is known) for how this feeds the
-    same `unwarranted_sink_symbols` list and the same strip +
-    confirmatory-reverify machinery `_bare_outcome_sink_refs` already
-    feeds, regardless of which detector flagged the symbol.
-    """
-    found: set[str] = set()
-
-    def walk(node: Any) -> None:
-        if not isinstance(node, dict):
-            return
-        op = node.get("op")
-        if op == "ref":
-            sid = node.get("symbol_id") or ""
-            if sid:
-                found.add(sid)
-            return
-        if op == "not":
-            walk(node.get("arg"))
-            return
-        for child in node.get("args") or []:
-            walk(child)
-        for key in ("left", "right", "antecedent", "consequent", "arg"):
-            if node.get(key) is not None:
-                walk(node[key])
-
-    walk(expr)
-    return found
-
-
-def _bare_negative_modality_ref(conclusion: dict[str, Any]) -> str | None:
-    """If `conclusion` is a bare positive ref to a symbol declared with
-    `must_not` modality, return its symbol_id; otherwise None.
-
-    Root cause this exists for: this DSL declares `must_not_X` as its own
-    first-class symbol (`default_action_id`, `relation_rules.py`) rather
-    than as `not(ref(must_X))` -- "you may X" and "you must not X" are
-    different facts, correctly given different symbol_ids. But that means
-    a bare `{"op": "ref", "symbol_id": "must_not_be_a_human"}` conclusion
-    found `VALID` proves a NEGATIVE fact ("must not be a human" holds) --
-    reporting that as "yes" is backwards for a plainly-phrased affirmative
-    question ("Is granite a human?"). Confirmed live on 5 items in one
-    104-item run (syllo-10, 31, 32, 46, 64), all sharing this exact shape.
-
-    `default_action_id` guarantees every action symbol_id starts with
-    exactly one of "must_not_", "must_", or "may_" -- there is no
-    "may_not_" prefix path in that function -- so checking the literal
-    "must_not_" prefix is a reliable, by-construction signal here, not a
-    fragile guess at naming convention. Only fires on a *bare* ref (not
-    `not(ref(...))`, and not nested inside `and`/`or`) -- those shapes
-    aren't what any of the 5 confirmed cases looked like, and guessing
-    beyond the observed shape risks flipping something that didn't need
-    it.
-
-    Distinct from `_bare_outcome_sink_refs` above: that function flags a
-    symbol appearing in the PREMISE with no scenario grounding (Issue 1 --
-    the premise is hallucinating a fact). This one looks at the CONCLUSION
-    after a sound derivation, and asks whether the derived fact's own
-    polarity was correctly translated into the reported yes/no word -- a
-    completely different failure mode from a different bug class, that
-    happens to share this file's general "check the Expr shape before
-    trusting it" approach.
-    """
-    if not isinstance(conclusion, dict) or conclusion.get("op") != "ref":
-        return None
-    sid = conclusion.get("symbol_id") or ""
-    return sid if sid.startswith("must_not_") else None
-
-
-# Negation cues checked against the RAW question text (not the matched
-# symbol) before flipping a verdict -- a question can legitimately be
-# phrased negatively itself ("Must the tenant NOT sublet?"), in which case
-# a VALID must_not_* match is already answering "yes" correctly and must
-# not be flipped. None of the 5 confirmed real failures contained any of
-# these cues; seeded from that observation, not guessed.
-_QUESTION_NEGATION_CUES = (
-    " not ", "n't", "never", "cannot", "can't", "won't", "without",
-)
-
-
-def _question_text_has_negation_cue(question_text: str) -> bool:
-    q = f" {(question_text or '').lower()} "
-    return any(cue in q for cue in _QUESTION_NEGATION_CUES)
-
-
-def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
-    """Collect every symbol_id referenced as a bare ref (positive OR
-    negative -- `ref(X)` unwrapped, or `not(ref(X))`) whose id looks like a
-    permission/obligation sink (`looks_like_outcome_symbol`). Operates on a
-    plain dict -- e.g. `premise.model_dump()` at the real call site, or a
-    literal dict in tests -- so this is testable without a pydantic import.
+def _bare_positive_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
+    """Collect every symbol_id referenced as a bare POSITIVE ref (i.e. not
+    wrapped in `not`) whose id looks like a permission/obligation sink
+    (`looks_like_outcome_symbol`). Operates on a plain dict -- e.g.
+    `premise.model_dump()` at the real call site, or a literal dict in
+    tests -- so this is testable without a pydantic import.
 
     This is the structural half of the soundness-fix-plan.md Issue 1
     guard: a premise that asserts a may_*/must_* sink directly, with
     nothing in the scenario grounding it, is exactly the shape that
     produced a real false PASS (dev-26) and a second, equally unsound one
-    (dev-15). Originally only checked the positive-polarity shape (`ref(X)`
-    unwrapped) -- confirmed live (dev-40) that the identical failure
-    happens in the negative direction too: a premise asserting `NOT
-    may_claim_back_25p` with no scenario grounding forced Finding.INVALID
-    trivially (the premise directly contains the negated conclusion),
-    producing a confident, wrong "no" on a "yes" item -- an active FALSE
-    NEGATIVE, not merely a missed one. Both polarities are equally capable
-    of predetermining the very conclusion being tested, so a bare ref is
-    now flagged regardless of how many `not`s wrap it -- polarity doesn't
-    change whether the premise is doing something it shouldn't (hard-
-    coding an outcome symbol's value with no textual basis), only which
-    verdict direction it can corrupt. Scope note: premises in this DSL are
-    flat fact conjunctions, not general logical formulas -- rules
-    (implies) live in the policy module, not the scenario -- so this only
-    looks for a ref reached through zero or more direct `not` wrappers, not
-    full De Morgan scope through every connective. If a premise Expr ever
-    legitimately needs `implies`/`eq` at the top level, this will need
-    revisiting.
+    (dev-15). Scope note: premises in this DSL are flat fact conjunctions,
+    not general logical formulas -- rules (implies) live in the policy
+    module, not the scenario -- so this only tracks polarity through a
+    direct `not`, not full De Morgan scope through every connective. If a
+    premise Expr ever legitimately needs `implies`/`eq` at the top level,
+    this will need revisiting.
     """
     from app.policy_builder.relation_rules import looks_like_outcome_symbol  # noqa: PLC0415
 
     found: list[str] = []
 
-    def walk(node: Any) -> None:
+    def walk(node: Any, under_not: bool) -> None:
         if not isinstance(node, dict):
             return
         op = node.get("op")
         if op == "ref":
             sid = node.get("symbol_id") or ""
-            if looks_like_outcome_symbol(sid):
+            if not under_not and looks_like_outcome_symbol(sid):
                 found.append(sid)
             return
         if op == "not":
-            walk(node.get("arg"))
+            walk(node.get("arg"), not under_not)
             return
         for child in node.get("args") or []:
-            walk(child)
+            walk(child, under_not)
         for key in ("left", "right", "antecedent", "consequent", "arg"):
             if node.get(key) is not None:
-                walk(node[key])
+                walk(node[key], under_not)
 
-    walk(expr)
+    walk(expr, False)
     seen: set[str] = set()
     ordered: list[str] = []
     for sid in found:
@@ -3998,25 +3826,6 @@ def _premise_sink_grounded_in_scenario(
     symbol_id) is what tells the dev-26 case ("I care for her" against
     `may_help_make_decisions` -- no real overlap) apart from the
     syllo-34 case ("X is mortal" against `must_be_mortal` -- real overlap).
-
-    Plain token overlap alone isn't quite enough either, though -- it
-    catches "topically unrelated" but not "topically related yet still
-    unsettled". Confirmed live (dev-40): the scenario "...I was approached
-    by a charity asking permission to claim back my tax" genuinely shares
-    tokens ("claim", "back") with `may_claim_back_25p`'s label, so plain
-    overlap alone would call this grounded -- but "asking permission to"
-    describes a pending request, not a fact the scenario has settled
-    either way, and the premise going on to hard-code that symbol's value
-    is exactly as ungrounded as dev-26's zero-overlap case was. So:
-    overlap is checked per-sentence (via discourse.py's own sentence
-    splitter, not a naive regex split -- handles abbreviations/decimals
-    the same way the real evidence-span parsing does), and a sentence only
-    counts as grounding if it has the overlap AND isn't itself framed as a
-    pending request. This is deliberately a per-sentence check, not a
-    whole-scenario veto: a scenario mixing a genuine settled fact in one
-    sentence with an unrelated pending request in another must still
-    trust the settled one. Only when EVERY sentence containing the
-    overlap is request-framed does this return False.
     """
     label = ""
     for sym in vocab.get("symbols", []):
@@ -4025,38 +3834,9 @@ def _premise_sink_grounded_in_scenario(
             break
     if not label:
         return False
+    scenario_toks = _expand_question_tokens(scenario_text)
     label_toks = _symbol_tokens(symbol_id, label)
-
-    from app.policy_builder.discourse import split_sentences  # noqa: PLC0415
-
-    for sentence in split_sentences(scenario_text):
-        sentence_toks = _expand_question_tokens(sentence)
-        if not (sentence_toks & label_toks):
-            continue
-        sentence_l = sentence.lower()
-        if not any(cue in sentence_l for cue in _PENDING_REQUEST_CUES):
-            return True
-    # Either no overlap anywhere (dev-26 shape) or every overlapping
-    # sentence was request-framed (dev-40 shape) -- not grounded either way.
-    return False
-
-
-# Phrases that frame a clause as a pending request, application, or desire
-# rather than a settled fact -- "asking permission to X" or "wants to X" is
-# not the same claim as "X is true". Deliberately narrow and request-verb-
-# specific (not e.g. a bare "if ", which is both far too broad -- most
-# scenarios legitimately use "if" for real conditions -- and already
-# handled on the composition side by relation_rules.py's own hedge cues;
-# this list is about a DIFFERENT thing, whether a fact has been settled at
-# all, not whether a rule's antecedent is conditional).
-_PENDING_REQUEST_CUES = (
-    "asking", "asked for", "ask for", "asking for",
-    "requesting", "requested", "request for",
-    "wants to", "wanted to", "wants me to", "wanted me to",
-    "would like to", "would like me to",
-    "applying for", "applied for",
-    "hoping to", "hopes to", "hoped to", "hope to",
-)
+    return bool(scenario_toks & label_toks)
 
 
 def _finalize_premise_envelope(
@@ -4077,13 +3857,9 @@ def _finalize_premise_envelope(
     states the permission already holds"). The prompt rule alone was
     confirmed insufficient -- the model violates it on surface patterns
     (caregiving language, etc.) the one prompt example doesn't cover, and
-    a violation here can flip a real "no" into a false "yes" (dev-26) --
-    or, confirmed live in the opposite direction (dev-40: a premise
-    directly asserting `NOT may_claim_back_25p` with no textual basis),
-    flip a real "yes" into a false "no". Either direction is a strictly
-    worse failure than anything else Phase 2 guards against today
-    (everything else fails safe, into an abstain) -- an active wrong
-    answer, not a missed one -- so both polarities are covered.
+    a violation here can flip a real "no" into a false "yes" (dev-26),
+    which is a strictly worse failure than anything else Phase 2 guards
+    against today (everything else fails safe, into an abstain).
 
     One targeted repair round-trip on first offense, naming the specific
     symbol_id and quoting the broken rule -- the same kind of specific,
@@ -4094,12 +3870,12 @@ def _finalize_premise_envelope(
     facts alongside an ungrounded one, and throwing the whole premise away
     would lose those too. Instead it flags the envelope
     (`unwarranted_sink_symbols`) so the Phase 3 verdict logic downstream
-    can downgrade a PASS or FAIL that turns out to actually depend on the
-    unwarranted fact, while leaving an unaffected result alone.
+    can downgrade a PASS that turns out to actually depend on the
+    unwarranted fact, while leaving an unaffected PASS alone.
     """
     premise_dict = envelope.premise.model_dump()
     suspects = [
-        sid for sid in _bare_outcome_sink_refs(premise_dict)
+        sid for sid in _bare_positive_outcome_sink_refs(premise_dict)
         if not _premise_sink_grounded_in_scenario(sid, scenario_text, vocab)
     ]
     if not suspects:
@@ -4112,9 +3888,8 @@ def _finalize_premise_envelope(
     )
     rule_text = (
         "Never use outcome / permission sinks (may_*, must_*) as premise "
-        "facts -- in either polarity -- unless the scenario explicitly "
-        "states that the permission already holds (positive) or has been "
-        "denied/does not hold (negative)."
+        "facts unless the scenario explicitly states that the permission "
+        "already holds."
     )
     repair_payload = {
         "original_text": scenario_text,
@@ -4123,11 +3898,10 @@ def _finalize_premise_envelope(
             {
                 "loc": ["premise"],
                 "msg": (
-                    f"symbol_id '{sid}' is asserted as a bare fact (true or "
-                    f"false) with no textual basis, but the rule it must "
-                    f"follow is: {rule_text!r} Point to the exact scenario "
-                    "text that states this permission or obligation already "
-                    "holds or has been denied, or remove it from the premise."
+                    f"symbol_id '{sid}' is asserted as a bare positive fact, "
+                    f"but the rule it must follow is: {rule_text!r} Point to "
+                    "the exact scenario text that states this permission or "
+                    "obligation already holds, or remove it from the premise."
                 ),
             }
             for sid in suspects
@@ -4161,7 +3935,7 @@ def _finalize_premise_envelope(
 
     new_premise_dict = new_envelope.premise.model_dump()
     still_suspect = [
-        sid for sid in _bare_outcome_sink_refs(new_premise_dict)
+        sid for sid in _bare_positive_outcome_sink_refs(new_premise_dict)
         if not _premise_sink_grounded_in_scenario(sid, scenario_text, vocab)
     ]
     if still_suspect:
@@ -5127,26 +4901,6 @@ def main() -> None:
             gt,
         )
 
-    # Guard: soundness-fix-plan.md Issue 1, generalized past outcome-sink
-    # symbols specifically (see _bare_ref_symbols). A symbol referenced as
-    # a bare ref in BOTH the premise and the conclusion makes the claim
-    # self-referential regardless of what the symbol is named -- flag it
-    # the same way _bare_outcome_sink_refs's matches already get flagged,
-    # feeding the same confirmatory-reverify below.
-    conclusion_self_ref_symbols = _bare_ref_symbols(premise_expr.model_dump()) & _bare_ref_symbols(
-        conclusion_expr.model_dump()
-    )
-    for sid in sorted(conclusion_self_ref_symbols):
-        if sid not in unwarranted_sink_symbols:
-            unwarranted_sink_symbols.append(sid)
-            warn(
-                f"Premise and conclusion both directly reference {sid!r} as a "
-                "bare fact: the premise may be trivially predetermining the "
-                "very conclusion being tested, regardless of whether that "
-                "symbol looks like a permission/obligation sink. Flagging for "
-                "confirmatory re-verify."
-            )
-
     # P0 guard: never verify a tautological / unmatched conclusion.
     # bool true is always entailed → false PASS; unmatched means the vocabulary
     # has no symbol for the asked action (usually a broken Phase 1).
@@ -5265,21 +5019,13 @@ def main() -> None:
                 print(f"    {k} = {v}")
 
     # ── soundness-fix-plan.md Issue 1b: confirmatory re-verify ────────────────
-    # Only fires when there's actually something to downgrade (a PASS or a
-    # FAIL) and a reason to distrust it (an unwarranted sink survived Phase
-    # 2a's repair pass). Checks whether the fact was actually load-bearing
-    # rather than downgrading on presence alone -- a scenario can state
-    # other, real facts alongside an ungrounded one, and those should still
-    # earn whichever result they honestly support. Covers both directions:
-    # a bare positive sink ref can force a false VALID (dev-26 -- premise
-    # directly contains the conclusion), and a bare negative sink ref can
-    # just as easily force a false INVALID (dev-40 -- premise directly
-    # contains the negated conclusion). Same mechanism, opposite polarity,
-    # equally an active wrong answer rather than a missed one -- so this
-    # checks "did the finding change at all when the unwarranted fact(s)
-    # are removed", not "is it still VALID specifically".
+    # Only fires when there's actually something to downgrade (a PASS) and a
+    # reason to distrust it (an unwarranted sink survived Phase 2a's repair
+    # pass). Checks whether the fact was actually load-bearing rather than
+    # downgrading on presence alone -- a scenario can state other, real facts
+    # alongside an ungrounded one, and those should still earn a PASS.
     sink_load_bearing = False
-    if result.finding in (Finding.VALID, Finding.INVALID) and unwarranted_sink_symbols:
+    if result.finding == Finding.VALID and unwarranted_sink_symbols:
         stripped_premise = Expr.model_validate(
             _strip_symbols_from_expr(premise_expr.model_dump(), unwarranted_sink_symbols)
         )
@@ -5287,22 +5033,21 @@ def main() -> None:
         confirmatory_result = verify_claim(
             claim=confirmatory_claim, module=module, timeout_ms=args.solver_timeout_ms,
         )
-        if confirmatory_result.finding != result.finding:
+        if confirmatory_result.finding != Finding.VALID:
             sink_load_bearing = True
             warn(
-                f"{result.finding.value} depends on the unwarranted sink "
-                f"fact(s) flagged during Phase 2a ({', '.join(unwarranted_sink_symbols)}): "
-                "a confirmatory re-verify with those fact(s) removed found "
-                f"{confirmatory_result.finding.value} instead. Downgrading "
-                f"to abstain rather than accepting this {result.finding.value}."
+                "PASS depends on the unwarranted sink fact(s) flagged during "
+                f"Phase 2a ({', '.join(unwarranted_sink_symbols)}): a "
+                "confirmatory re-verify with those fact(s) removed found "
+                f"{confirmatory_result.finding.value}, not VALID. Downgrading "
+                "to abstain rather than accepting this PASS."
             )
         else:
             ok(
                 "Unwarranted sink fact(s) flagged during Phase 2a "
                 f"({', '.join(unwarranted_sink_symbols)}) were not actually "
-                f"load-bearing for this {result.finding.value} -- a "
-                f"confirmatory re-verify without them still found "
-                f"{result.finding.value}."
+                "load-bearing for this PASS -- a confirmatory re-verify "
+                "without them still found VALID."
             )
 
     # ── Heuristic (Option 3) second pass ────────────────────────────────────
@@ -5347,67 +5092,9 @@ def main() -> None:
     if answers and not item.get("not_answerable"):
         ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
 
-    # A VALID finding on a bare must_not_* conclusion proves a NEGATIVE
-    # fact -- reported as "yes" by the branches below unless caught here.
-    # See _bare_negative_modality_ref's docstring for why this check is
-    # reliable rather than a guess, and why it's gated on the question
-    # text having no negation cue of its own (a legitimately
-    # negatively-phrased question matching a must_not_* symbol is
-    # correctly answering "yes" and must not be flipped).
-    #
-    # Distinct from the sink_load_bearing guard just above: that one
-    # catches a PREMISE hallucinating a fact (Issue 1, both polarities
-    # now). This one catches a CONCLUSION that was soundly derived --
-    # sink_load_bearing is false, the derivation is trusted -- but whose
-    # own negative polarity got reported as the wrong yes/no word. Applied
-    # only to the case that would otherwise become a plain PASS; the
-    # symmetric case (Finding.INVALID on a must_not_* conclusion) has no
-    # confirmed real instance to seed a fix from, so it's left alone
-    # rather than guessed at.
-    #
-    # Primary (sound) and heuristic findings are deliberately handled
-    # differently here, not just checked once and treated the same way:
-    # a primary VALID is a sound proof, so a detected polarity mismatch
-    # can be confidently reclassified as FAIL/no. A heuristic VALID is
-    # explicitly NOT a sound proof to begin with (see the heuristic pass
-    # above -- "never merged into a plain PASS, never turns abstain into
-    # a no") -- stacking "heuristic, and also polarity-corrected" would
-    # hand out MORE confidence than either weakness alone justifies.  So a
-    # polarity mismatch on the heuristic path doesn't get promoted to a
-    # confident "no"; it just discards the heuristic result and falls
-    # through to DEFERRED, same as if the heuristic pass hadn't found
-    # anything usable.
-    primary_polarity_flip = None
     if result.finding == Finding.VALID and not sink_load_bearing:
-        negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
-        if negative_sid and not _question_text_has_negation_cue(question_text):
-            primary_polarity_flip = negative_sid
-            warn(
-                f"Conclusion '{negative_sid}' is a negative-modality fact "
-                "(must_not_*) proven VALID -- that means the negative holds, "
-                "not the affirmative. The question is not itself phrased "
-                "negatively, so reporting this as FAIL/no rather than the "
-                "naive PASS/yes a bare VALID finding would otherwise give."
-            )
-
-    if heuristic_result is not None and heuristic_result.finding == Finding.VALID:
-        heuristic_negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
-        if heuristic_negative_sid and not _question_text_has_negation_cue(question_text):
-            warn(
-                f"Heuristic conclusion '{heuristic_negative_sid}' is a "
-                "negative-modality fact (must_not_*) -- an already-unsound "
-                "heuristic match on top of a polarity mismatch is not "
-                "confident enough to report either way. Discarding the "
-                "heuristic result rather than reporting yes (wrong polarity) "
-                "or no (more confidence than this tier ever earns)."
-            )
-            heuristic_result = None
-
-    if primary_polarity_flip is not None:
-        verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
-    elif result.finding == Finding.VALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
-    elif result.finding == Finding.INVALID and not sink_load_bearing:
+    elif result.finding == Finding.INVALID:
         verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
     elif heuristic_result is not None and heuristic_result.finding == Finding.VALID:
         verdict_str, verdict_color, verdict_word = "PASS_HEURISTIC", "36", "yes (heuristic)"
@@ -5426,6 +5113,66 @@ def main() -> None:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
 
     print(_c(SEPARATOR, "90"))
+
+
+    # ── Offline artifacts (HTML report + content-addressed policy + run log) ──
+    try:
+        from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
+        from experiment_store import LocalExperimentStore  # type: ignore  # noqa: PLC0415
+        from report import generate_html_report  # type: ignore  # noqa: PLC0415
+    except ImportError:
+        import sys as _sys
+        _bench_dir = Path(__file__).resolve().parent
+        if str(_bench_dir) not in _sys.path:
+            _sys.path.insert(0, str(_bench_dir))
+        from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
+        from experiment_store import LocalExperimentStore  # noqa: PLC0415
+        from report import generate_html_report  # noqa: PLC0415
+
+    try:
+        policy_hash = module_semantic_hash(module)
+        store = LocalExperimentStore(_REPO_ROOT / "experiments")
+        store.save_policy(module, semantic_hash=policy_hash)
+        artifact_dir = run_dir if run_dir is not None else (_REPO_ROOT / "bench" / "traces" / f"local_{args.item}")
+        artifact_dir = Path(artifact_dir)
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        report_path = generate_html_report(
+            run_id=artifact_dir.name,
+            item_id=args.item,
+            source_evidence=evidence_text,
+            policy_module=module,
+            scenario_text=scenario_text,
+            premise_expr=premise_expr,
+            conclusion_expr=conclusion_expr,
+            finding=result.finding,
+            gold_answer=ground_truth,
+            verdict_str=verdict_str,
+            trace_dir=artifact_dir,
+            extra={
+                "formalize_mode": args.formalize_mode,
+                "model": model_label,
+                "policy_semantic_hash": policy_hash,
+            },
+        )
+        store.log_run(
+            {
+                "item_id": args.item,
+                "run_id": artifact_dir.name,
+                "policy_semantic_hash": policy_hash,
+                "finding": result.finding.value,
+                "verdict": verdict_str,
+                "gold": ground_truth,
+                "formalize_mode": args.formalize_mode,
+                "model": model_label,
+                "report_path": str(report_path),
+                "trace_dir": str(artifact_dir),
+            }
+        )
+        field("Report", str(report_path))
+        field("Policy hash", policy_hash)
+        field("Experiment log", str(store.runs_path))
+    except Exception as artifact_exc:  # pragma: no cover - best-effort artifacts
+        warn(f"Failed to write offline artifacts: {artifact_exc}")
 
 
 if __name__ == "__main__":

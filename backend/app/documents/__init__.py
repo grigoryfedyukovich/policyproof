@@ -1,41 +1,13 @@
+"""Source-bound document normalization for policy formalization."""
+
 from app.documents.models import NormalizedDocument, SourceSpan, SpanKind, TextPosition
 from app.documents.normalization import normalize_document, normalize_text
-from app.documents.structure import (
-    CrossReference,
-    ExtractionGap,
-    GapKind,
-    ReferenceKind,
-    SectionNode,
-    SourcePayload,
-    StructuredDocument,
-    StructureParser,
-    TableBlock,
-    TableCell,
-    parse_pdf_bytes,
-    parse_source_payload,
-    parse_text_source,
-    structure_document,
-)
 
 __all__ = [
-    "CrossReference",
-    "ExtractionGap",
-    "GapKind",
     "NormalizedDocument",
-    "ReferenceKind",
-    "SectionNode",
-    "SourcePayload",
     "SourceSpan",
     "SpanKind",
-    "StructureParser",
-    "StructuredDocument",
-    "TableBlock",
-    "TableCell",
     "TextPosition",
     "normalize_document",
     "normalize_text",
-    "parse_pdf_bytes",
-    "parse_source_payload",
-    "parse_text_source",
-    "structure_document",
 ]
