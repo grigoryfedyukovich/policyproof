@@ -3652,9 +3652,12 @@ def _raw_formalize_preprocess(
     known_action_labels: list[str] = []
     known_group_labels: list[str] = []
 
+    skipped_ids: list[str] = []
     for job in jobs:
         role = job.get("role") or "root"
-        # Elaboration / colon-list heads never contribute rules — skip the LLM.
+        # Elaboration / pure colon-list heads never contribute rules — skip
+        # the LLM. Substantive dangling-colon clauses are now role=root
+        # (see discourse._is_pure_list_intro) so they reach the formalizer.
         if role in ("general", "list_head"):
             answers[job["id"]] = {
                 "kind": "procedure",
@@ -3665,6 +3668,7 @@ def _raw_formalize_preprocess(
                 "expr": None,
                 "unsupported": None,
             }
+            skipped_ids.append(job["id"])
             print(f"    skip LLM [{job['id']}] role={role} (elaboration/list head)")
             continue
 
@@ -3731,6 +3735,64 @@ def _raw_formalize_preprocess(
                     known_group_labels.append(rlab)
 
     # Deterministic vocabulary normalization: synonym labels → one symbol_id
+    # Safety net: if every job was skipped (list_head/general), composition
+    # would yield an empty PolicyUnitEnvelope and fail schema validation with
+    # zero LLM calls — a silent DEFERRED that hides recoverable content
+    # (dev-0: "Within 10 days ... to set out:" truncated evidence). Re-run
+    # the single longest clause as role=root so the atom formalizer still sees it.
+    if jobs and len(skipped_ids) == len(jobs):
+        fallback = max(jobs, key=lambda j: len((j.get("clause") or "").split()))
+        fid = fallback["id"]
+        print(
+            f"    ⚠ all {len(jobs)} job(s) skipped — forcing LLM on [{fid}] "
+            f"as role=root (substantive fallback)"
+        )
+        role = "root"
+        payload = {
+            "clause": fallback.get("clause") or "",
+            "parent_type": fallback.get("parent_type") or "",
+            "parent_connectors": fallback.get("parent_connectors") or [],
+            "discourse": fallback.get("discourse") or "",
+            "role": role,
+            "pattern": fallback.get("pattern") or "",
+            "sentence_index": fallback.get("sentence_index"),
+            "path": fallback.get("path"),
+            "known_labels": {
+                "conditions": list(known_condition_labels),
+                "actions": list(known_action_labels),
+                "groups": list(known_group_labels),
+            },
+        }
+        content = _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=atom_prompt,
+            user_payload=payload,
+            timeout=timeout,
+            trace_label=f"atom_{fid}_fallback",
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
+        try:
+            parsed = _parse_atom_response(content, role=role)
+        except Exception as exc:
+            warn(f"Fallback atom {fid} parse failed ({exc}); treating as unsupported")
+            parsed = {
+                "kind": "procedure",
+                "condition": None,
+                "action": None,
+                "relation": None,
+                "declarations": [],
+                "expr": None,
+                "unsupported": {
+                    "text": fallback.get("clause") or "",
+                    "reason": f"fallback atom formalization failed: {exc}",
+                },
+            }
+        answers[fid] = parsed
+        skipped_ids.clear()
+
     vocab_map = _normalize_vocabulary(
         answers,
         ontology_path=vocab_path,

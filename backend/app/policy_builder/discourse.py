@@ -979,6 +979,40 @@ def _role_for_child(parent: Node, index: int) -> str:
     return "child"
 
 
+
+def _is_pure_list_intro(surface: str) -> bool:
+    """True when a dangling-colon clause is only a list/definition head.
+
+    Pure intros are short or formulaic ("To set out:", "The following apply:",
+    "The court will send you:") and must not compile as self-contained
+    rules. Longer surfaces that already assert a timed or modal fact before
+    the colon are treated as ordinary root clauses even if the trailing list
+    body was truncated from the evidence span.
+    """
+    s = (surface or "").strip().rstrip(":").strip()
+    if not s:
+        return True
+    words = s.split()
+    if len(words) <= 8:
+        return True
+    low = s.lower()
+    # Formulaic openers with no independent claim before the list.
+    if re.match(
+        r"^(?:the following|as follows|to set out|including|for example|"
+        r"these include|as set out below)\b",
+        low,
+    ):
+        return True
+    # Truncated "will send you:" / "will include:" style heads without an
+    # object that completes the claim.
+    if re.search(
+        r"\b(?:will|shall|must|may)\s+(?:send|give|provide|include|set out)\s+you\s*$",
+        low,
+    ):
+        return True
+    return False
+
+
 def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
     """
     Produce a list of independent LLM jobs.
@@ -1024,12 +1058,22 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                 if parent:
                     role = inherited_role or _role_for_child(parent, child_index)
                 elif (node.meta or {}).get("pattern") == "dangling_colon_head":
-                    # Top-level sentence is itself a dangling list head (no
-                    # parent to inherit list_head from -- the list body was
-                    # never captured at all). Route it through the same
-                    # suppression path as an ordinary list_head instead of
-                    # treating it as a self-contained root clause.
-                    role = inherited_role or "list_head"
+                    # Top-level sentence ends with ":" but the list body was
+                    # never captured (common in ConditionalQA evidence spans
+                    # that truncate mid-list). Pure list intros ("To set out:",
+                    # "The court will send you:") must stay list_head so they
+                    # are not compiled as unconditional TRUE→action (dev-119).
+                    # Substantive clauses that already state a complete fact
+                    # before the colon ("Within 10 days ... the court will
+                    # send you a case number and a date for a meeting to set
+                    # out:") must still reach the LLM as root -- skipping
+                    # them yields an empty policy unit and a silent
+                    # DEFERRED with zero LLM calls (dev-0 regression).
+                    role = inherited_role or (
+                        "list_head"
+                        if _is_pure_list_intro(node.surface)
+                        else "root"
+                    )
                 else:
                     role = inherited_role or "root"
                 jobs.append({
