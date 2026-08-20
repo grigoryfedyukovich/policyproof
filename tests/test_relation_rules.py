@@ -687,6 +687,144 @@ def test_compose_envelope_from_trees_prohibits_must_not_action_stays_a_prohibiti
     assert assertion != implies(ref("is_a_philosopher"), not_ref("must_not_will_live_forever"))
 
 
+def test_compose_envelope_from_trees_some_atom_does_not_become_a_universal_rule() -> None:
+    """"Some X are Y" must not compile the same way as "All X are Y" --
+    that's the overclaim this fix addresses (see the quantifier branch's
+    comment in compose_envelope_from_trees). No rule should be emitted for
+    a bare "some" atom at all; its content only shows up as a witness fact.
+    """
+    text = "Some licensed engineers are inventive problem-solvers."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert trees[0].type == "quantified"
+    assert trees[0].meta["quantifier"] == "some"
+
+    answers: dict[str, dict] = {
+        "s0_0": {
+            "kind": "mixed",
+            "condition": {"label": "is a licensed engineer", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "is an inventive problem-solver", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    witness_facts: list[dict] = []
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+        witness_premise_facts_out=witness_facts,
+    )
+
+    assert env["rules"] == []
+    assert witness_facts == [
+        {"op": "and", "args": [ref("is_a_licensed_engineer"), ref("must_is_an_inventive_problem_solver")]},
+    ]
+    # Both symbols the witness fact depends on must still be declared --
+    # nothing else references must_is_an_inventive_problem_solver (no rule
+    # anywhere asserts it), so it would otherwise look "unreferenced" and
+    # get silently pruned (see the used_ids fix next to the quantifier
+    # branch) despite being the only source of truth for that fact.
+    declared = {d["symbol_id"] for d in env["declarations"]}
+    assert declared == {"is_a_licensed_engineer", "must_is_an_inventive_problem_solver"}
+    # witness_premise_facts_out is explicitly NOT part of the envelope --
+    # PolicyUnitEnvelope is extra="forbid", and many existing/other
+    # callers pass this dict straight into it.
+    assert "witness_premise_facts" not in env
+    PolicyUnitEnvelope(**env)
+
+
+def test_compose_envelope_from_trees_witness_premise_facts_out_defaults_to_discarded() -> None:
+    """Callers that don't pass witness_premise_facts_out (i.e. every
+    existing caller before this fix) must see no behavior change: the
+    witness fact is silently produced and discarded, not an error, and the
+    returned envelope is unaffected either way.
+    """
+    text = "Some licensed engineers are inventive problem-solvers."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    answers: dict[str, dict] = {
+        "s0_0": {
+            "kind": "mixed",
+            "condition": {"label": "is a licensed engineer", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "is an inventive problem-solver", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+    assert env["rules"] == []
+    assert "witness_premise_facts" not in env
+    PolicyUnitEnvelope(**env)
+
+
+def test_compose_envelope_from_trees_some_plus_all_proves_darii_syllogism_end_to_end() -> None:
+    """Full confirmed-working shape (2026-08-19): "Some licensed engineers
+    are inventive problem-solvers. All licensed engineers are
+    professionals." must let a claim asserting the Skolem witness fact as
+    its premise entail "some professionals are inventive problem-solvers"
+    via ordinary modus ponens on the witness -- no group/quantifier
+    machinery, just the flat rule from the "All" atom firing on the
+    witness's is_a_licensed_engineer fact.
+
+    This is the pattern where the shared middle term ("licensed engineer")
+    stays in the CONDITION role in both atoms -- the one confirmed-sound
+    case; see the quantifier branch's "Confirmed scope" comment for the
+    cases this does NOT yet cover.
+    """
+    text = "Some licensed engineers are inventive problem-solvers. All licensed engineers are professionals."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    answers: dict[str, dict] = {
+        "s0_0": {
+            "kind": "mixed",
+            "condition": {"label": "is a licensed engineer", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "is an inventive problem-solver", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s1_0": {
+            "kind": "mixed",
+            "condition": {"label": "is a licensed engineer", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "is a professional", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    witness_facts: list[dict] = []
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+        witness_premise_facts_out=witness_facts,
+    )
+    assert len(env["rules"]) == 1
+    assert env["rules"][0]["assertion"] == implies(
+        ref("is_a_licensed_engineer"), ref("must_is_a_professional"),
+    )
+    assert witness_facts == [
+        {"op": "and", "args": [ref("is_a_licensed_engineer"), ref("must_is_an_inventive_problem_solver")]},
+    ]
+
+    import json as _json  # noqa: PLC0415
+
+    from app.documents.normalization import normalize_document  # noqa: PLC0415
+    from app.dsl.ast import Claim, Expr, ExprOp  # noqa: PLC0415
+    from app.policy_builder.intake import diagnose_policy_unit  # noqa: PLC0415
+    from app.verifier.verification import verify_claim  # noqa: PLC0415
+
+    norm_doc = normalize_document(text, source_name="test")
+    envelope_out, diagnostics, module = diagnose_policy_unit(_json.dumps(env), norm_doc)
+    assert module is not None
+
+    witness_expr = Expr.model_validate(witness_facts[0])
+    premise_expr = Expr(op=ExprOp.AND, args=(Expr.boolean(True), witness_expr))
+    conclusion_expr = Expr(
+        op=ExprOp.AND,
+        args=(Expr.ref("must_is_a_professional"), Expr.ref("must_is_an_inventive_problem_solver")),
+    )
+    claim = Claim(claim_id="c-001", premise=premise_expr, conclusion=conclusion_expr, source_text=text)
+    result = verify_claim(module, claim, timeout_ms=2000)
+    assert result.finding.value == "VALID"
+
+
 def _car_atom(condition=None, action=None, relation=None, unsupported=None) -> dict:
     return {"condition": condition, "action": action, "relation": relation, "unsupported": unsupported}
 

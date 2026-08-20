@@ -911,20 +911,27 @@ def analyse(text: str, depth: int = 0) -> Node:
 
     # 3. quantified-looking phrases
     q = re.match(
-        r"(?i)^(all|every|any|anyone who|everybody who|no(?:body)?)\b\s+(.+)$", text
+        r"(?i)^(all|every|any|anyone who|everybody who|no(?:body)?|some)\b\s+(.+)$", text
     )
     if q:
         quant = q.group(1).lower()
         negated_existential = quant in ("no", "nobody")
+        existential = quant == "some"
+        if existential:
+            recipe, symbol = "∃x. ({0})", "∃"
+        elif negated_existential:
+            recipe, symbol = "¬∃x. ({0})", "¬∃"
+        else:
+            recipe, symbol = "∀x. ({0})", "∀"
         return Node(
             type="quantified",
             surface=text,
             children=[analyse(q.group(2), depth + 1)],
             connectors=[q.group(1)],
-            recipe="¬∃x. ({0})" if negated_existential else "∀x. ({0})",
+            recipe=recipe,
             meta={
                 "quantifier": quant,
-                "symbol": "¬∃" if negated_existential else "∀",
+                "symbol": symbol,
             },
         )
 

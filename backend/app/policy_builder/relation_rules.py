@@ -617,6 +617,7 @@ def compose_envelope_from_trees(
     canonical_group_id: Callable[[str], str] = default_group_id,
     canonical_attribute_id: Callable[[str], str] = default_attribute_id,
     display_name_lookup: Callable[[str], str | None] | None = None,
+    witness_premise_facts_out: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Assemble PolicyUnitEnvelope from CAR atoms + discourse tree.
 
@@ -629,7 +630,20 @@ def compose_envelope_from_trees(
     behavior (see the "Default (ontology-free) symbol-id canonicalization"
     section above). Callers that maintain a learned vocabulary should pass
     their own lookups here instead.
+
+    witness_premise_facts_out: optional output list. If provided, any
+    Skolem-witness facts produced by a "Some X are Y" atom (see the
+    quantifier branch below) are appended to it in place -- deliberately
+    NOT part of the returned envelope dict, since that dict is commonly
+    passed straight into PolicyUnitEnvelope(**env) (extra="forbid") by
+    callers and tests that have no reason to know about this; an extra key
+    there, even an empty list, breaks that pattern. Left None (the
+    default), witness facts are silently discarded -- existing callers see
+    no behavior change.
     """
+    witness_premise_facts: list[dict] = (
+        witness_premise_facts_out if witness_premise_facts_out is not None else []
+    )
     job_by_id = {j["id"]: j for j in (jobs or [])}
     decls_by_id: dict[str, dict] = {}
     rules: list[dict] = []
@@ -668,6 +682,8 @@ def compose_envelope_from_trees(
     action_symbol_ids: set[str] = set()
     # Keep CAR trace for debugging
     car_trace: list[dict] = []
+    # Skolem-witness facts from "Some X are Y" atoms -- see the quantifier
+    # branch below and witness_premise_facts_out in the docstring above.
 
     def _display_for(symbol_id: str) -> str | None:
         return display_name_lookup(symbol_id) if display_name_lookup else None
@@ -1172,6 +1188,68 @@ def compose_envelope_from_trees(
                 aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may", ans["action"].get("symbol_id"), ans["action"].get("group"))
                 ant = not_ref(cid) if ans["condition"].get("polarity") == "negative" else ref(cid)
                 cons = ref(aid)
+                if tree.type == "quantified" and tree.meta.get("quantifier") == "some":
+                    # "Some X are Y" is a particular (existential), not a
+                    # universal, claim -- compiling it the same way as "All
+                    # X are Y" (implies(ant, cons), i.e. a RULE that binds
+                    # every X, not just the some the source text actually
+                    # claimed) silently overclaims universality. Confirmed
+                    # across a 66-item SylloQA batch (2026-08-19): every
+                    # "Some X are Y" premise in that run compiled to an
+                    # unconditional is_X -> must_Y rule. It happened not to
+                    # produce a wrong verdict in that batch (the flattened
+                    # universal was truth-preserving there), but it's a
+                    # latent overclaim the same shape as the (fixed)
+                    # prohibits/must_not bug, and it's *also* why recall was
+                    # only 25%: 78% of the false negatives were "Some ...
+                    # therefore some ..." syllogisms whose existential
+                    # conclusion is unprovable from a universal-only module
+                    # with no scenario-asserted witness.
+                    #
+                    # Standard first-order technique instead: Skolemize.
+                    # "Some X are Y" licenses introducing one synthetic
+                    # witness individual for whom X and Y both hold, as a
+                    # PREMISE fact (ant AND cons), not a module RULE. Phase
+                    # 2a folds this into the claim's premise (see
+                    # _finalize_premise_envelope / PHASE 2a in arc_bench.py),
+                    # so any *other* rule this module derives (e.g. "All Y
+                    # are Z") applies to that same witness by ordinary
+                    # modus ponens, and an existential conclusion ("some Z
+                    # are ...") can be checked directly against the witness's
+                    # derived facts -- no group/quantifier machinery needed
+                    # (GroupDecl's FORALL/EXISTS reduce to a single
+                    # (group_id, attribute) check over scenario-supplied
+                    # membership and have no cross-group witness identity;
+                    # they can't chain "some A are B, all B are C" the way
+                    # a shared Skolem witness can).
+                    #
+                    # Confirmed scope (2026-08-19, hand-built envelopes
+                    # through the real compose/verify pipeline, not just
+                    # unit-level): sound and working end-to-end (FINDING:
+                    # VALID) when the shared middle term stays in the
+                    # CONDITION role in both this atom and the connecting
+                    # universal rule (e.g. "Some licensed engineers are
+                    # inventive problem-solvers" + "All licensed engineers
+                    # are professionals" -- "licensed engineer" is the
+                    # condition in both). NOT yet sound/complete when the
+                    # middle term is this atom's ACTION but the connecting
+                    # rule's CONDITION (e.g. "No greedy people are truly
+                    # happy" + "Some wealthy people are greedy" -- "greedy"
+                    # is a condition there, an action here) or when the
+                    # negation lands on this atom's own action modality
+                    # while a positive form of the same action is declared
+                    # elsewhere ("All good leaders possess empathy" + "Some
+                    # politicians do not possess empathy") -- both leave the
+                    # witness's fact tied to a *different*, unlinked symbol
+                    # (ensure_condition's is_X vs ensure_action's must_X/
+                    # must_not_X are separate canonicalization namespaces
+                    # with no cross-reference), so Z3 correctly reports
+                    # SATISFIABLE_BUT_NOT_ENTAILED rather than an unsound
+                    # VALID -- a safe, known gap, not a soundness risk.
+                    witness_premise_facts.append({"op": "and", "args": [ant, cons]})
+                    if ans.get("unsupported"):
+                        unsupported.append(ans["unsupported"])
+                    continue
                 expr = relation_expr(
                     ant, cons, cid, ans.get("relation"), ans["condition"].get("polarity") or "positive",
                     action_modality=ans["action"].get("modality"),
@@ -1274,6 +1352,15 @@ def compose_envelope_from_trees(
             _symbol_ids_in_expr(rule.get(key), used_ids)
         for ex in rule.get("exceptions") or []:
             _symbol_ids_in_expr(ex, used_ids)
+    # A symbol referenced only by a Skolem-witness fact (see the "some"
+    # quantifier branch above) and by no rule would otherwise look
+    # "unreferenced" and get pruned below -- but Phase 2b needs it
+    # declared to offer it as a conclusion candidate at all (e.g. "some
+    # licensed engineers are inventive problem-solvers" only declares
+    # is_inventive_problem_solver here; no rule anywhere asserts it, the
+    # witness fact IS its only source of truth).
+    for fact in witness_premise_facts:
+        _symbol_ids_in_expr(fact, used_ids)
 
     # Keep only symbols referenced by a rule (drops junk like
     # must_make_important_decisions from elaboration heads).

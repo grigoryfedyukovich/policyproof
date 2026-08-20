@@ -3620,7 +3620,14 @@ def _raw_formalize_preprocess(
     vocab_embed: bool = False,
     vocab_learn: bool = False,
 ) -> Any:
-    """Phase 1 preprocess mode: split → per-clause LLM → compose envelope."""
+    """Phase 1 preprocess mode: split → per-clause LLM → compose envelope.
+
+    Returns (PolicyUnitEnvelope, witness_premise_facts) -- the second
+    element is a list of Expr-fragment dicts Skolemized from any "Some X
+    are Y" atoms in this evidence span (see compose_envelope_from_trees),
+    for the caller to fold into Phase 2a's premise. Empty for evidence with
+    no existential ("some") clauses.
+    """
     from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
 
@@ -3847,6 +3854,7 @@ def _raw_formalize_preprocess(
         compose_envelope_from_trees,
     )
 
+    witness_premise_facts: list[dict] = []
     composed = compose_envelope_from_trees(
         trees=trees,
         answers=answers,
@@ -3860,6 +3868,7 @@ def _raw_formalize_preprocess(
         canonical_group_id=_canonical_group_id,
         canonical_attribute_id=_canonical_attribute_id,
         display_name_lookup=_symbol_display_name,
+        witness_premise_facts_out=witness_premise_facts,
     )
     _normalize_raw(composed)
 
@@ -3871,7 +3880,7 @@ def _raw_formalize_preprocess(
 
     content = json.dumps(composed, ensure_ascii=False)
     try:
-        return PolicyUnitEnvelope.model_validate_json(content)
+        return PolicyUnitEnvelope.model_validate_json(content), witness_premise_facts
     except ValidationError as exc:
         err("Composed formalization failed schema validation:")
         for e in exc.errors():
@@ -5041,10 +5050,16 @@ def main() -> None:
 
     proposal_id = str(uuid.uuid4())
     from pydantic import ValidationError  # noqa: PLC0415
+    # Only ever populated by the preprocess formalize-mode path (Skolemized
+    # from "Some X are Y" evidence atoms -- see compose_envelope_from_trees
+    # and _raw_formalize_preprocess). car_monolithic/monolithic don't run
+    # the discourse-tree parser at all, so they never produce these; folded
+    # into Phase 2a's premise below regardless of mode.
+    witness_premise_facts: list[dict] = []
     try:
         if args.formalize_mode == "preprocess":
             print("  Preprocess mode: split → per-clause LLM → compose …")
-            envelope = _raw_formalize_preprocess(
+            envelope, witness_premise_facts = _raw_formalize_preprocess(
                 raw_client=raw_client,
                 model=model_label,
                 timeout=timeout_value,
@@ -5267,7 +5282,23 @@ def main() -> None:
     unwarranted_sink_symbols = list(getattr(premise_envelope, "unwarranted_sink_symbols", []))
 
     premise_expr = premise_envelope.premise
-    ok("premise encoded")
+
+    if witness_premise_facts:
+        from app.dsl.ast import Expr, ExprOp  # noqa: PLC0415
+
+        witness_exprs = [Expr.model_validate(f) for f in witness_premise_facts]
+        # Flatten into the existing top-level AND rather than nesting one
+        # more level -- purely cosmetic (render_expr/Z3 don't care either
+        # way), keeps the printed Premise field from growing a redundant
+        # AND(AND(...), ...) wrapper every time this runs.
+        if premise_expr.op == ExprOp.AND:
+            premise_expr = Expr(op=ExprOp.AND, args=(*premise_expr.args, *witness_exprs))
+        else:
+            premise_expr = Expr(op=ExprOp.AND, args=(premise_expr, *witness_exprs))
+        ok(f"premise encoded ({len(witness_premise_facts)} Skolem witness fact(s) folded in "
+           "from \"some\" premises in the evidence -- see PHASE 1)")
+    else:
+        ok("premise encoded")
     field("Premise", render_expr(premise_expr, name_map=name_map))
 
     group_instantiations: tuple[Any, ...] = ()
