@@ -723,8 +723,9 @@ def test_expr_enum_validator_raises_a_plain_valueerror_wrapped_by_pydantic() -> 
     inside a model_validator, which is exactly the shape Pydantic embeds
     unserialized in ctx.error.
     """
-    from app.dsl.ast import Expr
     from pydantic import ValidationError
+
+    from app.dsl.ast import Expr
 
     try:
         Expr(op="enum", enum_id=None, enum_member="must_not_make_decision")
@@ -738,8 +739,9 @@ def test_raw_errors_are_not_json_serializable_confirming_the_bug_mechanism() -> 
     import json
 
     import pytest
-    from app.dsl.ast import Expr
     from pydantic import ValidationError
+
+    from app.dsl.ast import Expr
 
     try:
         Expr(op="enum", enum_id=None, enum_member="x")
@@ -752,8 +754,9 @@ def test_raw_errors_are_not_json_serializable_confirming_the_bug_mechanism() -> 
 def test_json_loads_exc_json_is_the_fix_and_stays_json_serializable() -> None:
     import json
 
-    from app.dsl.ast import Expr
     from pydantic import ValidationError
+
+    from app.dsl.ast import Expr
 
     try:
         Expr(op="enum", enum_id=None, enum_member="x")
@@ -774,3 +777,239 @@ def test_arc_bench_repair_payload_sites_use_json_safe_validation_errors() -> Non
     src = (Path(_arc_bench.__file__)).read_text(encoding="utf-8")
     assert '"validation_error": first_exc.errors()' not in src
     assert src.count('"validation_error": json.loads(first_exc.json())') == 2
+
+
+# ---------------------------------------------------------------------------
+# _bare_outcome_sink_refs / _strip_symbols_from_expr -- both polarities
+# ---------------------------------------------------------------------------
+#
+# Originally only detected bare POSITIVE refs to outcome/permission sinks
+# in a premise (the dev-26/dev-15 shape). Confirmed live (dev-40) that the
+# identical failure happens in the negative direction: a premise asserting
+# `NOT may_claim_back_25p` with no scenario grounding forced Finding.INVALID
+# trivially (the premise directly contains the negated conclusion),
+# producing a confident, wrong "no" on a "yes" ground-truth item -- an
+# active FALSE NEGATIVE, not merely a missed one. Extended detection,
+# stripping, and the Phase 3 confirmatory-reverify gate to cover both
+# directions symmetrically.
+
+
+def test_bare_outcome_sink_refs_catches_positive_case() -> None:
+    """The original dev-26 shape must still be caught after generalizing."""
+    premise = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "may_help_make_decisions"},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "has_appointed_using_epa"}},
+        {"op": "bool", "bool_value": True},
+    ]}
+    assert _arc_bench._bare_outcome_sink_refs(premise) == ["may_help_make_decisions"]
+
+
+def test_bare_outcome_sink_refs_catches_negative_case() -> None:
+    """dev-40's actual shape: a bare NOT-wrapped ref to an outcome sink."""
+    premise = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "has_paid_income_tax"},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "may_claim_back_25p"}},
+    ]}
+    assert _arc_bench._bare_outcome_sink_refs(premise) == ["may_claim_back_25p"]
+
+
+def test_bare_outcome_sink_refs_ignores_non_outcome_symbols() -> None:
+    """A plain condition symbol (has_*, not may_*/must_*) is never a sink,
+    positive or negative -- must not be flagged either way.
+    """
+    premise = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "has_paid_income_tax"},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "has_low_income"}},
+    ]}
+    assert _arc_bench._bare_outcome_sink_refs(premise) == []
+
+
+def test_bare_outcome_sink_refs_double_negation_still_flags() -> None:
+    """not(not(ref(X))) is still a bare hard-coded assertion of X (positive,
+    once resolved) -- still worth flagging, not silently skipped.
+    """
+    premise = {"op": "not", "arg": {"op": "not", "arg": {"op": "ref", "symbol_id": "may_claim_x"}}}
+    assert _arc_bench._bare_outcome_sink_refs(premise) == ["may_claim_x"]
+
+
+def test_strip_symbols_from_expr_neutralizes_positive_ref() -> None:
+    premise = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "may_help_make_decisions"},
+        {"op": "bool", "bool_value": True},
+    ]}
+    stripped = _arc_bench._strip_symbols_from_expr(premise, ["may_help_make_decisions"])
+    assert stripped == {"op": "and", "args": [
+        {"op": "bool", "bool_value": True},
+        {"op": "bool", "bool_value": True},
+    ]}
+
+
+def test_strip_symbols_from_expr_neutralizes_negative_ref() -> None:
+    """dev-40's actual shape -- the whole not(ref(X)) node must become a
+    bare TRUE (unconstrained), not a dangling not(true) (= hard FALSE).
+    """
+    premise = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "has_paid_income_tax"},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "may_claim_back_25p"}},
+    ]}
+    stripped = _arc_bench._strip_symbols_from_expr(premise, ["may_claim_back_25p"])
+    assert stripped == {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "has_paid_income_tax"},
+        {"op": "bool", "bool_value": True},
+    ]}
+
+
+def test_strip_symbols_from_expr_leaves_unflagged_symbols_untouched() -> None:
+    premise = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "may_x"},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "may_y"}},
+    ]}
+    stripped = _arc_bench._strip_symbols_from_expr(premise, ["may_x"])
+    assert stripped == {"op": "and", "args": [
+        {"op": "bool", "bool_value": True},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "may_y"}},
+    ]}
+
+
+# ---------------------------------------------------------------------------
+# _premise_sink_grounded_in_scenario -- pending-request language
+# ---------------------------------------------------------------------------
+#
+# Plain token overlap distinguishes "topically unrelated" (dev-26: "I care
+# for her" -- zero overlap with "help make decisions") from "topically
+# related" (the mortality-syllogism corpus: "X is mortal" -- real overlap
+# with must_be_mortal), but not "topically related yet still unsettled".
+# Confirmed live (dev-40): "...asking permission to claim back my tax"
+# genuinely shares tokens ("claim", "back") with may_claim_back_25p's
+# label, so plain overlap alone called it grounded -- but "asking
+# permission to" describes a pending request, not a settled fact, and the
+# premise hard-coding that symbol's value from this alone is exactly as
+# ungrounded as dev-26's zero-overlap case. Checked per-sentence (not a
+# whole-scenario veto) so a scenario mixing one genuine fact with an
+# unrelated pending request elsewhere still trusts the genuine one.
+
+
+def test_premise_sink_grounded_zero_overlap_stays_ungrounded() -> None:
+    """dev-26 shape must be unaffected by the pending-request addition."""
+    vocab = {"symbols": [{"symbol_id": "may_help_make_decisions", "name": "help make decisions"}]}
+    scenario = (
+        "My 83 year old mother who I care for is unable to manage her own "
+        "finances due to bad health but insists she is competent to do so."
+    )
+    assert _arc_bench._premise_sink_grounded_in_scenario(
+        "may_help_make_decisions", scenario, vocab,
+    ) is False
+
+
+def test_premise_sink_grounded_genuine_fact_still_grounded() -> None:
+    """The mortality-syllogism corpus's plain factual overlap must still
+    be trusted -- must_* isn't always a deontic permission on this corpus.
+    """
+    vocab = {"symbols": [{"symbol_id": "must_be_mortal", "name": "be mortal"}]}
+    scenario = "Socrates is a man, and X is mortal."
+    assert _arc_bench._premise_sink_grounded_in_scenario(
+        "must_be_mortal", scenario, vocab,
+    ) is True
+
+
+def test_premise_sink_grounded_pending_request_in_overlap_sentence_is_ungrounded() -> None:
+    """dev-40's actual shape: real token overlap, but the overlapping
+    sentence itself is a pending request, not a settled fact.
+    """
+    vocab = {"symbols": [{"symbol_id": "may_claim_back_25p", "name": "claim back 25p"}]}
+    scenario = (
+        "I am on full time role and I am on Pay as you earn(PAYE) to pay "
+        "income tax. I was approached by a charity asking permission to "
+        "claim back my tax"
+    )
+    assert _arc_bench._premise_sink_grounded_in_scenario(
+        "may_claim_back_25p", scenario, vocab,
+    ) is False
+
+
+def test_premise_sink_grounded_check_is_sentence_local_not_a_whole_scenario_veto() -> None:
+    """A genuine fact in one sentence must still ground the symbol even
+    when a totally unrelated pending request appears elsewhere in the
+    same scenario -- this must not become a blunt whole-scenario veto.
+    """
+    vocab = {"symbols": [{"symbol_id": "may_claim_back_25p", "name": "claim back 25p"}]}
+    scenario = (
+        "The charity has confirmed it may claim back 25p on each donation. "
+        "Separately, I was also asking about volunteering opportunities."
+    )
+    assert _arc_bench._premise_sink_grounded_in_scenario(
+        "may_claim_back_25p", scenario, vocab,
+    ) is True
+
+
+# ---------------------------------------------------------------------------
+# _bare_ref_symbols -- premise/conclusion self-reference, past outcome
+# sinks specifically
+# ---------------------------------------------------------------------------
+#
+# soundness-fix-plan.md Issue 1's guard is scoped to may_*/must_* "outcome
+# sink" symbols (looks_like_outcome_symbol) -- confirmed live (dev-104)
+# that the identical failure happens on a PLAIN CONDITION symbol too: the
+# premise directly asserted `is_a_passenger_ship = TRUE` (not a may_*/
+# must_* symbol at all, so the outcome-sink guard never looked at it), and
+# the conclusion being verified was that exact same symbol -- a self-
+# referential, trivially "entailed" false PASS with nothing to do with the
+# rules. Generalizes detection to any symbol, keyed on the actual danger
+# (premise and conclusion sharing a bare-ref symbol), not the symbol's
+# naming convention.
+
+
+def test_bare_ref_symbols_collects_regardless_of_outcome_shape() -> None:
+    """Unlike _bare_outcome_sink_refs, a plain condition symbol like
+    is_a_passenger_ship (no may_/must_/etc. prefix) must still be
+    collected -- this function has no outcome-symbol filter at all.
+    """
+    expr = {"op": "and", "args": [
+        {"op": "ref", "symbol_id": "is_a_passenger_ship"},
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "has_low_income"}},
+    ]}
+    assert _arc_bench._bare_ref_symbols(expr) == {"is_a_passenger_ship", "has_low_income"}
+
+
+def test_premise_conclusion_self_reference_dev_104_shape() -> None:
+    """The exact dev-104 mechanism: premise and conclusion both directly
+    reference the same plain condition symbol.
+    """
+    from app.dsl.ast import Expr
+
+    premise = Expr.ref("is_a_passenger_ship")
+    conclusion = Expr.ref("is_a_passenger_ship")
+    overlap = _arc_bench._bare_ref_symbols(premise.model_dump()) & _arc_bench._bare_ref_symbols(
+        conclusion.model_dump()
+    )
+    assert overlap == {"is_a_passenger_ship"}
+
+
+def test_premise_conclusion_no_self_reference_when_symbols_differ() -> None:
+    """Must not flag when the premise and conclusion reference different
+    symbols, even if the premise contains several real facts -- the
+    ordinary, legitimate shape of most claims.
+    """
+    from app.dsl.ast import Expr
+
+    premise = Expr(op="and", args=[Expr.ref("has_paid_income_tax"), Expr.ref("has_low_income")])
+    conclusion = Expr.ref("may_claim_benefit")
+    overlap = _arc_bench._bare_ref_symbols(premise.model_dump()) & _arc_bench._bare_ref_symbols(
+        conclusion.model_dump()
+    )
+    assert overlap == set()
+
+
+def test_premise_conclusion_self_reference_detects_negative_polarity_too() -> None:
+    """The premise/conclusion overlap must be caught regardless of
+    polarity on either side, matching _bare_ref_symbols' polarity-
+    agnostic collection.
+    """
+    from app.dsl.ast import Expr
+
+    premise = Expr(op="not", arg=Expr.ref("is_a_passenger_ship"))
+    conclusion = Expr.ref("is_a_passenger_ship")
+    overlap = _arc_bench._bare_ref_symbols(premise.model_dump()) & _arc_bench._bare_ref_symbols(
+        conclusion.model_dump()
+    )
+    assert overlap == {"is_a_passenger_ship"}

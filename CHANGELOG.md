@@ -26,6 +26,10 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
 
 ## Unreleased
 
+- Fixed a discourse-preprocessor regex that required `if` to be followed directly by whitespace (`\bif\b\s+`): a comma commonly follows `if` when a parenthetical/temporal clause is inserted before the antecedent's real content ("... will not be affected if, before 15 May 2019, you: ..."), which silently skipped the correct split point and matched a later, unrelated `if` instead, misassigning consequent and antecedent. Also fixed `_join_soft_linebreaks`'s soft-wrap heuristic merging genuine multi-line bulleted eligibility lists (no trailing punctuation per bullet, common in GOV.UK sources) into one unsplittable blob before the list-splitting logic ever saw a boundary; a list-item boundary now survives via a non-whitespace sentinel through the stages that otherwise collapse all whitespace. Both regressions covered in `tests/test_discourse_preprocessor.py`.
+- Added a best-effort, non-authoritative word-overlap hint for committed (PASS/FAIL/PASS_HEURISTIC) verdicts against non-boolean (WH_VALUE) gold answers, which `_score_against_ground_truth` cannot check either way — previously silently unaudited.
+- Added a question-compiler worked example accepting a semantically-equivalent match despite no lexical overlap with the question text, to counterbalance the existing reject-biased examples.
+
 - Hardened relation-rule composition so `must_not` actions are not double-negated by a `prohibits` relation; the same modality-aware logic is shared by tree and atom composition.
 - Hardened quantified/CAR composition against incomplete condition/action extraction and unsafe unconditional grants; suppressed content is retained for diagnostics rather than silently becoming a rule.
 - Added per-call LLM timing and early-`DEFERRED` run logging so terminal runs remain accounted for even when Phase 3 is never reached.

@@ -1184,6 +1184,18 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         'Q: \"Must I notify the authority?\"',
         "   → conclusion: must_notify   (if that symbol exists)",
         "",
+        'Q: \"Can I claim off the government for damage caused by the vaccine?\"',
+        "   candidates: may_get_a_payment, may_get_a_one_off_tax_free_payment",
+        "   → conclusion: may_get_a_payment OR may_get_a_one_off_tax_free_payment",
+        "   (ACCEPT despite the wording mismatch: \"claim ... for damage\" and \"get",
+        "    a payment\" name the same underlying outcome — being compensated. Do",
+        "    not hold out for a symbol literally containing \"claim\" or",
+        "    \"compensation\" — judge the concept a candidate's rule asserts, not",
+        "    whether its words echo the question's words. Contrast with the next",
+        "    two examples, where the words DO echo but the concept doesn't:",
+        "    wording overlap is neither required for a match nor sufficient for",
+        "    one — it's the concept that has to line up, in either direction.)",
+        "",
         'Q: \"Are there any costs to be incurred in volunteering?\"',
         "   candidates: must_not_be_paid, must_given_equipment, may_claim_expenses",
         "   → matched=false, conclusion=false",
@@ -4665,6 +4677,68 @@ def _check_env() -> None:
 
 # ── main ──────────────────────────────────────────────────────────────────────
 
+def _wh_value_plausibility_hint(ground_truth: str, outcome_candidates: list[str]) -> str | None:
+    """Best-effort, non-authoritative hint for a WH_VALUE gold answer.
+
+    _score_against_ground_truth() only handles plain yes/no gold -- a
+    WH_VALUE item ("How much...", "Who do I contact...") gets a committed
+    PASS/FAIL verdict from the exact same Boolean-entailment kernel, but
+    that verdict can't be checked against free-text gold the way yes/no
+    can: Finding.VALID on a Bool sink doesn't semantically CONTAIN the
+    gold string's content, it just says the sink holds. Confirmed live
+    (aug-18 batch): 3 of 118 items got a committed verdict against
+    non-boolean gold with no automated check on them at all -- silently
+    unaudited either way, not even flagged as worth a second look.
+
+    This does not decide correct/incorrect. It does simple case-insensitive
+    word overlap between the gold string and the available outcome_
+    candidates' symbol_ids (not just whichever one the conclusion actually
+    matched -- module internals aren't safe to introspect generically here,
+    and the full candidate set is already informative: zero overlap against
+    *any* of them is a real signal, some overlap against one is a much
+    weaker one). A human still has to look at the report to actually judge
+    it; this only prioritizes which committed WH_VALUE verdicts are worth
+    that look first.
+    """
+    _STOPWORDS = {
+        "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
+        "how", "in", "into", "is", "it", "of", "on", "or", "that", "the",
+        "to", "was", "were", "what", "when", "where", "which", "who",
+        "will", "with", "you", "your",
+    }
+
+    def _words(s: str) -> set[str]:
+        raw = (w for w in re.findall(r"[a-z]+", s.lower()) if w not in _STOPWORDS and len(w) > 2)
+        # Cheap suffix stripping only, not real stemming -- just enough to
+        # stop "fund" (gold) / "funding" (symbol_id) from missing each
+        # other as a plain string mismatch (confirmed live, dev-11).
+        # Deliberately crude: this is a triage hint, over-matching two
+        # unrelated words that happen to share a stem costs a human a
+        # glance; under-matching two real synonyms costs a real check
+        # never happening. The asymmetry is why this errs toward matching.
+        def _stem(w: str) -> str:
+            for suffix in ("ations", "ation", "ing", "ies", "ed", "es", "s"):
+                if w.endswith(suffix) and len(w) - len(suffix) > 2:
+                    return w[: -len(suffix)]
+            return w
+        return {_stem(w) for w in raw}
+
+    gold_words = _words(ground_truth)
+    if not gold_words or not outcome_candidates:
+        return None
+
+    best_symbol, best_overlap = None, 0
+    for symbol_id in outcome_candidates:
+        symbol_words = _words(symbol_id.replace("_", " "))
+        overlap = len(gold_words & symbol_words)
+        if overlap > best_overlap:
+            best_symbol, best_overlap = symbol_id, overlap
+
+    if best_overlap == 0:
+        return "no word overlap with any outcome_candidate — worth a closer look"
+    return f"closest candidate word-overlap: {best_symbol} ({best_overlap} word(s)) — not a correctness check, just a triage hint"
+
+
 def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[str, str] | None:
     """Score a PASS/FAIL/DEFERRED verdict against a yes/no ground truth.
 
@@ -5681,6 +5755,18 @@ def main() -> None:
             print(_c(label, color))
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
+            if verdict_str in ("PASS", "FAIL", "PASS_HEURISTIC"):
+                # Committed verdict against non-boolean gold: the yes/no
+                # table above has nothing to say about it either way, so
+                # without this it's silently unaudited. Best-effort only —
+                # never let a hint we can't compute block the real verdict
+                # that was already printed above.
+                try:
+                    hint = _wh_value_plausibility_hint(ground_truth, outcome_candidates)
+                except Exception:  # pragma: no cover - triage hint, not load-bearing
+                    hint = None
+                if hint:
+                    print(_c(f"  ⚠ committed verdict, unscored gold — {hint}", "33"))
 
     if _LLM_CALL_TIMINGS:
         total_llm_s = sum(_LLM_CALL_TIMINGS)

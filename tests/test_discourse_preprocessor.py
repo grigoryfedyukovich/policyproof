@@ -189,3 +189,93 @@ def test_dangling_colon_list_head_is_tagged_list_head_not_root() -> None:
     roles2 = [j["role"] for j in jobs2]
     assert roles2[0] == "list_head"
     assert "list_item" in roles2
+
+
+def test_comma_after_if_does_not_shift_the_split_to_a_later_if() -> None:
+    """Regression (dev-13): "X will not be affected if, before 15 May
+    2019, you: [list]. It does not matter if your partner is..." -- a
+    comma directly follows the FIRST "if" (introducing a parenthetical
+    temporal clause before the antecedent's real content), and a SECOND,
+    unrelated "if" appears later in the sentence with no comma after it.
+
+    modal_if's split marker required "if" to be followed directly by
+    whitespace (\\bif\\b\\s+). "if," fails that (a comma sits between "if"
+    and the whitespace), so the lazy antecedent-group kept extending right
+    past the correct first "if" looking for one immediately followed by
+    a space -- and found the second, unrelated one instead, badly
+    misassigning consequent ("your partner is under State Pension age.")
+    and antecedent (nearly the entire rest of the sentence, colon-list and
+    all) to the wrong roles. An optional comma after "if" must not shift
+    the split point to a different "if" later in the sentence.
+    """
+    text = (
+        "Your existing claim will not be affected if, before 15 May 2019,\n"
+        "you:\n"
+        "were getting Housing Benefit\n"
+        "had reached State Pension age\n"
+        "It does not matter if your partner is under State Pension age."
+    )
+    trees = process_text(text)
+    assert len(trees) == 1
+    tree = trees[0]
+    assert tree.type == "implication"
+    assert tree.meta.get("pattern") == "X if Y"
+
+    jobs = trees_to_llm_jobs(trees)
+    roles_and_clauses = {(j["role"], j["clause"]) for j in jobs}
+    # The real consequent must reach its own job, not vanish into a
+    # misassigned antecedent.
+    assert ("consequent", "Your existing claim will not be affected") in roles_and_clauses
+    # Both real eligibility conditions must appear as their own jobs.
+    assert ("list_item", "were getting Housing Benefit") in roles_and_clauses
+    assert ("list_item", "had reached State Pension age") in roles_and_clauses
+    # The trailing, unrelated sentence must survive as one clean list item
+    # in its own right -- not garbled/merged into a neighbour the way it
+    # was before this fix (previously: "were getting Housing Benefit had
+    # reached State Pension age It does not matter", with the "if your
+    # partner..." clause silently dropped and "It does not matter" left a
+    # dangling, disconnected fragment). Further decomposing its own
+    # embedded "if" is outside what this fix addresses.
+    assert (
+        "list_item",
+        "It does not matter if your partner is under State Pension age.",
+    ) in roles_and_clauses
+
+
+def test_multiline_eligibility_bullets_stay_separate_list_items() -> None:
+    """Regression (dev-13): GOV.UK-style eligibility bullets are routinely
+    sentence fragments with no terminal punctuation of their own ("were
+    getting Housing Benefit", "had reached State Pension age"), one per
+    line. The general soft-wrap heuristic in _join_soft_linebreaks (no
+    trailing [.!?], next line starts lowercase) is designed to rejoin a
+    single sentence that got hard-wrapped across display lines -- applied
+    to a bullet list instead, it silently glued every item into one blob
+    before build_list_colon() ever had a boundary to split on, so only the
+    first bullet's content survived as a distinct fact and the rest were
+    lost inside one unsplittable clause.
+
+    Once a colon has introduced a list, each subsequent line must stay its
+    own list item regardless of capitalization or trailing punctuation,
+    unless it starts with an explicit continuation connector (and/or/but).
+    """
+    text = "To qualify you:\nwere self-employed\nhad profits above the threshold\nfiled a return on time"
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    clauses_by_role = [(j["role"], j["clause"]) for j in jobs]
+    assert ("list_item", "were self-employed") in clauses_by_role
+    assert ("list_item", "had profits above the threshold") in clauses_by_role
+    assert ("list_item", "filed a return on time") in clauses_by_role
+    # None of the three conditions should have been swallowed into a
+    # neighbour -- three distinct list items, not one merged blob.
+    list_item_clauses = [c for r, c in clauses_by_role if r == "list_item"]
+    assert len(list_item_clauses) == 3
+
+    # Sanity: a genuinely wrapped single sentence (no colon list at all)
+    # must still merge exactly as before -- this fix must not turn every
+    # multi-line paragraph into a list.
+    wrapped = (
+        "You can apply for a special guardianship order if you have been\n"
+        "living with the child for at least one year before the application."
+    )
+    wrapped_trees = process_text(wrapped)
+    assert len(wrapped_trees) == 1

@@ -24,6 +24,25 @@ from dataclasses import dataclass, field
 
 _log = logging.getLogger(__name__)
 
+# A genuine list-item boundary found by _join_soft_linebreaks() (see there)
+# joins onto the surrounding text via this sentinel instead of a plain
+# space or "\n". Every later stage that treats a clause as one flat string
+# — _clean(), _restore(), split_sentences()'s own \s+-based regexes —
+# collapses whitespace runs, which would erase a literal newline just as
+# readily as the space it replaced, so a real "\n" can't carry this signal
+# as far as build_list_colon() / build_must_list() need it to survive.
+# U+E000 (Private Use Area — reserved by the Unicode standard for exactly
+# this kind of internal application sentinel) appears in no real evidence
+# text and, unlike an ASCII control character such as \x1e, is NOT matched
+# by \s (Python's default Unicode-aware \s treats several ASCII control
+# codes, \x1e included, as whitespace — confirmed with 'x1e'.isspace() ==
+# True — which silently defeated an earlier version of this fix). It is
+# consumed as a delimiter by those two functions' item-splitting regex and
+# should never reach a leaf clause, but trees_to_llm_jobs() replaces any
+# stray survivor with a space as a defensive fallback rather than let a
+# raw sentinel character reach a prompt.
+LIST_ITEM_BREAK = "\ue000"
+
 
 # ---------------------------------------------------------------------------
 # Normalisation helpers
@@ -63,34 +82,61 @@ _SENT_END = re.compile(
 
 def _join_soft_linebreaks(para: str) -> str:
     """Turn single newlines that are just line-wrapping into spaces.
-    Preserve breaks after ':' and before new capitalised sentences."""
+    Preserve breaks after ':' and before new capitalised sentences.
+
+    A line kept separate specifically because it's a list item (not a
+    soft-wrap continuation) joins onto the previous line via LIST_ITEM_BREAK
+    instead of a plain space — see that constant's docstring for why a
+    literal "\n" can't be used for this instead.
+    """
     lines = [ln.strip() for ln in para.split("\n") if ln.strip()]
     if len(lines) <= 1:
         return para.replace("\n", " ")
     out = [lines[0]]
+    # True once a colon has introduced a list/definition — sticky for the
+    # rest of the paragraph (dev-13): GOV.UK eligibility bullets are
+    # routinely sentence fragments with no trailing punctuation of their
+    # own ("were getting Housing Benefit", "had reached State Pension
+    # age") — exactly what the general soft-wrap heuristic below (no
+    # trailing [.!?], next line starts lowercase) is designed to catch for
+    # a genuinely wrapped single sentence. Applied to a bullet list
+    # instead, it silently glues every item into one blob before
+    # build_list_colon() / build_must_list() ever get a boundary to split
+    # on, so only the first bullet's content survives as a distinct fact.
+    # Once in list mode, only an explicit continuation connector merges a
+    # line into the previous one; every other line — including a fragment
+    # that happens to start lowercase — stays its own item.
+    in_list = lines[0].rstrip().endswith(":")
+    # sep[i] is how lines[i] (i >= 1) joins onto whatever precedes it in
+    # `out`: " " for a soft-wrap merge or an ordinary line break, or
+    # LIST_ITEM_BREAK for a genuine list-item boundary found while in_list.
+    seps: list[str] = []
     for line in lines[1:]:
         prev = out[-1].rstrip()
         # never join across a colon that introduces a list / definition
         if prev.endswith(":"):
             out.append(line)
+            seps.append(" ")
+            in_list = True
             continue
-        # soft wrap only when previous line does NOT look finished
-        continues = (
-            not re.search(r"[.!?]$", prev)
-            and (line[0].islower()
-                 or line.lower().startswith(
-                     ("and ", "or ", "but ", "if ", "when ", "which ",
-                      "that ", "to ", "for ", "with ", "from ", "by ",
-                      "the ", "a ", "an ", "your ", "their ")))
-        )
+        if in_list:
+            continues = line.lower().startswith(("and ", "or ", "but "))
+        else:
+            # soft wrap only when previous line does NOT look finished
+            continues = (
+                not re.search(r"[.!?]$", prev)
+                and (line[0].islower()
+                     or line.lower().startswith(
+                         ("and ", "or ", "but ", "if ", "when ", "which ",
+                          "that ", "to ", "for ", "with ", "from ", "by ",
+                          "the ", "a ", "an ", "your ", "their ")))
+            )
         if continues:
             out[-1] = prev + " " + line
         else:
             out.append(line)
-    # Colon-terminated pieces are kept as separate entries (never merged into
-    # the next line above), which is what lets the sentence splitter's
-    # colon-boundary regex later cut a colon-introduced list from its head.
-    return " ".join(out)
+            seps.append(LIST_ITEM_BREAK if in_list else " ")
+    return out[0] + "".join(sep + ln for sep, ln in zip(seps, out[1:]))
 
 
 def split_sentences(text: str) -> list[str]:
@@ -376,7 +422,7 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
         )
 
     # split tail on newlines / bullets / semicolons
-    items = re.split(r"\n+|\s*[•*]\s+|\s*;\s+", tail)
+    items = re.split(rf"{re.escape(LIST_ITEM_BREAK)}|\n+|\s*[•*]\s+|\s*;\s+", tail)
     items = [_clean(i) for i in items if _clean(i)]
     if len(items) <= 1:
         # try comma / “and” but only if items stay short
@@ -415,7 +461,7 @@ def build_must_list(m: re.Match, surface: str, depth: int) -> Node:
     existing necessity machinery can fire.
     """
     head, tail = _clean(m.group(1)), m.group(2).strip()
-    items = re.split(r"\n+|\s*[•*]\s+|\s*;\s+", tail)
+    items = re.split(rf"{re.escape(LIST_ITEM_BREAK)}|\n+|\s*[•*]\s+|\s*;\s+", tail)
     items = [_clean(i) for i in items if _clean(i)]
     if len(items) <= 1:
         cand = [_clean(x) for x in re.split(r",\s*(?:and\s+)?|\s+and\s+", tail) if _clean(x)]
@@ -808,7 +854,7 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     ("modal_only_if",
      re.compile(
          r"(?i)^(" + _MODAL_SUBJECT + r"\s+only\b.+?)"
-         r"\s+\bif\b\s+(.+)$",
+         r"\s+\bif\b,?\s+(.+)$",
          re.S,
      ),
      build_modal_only_if),
@@ -818,12 +864,21 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     # a single "if" and would otherwise nest the second "if" as a fresh,
     # wrongly-scoped condition instead of an alternative to the first).
     ("modal_if_or",
-     re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b\s+(.+?\bor\s+if\b.+)$", re.S),
+     re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b,?\s+(.+?\bor\s+if\b.+)$", re.S),
      build_modal_if_disjunctive),
 
     # "You (and your partner) may/can/must/will/could/do … if …"
+    #
+    # "if,?\s+" (not "if\s+"): a comma commonly follows "if" when a
+    # parenthetical/temporal clause is inserted before the antecedent's main
+    # content ("… will not be affected if, before 15 May 2019, you: …",
+    # dev-13). Without the optional comma, \bif\b\s+ fails to match at that
+    # first "if" (the very next character is "," not whitespace) and the
+    # engine keeps extending the lazy X-group past it looking for a later
+    # "if" that IS followed directly by whitespace — silently matching the
+    # wrong "if" as the split point and misassigning consequent/antecedent.
     ("modal_if",
-     re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b\s+(.+)$", re.S),
+     re.compile(r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+(?<!only\s)\bif\b,?\s+(.+)$", re.S),
      build_reverse_implication),
 
     # Deontic / eligibility lists: "… must: A; B; C", "to be eligible you must: …",
@@ -1087,7 +1142,7 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                     "id": f"s{t_idx}_{path}",
                     "sentence_index": t_idx,
                     "path": path,
-                    "clause": node.surface,
+                    "clause": node.surface.replace(LIST_ITEM_BREAK, " "),
                     "parent_type": parent_type,
                     "parent_connectors": parent_connectors,
                     "discourse": discourse,
@@ -1098,7 +1153,7 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                         "(or a tiny formula). Keep quantifiers, negations and predicates. "
                         "Do not add extra implications.\n\n"
                         f"Discourse: {discourse or 'none'} (role={role})\n"
-                        f"Clause: \"{node.surface}\""
+                        f"Clause: \"{node.surface.replace(LIST_ITEM_BREAK, ' ')}\""
                     ),
                 })
             else:
