@@ -290,4 +290,8 @@ def create_structured_output_provider_from_env() -> StructuredOutputProvider | N
         from app.llm.ollama_provider import create_ollama_provider
 
         return create_ollama_provider(settings)
+    if settings.provider == "gemini":
+        from app.llm.gemini_provider import create_gemini_provider
+
+        return create_gemini_provider(settings)
     return create_openai_provider(settings)

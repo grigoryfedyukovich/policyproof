@@ -25,14 +25,22 @@ Pipeline (no server, no database):
 
 Configuration
 -------------
-All LLM settings are read from the repo root .env file (the same file used
-by the web app — see .env.example, Option B). This script requires
-POLICYPROOF_LLM_PROVIDER=ollama; it does not call out to a paid API. Two CLI
-flags act as overrides on top of whatever .env contains:
+All LLM settings are read from the repo root .env file. Supported live
+providers: ``gemini`` (Google Gemini API — no OpenAI package), ``ollama``
+(local, needs ``openai`` package for the compatible client), or ``openai``.
 
-  --model NAME        sets OLLAMA_MODEL  (e.g. llama3.1:latest)
-  --llm-timeout N     sets OPENAI_TIMEOUT_SECONDS  (seconds, int; shared
-                      with the openai provider, so the name is unchanged)
+CLI overrides on top of .env:
+
+  --model NAME        sets GEMINI_MODEL / OLLAMA_MODEL / OPENAI_MODEL
+  --llm-timeout N     sets OPENAI_TIMEOUT_SECONDS  (seconds, int; shared name)
+
+Minimum .env for Gemini (recommended lightweight cloud path):
+  POLICYPROOF_LLM_PROVIDER=gemini
+  GEMINI_API_KEY=...
+  GEMINI_MODEL=gemini-2.5-flash
+  OPENAI_TIMEOUT_SECONDS=180
+  OPENAI_MAX_ATTEMPTS=1
+  POLICYPROOF_LLM_CACHE_ENABLED=false
 
 Minimum .env for Ollama:
   POLICYPROOF_LLM_PROVIDER=ollama
@@ -50,7 +58,7 @@ Usage
 
   # Override model and timeout on top of .env:
   python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
-      --model llama3.1:latest --llm-timeout 300
+      --model gemini-2.5-flash --llm-timeout 300
 
   # Train split:
   python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item train-10 \\
@@ -60,9 +68,8 @@ Usage
   python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-88 \\
       --answer-index 1
 
-Install:
-  cd policyproof && pip install -e ".[llm]"
-  ollama serve                    # in a separate terminal
+Install (Gemini path — no OpenAI, no CUDA):
+  cd policyproof && pip install -e ".[gemini]"
 """
 
 from __future__ import annotations
@@ -1385,7 +1392,14 @@ def find_item(items: list[dict[str, Any]], item_id: str) -> dict[str, Any]:
 
 def apply_cli_overrides(args: argparse.Namespace) -> None:
     if args.model is not None:
-        os.environ["OLLAMA_MODEL"] = args.model
+        # Write to whichever model env the active provider reads.
+        provider = os.environ.get("POLICYPROOF_LLM_PROVIDER", "disabled").strip().casefold()
+        if provider == "gemini":
+            os.environ["GEMINI_MODEL"] = args.model
+        elif provider == "openai":
+            os.environ["OPENAI_MODEL"] = args.model
+        else:
+            os.environ["OLLAMA_MODEL"] = args.model
     if args.llm_timeout is not None:
         os.environ["OPENAI_TIMEOUT_SECONDS"] = str(args.llm_timeout)
 
@@ -1393,6 +1407,8 @@ def apply_cli_overrides(args: argparse.Namespace) -> None:
 # ── provider helpers ──────────────────────────────────────────────────────────
 
 def _provider_display_name(settings: LLMSettings) -> str:
+    if settings.provider == "gemini":
+        return "Gemini"
     if settings.provider == "ollama":
         return "Ollama (openai-compat)"
     if settings.base_url:
@@ -1573,27 +1589,19 @@ def _raw_call(
     run_dir: Path | None,
     call_counter: list[int],
     replay_dir: Path | None = None,
+    response_schema: type | None = None,
 ) -> str:
-    """Make a raw chat completions call and return the response content string.
+    """Provider-neutral LLM call; returns response content string.
 
     Sends a SINGLE user message: instructions (system_prompt) followed by
-    'INPUT:' and the JSON payload. This is identical to what you would paste
-    into a fresh model manually for comparison.
+    'INPUT:' and the JSON payload.
 
-    When replay_dir is given, no network call is made at all — the response
-    is read from a prerecorded file instead (see _load_replay_response).
+    When ``response_schema`` is provided and the client supports
+    ``generate_structured`` (Gemini), the request is schema-constrained at
+    the provider. OpenAI-compatible clients keep JSON-object mode; schema is
+    still enforced post-hoc by the caller.
 
-    Prints the request and response to the terminal and saves them to
-    run_dir when provided (this still happens in replay mode, so a replayed
-    run can itself be traced/re-replayed).
-
-    Every call is timed (wall-clock, including replay reads) and recorded
-    into the module-level _LLM_CALL_TIMINGS list, printed as an "Elapsed"
-    field, and persisted as elapsed_seconds in the response trace JSON. A
-    call slower than _SLOW_CALL_WARN_SECONDS gets a visible ⚠ marker: a slow
-    LOCAL call with a well-formed response and no retries is otherwise
-    invisible in the trace — nothing about the request or response looks
-    unusual, only the gap between them does.
+    When replay_dir is given, no network call is made.
     """
     call_counter[0] += 1
     n = call_counter[0]
@@ -1603,10 +1611,19 @@ def _raw_call(
     # identical to what you would paste into a fresh model manually.
     combined = f"{system_prompt}\n\nINPUT:\n{user_json}"
 
+    schema_name = getattr(response_schema, "__name__", None) if response_schema else None
+    mode_label = (
+        f"schema-constrained ({schema_name})"
+        if response_schema is not None
+        else "json-object"
+    )
+
     # ── print request ──────────────────────────────────────────────────────
-    subheader(f"LLM request #{n} — {trace_label} (raw, no output_schema)")
+    subheader(f"LLM request #{n} — {trace_label} ({mode_label})")
     field("Model",   f"{model}  [REPLAYED]" if replay_dir is not None else model)
     field("Message", f"{len(combined)} chars (instructions + INPUT combined)")
+    if schema_name:
+        field("Schema", schema_name)
     print()
     print("  ── message (exact) ──")
     wrap_print(system_prompt, width=76)
@@ -1617,9 +1634,18 @@ def _raw_call(
 
     if run_dir is not None:
         (run_dir / f"{n:02d}-{trace_label}-request.json").write_text(
-            json.dumps({"call": n, "phase": trace_label, "model": model,
-                        "combined_message": combined, "user_payload": user_payload},
-                       indent=2, ensure_ascii=False),
+            json.dumps(
+                {
+                    "call": n,
+                    "phase": trace_label,
+                    "model": model,
+                    "combined_message": combined,
+                    "user_payload": user_payload,
+                    "response_schema": schema_name,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
 
@@ -1628,15 +1654,24 @@ def _raw_call(
     response = None
     if replay_dir is not None:
         content = _load_replay_response(replay_dir, trace_label)
-    else:
-        response = client.chat.completions.create(
+    elif hasattr(client, "generate_structured"):
+        # Gemini (and any future native structured client): schema at the API.
+        response = client.generate_structured(
             model=model,
-            messages=[
-                {"role": "user", "content": combined},
-            ],
-            response_format={"type": "json_object"},
+            contents=combined,
+            schema=response_schema,
             timeout=timeout,
         )
+        content = response.choices[0].message.content or ""
+    else:
+        # OpenAI-compatible path (OpenAI cloud / Ollama).
+        create_kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": combined}],
+            "response_format": {"type": "json_object"},
+            "timeout": timeout,
+        }
+        response = client.chat.completions.create(**create_kwargs)
         content = response.choices[0].message.content or ""
     elapsed = time.monotonic() - call_start
     _LLM_CALL_TIMINGS.append(elapsed)
@@ -2510,6 +2545,7 @@ def _raw_formalize(
         run_dir=run_dir,
         call_counter=call_counter,
         replay_dir=replay_dir,
+        response_schema=PolicyUnitEnvelope,
     )
 
     # Normalize before validation: patch 'fragment'→'text' in unsupported_fragments
@@ -2579,6 +2615,7 @@ def _raw_formalize_car_monolithic(
         run_dir=run_dir,
         call_counter=call_counter,
         replay_dir=replay_dir,
+        response_schema=AtomListEnvelope,
     )
 
     try:
@@ -3723,6 +3760,8 @@ def _raw_formalize_preprocess(
                 "groups": list(known_group_labels),
             },
         }
+        from app.llm.schemas import AtomEnvelope  # noqa: PLC0415
+
         content = _raw_call(
             raw_client,
             model=model,
@@ -3733,6 +3772,7 @@ def _raw_formalize_preprocess(
             run_dir=run_dir,
             call_counter=call_counter,
             replay_dir=replay_dir,
+            response_schema=AtomEnvelope,
         )
         try:
             parsed = _parse_atom_response(content, role=role)
@@ -3799,6 +3839,8 @@ def _raw_formalize_preprocess(
                 "groups": list(known_group_labels),
             },
         }
+        from app.llm.schemas import AtomEnvelope  # noqa: PLC0415
+
         content = _raw_call(
             raw_client,
             model=model,
@@ -3809,6 +3851,7 @@ def _raw_formalize_preprocess(
             run_dir=run_dir,
             call_counter=call_counter,
             replay_dir=replay_dir,
+            response_schema=AtomEnvelope,
         )
         try:
             parsed = _parse_atom_response(content, role=role)
@@ -3948,6 +3991,7 @@ def _raw_formalize_repair(
         run_dir=run_dir,
         call_counter=call_counter,
         replay_dir=replay_dir,
+        response_schema=PolicyUnitEnvelope,
     )
     try:
         raw_dict = json.loads(content)
@@ -4348,6 +4392,7 @@ def _finalize_premise_envelope(
             run_dir=run_dir,
             call_counter=call_counter,
             replay_dir=replay_dir,
+            response_schema=type(envelope),
         )
         repair_dict = json.loads(repair_content)
         if not isinstance(repair_dict, dict):
@@ -4436,6 +4481,7 @@ def _raw_translate_scenario(
             run_dir=run_dir,
             call_counter=call_counter,
             replay_dir=replay_dir,
+            response_schema=_BenchPremiseEnvelope,
         )
 
     try:
@@ -4522,6 +4568,7 @@ def _raw_translate_scenario(
                 run_dir=run_dir,
                 call_counter=call_counter,
                 replay_dir=replay_dir,
+                response_schema=_BenchPremiseEnvelope,
             )
             repair_dict = json.loads(repair_content)
             if not isinstance(repair_dict, dict):
@@ -4600,6 +4647,7 @@ def _raw_encode_question(
             run_dir=run_dir,
             call_counter=call_counter,
             replay_dir=replay_dir,
+            response_schema=_BenchQuestionEnvelope,
         )
 
     try:
@@ -4652,6 +4700,7 @@ def _raw_encode_question(
                 run_dir=run_dir,
                 call_counter=call_counter,
                 replay_dir=replay_dir,
+                response_schema=_BenchQuestionEnvelope,
             )
             repair_dict = json.loads(repair_content)
             if not isinstance(repair_dict, dict):
@@ -4674,21 +4723,39 @@ def _raw_encode_question(
 # ── env checks ────────────────────────────────────────────────────────────────
 
 def _check_env() -> None:
-    provider = os.environ.get("POLICYPROOF_LLM_PROVIDER", "disabled")
-    if provider != "ollama":
+    provider = os.environ.get("POLICYPROOF_LLM_PROVIDER", "disabled").strip().casefold()
+    if provider not in {"gemini", "ollama", "openai"}:
         print()
         if provider == "disabled":
             err("POLICYPROOF_LLM_PROVIDER is 'disabled' or not set.")
         else:
-            err(f"POLICYPROOF_LLM_PROVIDER is '{provider}'; this script requires 'ollama'.")
-        print("  Add the following to your repo root .env (see .env.example, Option B):\n")
+            err(
+                f"POLICYPROOF_LLM_PROVIDER is '{provider}'; "
+                "expected one of: gemini, ollama, openai."
+            )
+        print("  Gemini (lightweight, no openai package):\n")
+        print("    POLICYPROOF_LLM_PROVIDER=gemini")
+        print("    GEMINI_API_KEY=...")
+        print("    GEMINI_MODEL=gemini-2.5-flash")
+        print("    OPENAI_TIMEOUT_SECONDS=180")
+        print("    OPENAI_MAX_ATTEMPTS=1")
+        print("    POLICYPROOF_LLM_CACHE_ENABLED=false\n")
+        print("  Or Ollama (local; needs policyproof[llm]):\n")
         print("    POLICYPROOF_LLM_PROVIDER=ollama")
         print("    OLLAMA_MODEL=llama3.1:latest")
         print("    OLLAMA_BASE_URL=http://localhost:11434/v1")
         print("    OPENAI_API_MODE=chat_completions")
-        print("    OPENAI_TIMEOUT_SECONDS=180")
-        print("    OPENAI_MAX_ATTEMPTS=1")
-        print("    POLICYPROOF_LLM_CACHE_ENABLED=false\n")
+        print("    OPENAI_TIMEOUT_SECONDS=180\n")
+        sys.exit(1)
+    if provider == "gemini" and not (
+        os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    ):
+        print()
+        err("GEMINI_API_KEY (or GOOGLE_API_KEY) is not set.")
+        sys.exit(1)
+    if provider == "openai" and not os.environ.get("OPENAI_API_KEY"):
+        print()
+        err("OPENAI_API_KEY is not set.")
         sys.exit(1)
 
 
@@ -4923,7 +4990,7 @@ def main() -> None:
     parser.add_argument("--solver-timeout-ms", type=int, default=3_000,
                         help="Z3 solver timeout per claim in milliseconds")
     parser.add_argument("--model", default=None,
-                        help="Override OLLAMA_MODEL from .env")
+                        help="Override model from .env (GEMINI_MODEL / OLLAMA_MODEL / OPENAI_MODEL)")
     parser.add_argument("--llm-timeout", type=int, default=None,
                         help="Override OPENAI_TIMEOUT_SECONDS from .env (seconds)")
     parser.add_argument("--trace-dir", default=DEFAULT_TRACE_DIR,
@@ -5015,7 +5082,9 @@ def main() -> None:
         )
         from app.dsl.renderer import render_expr, render_rule
         from app.llm.config import LLMConfigurationError, LLMSettings
+        from app.llm.gemini_provider import GeminiRawClient, create_gemini_provider
         from app.llm.ollama_provider import create_ollama_provider
+        from app.llm.openai_provider import create_openai_provider
         from app.policy_builder.intake import DiagnosticSeverity, diagnose_policy_unit
         from app.verifier.models import Finding
         from app.verifier.verification import verify_claim
@@ -5080,7 +5149,18 @@ def main() -> None:
     else:
         try:
             settings = LLMSettings.from_env()
-            provider = create_ollama_provider(settings)
+            if settings.provider == "gemini":
+                provider = create_gemini_provider(settings)
+                raw_client = GeminiRawClient(
+                    api_key=settings.api_key_value,
+                    timeout_seconds=settings.timeout_seconds,
+                )
+            elif settings.provider == "openai":
+                provider = create_openai_provider(settings)
+                raw_client = _extract_raw_client(provider)
+            else:
+                provider = create_ollama_provider(settings)
+                raw_client = _extract_raw_client(provider)
         except (LLMConfigurationError, ValueError) as exc:
             print()
             err(f"LLM configuration error: {exc}")
@@ -5088,7 +5168,6 @@ def main() -> None:
 
         print_config(settings)
         _warn_if_weak_model(settings.model)
-        raw_client = _extract_raw_client(provider)
         model_label = settings.model
         timeout_value = settings.timeout_seconds
 

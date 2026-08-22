@@ -1,5 +1,6 @@
 from app.llm.config import LLMSettings
 from app.llm.intake import AcceptedTranslation, TranslationIntakeError, parse_translation_output
+from app.llm.gemini_provider import GeminiStructuredProvider, create_gemini_provider
 from app.llm.ollama_provider import OllamaStructuredProvider, create_ollama_provider
 from app.llm.openai_provider import create_structured_output_provider_from_env
 from app.llm.provider import (
@@ -23,6 +24,8 @@ __all__ = [
     "TranslationIntakeError",
     "parse_translation_output",
     "FixtureStructuredOutputProvider",
+    "GeminiStructuredProvider",
+    "create_gemini_provider",
     "OllamaStructuredProvider",
     "create_ollama_provider",
     "OpenAIResponsesStructuredProvider",

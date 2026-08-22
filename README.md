@@ -38,7 +38,7 @@ scenario + question
 | `backend/app/verifier/` | `verify_claim`, findings, evidence; ensemble/alignment helpers (library) |
 | `backend/app/policy_builder/` | `discourse`, `relation_rules`, `composition`, `linting`, `intake` |
 | `backend/app/documents/` | `models`, `normalization` (source spans) |
-| `backend/app/llm/` | Ollama / OpenAI-compatible structured providers |
+| `backend/app/llm/` | Gemini / Ollama / OpenAI-compatible structured providers |
 | `backend/app/cli.py` | Minimal local CLI (`demo`, `llm-status`, `render-module`, `verify-json`) |
 | `bench/arc_bench.py` | ConditionalQA one-item research harness |
 | `bench/batch_run.py` | Crash-resilient batch runner: drives `arc_bench.py` over many items in subprocesses |
@@ -49,23 +49,50 @@ scenario + question
 ## Install
 
 ```bash
-python -m pip install -e '.[dev,llm]'
+# Core only (Z3; no LLM SDK)
+python -m pip install -e .
+
+# Gemini API path (no openai, no CUDA)
+python -m pip install -e '.[gemini]'
+
+# Ollama / OpenAI-compatible path
+python -m pip install -e '.[llm]'
+
+# Dev + both LLM extras
+python -m pip install -e '.[dev]'
 pytest
 policyproof demo
 ```
 
 Optional extras:
 
-- `llm` — OpenAI-compatible client (Ollama / cloud)
+- `gemini` — Google Gemini via `google-genai` (does **not** install `openai`)
+- `llm` — OpenAI SDK (for OpenAI cloud or local Ollama’s compatible `/v1` API)
 - `assurance` — cvc5 secondary solver bindings
 - `pdf` — pypdf (only if you add PDF ingestion later)
 
 ## Bench harness
 
+### Live run (Gemini — recommended lightweight path)
+
+```bash
+# .env at repo root
+POLICYPROOF_LLM_PROVIDER=gemini
+GEMINI_API_KEY=...
+GEMINI_MODEL=gemini-2.5-flash
+OPENAI_TIMEOUT_SECONDS=180
+POLICYPROOF_LLM_CACHE_ENABLED=false
+
+python bench/arc_bench.py \
+  --base /path/to/ConditionalQA/v1_0 \
+  --item dev-12 \
+  --formalize-mode preprocess
+```
+
 ### Live local run (Ollama)
 
 ```bash
-# .env at repo root (see .env.example)
+# .env at repo root
 POLICYPROOF_LLM_PROVIDER=ollama
 OLLAMA_MODEL=qwen2.5:14b
 OLLAMA_BASE_URL=http://localhost:11434/v1
