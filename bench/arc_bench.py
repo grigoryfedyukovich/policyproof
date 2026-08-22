@@ -2778,7 +2778,41 @@ def build_atom_prompt() -> str:
         '             ← composes to "is a reptile IMPLIES NOT have fur"; the point is',
         "             that BOTH sides must be present, not the exact polarity placement.",
         "",
-        "  procedure — forms, URLs, filing steps → kind=procedure, unsupported set.",
+        "  (4) PURPOSE CLAUSE MISREAD AS AN UNCONDITIONAL RULE — a clause that explains WHY",
+        "    a requirement exists, or what a thing already established elsewhere",
+        "    accomplishes, extracted as if it were itself a fresh, unconditional",
+        "    obligation. Confirmed live (dev-65, false-positive PASS): a document's actual",
+        "    mandate (\"CBT is a course you usually have to take before you ride a moped\")",
+        "    was a DIFFERENT sentence entirely; this one only explains the mandate's",
+        "    purpose, one sentence later:",
+        '    "The training makes sure you can ride safely on your own while you practise',
+        '    for your full test." (role=root)',
+        '    WRONG:   {"kind": "action", "condition": null,',
+        '              "action": {"label": "receive training", "modality": "must"},',
+        '              "relation": "enables"}',
+        '             ← composes to "TRUE IMPLIES must receive training": an obligation',
+        "             true for EVERY reader regardless of any exemption stated elsewhere",
+        "             in the same document, because nothing about THIS sentence was ever",
+        "             conditional to begin with — the antecedent was invented, not read.",
+        '    CORRECT: {"kind": "procedure", "condition": null, "action": null,',
+        '              "relation": null,',
+        '              "unsupported": {"text": "The training makes sure you can ride',
+        '             safely on your own while you practise for your full test.",',
+        '              "reason": "explains what the training accomplishes; states no',
+        '             obligation of its own"}}',
+        '             ← the real "you usually have to take CBT" mandate, if it appears',
+        "             as its own clause elsewhere in the document, still gets its own",
+        "             atom from that clause — this fix is about not ALSO minting a",
+        "             second, spurious, unconditional copy of it from a sentence that",
+        "             was only ever describing the first one.",
+        "    Cue: does the clause itself tell the reader what they must/may/must not do,",
+        "    or does it describe what an already-established requirement is FOR, or",
+        "    ensures, or is designed to do? \"Makes sure\", \"ensures\", \"is designed to\",",
+        "    \"is there so that\" introduce purpose, not obligation.",
+        "",
+        "  procedure — forms, URLs, filing steps, OR a clause that only explains why a",
+        "    rule exists / what it accomplishes rather than stating one itself (see mistake",
+        "    4 above) → kind=procedure, condition/action/relation all null, unsupported set.",
         "",
         "Role (from INPUT) — honour strictly; treat an unfamiliar role like \"root\" (judge",
         "from the clause) rather than guessing condition/action:",
@@ -4196,6 +4230,52 @@ def _bare_negative_modality_ref(conclusion: dict[str, Any]) -> str | None:
         return None
     sid = conclusion.get("symbol_id") or ""
     return sid if sid.startswith("must_not_") else None
+
+
+def _is_tautology_true(expr: Any, _depth: int = 0) -> bool:
+    """True if `expr` is entailed by ANY premise, independent of its symbols.
+
+    Used as a P0 guard in main() right before Phase 3: a Phase 2b conclusion
+    shaped like this is a false PASS waiting to happen regardless of what
+    the rules or scenario say, so it must route to abstain instead of
+    reaching the solver. Catches not just a bare {"op":"bool",
+    "bool_value":true} literal but the equivalent shapes a question-encoder
+    can wrap it in:
+      - implies(_, TRUE)   -- vacuously valid regardless of antecedent
+      - or(..., TRUE, ...) -- vacuously valid regardless of other args
+      - not(FALSE)         -- trivially TRUE
+    Confirmed live: dev-69 and dev-135 both targeted the right symbol but
+    the LLM wrapped it as {"op":"implies","antecedent":<ref/not>,
+    "consequent":{"op":"bool","bool_value":true}} instead of returning the
+    ref/not(ref) directly. X → TRUE is a tautology -- Phase 3 found
+    Rules ∧ Premise ⊨ (X → TRUE) "VALID" for ANY rules and ANY premise, a
+    guaranteed false PASS with zero discriminating power. A narrower
+    bare-bool_value-only version of this check existed here before but was
+    defined and never actually called anywhere, so even that narrower net
+    wasn't catching this shape in practice either.
+    Handles both pydantic Expr objects and plain dicts -- callers pass
+    both forms at different points in the pipeline.
+    """
+    if expr is None or _depth > 6:
+        return False
+
+    def _get(e: Any, name: str) -> Any:
+        return e.get(name) if isinstance(e, dict) else getattr(e, name, None)
+
+    op_val = getattr(_get(expr, "op"), "value", _get(expr, "op"))
+    if op_val == "bool":
+        return _get(expr, "bool_value") is True
+    if op_val == "implies":
+        return _is_tautology_true(_get(expr, "consequent"), _depth + 1)
+    if op_val == "or":
+        return any(
+            _is_tautology_true(a, _depth + 1) for a in (_get(expr, "args") or [])
+        )
+    if op_val == "not":
+        arg = _get(expr, "arg")
+        arg_op = getattr(_get(arg, "op"), "value", _get(arg, "op"))
+        return arg_op == "bool" and _get(arg, "bool_value") is False
+    return False
 
 
 # Negation cues checked against the RAW question text (not the matched
@@ -5637,27 +5717,7 @@ def main() -> None:
     # Also reject conclusions whose symbols share no content tokens with the
     # question (Phase 2b FP pattern: LLM ORs every outcome_candidate even when
     # none of them answers e.g. a costs/eligibility question).
-    def _is_tautology_true(expr: Any) -> bool:
-        try:
-            return (
-                getattr(expr, "op", None) is not None
-                and str(getattr(expr, "op", "")).endswith("bool")
-                and getattr(expr, "bool_value", None) is True
-            ) or (
-                isinstance(expr, dict)
-                and expr.get("op") == "bool"
-                and expr.get("bool_value") is True
-            )
-        except Exception:
-            return False
-
-    # ExprOp may be an enum — compare by value
-    op_val = getattr(getattr(conclusion_expr, "op", None), "value",
-                     getattr(conclusion_expr, "op", None))
-    is_bool_true = (
-        op_val in ("bool", "BOOL")
-        and getattr(conclusion_expr, "bool_value", None) is True
-    )
+    is_bool_true = _is_tautology_true(conclusion_expr)
     question_matched = bool(getattr(question_envelope, "matched", True))
     relevance_ok, irrelevant_sids = conclusion_relevant_to_question(
         question_text, conclusion_expr, name_map=name_map,

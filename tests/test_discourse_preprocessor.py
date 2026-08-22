@@ -279,3 +279,86 @@ def test_multiline_eligibility_bullets_stay_separate_list_items() -> None:
     )
     wrapped_trees = process_text(wrapped)
     assert len(wrapped_trees) == 1
+
+
+def test_every_time_reverse_splits_into_antecedent_and_consequent() -> None:
+    """Regression (dev-39, false-positive PASS): 'You can claim back 25p
+    every time an individual donates £1 to your charity' has no recognized
+    conditional marker ('if'/'when'/'unless'/...), so it fell through to
+    the atomic fallback as one unsplit clause. With no antecedent/
+    consequent split, Phase 1 formalized it as an unconditional
+    'TRUE IMPLIES may_claim_back_25p' rule -- true regardless of whether an
+    individual actually donated anything, which is exactly what let the
+    claim verify VALID against a scenario that never established a cash
+    donation (donated goods, not money). 'every time' is a synonym for
+    'when' here and must split the same way 'when' already does.
+    """
+    text = (
+        "You can claim back 25p every time an individual donates £1 "
+        "to your charity"
+    )
+    trees = process_text(text)
+    assert len(trees) == 1
+    root = trees[0]
+    assert root.type == "implication", f"expected implication, got {root.type}"
+
+    jobs = trees_to_llm_jobs(trees)
+    roles_and_clauses = {(j["role"], j["clause"]) for j in jobs}
+    assert ("antecedent", "an individual donates £1 to your charity") in roles_and_clauses
+    assert ("consequent", "You can claim back 25p") in roles_and_clauses
+    # The consequent must not have become a free-standing, unconditional
+    # root fact -- every job from this sentence must carry a real role.
+    assert all(j["role"] != "root" for j in jobs)
+
+
+def test_each_time_and_whenever_reverse_also_split() -> None:
+    """Same 'X <connective> Y' (consequent-first) shape, the other two
+    synonyms for 'every time': 'each time' and 'whenever'."""
+    for connective in ("each time", "whenever"):
+        text = f"You must pay a deposit {connective} you rent a scooter"
+        trees = process_text(text)
+        assert len(trees) == 1
+        assert trees[0].type == "implication", (
+            f"{connective!r}: expected implication, got {trees[0].type}"
+        )
+        jobs = trees_to_llm_jobs(trees)
+        roles_and_clauses = {(j["role"], j["clause"]) for j in jobs}
+        assert ("antecedent", "you rent a scooter") in roles_and_clauses
+        assert ("consequent", "You must pay a deposit") in roles_and_clauses
+
+
+def test_leading_whenever_and_every_time_also_split() -> None:
+    """Leading form (mirrors when_comma): 'Whenever X, Y' / 'Every time X,
+    Y' / 'Each time X, Y' must split the same way leading 'When X, Y' does,
+    not just the consequent-first form covered above."""
+    cases = {
+        "whenever": "Whenever you rent a scooter, you must pay a deposit.",
+        "every time": "Every time you rent a scooter, you must pay a deposit.",
+        "each time": "Each time you rent a scooter, you must pay a deposit.",
+    }
+    for connective, text in cases.items():
+        trees = process_text(text)
+        assert trees[0].type == "implication", (
+            f"{connective!r}: expected implication, got {trees[0].type}"
+        )
+        jobs = trees_to_llm_jobs(trees)
+        roles_and_clauses = {(j["role"], j["clause"]) for j in jobs}
+        assert ("antecedent", "you rent a scooter") in roles_and_clauses
+        assert ("consequent", "you must pay a deposit.") in roles_and_clauses or (
+            "consequent", "you must pay a deposit"
+        ) in roles_and_clauses
+
+
+def test_every_time_does_not_false_match_unrelated_time_phrases() -> None:
+    """Guard against over-matching: ordinary uses of 'time' ('on time', 'in
+    time', 'a long time') must not be swept into the new connective and
+    incorrectly split."""
+    for text in (
+        "You must submit the form on time",
+        "You must apply in time for the deadline",
+        "It took a long time to process the claim",
+    ):
+        trees = process_text(text)
+        assert trees[0].type != "implication", (
+            f"{text!r} was incorrectly split as a conditional"
+        )

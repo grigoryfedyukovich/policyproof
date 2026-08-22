@@ -640,6 +640,29 @@ def test_atom_prompt_contains_relation_role_example() -> None:
     assert "relation: null" in prompt
 
 
+def test_atom_prompt_contains_purpose_clause_example() -> None:
+    """WRONG-KIND example: a clause that only explains why a requirement
+    exists / what it accomplishes must not be extracted as if it were
+    itself a fresh, unconditional obligation. Confirmed live (dev-65,
+    false-positive PASS): "The training makes sure you can ride safely on
+    your own while you practise for your full test." -- purely descriptive
+    of what CBT training accomplishes -- was extracted as an unconditional
+    "TRUE IMPLIES must receive training" rule, true for every reader
+    regardless of the exemption stated two bullets later in the same
+    source document (having passed a car driving test before 1 February
+    2001). The document's actual mandate sentence ("CBT is a course you
+    usually have to take before you ride a moped") is a different
+    sentence entirely -- this fix is about not ALSO minting a second,
+    spurious, unconditional copy of it from a sentence that was only ever
+    explaining the first one.
+    """
+    prompt = _arc_bench.build_atom_prompt()
+    assert "makes sure you can ride safely" in prompt
+    assert "PURPOSE CLAUSE MISREAD" in prompt
+    assert '"kind": "procedure"' in prompt
+    assert "explains what the training accomplishes" in prompt
+
+
 # ---------------------------------------------------------------------------
 # _undeclared_group_reference -- forall/exists over a group_id never
 # declared in the module (Phase 2b question-encoding guard)
@@ -1013,3 +1036,118 @@ def test_premise_conclusion_self_reference_detects_negative_polarity_too() -> No
         conclusion.model_dump()
     )
     assert overlap == {"is_a_passenger_ship"}
+
+
+# ---------------------------------------------------------------------------
+# _is_tautology_true -- P0 guard against a Phase 2b conclusion that verifies
+# VALID for ANY rules and ANY premise (false PASS with zero discriminating
+# power). Was previously defined but never called anywhere in main(), and
+# even the dead version only checked for a bare {"op":"bool","bool_value":
+# true} literal -- missing the implies(_, TRUE) wrapper shape entirely.
+# ---------------------------------------------------------------------------
+
+
+def test_tautology_guard_catches_bare_bool_true() -> None:
+    """The original, narrower case this guard was meant to catch."""
+    assert _arc_bench._is_tautology_true({"op": "bool", "bool_value": True}) is True
+
+
+def test_tautology_guard_ignores_bare_bool_false() -> None:
+    assert _arc_bench._is_tautology_true({"op": "bool", "bool_value": False}) is False
+
+
+def test_tautology_guard_catches_implies_wrapped_true_dev_69_shape() -> None:
+    """Regression (dev-69, false-positive PASS): the question 'Will I have
+    to pay for a basic maths and english course?' only had a negative-form
+    outcome candidate (must_not_pay_for_tuition), and the question encoder
+    wrapped its answer as `must_not_pay_for_tuition IMPLIES TRUE` instead
+    of returning the ref directly. `X IMPLIES TRUE` is a tautology -- true
+    for every value of X -- so Phase 3 found it "VALID" regardless of the
+    rules or premise, independent of whether the claimant was actually
+    under 24 (the rule's real, unrelated-to-this-bug condition).
+    """
+    conclusion = {
+        "op": "implies",
+        "antecedent": {"op": "ref", "symbol_id": "must_not_pay_for_tuition"},
+        "consequent": {"op": "bool", "bool_value": True},
+    }
+    assert _arc_bench._is_tautology_true(conclusion) is True
+
+
+def test_tautology_guard_catches_implies_wrapped_true_dev_135_shape() -> None:
+    """Regression (dev-135, false-positive PASS): same implies(_, TRUE)
+    wrapper, this time around a negated ref
+    (`NOT must_file_2_company_tax_returns IMPLIES TRUE`)."""
+    conclusion = {
+        "op": "implies",
+        "antecedent": {
+            "op": "not",
+            "arg": {"op": "ref", "symbol_id": "must_file_2_company_tax_returns"},
+        },
+        "consequent": {"op": "bool", "bool_value": True},
+    }
+    assert _arc_bench._is_tautology_true(conclusion) is True
+
+
+def test_tautology_guard_ignores_legitimate_implies_conclusion() -> None:
+    """A real conditional conclusion (consequent is NOT a bare TRUE
+    literal) must not be flagged -- this guard is specifically about the
+    vacuous-truth wrapper, not implies() conclusions in general."""
+    conclusion = {
+        "op": "implies",
+        "antecedent": {"op": "ref", "symbol_id": "is_under_24"},
+        "consequent": {"op": "ref", "symbol_id": "must_not_pay_for_tuition"},
+    }
+    assert _arc_bench._is_tautology_true(conclusion) is False
+
+
+def test_tautology_guard_ignores_legitimate_or_of_real_refs_dev_39_shape() -> None:
+    """dev-39's actual (legitimate) conclusion shape -- an OR of two real
+    outcome refs -- must not be flagged just because it's an `or` node.
+    Only an `or` with a bare-TRUE disjunct is a tautology.
+    """
+    conclusion = {
+        "op": "or",
+        "args": [
+            {"op": "ref", "symbol_id": "may_claim_back_25p"},
+            {"op": "ref", "symbol_id": "must_claim_back_25p"},
+        ],
+    }
+    assert _arc_bench._is_tautology_true(conclusion) is False
+
+
+def test_tautology_guard_catches_or_with_true_disjunct() -> None:
+    conclusion = {
+        "op": "or",
+        "args": [
+            {"op": "ref", "symbol_id": "may_claim_back_25p"},
+            {"op": "bool", "bool_value": True},
+        ],
+    }
+    assert _arc_bench._is_tautology_true(conclusion) is True
+
+
+def test_tautology_guard_catches_not_false() -> None:
+    conclusion = {"op": "not", "arg": {"op": "bool", "bool_value": False}}
+    assert _arc_bench._is_tautology_true(conclusion) is True
+
+
+def test_tautology_guard_ignores_legitimate_bare_ref_dev_65_shape() -> None:
+    """dev-65's conclusion (a plain bare ref) must not be flagged --
+    confirms this guard only targets the vacuous-truth shapes above, not
+    every simple conclusion."""
+    assert _arc_bench._is_tautology_true({"op": "ref", "symbol_id": "must_receive_training"}) is False
+
+
+def test_tautology_guard_accepts_pydantic_expr_objects_too() -> None:
+    """The guard's real call site passes a pydantic Expr, not a dict --
+    confirm the object-attribute path (not just the dict path exercised
+    above) also catches the dev-69/dev-135 shape."""
+    from app.dsl.ast import Expr
+
+    conclusion = Expr(
+        op="implies",
+        antecedent=Expr.ref("must_not_pay_for_tuition"),
+        consequent=Expr(op="bool", bool_value=True),
+    )
+    assert _arc_bench._is_tautology_true(conclusion) is True

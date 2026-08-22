@@ -291,7 +291,10 @@ def build_implication(m: re.Match, surface: str, depth: int) -> Node:
     ant_node = analyse(ant, depth + 1)
     cons_node = analyse(cons, depth + 1)
     raw = m.group(0).lower()
-    if raw.lstrip().startswith("when"):
+    # "whenever" already starts with the substring "when" so it's covered
+    # by the first check; "every time" / "each time" are separate synonyms
+    # for the same temporal-conditional connective and need their own check.
+    if raw.lstrip().startswith(("when", "every time", "each time")):
         connectors, pattern = ["when"], "when"
     elif "then" in raw:
         connectors, pattern = ["if", "then"], "if_then"
@@ -679,14 +682,39 @@ def build_provided_that(m: re.Match, surface: str, depth: int) -> Node:
 
 
 def build_when_reverse(m: re.Match, surface: str, depth: int) -> Node:
-    """'P when Q' (consequent first) → Q → P. Distinct from leading 'When …,'."""
+    """'P when/whenever/every time/each time Q' (consequent first) → Q → P.
+
+    Distinct from leading 'When …,' etc. (build_implication handles those).
+    All four phrasings are the same temporal-conditional connective reading
+    ("P holds on the occasions that Q holds"), so they share one builder;
+    only the recorded surface connector differs, for traceability. Without
+    recognizing "every time" / "each time" / "whenever" here, a clause like
+    "You can claim back 25p every time an individual donates £1" fell
+    through to the atomic fallback as one unsplit clause, and the
+    formalizer had no antecedent to attach — producing an unconditional
+    "TRUE IMPLIES may_claim_back_25p" rule instead of the actual
+    conditional (confirmed root cause of a false-positive PASS, dev-39).
+    """
     cons, ant = _clean(m.group(1)), _clean(m.group(2))
+    raw = m.group(0).lower()
+    if "every time" in raw:
+        connector = "every time"
+    elif "each time" in raw:
+        connector = "each time"
+    elif "whenever" in raw:
+        connector = "whenever"
+    else:
+        connector = "when"
     return Node(
         type="implication",
         surface=surface,
         children=[analyse(ant, depth + 1), analyse(cons, depth + 1)],
-        connectors=["when"],
+        connectors=[connector],
         recipe="({0}) → ({1})",
+        # discourse stays the literal string "when" (not the matched
+        # synonym) because relation_rules._infer_relation() and
+        # trees_to_llm_jobs()'s `preferred` lookup both key off "when"/"if"
+        # specifically -- see relation_rules.py:199.
         meta={"pattern": "X when Y", "discourse": "when"},
     )
 
@@ -751,6 +779,22 @@ _MODAL_SUBJECT = (
     r")"
 )
 
+# "every time" / "each time" / "whenever" immediately followed by another
+# condition word ("every time before the deadline", "whenever if you...")
+# is not itself the real connective -- the word that follows is, and
+# relation_rules.py's hedge-suppression narrowing (test_relation_rules.py,
+# "emit_rule_for's hedge-suppression cue list") specifically depends on
+# that exact pairing being left unsplit so it reaches that check as one
+# atomic clause. Confirmed regression: without this exclusion, "You may
+# claim the allowance every time before the deadline." -- an existing
+# fixture for that hedge-suppression narrowing -- got wrongly split into
+# implication(before the deadline. -> You may claim the allowance), which
+# both misreads "before the deadline" as a genuine antecedent and skips
+# the hedge check entirely by removing the single-leaf shape it requires.
+_NOT_FOLLOWED_BY_ANOTHER_CONDITION_WORD = (
+    r"(?!if\b|when\b|unless\b|only\b|before\b|except\b)"
+)
+
 _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     # explicit if … then …
     ("if_then",
@@ -765,6 +809,16 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     # leading "When …, …" (temporal/conditional, same shape as if_comma)
     ("when_comma",
      re.compile(r"(?i)^when\b\s+(.+?)\s*,\s*(.+)$", re.S),
+     build_implication),
+
+    # leading "Whenever …, …" / "Every time …, …" / "Each time …, …" —
+    # same temporal-conditional shape as when_comma, different connective.
+    ("every_time_comma",
+     re.compile(
+         r"(?i)^(?:whenever|every\s+time|each\s+time)\b\s+"
+         + _NOT_FOLLOWED_BY_ANOTHER_CONDITION_WORD
+         + r"(.+?)\s*,\s*(.+)$",
+         re.S),
      build_implication),
 
     # leading "If …" with NEITHER a comma NOR "then" to mark the boundary —
@@ -827,11 +881,25 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
          re.S),
      build_provided_that),
 
-    # "… when …" (consequent-first temporal/conditional) — after leading If/When
-    # patterns so "When X, Y" is not captured here.
+    # "… when/whenever/every time/each time …" (consequent-first
+    # temporal/conditional) — after leading If/When patterns so
+    # "When X, Y" / "Every time X, Y" is not captured here instead.
     ("when_reverse",
      re.compile(
          r"(?i)^(" + _MODAL_SUBJECT + r".+?)\s+\bwhen\b\s+(.+)$", re.S),
+     build_when_reverse),
+
+    # "… whenever/every time/each time …" (consequent-first) -- same
+    # reading as when_reverse, kept as its own pattern (rather than folded
+    # into when_reverse's alternation) so the lookahead guard below only
+    # touches these three new synonyms and leaves plain "when" -- already
+    # battle-tested -- completely untouched.
+    ("every_time_reverse",
+     re.compile(
+         r"(?i)^(" + _MODAL_SUBJECT + r".+?)"
+         r"\s+\b(?:whenever|every\s+time|each\s+time)\b\s+"
+         + _NOT_FOLLOWED_BY_ANOTHER_CONDITION_WORD
+         + r"(.+)$", re.S),
      build_when_reverse),
 
     # "…, for example …" / "… e.g. …" — elaboration, not a new conditional

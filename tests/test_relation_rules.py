@@ -1729,17 +1729,46 @@ def test_compose_envelope_from_trees_same_action_different_modality_does_not_col
 # match failure and an avoidable abstain. Narrowed to the same pattern
 # already used for " must " a few lines above: only a hedge when paired
 # with an actual condition word.
+#
+# UPDATE (dev-39 false-positive PASS fix): discourse.py now recognizes
+# "every time" / "each time" / "whenever" as their own conditional
+# connective (see test_discourse_preprocessor.py) and splits this exact
+# sentence into a real antecedent + consequent pair *before* it ever
+# reaches trees_to_llm_jobs as a single root leaf. That's a strictly
+# better outcome than the fallback this test originally pinned (an
+# unconditional "TRUE IMPLIES may_claim_back_donation_credit" rule was
+# only ever a "not silently dropped" consolation prize, not a correct
+# reading of the sentence -- it was TRUE regardless of whether anyone
+# actually donated, which is exactly what let a real bench item (dev-39)
+# verify VALID against a scenario that never established a cash
+# donation). Updated below to assert the real antecedent-gated rule the
+# split now produces. The hedge-suppression narrowing this section is
+# actually about is still fully covered by the paired-hedge-word test
+# right after this one, which deliberately uses a clause discourse.py
+# still leaves atomic.
 
 
-def test_every_time_alone_does_not_suppress_an_unconditional_root_action() -> None:
+def test_every_time_alone_produces_an_antecedent_gated_rule_not_unconditional() -> None:
     text = (
         "You can claim back 25p every time an individual donates £1 to your "
         "charity or community amateur sports club (CASC)."
     )
     trees = process_text(text)
+    assert trees[0].type == "implication"
     jobs = trees_to_llm_jobs(trees)
+    assert len(jobs) == 2
+    by_role = {j["role"]: j["id"] for j in jobs}
+
     answers = {
-        jobs[0]["id"]: {
+        by_role["antecedent"]: {
+            "kind": "condition",
+            "condition": {
+                "label": "individual donates £1 to charity", "polarity": "positive",
+                "symbol_id": None, "group": None,
+            },
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        by_role["consequent"]: {
             "kind": "action", "condition": None,
             "action": {"label": "claim back donation credit", "modality": "may", "symbol_id": None, "group": None},
             "relation": None, "declarations": [], "expr": None, "unsupported": None,
@@ -1750,11 +1779,18 @@ def test_every_time_alone_does_not_suppress_an_unconditional_root_action() -> No
         proposal_id="p-everytime", document_id="d-everytime", span_id="s-everytime",
     )
     assert len(env["rules"]) == 1
-    assert env["rules"][0]["assertion"] == implies(
-        {"op": "bool", "bool_value": True}, ref("may_claim_back_donation_credit"),
+    # The point of this fix: the rule must be gated on the donation actually
+    # happening, NOT "TRUE IMPLIES may_claim_back_donation_credit" (the old,
+    # vacuously-true reading that let dev-39 false-PASS regardless of the
+    # scenario).
+    assertion = env["rules"][0]["assertion"]
+    assert assertion["op"] == "implies"
+    assert assertion["antecedent"] != {"op": "bool", "bool_value": True}
+    assert assertion == implies(
+        ref("has_individual_donates_1_to_charity"), ref("may_claim_back_donation_credit"),
     )
     decl_ids = {d["symbol_id"] for d in env["declarations"]}
-    assert "may_claim_back_donation_credit" in decl_ids
+    assert {"has_individual_donates_1_to_charity", "may_claim_back_donation_credit"} <= decl_ids
     PolicyUnitEnvelope(**env)
 
 
