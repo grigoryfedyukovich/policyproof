@@ -1,6 +1,6 @@
 # arc_bench.py — Design Specification
 
-Version: v19  
+Version: v20  
 Script: `bench/arc_bench.py`  
 Scope: single-item terminal experiment runner, no server, no database.
 
@@ -26,10 +26,10 @@ The held-out answer (`"yes"` / `"no"`) is **never sent into the pipeline**.
 The system reasons independently:
 
 ```
-CONDITIONS text ──► Phase 1 (Formalize) ──► PolicyModule
-     (evidence / IF-clauses)                      │
-                                                  │  outcome sinks found
-                                                  │  structurally (no LLM)
+POLICY TEXT ──► Phase 1 (Formalize) ──► PolicyModule
+ (full document by default;                  │
+  oracle spans only if opted in)             │  outcome sinks found
+                                             │  structurally (no LLM)
 SCENARIO text ───► Phase 2 (Translate) ──► Premise facts
      (user situation only)                        │
                                                   ▼
@@ -54,6 +54,14 @@ positive** (soundness violation).
 premise translation. The governed outcome is taken from the PolicyModule’s
 rule graph (sink symbols), not from parsing the question.
 
+**Leakage invariant (v20):** Phase 1 default input is the **full source
+document**. Annotator `evidences` are gold spans that already locate the
+answer (oracle retrieval). They are used only with `--evidence-source
+oracle-spans`, which stamps every run log with `oracle_evidence: true`.
+The harness never silently falls back from an empty document to gold
+spans. `--vocab-learn` is refused on `--split dev` unless
+`--allow-eval-vocab-learn` is set.
+
 ---
 
 ## Inputs
@@ -77,6 +85,7 @@ rule graph (sink symbols), not from parsing the question.
 | `--split dev\|train` | Dataset split | `dev` |
 | `--answer-index N` | Multi-answer branch | `0` |
 | `--max-chars N` | Max evidence chars (Phase 1) | `10000` |
+| `--evidence-source document\|oracle-spans` | Phase 1 policy text | `document` |
 | `--solver-timeout-ms N` | Z3 timeout | `3000` |
 | `--trace-dir PATH` | Trace root | `bench/traces` |
 | `--no-trace` | Disable tracing | off |
@@ -84,7 +93,8 @@ rule graph (sink symbols), not from parsing the question.
 | `--formalize-repair` | LLM validate/repair after Phase 1 | off |
 | `--vocab PATH` | `policy_vocab.json` location | auto-search |
 | `--vocab-embed` | Optional embedding link for novel labels | off |
-| `--vocab-learn` | Append this run’s labels into vocab file | off |
+| `--vocab-learn` | Append this run’s labels into vocab file | off (blocked on `dev`) |
+| `--allow-eval-vocab-learn` | Permit `--vocab-learn` on `--split dev` | off |
 | `--replay-dir PATH` | Replay recorded LLM responses | off |
 
 ---
@@ -114,22 +124,34 @@ script defaults              (lowest)
 
 1. Load `{split}.json` and `documents.json` from `--base`.
 2. Select item `--item` and answer branch `--answer-index`.
-3. Print scenario, question, gold answer, conditions, evidence spans, LLM config.
+3. Print scenario, question, LLM config. Gold answer and annotator conditions
+   are **held out** until scoring (operator sees them only on the verdict line).
 4. Warn on weak model name patterns (coder / very small).
 
-Gold answer is printed for the operator only; it is not passed to later phases.
+Gold answer is never passed to later phases. `_raw_call` hard-fails
+(`BenchmarkLeakError`) if a payload contains `answers` / `gold` /
+`ground_truth` or a cross-phase field (question in formalize, scenario in
+the question compiler, etc.).
 
 ---
 
 ### Phase 1 — Formalize evidence → PolicyModule
 
-**Input:** ConditionalQA `evidences` (annotator spans that support the answer).
-If empty, fall back to the source document truncated to `--max-chars`.
+**Input (default `--evidence-source document`):** the source document
+truncated to `--max-chars`.
+
+**Input (`--evidence-source oracle-spans`):** ConditionalQA `evidences`
+(annotator spans that support the answer). Tagged `oracle_evidence=true`.
+If the item has no spans, fall back to the document and tag
+`oracle_evidence=false`. An empty **document** never falls back to spans.
 
 **Withheld:** question, gold answer, scenario.
 
-**Why spans, not the full document:** Spans are ~200–500 chars and name the
-relevant provisions. Full documents introduce unrelated rules and bury sinks.
+**Why the default is the full document:** Spans are ~200–500 chars and
+name the relevant provisions — they leak the retrieval problem. Full
+documents introduce unrelated rules and bury sinks; that is the actual
+ConditionalQA task. Use oracle spans only when you are measuring
+formalize+verify *given* gold evidence, and say so in the report.
 
 #### Formalize modes (`--formalize-mode`)
 
@@ -283,11 +305,16 @@ Disable with `--no-trace`.
 
 ## Known limitations
 
+- **Oracle evidence is opt-in** — `--evidence-source oracle-spans` is
+  retrieval leakage; default is the full document. Do not compare oracle
+  numbers to full-document ConditionalQA systems.
 - **Single LLM, no ensemble** — weaker than paper 3/3 agreement.
-- **Evidence spans only** — may miss context if annotations are sparse.
+- **Full document** — may bury sinks and add unrelated rules; that is
+  intended when measuring the real task.
 - **Multiple sinks** — structurally identified sink candidates can be ambiguous; unresolved multi-sink cases should abstain rather than silently invent a target.
 - **No multi-round solver feedback** — single pass.
-- **`--vocab-learn` can memorize errors** — only enable on trusted runs.
+- **`--vocab-learn` can memorize errors** — only enable on trusted runs;
+  refused on `--split dev` without `--allow-eval-vocab-learn`.
 - **Model sensitivity** — prefer ≥14B non-coder instruct models for nested DSL.
 
 ---

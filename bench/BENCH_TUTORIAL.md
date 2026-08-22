@@ -14,7 +14,8 @@ ConditionalQA item (e.g. dev-2)
         │                                             │
         ▼                                             ▼
   CONDITIONS / evidence                         SCENARIO text
-  (policy IF-clauses)                           (user situation)
+  (full source document by default;             (user situation)
+   oracle annotator spans only if opted in)
         │                                             │
         ▼                                             ▼
 Phase 1 ── FORMALIZE                            Phase 2 ── TRANSLATE
@@ -40,6 +41,12 @@ Diagram: `BENCH_DESIGN.svg`.
 
 **Key invariant:** the dataset answer never enters the pipeline. It is used
 only at the end for scoring.
+
+**Leakage:** Phase 1 defaults to the **full source document**. Annotator
+`evidences` are gold spans (oracle retrieval). Restore them only with
+`--evidence-source oracle-spans`; every such run is tagged
+`oracle_evidence=true`. `--vocab-learn` is blocked on the dev split
+unless you pass `--allow-eval-vocab-learn`.
 
 ---
 
@@ -67,7 +74,7 @@ There is **no** baked-in ConditionalQA symbol table in code.
 | `policy_vocab.json` | Starts **empty**. Only listed labels map to known ids. |
 | In-run clustering | Paraphrases in the *same* item can share one id (token Jaccard). |
 | Content slug | Unknown label → `has_…` / `may_…` from the words themselves. |
-| `--vocab-learn` | After preprocess, **append** this run’s labels into the JSON file. |
+| `--vocab-learn` | After preprocess, **append** this run’s labels into the JSON file. **Blocked on `--split dev`** unless `--allow-eval-vocab-learn`. |
 | `--vocab PATH` | Point at a specific lexicon file. |
 | `--vocab-embed` | Optional local embeddings to link novel labels to *existing* concepts. |
 
@@ -162,6 +169,7 @@ python bench/arc_bench.py \
 --model NAME                override OLLAMA_MODEL
 --answer-index N            multi-answer branch (default 0)
 --max-chars N               Phase 1 evidence cap (default 10000)
+--evidence-source SRC       document (default) | oracle-spans
 --solver-timeout-ms N       Z3 timeout (default 3000)
 --llm-timeout N             override OPENAI_TIMEOUT_SECONDS
 --trace-dir PATH            default: bench/traces
@@ -171,6 +179,7 @@ python bench/arc_bench.py \
 --vocab PATH                policy_vocab.json
 --vocab-embed               embedding link for novel labels
 --vocab-learn               grow policy_vocab.json from this run
+--allow-eval-vocab-learn    permit --vocab-learn on --split dev
 --replay-dir PATH           replay recorded responses
 ```
 
@@ -185,7 +194,8 @@ Confirm model, timeout (≥180s for local), and trace directory before the run. 
 ### Phase 1
 
 ```
-  Source          : evidence spans from item
+  Source          : full source document (no gold spans)
+  Oracle evidence : no
   Formalize mode  : preprocess
   ✓ PolicyModule: N declaration(s), M rule(s), …
 ── Declarations ──

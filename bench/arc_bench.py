@@ -5,7 +5,10 @@ ConditionalQA × PolicyProof — single-item terminal experiment runner.
 
 Pipeline (no server, no database):
   1. Load one QA item from ConditionalQA dev/train split.
-  2. Build a NormalizedDocument from evidence spans (or full source text).
+  2. Build a NormalizedDocument from the source document (default) or,
+     if --evidence-source oracle-spans, from annotator evidence spans.
+     Oracle spans are gold evidence that support the answer — they leak
+     retrieval and must be opted into, never silent.
   3. FORMALIZE (Phase 1)  — policy text → PolicyModule (Rules).
        Modes (CLI --formalize-mode):
          monolithic      — one LLM call on the whole evidence block, freeform
@@ -22,6 +25,18 @@ Pipeline (no server, no database):
   5. QUESTION  (Phase 2b) — question → conclusion Expr (Answer(Question)).
   6. VERIFY    (Phase 3)  — check  Rules ∧ Scenario ⊨ Answer(Question).
   7. Print a one-line summary vs gold (gold is never shown to the LLM).
+
+Evidence / leakage
+------------------
+Default Phase 1 input is the **full source document**, not annotator
+`evidences`. Those spans are gold evidence that already locate the
+answer; using them silently turns ConditionalQA into an oracle-retrieval
+task. Restore the old behavior with:
+
+  --evidence-source oracle-spans
+
+`--vocab-learn` is refused on `--split dev` unless you also pass
+`--allow-eval-vocab-learn` (eval labels must not enter the lexicon).
 
 Configuration
 -------------
@@ -67,6 +82,14 @@ Usage
   # Different answer branch for a multi-answer item:
   python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-88 \\
       --answer-index 1
+
+  # Honest full-document formalization (default):
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
+      --evidence-source document
+
+  # Explicit oracle retrieval (annotator spans that support the answer):
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
+      --evidence-source oracle-spans
 
 Install (Gemini path — no OpenAI, no CUDA):
   cd policyproof && pip install -e ".[gemini]"
@@ -116,6 +139,24 @@ DEFAULT_BASE = "./ConditionalQA-master/v1_0"
 MAX_CHARS_DEFAULT = 10_000
 INDENT = "  "
 DEFAULT_TRACE_DIR = "./bench/traces"
+EVIDENCE_SOURCE_DOCUMENT = "document"
+EVIDENCE_SOURCE_ORACLE_SPANS = "oracle-spans"
+EVIDENCE_SOURCE_CHOICES = (EVIDENCE_SOURCE_DOCUMENT, EVIDENCE_SOURCE_ORACLE_SPANS)
+
+# Gold / eval fields that must never appear as keys in an LLM payload.
+_FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
+    "answers",
+    "gold",
+    "gold_answer",
+    "ground_truth",
+    "not_answerable",
+})
+
+# Per-run isolation context. Set at the start of main() so _raw_call can
+# refuse a leaked payload without threading the item dict through every
+# formalize/encode helper.
+_HELD_OUT_LEAK_STRINGS: list[str] = []
+_RUN_LEAK_META: dict[str, Any] = {}
 
 # Per-call wall-clock timings (seconds) for every _raw_call() this process
 # makes. Reset at the start of each item's run (see main()) — batch_run.py
@@ -1402,6 +1443,179 @@ def find_item(items: list[dict[str, Any]], item_id: str) -> dict[str, Any]:
     return matches[0]
 
 
+class BenchmarkLeakError(RuntimeError):
+    """Raised when held-out gold would be sent to the LLM or learned into vocab."""
+
+
+def collect_held_out_leak_strings(item: dict[str, Any], answer_index: int = 0) -> list[str]:
+    """Distinctive gold strings that must not appear as dedicated payload fields.
+
+    Short yes/no answers are omitted: those tokens occur in ordinary policy
+    English and cannot be scanned for. Isolation for yes/no is key-based
+    (see assert_no_benchmark_leak). Longer WH_VALUE answers are included.
+    Gold *conditions* are not scanned against document text — they are
+    usually excerpts of the source policy itself.
+    """
+    out: list[str] = []
+    answers = item.get("answers") or []
+    if not answers:
+        return out
+    idx = min(max(answer_index, 0), len(answers) - 1)
+    ans = answers[idx]
+    text = ans[0] if isinstance(ans, (list, tuple)) else str(ans)
+    text = strip_html(str(text)).strip()
+    if text and text.lower() not in {"yes", "no"} and len(text) >= 12:
+        out.append(text)
+    return out
+
+
+def resolve_evidence_source(
+    *,
+    evidence_source: str,
+    evidences: list[Any] | None,
+    document_text: str,
+    max_chars: int,
+) -> tuple[str, str, bool]:
+    """Choose Phase 1 policy text.
+
+    Returns (text, source_label, oracle_evidence).
+
+    ``document`` (default, leak-free): full source document only. Never
+    falls back to annotator spans — that would reintroduce oracle retrieval.
+
+    ``oracle-spans``: annotator ``evidences`` that support the gold answer.
+    Falls back to the document only when the item has no spans, and then
+    ``oracle_evidence`` is False.
+    """
+    source = (evidence_source or EVIDENCE_SOURCE_DOCUMENT).strip().lower()
+    if source not in EVIDENCE_SOURCE_CHOICES:
+        raise ValueError(
+            f"unknown --evidence-source {evidence_source!r}; "
+            f"expected one of {EVIDENCE_SOURCE_CHOICES}"
+        )
+    span_text = "\n".join(
+        strip_html(ev) for ev in (evidences or []) if strip_html(str(ev))
+    ).strip()
+    doc_text = (document_text or "").strip()
+    cap = max(int(max_chars), 0)
+    if source == EVIDENCE_SOURCE_ORACLE_SPANS:
+        if span_text:
+            return (
+                span_text[:cap],
+                "oracle annotator spans (gold evidence)",
+                True,
+            )
+        return (
+            doc_text[:cap],
+            "full source document (no annotator spans on item)",
+            False,
+        )
+    if doc_text:
+        return doc_text[:cap], "full source document (no gold spans)", False
+    return "", "full source document missing", False
+
+
+def vocab_learn_block_reason(
+    *,
+    vocab_learn: bool,
+    split: str,
+    allow_eval_vocab_learn: bool,
+) -> str | None:
+    """Return an error message if eval-set lexicon growth would leak, else None."""
+    if vocab_learn and split == "dev" and not allow_eval_vocab_learn:
+        return (
+            "--vocab-learn on --split dev writes eval-item labels into the "
+            "lexicon (train/test leakage). Use --split train, or pass "
+            "--allow-eval-vocab-learn to override."
+        )
+    return None
+
+
+def _forbidden_key_path(obj: Any, path: str = "$") -> str | None:
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            child = f"{path}.{key}"
+            if str(key).lower() in _FORBIDDEN_GOLD_PAYLOAD_KEYS:
+                return child
+            found = _forbidden_key_path(value, child)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for i, value in enumerate(obj):
+            found = _forbidden_key_path(value, f"{path}[{i}]")
+            if found:
+                return found
+    return None
+
+
+def withheld_fields_for_phase(trace_label: str) -> frozenset[str]:
+    """Fields that a given LLM phase must never receive, plus gold keys."""
+    gold = _FORBIDDEN_GOLD_PAYLOAD_KEYS
+    label = (trace_label or "").lower()
+    if "question" in label:
+        return gold | frozenset({"scenario"})
+    if "scenario" in label or "premise" in label:
+        return gold | frozenset({"question"})
+    # Phase 1 formalize / CAR / atom / formalize_repair
+    return gold | frozenset({"question", "scenario"})
+
+
+def _withheld_key_path(obj: Any, withheld: frozenset[str], path: str = "$") -> str | None:
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            child = f"{path}.{key}"
+            if str(key).lower() in withheld:
+                return child
+            found = _withheld_key_path(value, withheld, child)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for i, value in enumerate(obj):
+            found = _withheld_key_path(value, withheld, f"{path}[{i}]")
+            if found:
+                return found
+    return None
+
+
+def assert_no_benchmark_leak(
+    payload: dict[str, Any],
+    *,
+    trace_label: str = "",
+    leak_strings: list[str] | None = None,
+) -> None:
+    """Hard-fail if a payload would send held-out gold or a withheld phase field.
+
+    Called from _raw_call so every formalize / scenario / question / repair
+    hop is covered, including replay.
+    """
+    withheld = withheld_fields_for_phase(trace_label)
+    path = _withheld_key_path(payload, withheld)
+    if path:
+        raise BenchmarkLeakError(
+            f"LLM payload for phase {trace_label!r} contains held-out field "
+            f"{path}. Gold answers and cross-phase inputs must never be sent "
+            "to the model."
+        )
+    # Distinctive (non yes/no) gold strings are checked only on scenario /
+    # question hops. Phase 1 payloads *are* the policy text, which often
+    # contains a WH_VALUE gold span as a substring — scanning them would
+    # false-positive on honest full-document formalization.
+    label = (trace_label or "").lower()
+    if "scenario" not in label and "question" not in label:
+        return
+    blob = json.dumps(payload, ensure_ascii=False).lower()
+    strings = leak_strings if leak_strings is not None else _HELD_OUT_LEAK_STRINGS
+    for raw in strings:
+        text = (raw or "").strip()
+        if len(text) < 12:
+            continue
+        if text.lower() in blob:
+            raise BenchmarkLeakError(
+                f"LLM payload for phase {trace_label!r} contains held-out "
+                f"gold string {text[:80]!r}."
+            )
+
+
 # ── CLI overrides ─────────────────────────────────────────────────────────────
 
 def apply_cli_overrides(args: argparse.Namespace) -> None:
@@ -1616,9 +1830,17 @@ def _raw_call(
     still enforced post-hoc by the caller.
 
     When replay_dir is given, no network call is made.
+
+    Every payload is checked by ``assert_no_benchmark_leak`` before it is
+    sent (or, in replay mode, before the recorded response is read) — this
+    is the single choke point every formalize/scenario/question/repair hop
+    passes through, so it is the one place a held-out gold field or gold
+    string can be caught regardless of which phase or mode triggered the
+    call.
     """
     call_counter[0] += 1
     n = call_counter[0]
+    assert_no_benchmark_leak(user_payload, trace_label=trace_label)
     user_json = json.dumps(user_payload, ensure_ascii=False)
 
     # Combine instructions and payload into one user message —
@@ -5096,6 +5318,7 @@ def _emit_deferred_and_exit(
             "llm_completion_tokens": sum(int(s["completion_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
             "llm_total_tokens": sum(int(s["total_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
             "llm_token_stats_estimated": any(s.get("estimated") for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else False,
+            **_RUN_LEAK_META,
         })
     except Exception as log_exc:  # pragma: no cover - best-effort logging
         warn(f"Failed to log early-abstain run: {log_exc}")
@@ -5118,6 +5341,17 @@ def main() -> None:
                         help="Which answer branch to use for multi-answer items (default: 0)")
     parser.add_argument("--max-chars", type=int, default=MAX_CHARS_DEFAULT,
                         help="Max characters of source document sent to LLM")
+    parser.add_argument(
+        "--evidence-source",
+        choices=list(EVIDENCE_SOURCE_CHOICES),
+        default=EVIDENCE_SOURCE_DOCUMENT,
+        help=(
+            "Phase 1 policy text. 'document' (default) uses the full source "
+            "document — no annotator gold spans. 'oracle-spans' uses ConditionalQA "
+            "evidences (annotator spans that support the answer); this is oracle "
+            "retrieval and is tagged oracle_evidence=true in logs."
+        ),
+    )
     parser.add_argument("--solver-timeout-ms", type=int, default=3_000,
                         help="Z3 solver timeout per claim in milliseconds")
     parser.add_argument("--model", default=None,
@@ -5173,7 +5407,17 @@ def main() -> None:
             "After preprocess formalization, append this run's label→symbol_id "
             "mappings into policy_vocab.json (lazy lexicon growth). Monotonic: "
             "never deletes; creates concepts for novel ids. Opt-in so default "
-            "runs stay reproducible."
+            "runs stay reproducible. Refused on --split dev unless "
+            "--allow-eval-vocab-learn is also set (eval labels must not enter "
+            "the lexicon)."
+        ),
+    )
+    parser.add_argument(
+        "--allow-eval-vocab-learn",
+        action="store_true",
+        help=(
+            "Permit --vocab-learn on --split dev. Off by default because growing "
+            "the lexicon from eval items is train/test leakage."
         ),
     )
     parser.add_argument(
@@ -5194,6 +5438,13 @@ def main() -> None:
     args = parser.parse_args()
 
     apply_cli_overrides(args)
+    vocab_block = vocab_learn_block_reason(
+        vocab_learn=bool(args.vocab_learn),
+        split=args.split,
+        allow_eval_vocab_learn=bool(args.allow_eval_vocab_learn),
+    )
+    if vocab_block:
+        sys.exit(f"ERROR: {vocab_block}")
     replay_dir: Path | None = Path(args.replay_dir) if args.replay_dir else None
     if replay_dir is None:
         _check_env()
@@ -5248,24 +5499,10 @@ def main() -> None:
     answers   = item.get("answers", [])
     evidences = item.get("evidences", [])
 
+    print()
+    print("  GOLD       : held out until scoring (never sent to the LLM)")
     if item.get("not_answerable"):
-        print()
-        print("  ANSWER    : [not answerable from source text]")
-    elif answers:
-        ans_text, conditions = answers[min(args.answer_index, len(answers) - 1)]
-        print()
-        print(f"  ANSWER   : {ans_text}")
-        if conditions:
-            print()
-            print("  CONDITIONS")
-            for cond in conditions:
-                wrap_print(strip_html(cond), indent="    IF: ")
-
-    if evidences:
-        print()
-        print("  EVIDENCE SPANS")
-        for ev in evidences:
-            wrap_print(strip_html(ev), indent="  • ")
+        print("  ANSWERABLE : no (flag held out of the pipeline)")
 
     # ── build provider ─────────────────────────────────────────────────────────
     raw_client: Any = None
@@ -5317,23 +5554,48 @@ def main() -> None:
     # hypothetical multi-item in-process call.
     _LLM_CALL_TIMINGS.clear()
     _LLM_TOKEN_STATS.clear()
+    _HELD_OUT_LEAK_STRINGS.clear()
+    _HELD_OUT_LEAK_STRINGS.extend(
+        collect_held_out_leak_strings(item, args.answer_index)
+    )
 
-    # ── PHASE 1 — Formalize evidence spans → PolicyModule ─────────────────────
-    header("PHASE 1 — Formalize evidence spans → PolicyModule")
+    # ── PHASE 1 — Formalize policy text → PolicyModule ────────────────────────
+    header("PHASE 1 — Formalize policy text → PolicyModule")
 
-    # Use evidence spans from the item — they are the annotator-identified
-    # relevant excerpts, not the full document.  Fall back to the full doc
-    # only when evidences is empty.
-    if evidences:
-        evidence_text = "\n".join(strip_html(ev) for ev in evidences)[: args.max_chars]
-        source_label  = "evidence spans from item"
-    else:
-        raw_contents  = doc_meta.get("contents", [])
-        evidence_text = doc_plain_text(raw_contents)[: args.max_chars]
-        source_label  = "full source document (no evidence spans)"
+    raw_contents = doc_meta.get("contents", [])
+    document_text = doc_plain_text(raw_contents)
+    evidence_text, source_label, oracle_evidence = resolve_evidence_source(
+        evidence_source=args.evidence_source,
+        evidences=evidences,
+        document_text=document_text,
+        max_chars=args.max_chars,
+    )
+    _RUN_LEAK_META.clear()
+    _RUN_LEAK_META.update({
+        "evidence_source": args.evidence_source,
+        "oracle_evidence": oracle_evidence,
+        "gold_shown_to_llm": False,
+        "split": args.split,
+        "vocab_learn": bool(args.vocab_learn),
+    })
+
+    if oracle_evidence:
+        warn(
+            "ORACLE EVIDENCE: Phase 1 is using annotator spans that support "
+            "the gold answer. Results are not comparable to full-document "
+            "ConditionalQA. Tag: oracle_evidence=true"
+        )
+        print()
+        print("  EVIDENCE SPANS (oracle — sent to Phase 1)")
+        for ev in evidences:
+            wrap_print(strip_html(ev), indent="  • ")
 
     if not evidence_text.strip():
-        err("Evidence text is empty — cannot formalize.")
+        err(
+            "Evidence text is empty — cannot formalize. "
+            "With --evidence-source document this means the source document "
+            "was missing; the harness will not fall back to gold spans."
+        )
         sys.exit(1)
 
     # Build a NormalizedDocument from the evidence text so diagnose_policy_unit
@@ -5344,6 +5606,7 @@ def main() -> None:
 
     print()
     field("Source", source_label)
+    field("Oracle evidence", "yes" if oracle_evidence else "no")
     field("Chars",  str(len(evidence_text)))
     field("Formalize mode", args.formalize_mode)
     field("Formalize repair", "yes" if args.formalize_repair else "no")
@@ -6040,6 +6303,7 @@ def main() -> None:
                 "policy_semantic_hash": policy_hash,
                 "llm_call_count": len(_LLM_CALL_TIMINGS),
                 "llm_time_seconds": round(sum(_LLM_CALL_TIMINGS), 3),
+                **_RUN_LEAK_META,
             },
         )
         store.log_run(
@@ -6061,6 +6325,7 @@ def main() -> None:
                 "llm_completion_tokens": sum(int(s["completion_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
                 "llm_total_tokens": sum(int(s["total_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
                 "llm_token_stats_estimated": any(s.get("estimated") for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else False,
+                **_RUN_LEAK_META,
             }
         )
         field("Report", str(report_path))
