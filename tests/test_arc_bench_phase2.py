@@ -325,6 +325,52 @@ def test_filter_vocabulary_falls_back_when_nothing_matches(arc) -> None:
     assert len(filtered["symbols"]) == 1
 
 
+def test_mentions_age_reference_detects_common_phrasings(arc) -> None:
+    for text in (
+        "I am a 17 year old from Kent",
+        "aged 21",
+        "I am 71",
+        "I'm 71",
+        "64-year-old",
+        "turned 65",
+        "turning 18",
+    ):
+        assert arc._mentions_age_reference(text), text
+
+
+def test_mentions_age_reference_does_not_false_positive_on_other_numbers(arc) -> None:
+    for text in (
+        "my postcode is SW1A 1AA",
+        "I earn 21000 a year",
+        "reference number 12345",
+        "",
+    ):
+        assert not arc._mentions_age_reference(text), text
+
+
+def test_filter_vocabulary_keeps_age_symbol_for_a_numeric_age_mention(arc) -> None:
+    """Regression: a scenario stating a bare number ("I am a 17 year old")
+    shares no token with a symbol whose name spells out "age" in words, so
+    the plain lexical-overlap filter silently dropped it before the LLM
+    ever saw it -- a filtering-out bug, not a formalization gap (dev-20).
+    """
+    vocab = {
+        "symbols": [
+            {"symbol_id": "has_reached_state_pension_age", "name": "has reached state pension age", "aliases": []},
+            {"symbol_id": "may_claim_expenses", "name": "may claim expenses", "aliases": []},
+        ],
+        "groups": [],
+        "enums": [],
+        "aliases": [],
+    }
+    filtered = arc._filter_vocabulary_for_text(
+        vocab, "I am a 17 year old from Kent."
+    )
+    sids = {s["symbol_id"] for s in filtered["symbols"]}
+    assert "has_reached_state_pension_age" in sids
+    assert "may_claim_expenses" not in sids
+
+
 # ── Issue 1 (soundness-fix-plan.md): premise-sink guard ───────────────────────
 #
 # dev-26 produced a real false PASS: the premise encoder asserted

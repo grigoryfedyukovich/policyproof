@@ -2280,6 +2280,41 @@ _QUESTION_TOKEN_ALIASES: dict[str, frozenset[str]] = {
 }
 
 
+# General gap in the lexical-overlap filter above (_filter_vocabulary_for_text):
+# a scenario stating a bare age ("I'm 71", "64-year-old") shares no token at
+# all with a symbol whose name spells the concept out in words (e.g. one
+# built around "... age"), because the fact is expressed as a number, not the
+# word itself. That silently drops a symbol the governing rule may actually
+# need before the LLM ever sees the scenario -- a filtering-out bug, not a
+# formalization gap (the symbol can be correctly declared and used upstream
+# and still never reach this stage).
+# No amount of alias-listing fixes this the way _QUESTION_TOKEN_ALIASES does
+# for synonym clusters like cost/fee/charge, since the "alias" here is a
+# number, not a synonym -- so instead of enumerating ages, detect the HABIT
+# of stating one (age N / aged N / N-year(s)-old / first-person "I'm N" /
+# "turned N") and inject the literal token "age" so it can overlap with any
+# symbol whose name contains that word. False positives just keep one extra
+# symbol in front of the LLM (harmless noise); false negatives silently take
+# the symbol away from the LLM entirely -- so this errs toward over-matching.
+_AGE_REFERENCE_PATTERN = re.compile(
+    r"""
+    \baged?\s+\d{1,3}\b                    # "age 21", "aged 21"
+    | \b\d{1,3}\s*-?\s*years?\s*-?\s*old\b # "64-year-old", "71 years old"
+    | \b(?:i'?m|i\s+am)\s+\d{1,3}\b        # "I'm 71", "I am 71"
+    | \bturn(?:ed|ing|s)?\s+\d{1,3}\b      # "turned 65", "turning 18"
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def _mentions_age_reference(text: str) -> bool:
+    """True if `text` states a concrete age via a number rather than the
+    word "age" itself -- see _AGE_REFERENCE_PATTERN for the phrasings
+    covered and why this exists.
+    """
+    return bool(text) and _AGE_REFERENCE_PATTERN.search(text) is not None
+
+
 def _expand_question_tokens(question_text: str) -> frozenset[str]:
     """Content tokens from the question, expanded with light domain aliases."""
     base = set(_label_tokens(question_text))
@@ -2290,6 +2325,8 @@ def _expand_question_tokens(question_text: str) -> frozenset[str]:
     expanded: set[str] = set(base)
     for tok in base:
         expanded |= _QUESTION_TOKEN_ALIASES.get(tok, frozenset())
+    if _mentions_age_reference(question_text):
+        expanded.add("age")
     return frozenset(expanded)
 
 
