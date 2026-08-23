@@ -1626,7 +1626,13 @@ def apply_cli_overrides(args: argparse.Namespace) -> None:
             os.environ["GEMINI_MODEL"] = args.model
         elif provider == "openai":
             os.environ["OPENAI_MODEL"] = args.model
+        elif provider == "ollama":
+            os.environ["OLLAMA_MODEL"] = args.model
         else:
+            # Provider not resolved yet; set all model env keys so from_env
+            # picks the right one after .env / _check_env.
+            os.environ["GEMINI_MODEL"] = args.model
+            os.environ["OPENAI_MODEL"] = args.model
             os.environ["OLLAMA_MODEL"] = args.model
     if args.llm_timeout is not None:
         os.environ["OPENAI_TIMEOUT_SECONDS"] = str(args.llm_timeout)
@@ -1648,7 +1654,8 @@ def print_config(settings: LLMSettings) -> None:
     print()
     field("LLM provider", _provider_display_name(settings))
     field("Model", settings.model)
-    field("API mode", settings.api_mode)
+    if settings.provider != "gemini":
+        field("API mode", settings.api_mode)
     field("LLM timeout", f"{settings.timeout_seconds:g} s")
     if settings.base_url:
         field("Base URL", settings.base_url)
@@ -1847,10 +1854,18 @@ def _raw_call(
     # identical to what you would paste into a fresh model manually.
     combined = f"{system_prompt}\n\nINPUT:\n{user_json}"
 
-    schema_name = getattr(response_schema, "__name__", None) if response_schema else None
+    api_schema = response_schema
+    if hasattr(client, "generate_structured") and response_schema is not None:
+        try:
+            from app.llm.gemini_provider import gemini_api_schema as _gemini_api_schema
+            api_schema = _gemini_api_schema(response_schema)
+        except Exception:
+            api_schema = None
+
+    schema_name = getattr(api_schema, "__name__", None) if api_schema else None
     mode_label = (
         f"schema-constrained ({schema_name})"
-        if response_schema is not None
+        if api_schema is not None
         else "json-object"
     )
 
@@ -1895,7 +1910,7 @@ def _raw_call(
         response = client.generate_structured(
             model=model,
             contents=combined,
-            schema=response_schema,
+            schema=api_schema,
             timeout=timeout,
         )
         content = response.choices[0].message.content or ""
@@ -2973,7 +2988,8 @@ def build_atom_prompt() -> str:
         "    sampling variance flips enables and necessary:",
         '    "All men are mortal." (role=root)',
         '    WRONG:   relation: "necessary"   ← composes to NOT man IMPLIES NOT mortal —',
-        "             affirms the converse, a fallacy the source never states.",
+        "             affirms the converse (i.e. implies only men are mortal), a",
+        "             fallacy the source never states.",
         '    CORRECT: relation: "enables"      ← man IMPLIES mortal, the actual claim.',
         "    Cue: a bare All X are Y is sufficiency, not necessity, even though X is",
         "    loosely \"required\" for Y. Necessity needs its OWN cue in the text.",
@@ -5464,7 +5480,7 @@ def main() -> None:
         )
         from app.dsl.renderer import render_expr, render_rule
         from app.llm.config import LLMConfigurationError, LLMSettings
-        from app.llm.gemini_provider import GeminiRawClient, create_gemini_provider
+        from app.llm.gemini_provider import create_gemini_raw_client
         from app.llm.ollama_provider import create_ollama_provider
         from app.llm.openai_provider import create_openai_provider
         from app.policy_builder.intake import DiagnosticSeverity, diagnose_policy_unit
@@ -5473,7 +5489,8 @@ def main() -> None:
     except ImportError as exc:
         sys.exit(
             f"ERROR: cannot import app modules: {exc}\n"
-            "Make sure you ran: pip install -e '.[llm]' from the repo root."
+            "Install extras from the repo root: pip install -e '.[gemini]' "
+            "(Gemini) or pip install -e '.[llm]' (OpenAI / Ollama)."
         )
 
     # ── load dataset ───────────────────────────────────────────────────────────
@@ -5518,11 +5535,7 @@ def main() -> None:
         try:
             settings = LLMSettings.from_env()
             if settings.provider == "gemini":
-                provider = create_gemini_provider(settings)
-                raw_client = GeminiRawClient(
-                    api_key=settings.api_key_value,
-                    timeout_seconds=settings.timeout_seconds,
-                )
+                raw_client = create_gemini_raw_client(settings)
             elif settings.provider == "openai":
                 provider = create_openai_provider(settings)
                 raw_client = _extract_raw_client(provider)

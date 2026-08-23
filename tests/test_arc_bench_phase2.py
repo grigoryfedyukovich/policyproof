@@ -390,17 +390,21 @@ def test_filter_vocabulary_keeps_age_symbol_for_a_numeric_age_mention(arc) -> No
 
 def test_bare_positive_outcome_sink_ref_is_flagged(arc) -> None:
     expr = {"op": "ref", "symbol_id": "may_help_make_decisions"}
-    assert arc._bare_positive_outcome_sink_refs(expr) == ["may_help_make_decisions"]
+    assert arc._bare_outcome_sink_refs(expr) == ["may_help_make_decisions"]
 
 
-def test_negated_outcome_sink_ref_is_not_flagged(arc) -> None:
+def test_negated_outcome_sink_ref_is_also_flagged(arc) -> None:
+    """Extended by the dev-40 fix: a negated outcome-sink ref is flagged
+    too, not just a bare-positive one -- polarity doesn't change whether
+    the premise is hard-coding an outcome symbol's value with no textual
+    basis, only which verdict direction it can corrupt."""
     expr = {"op": "not", "arg": {"op": "ref", "symbol_id": "may_help_make_decisions"}}
-    assert arc._bare_positive_outcome_sink_refs(expr) == []
+    assert arc._bare_outcome_sink_refs(expr) == ["may_help_make_decisions"]
 
 
 def test_non_sink_symbol_is_not_flagged(arc) -> None:
     expr = {"op": "ref", "symbol_id": "has_consent"}
-    assert arc._bare_positive_outcome_sink_refs(expr) == []
+    assert arc._bare_outcome_sink_refs(expr) == []
 
 
 def test_bare_positive_outcome_sink_found_nested_in_conjunction(arc) -> None:
@@ -411,12 +415,14 @@ def test_bare_positive_outcome_sink_found_nested_in_conjunction(arc) -> None:
             {"op": "ref", "symbol_id": "must_be_mortal"},
         ],
     }
-    assert arc._bare_positive_outcome_sink_refs(expr) == ["must_be_mortal"]
+    assert arc._bare_outcome_sink_refs(expr) == ["must_be_mortal"]
 
 
 def test_dev_15_shape_mixed_negated_and_bare_sink(arc) -> None:
     """Replays dev-15's actual premise shape: a negated fact conjoined with
-    a bare-positive permission sink. Only the bare positive one is caught."""
+    a bare-positive permission sink. Since the dev-40 fix, both polarities
+    are flagged -- `must_not_hand_over` still matches the must_* sink
+    prefix even though it's wrapped in `not` here."""
     expr = {
         "op": "and",
         "args": [
@@ -424,8 +430,9 @@ def test_dev_15_shape_mixed_negated_and_bare_sink(arc) -> None:
             {"op": "ref", "symbol_id": "may_take_child_abroad_over_3_months"},
         ],
     }
-    assert arc._bare_positive_outcome_sink_refs(expr) == [
-        "may_take_child_abroad_over_3_months"
+    assert arc._bare_outcome_sink_refs(expr) == [
+        "must_not_hand_over",
+        "may_take_child_abroad_over_3_months",
     ]
 
 
@@ -453,14 +460,14 @@ def test_strip_only_touches_the_flagged_symbol(arc) -> None:
     }
 
 
-def test_strip_leaves_negated_ref_untouched(arc) -> None:
-    """A not-wrapped ref was never flagged by _bare_positive_outcome_sink_refs
-    in the first place, so stripping must not touch it either -- silently
-    changing a part of the premise the guard never actually found suspect
-    would be a different, unintended transformation."""
+def test_strip_also_neutralizes_negated_ref(arc) -> None:
+    """Mirrors _bare_outcome_sink_refs: a flagged symbol is neutralized
+    regardless of which polarity it was asserted in, since detection flags
+    on presence, not on a specific polarity. The whole not(ref(X)) subtree
+    collapses to vacuous True, not just the inner ref."""
     expr = {"op": "not", "arg": {"op": "ref", "symbol_id": "must_be_mortal"}}
     out = arc._strip_symbols_from_expr(expr, ["must_be_mortal"])
-    assert out == {"op": "not", "arg": {"op": "ref", "symbol_id": "must_be_mortal"}}
+    assert out == {"op": "bool", "bool_value": True}
 
 
 def test_syllo_34_fact_flavored_sink_is_grounded(arc) -> None:
@@ -515,7 +522,7 @@ def test_dev_26_end_to_end_flag_then_strip(arc) -> None:
     }
     scenario = "My mother is unable to manage her finances but I care for her."
     suspects = [
-        sid for sid in arc._bare_positive_outcome_sink_refs(premise)
+        sid for sid in arc._bare_outcome_sink_refs(premise)
         if not arc._premise_sink_grounded_in_scenario(sid, scenario, vocab)
     ]
     assert suspects == ["may_help_make_decisions"]
@@ -529,7 +536,7 @@ def test_syllo_34_end_to_end_never_flagged(arc) -> None:
     vocab = {"symbols": [{"symbol_id": "must_be_mortal", "name": "is mortal", "aliases": []}]}
     scenario = "An entity X is mortal"
     suspects = [
-        sid for sid in arc._bare_positive_outcome_sink_refs(premise)
+        sid for sid in arc._bare_outcome_sink_refs(premise)
         if not arc._premise_sink_grounded_in_scenario(sid, scenario, vocab)
     ]
     assert suspects == []

@@ -68,7 +68,7 @@ class LLMSettings(BaseModel):
     base_url: str | None = None
     api_key_header: str | None = None
     api_mode: Literal["responses", "chat_completions"] = "responses"
-    timeout_seconds: float = Field(default=12.0, gt=0, le=300)
+    timeout_seconds: float = Field(default=180.0, gt=0, le=600)
     max_attempts: int = Field(default=2, ge=1, le=2)
     reasoning_effort: Literal["minimal", "low", "medium", "high"] = "low"
     cache_enabled: bool = True
@@ -108,7 +108,11 @@ class LLMSettings(BaseModel):
             api_mode=_parse_literal_env(
                 "OPENAI_API_MODE", default_api_mode, ("responses", "chat_completions")
             ),
-            timeout_seconds=float(os.getenv("OPENAI_TIMEOUT_SECONDS", "12")),
+            timeout_seconds=float(
+                os.getenv("GEMINI_TIMEOUT_SECONDS")
+                or os.getenv("OPENAI_TIMEOUT_SECONDS")
+                or ("180" if provider in {"gemini", "ollama"} else "12")
+            ),
             max_attempts=int(os.getenv("OPENAI_MAX_ATTEMPTS", "2")),
             reasoning_effort=_parse_literal_env(
                 "OPENAI_REASONING_EFFORT", "low", ("minimal", "low", "medium", "high")

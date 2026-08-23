@@ -72,15 +72,16 @@ spans. `--vocab-learn` is refused on `--split dev` unless
 |--------|-----|-------------|
 | CLI | `--item` | ConditionalQA item ID, e.g. `dev-2` |
 | CLI | `--base` | Path to ConditionalQA `v1_0/` |
-| `.env` | `POLICYPROOF_LLM_PROVIDER` | Must be `ollama` |
-| `.env` | `OLLAMA_MODEL` | e.g. `qwen2.5:14b` |
-| `.env` | `OLLAMA_BASE_URL` | Ollama OpenAI-compat URL |
+| `.env` | `POLICYPROOF_LLM_PROVIDER` | `gemini` \| `ollama` \| `openai` |
+| `.env` | `GEMINI_API_KEY` / `GEMINI_MODEL` | Gemini path |
+| `.env` | `OLLAMA_MODEL` / `OLLAMA_BASE_URL` | Ollama path |
+| `.env` | `OPENAI_API_KEY` / `OPENAI_MODEL` | OpenAI path |
 
 ### Optional overrides
 
 | CLI flag | Meaning | Default |
 |----------|---------|---------|
-| `--model NAME` | Override `OLLAMA_MODEL` | from `.env` |
+| `--model NAME` | Override `GEMINI_MODEL` / `OLLAMA_MODEL` / `OPENAI_MODEL` | from `.env` |
 | `--llm-timeout N` | Override timeout (s) | from `.env` |
 | `--split dev\|train` | Dataset split | `dev` |
 | `--answer-index N` | Multi-answer branch | `0` |
@@ -113,8 +114,8 @@ CLI --model / --llm-timeout
 script defaults              (lowest)
 ```
 
-`_check_env()` requires `POLICYPROOF_LLM_PROVIDER=ollama` (not `openai` /
-`disabled`).
+`_check_env()` requires `POLICYPROOF_LLM_PROVIDER` in `{gemini, ollama, openai}`
+(not `disabled`). Gemini also requires `GEMINI_API_KEY` or `GOOGLE_API_KEY`.
 
 ---
 

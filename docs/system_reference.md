@@ -72,7 +72,7 @@ Early-DEFERRED accounting is intentional: an abstain before formalization must n
 | Mode | Requirements |
 |------|----------------|
 | Kernel unit tests | `pip install -e '.[dev]'` |
-| Live bench | ConditionalQA data + Ollama (or compatible) via `.env` |
+| Live bench | ConditionalQA data + Gemini / Ollama / OpenAI via `.env` |
 | Offline bench | `--replay-dir` with recorded traces |
 
 ## Explicitly removed (0.12)

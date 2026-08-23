@@ -166,7 +166,7 @@ python bench/arc_bench.py \
 --base PATH                 ConditionalQA v1_0/ directory
 --split dev|train           default: dev
 --item ID                   required (e.g. dev-2)
---model NAME                override OLLAMA_MODEL
+--model NAME                override GEMINI_MODEL / OLLAMA_MODEL / OPENAI_MODEL
 --answer-index N            multi-answer branch (default 0)
 --max-chars N               Phase 1 evidence cap (default 10000)
 --evidence-source SRC       document (default) | oracle-spans

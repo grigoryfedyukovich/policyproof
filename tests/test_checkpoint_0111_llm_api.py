@@ -406,3 +406,155 @@ def test_factory_can_use_injected_client_without_importing_sdk() -> None:
         max_output_tokens=10,
     )
     assert result.parsed.value == "ok"
+
+
+def test_gemini_settings_from_env_require_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "POLICYPROOF_LLM_PROVIDER",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GEMINI_MODEL",
+        "OPENAI_TIMEOUT_SECONDS",
+        "GEMINI_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "gemini")
+    with pytest.raises(Exception, match="GEMINI_API_KEY"):
+        LLMSettings.from_env()
+
+
+def test_gemini_settings_from_env_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_TIMEOUT_SECONDS", raising=False)
+    monkeypatch.delenv("GEMINI_TIMEOUT_SECONDS", raising=False)
+    settings = LLMSettings.from_env()
+    assert settings.provider == "gemini"
+    assert settings.model == "gemini-2.5-flash"
+    assert settings.timeout_seconds == 180.0
+    assert settings.api_key_value == "test-key"
+
+
+def test_gemini_api_schema_allowlist() -> None:
+    from app.llm.gemini_provider import gemini_api_schema
+    from app.llm.schemas import AtomEnvelope, AtomListEnvelope, PolicyUnitEnvelope
+
+    assert gemini_api_schema(AtomEnvelope) is AtomEnvelope
+    assert gemini_api_schema(AtomListEnvelope) is AtomListEnvelope
+    assert gemini_api_schema(PolicyUnitEnvelope) is None
+    assert gemini_api_schema(TinyEnvelope) is None
+    assert gemini_api_schema(None) is None
+
+
+def test_gemini_raw_client_prefers_parsed_and_retries() -> None:
+    from app.llm.gemini_provider import GeminiRawClient
+
+    class Boom(Exception):
+        status_code = 429
+
+    class FakeModels:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate_content(self, **kwargs: Any) -> object:
+            self.calls += 1
+            if self.calls == 1:
+                raise Boom("rate limit")
+            return SimpleNamespace(
+                text="",
+                parsed=TinyEnvelope(value="from-parsed"),
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=3,
+                    candidates_token_count=2,
+                    total_token_count=5,
+                ),
+            )
+
+    models = FakeModels()
+    raw = GeminiRawClient(
+        api_key="k",
+        timeout_seconds=30,
+        max_attempts=2,
+        client=SimpleNamespace(models=models),
+        sleep=lambda _: None,
+    )
+    result = raw.generate_structured(
+        model="gemini-2.5-flash",
+        contents="hello",
+        schema=TinyEnvelope,
+        timeout=30,
+    )
+    assert models.calls == 2
+    assert "from-parsed" in result.choices[0].message.content
+    assert result.schema_constrained is False
+
+
+def test_gemini_raw_client_raises_on_safety_block() -> None:
+    from app.llm.gemini_provider import GeminiRawClient
+    from app.llm.provider import ProviderCallError
+
+    class FakeModels:
+        def generate_content(self, **kwargs: Any) -> object:
+            return SimpleNamespace(
+                text="",
+                parsed=None,
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="SAFETY"))],
+                usage_metadata=None,
+            )
+
+    raw = GeminiRawClient(
+        api_key="k",
+        max_attempts=1,
+        client=SimpleNamespace(models=FakeModels()),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(ProviderCallError, match="invalid_model_response"):
+        raw.generate_structured(model="m", contents="x")
+
+
+def test_gemini_factory_rejects_mismatched_provider() -> None:
+    from app.llm.gemini_provider import create_gemini_provider, create_gemini_raw_client
+
+    settings = LLMSettings(provider="openai", api_key="secret", model="test-model")
+    with pytest.raises(Exception, match="provider=gemini"):
+        create_gemini_provider(settings)
+    with pytest.raises(Exception, match="provider=gemini"):
+        create_gemini_raw_client(settings)
+
+
+def test_structured_output_provider_from_env_dispatches_to_gemini(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.llm.gemini_provider import GeminiStructuredProvider
+
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("POLICYPROOF_LLM_CACHE_ENABLED", "false")
+
+    class FakeModels:
+        def generate_content(self, **kwargs: Any) -> object:
+            return SimpleNamespace(
+                text='{"value":"ok"}',
+                parsed=TinyEnvelope(value="ok"),
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                usage_metadata=None,
+            )
+
+    fake = SimpleNamespace(models=FakeModels())
+    monkeypatch.setattr(
+        "app.llm.gemini_provider._make_sdk_client",
+        lambda settings: fake,
+    )
+    provider = create_structured_output_provider_from_env()
+    assert provider is not None
+    assert isinstance(provider, GeminiStructuredProvider)
+    result = provider.generate(
+        schema=TinyEnvelope,
+        system_prompt="p",
+        payload={},
+        max_output_tokens=16,
+    )
+    assert result.parsed.value == "ok"
+    assert result.provider == "gemini"
