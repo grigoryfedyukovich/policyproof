@@ -758,6 +758,122 @@ def test_compose_envelope_from_trees_witness_premise_facts_out_defaults_to_disca
     PolicyUnitEnvelope(**env)
 
 
+def test_compose_envelope_from_trees_node_expr_trace_out_records_internal_nodes() -> None:
+    """node_expr_trace_out (see bench/arc_bench.py's --validate-composition)
+    must record one entry per INTERNAL discourse-tree node -- every point
+    where two or more per-leaf answers were combined into a bigger Expr --
+    keyed the same way as job ids elsewhere so a caller can line a node up
+    with the leaves under it."""
+    text = "If you are aged 18 or over and you have lived in the UK for 12 months, you must register to vote."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    answers: dict[str, dict] = {}
+    for j in jobs:
+        if "aged 18" in j["clause"]:
+            answers[j["id"]] = {
+                "kind": "condition",
+                "condition": {"label": "aged 18 or over", "polarity": "positive", "symbol_id": None, "group": None},
+                "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+            }
+        elif "lived in the UK" in j["clause"]:
+            answers[j["id"]] = {
+                "kind": "condition",
+                "condition": {"label": "lived in the UK for 12 months", "polarity": "positive", "symbol_id": None, "group": None},
+                "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+            }
+        else:
+            answers[j["id"]] = {
+                "kind": "action",
+                "condition": None,
+                "action": {"label": "register to vote", "modality": "must", "symbol_id": None, "group": None},
+                "relation": None, "declarations": [], "expr": None, "unsupported": None,
+            }
+
+    trace: dict[str, dict] = {}
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+        node_expr_trace_out=trace,
+    )
+
+    # One entry for the inner conjunction, one for the outer implication --
+    # exactly the two internal (non-leaf) nodes this tree has.
+    assert set(trace) == {"s0_0", "s0_"}
+    assert trace["s0_0"]["type"] == "conjunction"
+    assert trace["s0_0"]["expr"] == {
+        "op": "and",
+        "args": [ref("has_aged_18_or_over"), ref("has_lived_in_the_uk_for_12_months")],
+    }
+    assert trace["s0_"]["type"] == "implication"
+    assert trace["s0_"]["expr"] == implies(
+        {"op": "and", "args": [ref("has_aged_18_or_over"), ref("has_lived_in_the_uk_for_12_months")]},
+        ref("must_register_to_vote"),
+    )
+    # Every recorded node's "surface" is exactly the span of text it covers --
+    # this is what a caller re-sends to the LLM for independent re-formalization.
+    assert trace["s0_0"]["surface"] == "you are aged 18 or over and you have lived in the UK for 12 months"
+    assert trace["s0_"]["surface"] == text
+    # The recorded expr must be the SAME object the envelope actually used --
+    # not a re-derived, possibly-drifted copy.
+    assert env["rules"][0]["assertion"] == trace["s0_"]["expr"]
+
+
+def test_compose_envelope_from_trees_node_expr_trace_out_skips_leaves() -> None:
+    """A leaf is one atom's own LLM answer, not a combination of anything --
+    there's nothing for a composition validator to check it against, so it
+    must never appear in the trace, only internal (multi-child) nodes."""
+    text = "You must pay the fee."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    assert trees[0].is_leaf()
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "action",
+            "condition": None,
+            "action": {"label": "pay the fee", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    trace: dict[str, dict] = {}
+    compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+        node_expr_trace_out=trace,
+    )
+    assert trace == {}
+
+
+def test_compose_envelope_from_trees_node_expr_trace_out_defaults_to_discarded() -> None:
+    """Same backward-compat guarantee as witness_premise_facts_out: every
+    existing caller that doesn't pass node_expr_trace_out sees no behavior
+    change -- no extra work, no extra key on the envelope, and (unlike
+    witness_premise_facts_out, which still runs its Skolemization logic
+    either way) no per-node bookkeeping happens at all when it's None."""
+    text = "If you are 18 or over, you may vote."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    answers = {
+        jobs[0]["id"]: {
+            "kind": "condition",
+            "condition": {"label": "18 or over", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        jobs[1]["id"]: {
+            "kind": "action",
+            "condition": None,
+            "action": {"label": "vote", "modality": "may", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s1",
+    )
+    assert len(env["rules"]) == 1
+    assert "node_expr_trace" not in env
+    PolicyUnitEnvelope(**env)
+
+
 def test_compose_envelope_from_trees_some_plus_all_proves_darii_syllogism_end_to_end() -> None:
     """Full confirmed-working shape (2026-08-19): "Some licensed engineers
     are inventive problem-solvers. All licensed engineers are

@@ -2924,6 +2924,159 @@ def _raw_formalize_car_monolithic(
     return PolicyUnitEnvelope.model_validate(composed)
 
 
+# ── Composition validation (preprocess mode, --validate-composition) ──────────
+
+def _raw_validate_composition_node(
+    *,
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    node_path: str,
+    node_surface: str,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    run_dir: Path | None,
+    call_counter: list[int],
+    replay_dir: Path | None = None,
+    canonical_condition_id: Any = None,
+    canonical_action_id: Any = None,
+) -> dict[str, Any]:
+    """Independently (re-)formalize one discourse-tree node's full surface
+    text, for comparison against however preprocess mode's bottom-up
+    per-leaf-then-compose pipeline formalized that same span.
+
+    Deliberately reuses the exact CAR_LIST_PROMPT / AtomListEnvelope /
+    compose_envelope_from_atoms path car_monolithic mode already uses (see
+    _raw_formalize_car_monolithic) rather than a bespoke prompt, so a
+    disagreement means something about the *comparison*, not about two
+    independently-invented formalization strategies. canonical_condition_id
+    / canonical_action_id should be the SAME callables the main run passed
+    to compose_envelope_from_trees, so matching English labels land on the
+    same symbol_ids on both sides instead of drifting into incomparable
+    strings that look like a disagreement but aren't.
+
+    Two known characteristics of what this can and can't meaningfully catch,
+    both inherent to the atom-list representation itself, not bugs in this
+    function -- see --validate-composition's own caveat and
+    _raw_formalize_preprocess's "not_comparable" handling at the call site:
+      - A span with no action of its own (most conjunction nodes that only
+        build up an antecedent) can never produce a rule here at all --
+        compose_envelope_from_atoms only emits a rule from a condition+
+        action pair. Reported as not-comparable, not a disagreement.
+      - A span with several conditions and ONE action (e.g. "A and B, must
+        C") may come back as several independent atoms, each its own
+        condition-enables-action rule, which is NOT the same claim as one
+        rule with a conjunctive antecedent (A alone sufficient vs. A-and-B
+        jointly required are genuinely different statements) -- a
+        disagreement here may be surfacing a real strategic difference in
+        how the two formalization paths handle compound antecedents, not
+        necessarily an extraction error in either one. Interpret
+        accordingly rather than assuming the tree-composed side is always
+        the ground truth.
+
+    Returns {"ok": bool, "assertions": list[Expr dict], "error": str|None}.
+    Never raises: this pass is diagnostic (see --validate-composition) and
+    a malformed/unparseable validator response must not take down a run
+    that would otherwise have succeeded -- it's reported via "error"
+    instead, same spirit as the atom-parse-failure fallback a few hundred
+    lines up in _raw_formalize_preprocess.
+    """
+    from app.llm.schemas import AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
+    from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    user_payload = {
+        "text": node_surface,
+        "known_labels": {"conditions": [], "actions": []},
+    }
+    compose_kwargs: dict[str, Any] = {}
+    if canonical_condition_id is not None:
+        compose_kwargs["canonical_condition_id"] = canonical_condition_id
+    if canonical_action_id is not None:
+        compose_kwargs["canonical_action_id"] = canonical_action_id
+
+    try:
+        content = _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=CAR_LIST_PROMPT,
+            user_payload=user_payload,
+            timeout=timeout,
+            trace_label=f"validate_composition_{node_path or 'root'}",
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+            response_schema=AtomListEnvelope,
+        )
+        atom_list = AtomListEnvelope.model_validate_json(content)
+        atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
+        composed = compose_envelope_from_atoms(
+            atoms,
+            proposal_id=proposal_id,
+            document_id=document_id,
+            span_id=span_id,
+            proposer_id="arc_bench_validator",
+            **compose_kwargs,
+        )
+        PolicyUnitEnvelope.model_validate(composed)  # sanity check only; result unused
+    except (MemoryError, RecursionError):
+        raise
+    except Exception as exc:  # noqa: BLE001 -- diagnostic pass, must never take the run down
+        return {"ok": False, "assertions": [], "error": f"{type(exc).__name__}: {exc}"}
+
+    assertions = [
+        r["assertion"] for r in composed.get("rules", [])
+        if isinstance(r, dict) and r.get("assertion")
+    ]
+    return {"ok": True, "assertions": assertions, "error": None}
+
+
+def _fold_assertions_to_expr(assertions: list[dict]) -> dict | None:
+    """AND together zero or more rule assertions into one comparable Expr.
+
+    Every rule's real content lives in "assertion" (guard is always the
+    trivial True in both compose_envelope_from_trees's emit_rule_for and
+    compose_envelope_from_atoms -- see either function), so this is the
+    correct fold: no rules -> None (nothing asserted), one rule -> that
+    assertion as-is, several -> their conjunction, matching how a single
+    discourse-tree node's surface text is "one or more things jointly
+    asserted by this span."
+    """
+    clean = [a for a in assertions if isinstance(a, dict)]
+    if not clean:
+        return None
+    if len(clean) == 1:
+        return clean[0]
+    return {"op": "and", "args": clean}
+
+
+def _compare_composition_exprs(composed: dict | None, validated: dict | None) -> bool:
+    """True if two raw Expr dicts are equivalent up to canonicalize_expr.
+
+    Structural equivalence (commutative reordering, double-negation
+    elimination, comparison-direction normalization, EQ/NE ordering) via
+    the SAME canonicalize_expr/semantic_hash already used elsewhere in this
+    codebase -- not full logical/semantic equivalence (e.g. this will not
+    recognize p_or_q as equivalent to not(not_p_and_not_q)). Two Nones
+    (neither side asserted anything for this node) count as agreeing.
+    """
+    from app.dsl.ast import Expr  # noqa: PLC0415
+    from app.dsl.canonicalize import canonicalize_expr, semantic_hash  # noqa: PLC0415
+
+    if composed is None and validated is None:
+        return True
+    if composed is None or validated is None:
+        return False
+    try:
+        a = canonicalize_expr(Expr.model_validate(composed))
+        b = canonicalize_expr(Expr.model_validate(validated))
+    except Exception:  # noqa: BLE001 -- malformed Expr shape counts as a mismatch, not a crash
+        return False
+    return semantic_hash(a) == semantic_hash(b)
+
+
 def build_atom_prompt() -> str:
     """Prompt: English clause → Condition / Action / Relation (NOT full Expr rules).
 
@@ -4008,6 +4161,7 @@ def _raw_formalize_preprocess(
     vocab_path: Path | None = None,
     vocab_embed: bool = False,
     vocab_learn: bool = False,
+    validate_composition: bool = False,
 ) -> Any:
     """Phase 1 preprocess mode: split → per-clause LLM → compose envelope.
 
@@ -4016,6 +4170,20 @@ def _raw_formalize_preprocess(
     are Y" atoms in this evidence span (see compose_envelope_from_trees),
     for the caller to fold into Phase 2a's premise. Empty for evidence with
     no existential ("some") clauses.
+
+    validate_composition (see --validate-composition): after the normal
+    bottom-up compose, independently reformalize every internal
+    discourse-tree node's own surface text with a separate LLM call and
+    compare against what bottom-up composition produced there. Purely
+    diagnostic -- printed and written to
+    preprocess_composition_validation.json, never changes the returned
+    envelope or the run's verdict. A node whose own surface span carries no
+    action (most conjunction nodes that only build up an antecedent, e.g.
+    "A and B" before a later "then C") reports as not-comparable rather
+    than agree/disagree: the CAR-atom-list path this reuses can only emit a
+    rule from a condition+action pair, so it structurally cannot produce a
+    bare conjunction-of-facts to compare against, regardless of whether the
+    bottom-up composition was right.
     """
     from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
@@ -4250,6 +4418,7 @@ def _raw_formalize_preprocess(
     )
 
     witness_premise_facts: list[dict] = []
+    node_expr_trace: dict[str, dict] = {}
     composed = compose_envelope_from_trees(
         trees=trees,
         answers=answers,
@@ -4264,6 +4433,7 @@ def _raw_formalize_preprocess(
         canonical_attribute_id=_canonical_attribute_id,
         display_name_lookup=_symbol_display_name,
         witness_premise_facts_out=witness_premise_facts,
+        node_expr_trace_out=node_expr_trace if validate_composition else None,
     )
     _normalize_raw(composed)
 
@@ -4272,6 +4442,87 @@ def _raw_formalize_preprocess(
             json.dumps(composed, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+
+    if validate_composition and node_expr_trace:
+        header("Composition validation (bottom-up compose vs. direct re-formalize)")
+        validation_report: list[dict] = []
+        agree_n = 0
+        not_comparable_n = 0
+        for node_id, entry in node_expr_trace.items():
+            result = _raw_validate_composition_node(
+                raw_client=raw_client,
+                model=model,
+                timeout=timeout,
+                node_path=node_id,
+                node_surface=entry["surface"],
+                proposal_id=proposal_id,
+                document_id=document_id,
+                span_id=span_id,
+                run_dir=run_dir,
+                call_counter=call_counter,
+                replay_dir=replay_dir,
+                canonical_condition_id=_canonical_condition_id,
+                canonical_action_id=_canonical_action_id,
+            )
+            validated_expr = (
+                _fold_assertions_to_expr(result["assertions"]) if result["ok"] else None
+            )
+            # A validator call that succeeded but returned zero rules is NOT
+            # a disagreement -- it's expected and structural, not a defect.
+            # compose_envelope_from_atoms (see its own docstring/body) can
+            # only emit a rule from a condition+action pair; a span like
+            # "aged 18 or over and lived in the UK for 12 months" has no
+            # action of its own (the action lives in a sibling node, e.g.
+            # the outer implication's consequent), so the CAR-atom model
+            # this validator reuses has no way to express "just a
+            # conjunction of facts" as a rule at all. That's a limitation
+            # of the atom-list representation, not evidence the bottom-up
+            # composition got anything wrong -- so it's reported as its own
+            # "not comparable" status rather than folded into agree/disagree.
+            not_comparable = (
+                result["ok"] and not result["assertions"] and entry["expr"] is not None
+            )
+            agrees = (
+                _compare_composition_exprs(entry["expr"], validated_expr)
+                if result["ok"] and not not_comparable else False
+            )
+            agree_n += int(agrees)
+            not_comparable_n += int(not_comparable)
+            surface_preview = entry["surface"][:70] + ("…" if len(entry["surface"]) > 70 else "")
+            if not result["ok"]:
+                status = f"⚠ validator error: {result['error']}"
+            elif not_comparable:
+                status = "○ not comparable (no action in this span)"
+            elif agrees:
+                status = "✓ agree"
+            else:
+                status = "✗ DISAGREE"
+            print(f"    [{node_id}] ({entry['type']:12s}) {status}  — {surface_preview!r}")
+            validation_report.append({
+                "node_id": node_id,
+                "type": entry["type"],
+                "surface": entry["surface"],
+                "composed_expr": entry["expr"],
+                "validator_ok": result["ok"],
+                "validator_error": result["error"],
+                "validator_expr": validated_expr,
+                "not_comparable": not_comparable,
+                "agrees": agrees,
+            })
+        print()
+        comparable_n = len(node_expr_trace) - not_comparable_n
+        field(
+            "Composition agreement",
+            f"{agree_n}/{comparable_n} comparable node(s)"
+            f" ({not_comparable_n} not comparable, no action in span)"
+            if comparable_n
+            else f"0/0 comparable node(s) ({not_comparable_n} not comparable, no action in span)",
+        )
+        if run_dir is not None:
+            (run_dir / "preprocess_composition_validation.json").write_text(
+                json.dumps(validation_report, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
 
     content = json.dumps(composed, ensure_ascii=False)
     try:
@@ -5400,6 +5651,28 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--validate-composition",
+        action="store_true",
+        help=(
+            "preprocess mode only. For every internal discourse-tree node (every "
+            "point where two or more per-clause LLM answers were combined into a "
+            "bigger Expr — a conjunction, an if/then, an exception, ...), ALSO "
+            "independently reformalize that node's full surface text with a "
+            "separate LLM call and compare the two. Diagnostic only: disagreements "
+            "are printed and written to preprocess_composition_validation.json in "
+            "the trace dir, but do NOT change the run's verdict. Adds one extra "
+            "LLM call per internal node on top of preprocess mode's existing "
+            "one-call-per-leaf cost — expect roughly double the Phase 1 call count "
+            "on a typical multi-clause item. Note: a node whose own span has no "
+            "action (most antecedent-building conjunctions, e.g. 'A and B' before "
+            "the 'then C') reports as not-comparable, not agree/disagree — the "
+            "CAR-atom model this reuses can't express a bare fact-conjunction as "
+            "a rule, so there's nothing there to actually compare. Also note a "
+            "multi-condition, single-action span may legitimately disagree even "
+            "when both sides are defensible — see _raw_validate_composition_node."
+        ),
+    )
+    parser.add_argument(
         "--vocab",
         default=None,
         help=(
@@ -5461,6 +5734,12 @@ def main() -> None:
     )
     if vocab_block:
         sys.exit(f"ERROR: {vocab_block}")
+    if args.validate_composition and args.formalize_mode != "preprocess":
+        warn(
+            "--validate-composition only applies to --formalize-mode preprocess "
+            "(nothing to bottom-up-validate against in monolithic/car_monolithic, "
+            "which never build a discourse tree) — ignoring it for this run."
+        )
     replay_dir: Path | None = Path(args.replay_dir) if args.replay_dir else None
     if replay_dir is None:
         _check_env()
@@ -5650,6 +5929,7 @@ def main() -> None:
                 vocab_path=Path(args.vocab) if args.vocab else None,
                 vocab_embed=bool(args.vocab_embed),
                 vocab_learn=bool(args.vocab_learn),
+                validate_composition=bool(args.validate_composition),
             )
         elif args.formalize_mode == "car_monolithic":
             print("  CAR-monolithic mode: whole evidence text → one LLM call for CAR atoms → compose …")

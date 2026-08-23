@@ -618,6 +618,7 @@ def compose_envelope_from_trees(
     canonical_attribute_id: Callable[[str], str] = default_attribute_id,
     display_name_lookup: Callable[[str], str | None] | None = None,
     witness_premise_facts_out: list[dict] | None = None,
+    node_expr_trace_out: dict[str, dict] | None = None,
 ) -> dict[str, Any]:
     """Assemble PolicyUnitEnvelope from CAR atoms + discourse tree.
 
@@ -640,6 +641,19 @@ def compose_envelope_from_trees(
     there, even an empty list, breaks that pattern. Left None (the
     default), witness facts are silently discarded -- existing callers see
     no behavior change.
+
+    node_expr_trace_out: optional output dict, same non-invasive pattern as
+    witness_premise_facts_out. If provided, every INTERNAL (non-leaf) node
+    gather_expr successfully composes a non-None Expr for gets recorded as
+    node_expr_trace_out[f"s{t_idx}_{path}"] = {"surface", "type", "path",
+    "expr"} -- one entry per discourse-tree combination step (implication,
+    exception, conjunction, disjunction, ...), keyed the same way as the
+    "s{t_idx}_{path}" job ids used elsewhere so a caller can line a node up
+    with its leaves' job ids. Leaves are never recorded here (there is
+    nothing to validate a leaf's own atom call against -- see
+    bench/arc_bench.py's composition-validation pass, which is the
+    consumer this exists for). Left None (the default), no extra work is
+    done and existing callers see no behavior change.
     """
     witness_premise_facts: list[dict] = (
         witness_premise_facts_out if witness_premise_facts_out is not None else []
@@ -820,6 +834,28 @@ def compose_envelope_from_trees(
         return None
 
     def gather_expr(t_idx: int, node: Any, path: str, role_hint: str = "root") -> dict | None:
+        """Thin recording wrapper around _gather_expr_compose.
+
+        Kept separate from the actual composition logic so that logic stays
+        exactly as it was (byte-for-byte, same recursive self-calls to this
+        wrapper) and the only new behavior is: when node_expr_trace_out was
+        passed in, remember what every internal node composed to, keyed the
+        same way as job ids elsewhere ("s{t_idx}_{path}"). Leaves are
+        skipped -- they're a single atom's own LLM answer, not a
+        combination of anything, so there's nothing for a composition
+        validator to check them against.
+        """
+        result = _gather_expr_compose(t_idx, node, path, role_hint)
+        if node_expr_trace_out is not None and not node.is_leaf() and result is not None:
+            node_expr_trace_out[f"s{t_idx}_{path}"] = {
+                "surface": node.surface,
+                "type": node.type,
+                "path": path,
+                "expr": result,
+            }
+        return result
+
+    def _gather_expr_compose(t_idx: int, node: Any, path: str, role_hint: str = "root") -> dict | None:
         if node.is_leaf():
             ans = leaf_answer(t_idx, path)
             jid = f"s{t_idx}_{path}"

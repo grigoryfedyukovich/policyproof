@@ -1,0 +1,286 @@
+"""--validate-composition tests for bench/arc_bench.py.
+
+Covers the composition-validation feature: for every internal
+discourse-tree node preprocess mode combines two or more per-clause LLM
+answers into, independently re-formalize that node's own surface text with
+a *separate* LLM call (reusing the same CAR_LIST_PROMPT / AtomListEnvelope
+/ compose_envelope_from_atoms path car_monolithic mode already uses) and
+compare the two -- purely diagnostic, never changes the run's verdict.
+
+  - _fold_assertions_to_expr: AND together zero-or-more rule assertions
+    into one comparable Expr                                    [pure]
+  - _compare_composition_exprs: structural equivalence via the existing
+    canonicalize_expr/semantic_hash machinery                   [pydantic]
+  - _raw_validate_composition_node: the LLM half, mocked here via a fake
+    arc._raw_call so no network/pydantic model instantiation of the real
+    google-genai/openai clients is needed                       [pydantic]
+
+The three functions above all need a live pydantic + app.* import chain
+(AtomListEnvelope, PolicyUnitEnvelope, Expr, canonicalize_expr) that this
+sandbox may not have -- see the corresponding tests in
+tests/test_relation_rules.py for the pydantic-free half of this feature
+(compose_envelope_from_trees's node_expr_trace_out, which needs no pydantic
+at all since discourse.py/relation_rules.py work on raw dicts). Re-running
+this file (or `--validate-composition --replay-dir` against a hand-authored
+replay fixture) somewhere with the full dependency set installed is the
+real end-to-end verification.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_BACKEND = _REPO_ROOT / "backend"
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+
+def _load_arc_bench():
+    spec = importlib.util.spec_from_file_location(
+        "arc_bench", _REPO_ROOT / "bench" / "arc_bench.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def arc():
+    return _load_arc_bench()
+
+
+def _fake_raw_call(atom_list_json: str):
+    """Stand in for arc._raw_call: hands back one canned AtomListEnvelope
+    JSON body regardless of what was asked, bumping call_counter like the
+    real thing does. No network, no replay_dir file needed."""
+    def _fake(raw_client, *, model, system_prompt, user_payload, timeout,
+              trace_label, run_dir=None, call_counter=None, replay_dir=None,
+              response_schema=None, **_ignored):
+        if call_counter is not None:
+            call_counter[0] += 1
+        return atom_list_json
+    return _fake
+
+
+# ── _fold_assertions_to_expr ───────────────────────────────────────────────
+
+def test_fold_assertions_to_expr_empty_list_is_none(arc) -> None:
+    assert arc._fold_assertions_to_expr([]) is None
+
+
+def test_fold_assertions_to_expr_single_assertion_passes_through(arc) -> None:
+    a = {"op": "ref", "symbol_id": "x"}
+    assert arc._fold_assertions_to_expr([a]) == a
+
+
+def test_fold_assertions_to_expr_multiple_assertions_are_anded(arc) -> None:
+    a = {"op": "ref", "symbol_id": "x"}
+    b = {"op": "ref", "symbol_id": "y"}
+    assert arc._fold_assertions_to_expr([a, b]) == {"op": "and", "args": [a, b]}
+
+
+def test_fold_assertions_to_expr_ignores_non_dict_entries(arc) -> None:
+    """compose_envelope_from_atoms should never actually produce a
+    non-dict rule assertion, but this fold is a diagnostic-pass building
+    block -- malformed input degrading gracefully rather than crashing the
+    whole validation pass matters more here than it would in production
+    composition code."""
+    a = {"op": "ref", "symbol_id": "x"}
+    assert arc._fold_assertions_to_expr([a, None, "not a dict"]) == a  # type: ignore[list-item]
+
+
+# ── _compare_composition_exprs ─────────────────────────────────────────────
+
+def test_compare_composition_exprs_both_none_agree(arc) -> None:
+    """Neither side asserted anything for this node -- that's agreement,
+    not a mismatch (e.g. an atom-only 'kind: procedure' node)."""
+    assert arc._compare_composition_exprs(None, None) is True
+
+
+def test_compare_composition_exprs_one_sided_none_disagrees(arc) -> None:
+    a = {"op": "ref", "symbol_id": "x"}
+    assert arc._compare_composition_exprs(a, None) is False
+    assert arc._compare_composition_exprs(None, a) is False
+
+
+def test_compare_composition_exprs_identical_exprs_agree(arc) -> None:
+    a = {"op": "ref", "symbol_id": "aged_18_or_over"}
+    b = {"op": "ref", "symbol_id": "aged_18_or_over"}
+    assert arc._compare_composition_exprs(a, b) is True
+
+
+def test_compare_composition_exprs_commutative_reorder_still_agrees(arc) -> None:
+    """canonicalize_expr sorts commutative (and/or) args by hash -- 'x and
+    y' vs 'y and x' must compare equal, since arg order is exactly the
+    kind of harmless variance a fresh, independent LLM call could
+    introduce without it being a real disagreement."""
+    a = {"op": "and", "args": [{"op": "ref", "symbol_id": "x"}, {"op": "ref", "symbol_id": "y"}]}
+    b = {"op": "and", "args": [{"op": "ref", "symbol_id": "y"}, {"op": "ref", "symbol_id": "x"}]}
+    assert arc._compare_composition_exprs(a, b) is True
+
+
+def test_compare_composition_exprs_different_symbol_disagrees(arc) -> None:
+    a = {"op": "ref", "symbol_id": "may_vote"}
+    b = {"op": "ref", "symbol_id": "may_apply_for_a_passport"}
+    assert arc._compare_composition_exprs(a, b) is False
+
+
+def test_compare_composition_exprs_malformed_expr_is_a_mismatch_not_a_crash(arc) -> None:
+    """An Expr shape neither Pydantic model can validate must count as a
+    disagreement, never raise -- this whole pass is diagnostic and must
+    not be able to take an otherwise-successful run down."""
+    a = {"op": "ref", "symbol_id": "x"}
+    bad = {"op": "not_a_real_expr_op"}
+    assert arc._compare_composition_exprs(a, bad) is False
+    assert arc._compare_composition_exprs(bad, a) is False
+
+
+# ── _raw_validate_composition_node ─────────────────────────────────────────
+# Fixture scenario throughout: "If you are 18 or over, you may vote." --
+# gather_expr composes this (see the matching test in test_relation_rules.py)
+# to implies(ref("has_18_or_over"), ref("may_vote")). Deliberately a single
+# condition + single consequent action, not a multi-condition antecedent --
+# see _raw_validate_composition_node's own docstring for why a compound
+# antecedent's atom-list re-formalization isn't guaranteed to agree even
+# when both sides are defensible, which would make it a poor fixture for
+# pinning down exact expected behavior here.
+
+def test_validate_composition_node_agrees_with_matching_reformalization(arc, monkeypatch) -> None:
+    atom_list_json = json.dumps({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"label": "18 or over", "polarity": "positive", "group": None},
+            "action": {"label": "vote", "modality": "may", "group": None},
+            "relation": "enables",
+            "unsupported": None,
+        }],
+    })
+    monkeypatch.setattr(arc, "_raw_call", _fake_raw_call(atom_list_json))
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is True
+    assert result["error"] is None
+
+    composed_expr = {
+        "op": "implies",
+        "antecedent": {"op": "ref", "symbol_id": "has_18_or_over"},
+        "consequent": {"op": "ref", "symbol_id": "may_vote"},
+    }
+    validated_expr = arc._fold_assertions_to_expr(result["assertions"])
+    assert arc._compare_composition_exprs(composed_expr, validated_expr) is True
+
+
+def test_validate_composition_node_disagrees_on_a_different_consequent(arc, monkeypatch) -> None:
+    """Same antecedent, but the validator's independent call landed on a
+    different action -- a real, meaningful disagreement that
+    _compare_composition_exprs must not paper over."""
+    atom_list_json = json.dumps({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"label": "18 or over", "polarity": "positive", "group": None},
+            "action": {"label": "apply for a passport", "modality": "may", "group": None},
+            "relation": "enables",
+            "unsupported": None,
+        }],
+    })
+    monkeypatch.setattr(arc, "_raw_call", _fake_raw_call(atom_list_json))
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is True
+
+    composed_expr = {
+        "op": "implies",
+        "antecedent": {"op": "ref", "symbol_id": "has_18_or_over"},
+        "consequent": {"op": "ref", "symbol_id": "may_vote"},
+    }
+    validated_expr = arc._fold_assertions_to_expr(result["assertions"])
+    assert arc._compare_composition_exprs(composed_expr, validated_expr) is False
+
+
+def test_validate_composition_node_no_action_in_span_yields_no_assertions(arc, monkeypatch) -> None:
+    """The atom-list path can only emit a rule from a condition+action
+    pair (see compose_envelope_from_atoms) -- a span with just a bare
+    condition and no action produces zero rules, not an error. This is the
+    "not_comparable" case _raw_formalize_preprocess's call site checks for
+    before ever calling _compare_composition_exprs."""
+    atom_list_json = json.dumps({
+        "atoms": [{
+            "kind": "condition",
+            "condition": {"label": "aged 18 or over", "polarity": "positive", "group": None},
+            "action": None,
+            "relation": None,
+            "unsupported": None,
+        }],
+    })
+    monkeypatch.setattr(arc, "_raw_call", _fake_raw_call(atom_list_json))
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_0", node_surface="you are aged 18 or over",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is True
+    assert result["error"] is None
+    assert result["assertions"] == []
+
+
+def test_validate_composition_node_malformed_response_reports_error_not_crash(arc, monkeypatch) -> None:
+    """A validator response that isn't even valid JSON, or doesn't match
+    AtomListEnvelope's schema, must come back as {"ok": False, "error":
+    ...} -- never raise. This pass must not be able to take down a run
+    that would otherwise have succeeded."""
+    monkeypatch.setattr(arc, "_raw_call", _fake_raw_call("this is not json"))
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is False
+    assert result["assertions"] == []
+    assert result["error"]
+
+
+def test_validate_composition_node_never_receives_gold(arc, monkeypatch) -> None:
+    """The validator payload is just {"text": node_surface, "known_labels":
+    ...} -- document text, never gold. Confirms it isn't accidentally
+    exempt from (or, worse, silently defeating) assert_no_benchmark_leak,
+    which every _raw_call payload passes through."""
+    seen_payloads: list[dict] = []
+
+    def _capturing_fake(raw_client, *, model, system_prompt, user_payload,
+                         timeout, trace_label, run_dir=None, call_counter=None,
+                         replay_dir=None, response_schema=None, **_ignored):
+        seen_payloads.append(user_payload)
+        if call_counter is not None:
+            call_counter[0] += 1
+        return json.dumps({"atoms": []})
+
+    monkeypatch.setattr(arc, "_raw_call", _capturing_fake)
+    arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert len(seen_payloads) == 1
+    assert set(seen_payloads[0]) == {"text", "known_labels"}
+    assert seen_payloads[0]["text"] == "If you are 18 or over, you may vote."
