@@ -259,6 +259,101 @@ def test_validate_composition_node_malformed_response_reports_error_not_crash(ar
     assert result["error"]
 
 
+def test_validate_composition_node_repairs_the_flattened_shape_from_real_runs(arc, monkeypatch) -> None:
+    """The exact malformed shape observed live in dev-0/dev-1 (19/19 and
+    27/27 nodes respectively): condition/action fields flattened onto the
+    atom's top level instead of nested under "condition"/"action". First
+    call fails AtomListEnvelope validation; the repair retry (with
+    build_atom_list_repair_prompt, which shows this exact wrong-vs-right
+    shape) gets one attempt to fix it before this counts as a real
+    validator error."""
+    first_response = json.dumps({
+        "atoms": [{
+            "label": "18 or over",
+            "modality": "may",
+            "type": "action",
+        }],
+    })
+    repaired_response = json.dumps({
+        "atoms": [{
+            "kind": "action",
+            "condition": None,
+            "action": {"label": "18 or over", "modality": "may", "group": None},
+            "relation": None,
+            "unsupported": None,
+        }],
+    })
+    calls: list[str] = []
+
+    def _sequenced_fake(raw_client, *, model, system_prompt, user_payload,
+                         timeout, trace_label, run_dir=None, call_counter=None,
+                         replay_dir=None, response_schema=None, **_ignored):
+        calls.append(trace_label)
+        if call_counter is not None:
+            call_counter[0] += 1
+        return repaired_response if "repair" in trace_label else first_response
+
+    monkeypatch.setattr(arc, "_raw_call", _sequenced_fake)
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is True
+    assert result["repaired"] is True
+    assert result["error"] is None
+    assert len(result["assertions"]) == 1
+    # Both the original attempt and the repair retry must actually have
+    # been made -- not e.g. the repair prompt on the first call by mistake.
+    assert calls == ["validate_composition_s0_", "validate_composition_repair_s0_"]
+
+
+def test_validate_composition_node_reports_error_when_repair_also_fails(arc, monkeypatch) -> None:
+    """Both the original response AND the repair retry are malformed --
+    must report ok=False with repaired=False (the repair was attempted but
+    didn't rescue it), never raise."""
+    monkeypatch.setattr(arc, "_raw_call", _fake_raw_call("still not json, even after repair"))
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is False
+    assert result["repaired"] is False
+    assert result["assertions"] == []
+    assert result["error"]
+
+
+def test_validate_composition_node_clean_first_try_reports_repaired_false(arc, monkeypatch) -> None:
+    """A response that validates on the first try must report
+    repaired=False -- the repair retry was never needed, and the caller
+    (see _raw_formalize_preprocess's "needed the repair retry" summary
+    line) needs to be able to tell that apart from a rescued failure."""
+    atom_list_json = json.dumps({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"label": "18 or over", "polarity": "positive", "group": None},
+            "action": {"label": "vote", "modality": "may", "group": None},
+            "relation": "enables",
+            "unsupported": None,
+        }],
+    })
+    monkeypatch.setattr(arc, "_raw_call", _fake_raw_call(atom_list_json))
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is True
+    assert result["repaired"] is False
+
+
 def test_validate_composition_node_never_receives_gold(arc, monkeypatch) -> None:
     """The validator payload is just {"text": node_surface, "known_labels":
     ...} -- document text, never gold. Confirms it isn't accidentally

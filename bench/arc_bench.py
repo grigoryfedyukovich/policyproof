@@ -2975,12 +2975,19 @@ def _raw_validate_composition_node(
         accordingly rather than assuming the tree-composed side is always
         the ground truth.
 
-    Returns {"ok": bool, "assertions": list[Expr dict], "error": str|None}.
-    Never raises: this pass is diagnostic (see --validate-composition) and
-    a malformed/unparseable validator response must not take down a run
-    that would otherwise have succeeded -- it's reported via "error"
-    instead, same spirit as the atom-parse-failure fallback a few hundred
-    lines up in _raw_formalize_preprocess.
+    Returns {"ok": bool, "assertions": list[Expr dict], "error": str|None,
+    "repaired": bool}. "repaired" is True only when the first AtomListEnvelope
+    response failed schema validation and a single repair retry (see
+    build_atom_list_repair_prompt) fixed it -- distinct from "ok": True,
+    "repaired": False (clean first try) so a caller/trace file can tell
+    "worked first time" apart from "needed a second call to work at all",
+    which matters for judging how much this feature actually costs in
+    practice. Never raises: this pass is diagnostic (see
+    --validate-composition) and a malformed/unparseable validator response
+    -- even after the repair retry -- must not take down a run that would
+    otherwise have succeeded; it's reported via "error" instead, same
+    spirit as the atom-parse-failure fallback a few hundred lines up in
+    _raw_formalize_preprocess.
     """
     from app.llm.schemas import AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
     from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
@@ -2997,6 +3004,7 @@ def _raw_validate_composition_node(
     if canonical_action_id is not None:
         compose_kwargs["canonical_action_id"] = canonical_action_id
 
+    repaired = False
     try:
         content = _raw_call(
             raw_client,
@@ -3010,7 +3018,48 @@ def _raw_validate_composition_node(
             replay_dir=replay_dir,
             response_schema=AtomListEnvelope,
         )
-        atom_list = AtomListEnvelope.model_validate_json(content)
+        try:
+            atom_list = AtomListEnvelope.model_validate_json(content)
+        except ValidationError as first_exc:
+            # Single repair retry -- mirrors the Phase 2a scenario-encoding
+            # repair fallback (see build_phase2_repair_prompt's call site)
+            # in shape, but with a purpose-built prompt: see
+            # build_atom_list_repair_prompt's docstring for why (this is a
+            # narrow, well-characterized shape mistake, not open-ended
+            # content repair). candidate_atoms falls back to the raw
+            # string when content wasn't even valid JSON, so the repair
+            # call still sees exactly what the model actually said rather
+            # than nothing.
+            try:
+                candidate_atoms = json.loads(content)
+            except json.JSONDecodeError:
+                candidate_atoms = content
+            repair_payload = {
+                "original_text": node_surface,
+                "candidate_atoms": candidate_atoms,
+                # first_exc.json() (pydantic's own JSON-safe error
+                # serialization), NOT first_exc.errors() directly -- the
+                # latter can embed a non-JSON-serializable ValueError in
+                # ctx.error for a custom-validator-raised error, which
+                # would crash THIS repair pass before the repair LLM call
+                # ever went out (confirmed live, dev-14 -- see the
+                # identical comment at the Phase 2a repair call site).
+                "validation_error": json.loads(first_exc.json()),
+            }
+            repair_content = _raw_call(
+                raw_client,
+                model=model,
+                system_prompt=build_atom_list_repair_prompt(),
+                user_payload=repair_payload,
+                timeout=timeout,
+                trace_label=f"validate_composition_repair_{node_path or 'root'}",
+                run_dir=run_dir,
+                call_counter=call_counter,
+                replay_dir=replay_dir,
+                response_schema=AtomListEnvelope,
+            )
+            atom_list = AtomListEnvelope.model_validate_json(repair_content)
+            repaired = True
         atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
         composed = compose_envelope_from_atoms(
             atoms,
@@ -3024,13 +3073,13 @@ def _raw_validate_composition_node(
     except (MemoryError, RecursionError):
         raise
     except Exception as exc:  # noqa: BLE001 -- diagnostic pass, must never take the run down
-        return {"ok": False, "assertions": [], "error": f"{type(exc).__name__}: {exc}"}
+        return {"ok": False, "assertions": [], "error": f"{type(exc).__name__}: {exc}", "repaired": repaired}
 
     assertions = [
         r["assertion"] for r in composed.get("rules", [])
         if isinstance(r, dict) and r.get("assertion")
     ]
-    return {"ok": True, "assertions": assertions, "error": None}
+    return {"ok": True, "assertions": assertions, "error": None, "repaired": repaired}
 
 
 def _fold_assertions_to_expr(assertions: list[dict]) -> dict | None:
@@ -3242,6 +3291,62 @@ def build_atom_prompt() -> str:
         "  • No Expr, no declarations, no symbol_id, no implies nodes.",
         "  • Return ONLY the JSON object.",
     ])
+def build_atom_list_repair_prompt() -> str:
+    """Repair pass for a malformed AtomListEnvelope response.
+
+    Purpose-built rather than reusing build_repair_prompt() /
+    build_phase2_repair_prompt(): those are about PolicyUnitEnvelope /
+    premise-envelope *content* (missing rules, inverted polarities, dropped
+    exceptions -- symbol_ids and Rule/Expr concepts that don't exist at the
+    atom-list stage). What actually goes wrong here is narrower and, per
+    two independent live runs (dev-0, dev-1: 19/19 and 27/27 atom-list
+    calls all failed schema validation this way), remarkably consistent:
+    the model flattens each atom's condition/action into top-level keys
+    (observed shapes include {"label", "modality", "type": "action"} and
+    {"label", "polarity", "type": "condition", "relation": {"verb":...,
+    "action_label":...}}) instead of nesting them under "condition"/
+    "action" as AtomEnvelope requires. So this prompt shows the exact
+    wrong-vs-right shape rather than describing the fix abstractly.
+    """
+    return "\n".join([
+        "You are a JSON-shape repairer for one CAR (condition/action/relation)",
+        "atom list. You receive:",
+        "  1. original_text — the source policy text this list was extracted from",
+        "  2. candidate_atoms — a JSON value that FAILED to validate as an",
+        "     AtomListEnvelope (a JSON object: {\"atoms\": [...]})",
+        "  3. validation_error — exactly what's wrong with candidate_atoms",
+        "",
+        "The most common mistake, by far: putting a condition's or action's own",
+        "fields directly on the atom instead of nesting them under \"condition\" /",
+        "\"action\". For example, this shape is WRONG:",
+        '  {"label": "18 or over", "modality": "may", "type": "action"}',
+        "The CORRECT shape nests it:",
+        '  {"kind": "action", "condition": null,',
+        '   "action": {"label": "18 or over", "modality": "may", "group": null},',
+        '   "relation": null, "unsupported": null}',
+        "Every atom in the repaired list needs exactly these five top-level keys:",
+        '  "kind" ("condition"|"action"|"procedure"|"mixed"),',
+        '  "condition" (null, or {"label", "polarity", "group"}),',
+        '  "action" (null, or {"label", "modality", "group"}),',
+        '  "relation" (null, or one of "necessary"|"enables"|"prohibits"|',
+        '    "alternative"|"exception"|"obligation"),',
+        '  "unsupported" (null, or {"text", "reason"}).',
+        "No other keys are permitted anywhere in an atom (extra=\"forbid\") --",
+        "delete any stray top-level field once its value has been moved into",
+        "the right nested slot.",
+        "",
+        "Preserve every atom's actual condition/action/relation content exactly",
+        "as candidate_atoms intended it — this is a SHAPE repair, not a content",
+        "rewrite. Do not add, remove, or reinterpret atoms; do not invent",
+        "content absent from original_text.",
+        "",
+        "Return ONLY a valid AtomListEnvelope JSON object — no prose, no markdown.",
+        "",
+        "INPUT is a JSON object with keys original_text, candidate_atoms, and",
+        "validation_error.",
+    ])
+
+
 def build_repair_prompt() -> str:
     """Optional Phase-1 repair: original paragraph + candidate PolicyUnitEnvelope → fixed envelope."""
     return "\n".join([
@@ -4448,6 +4553,7 @@ def _raw_formalize_preprocess(
         validation_report: list[dict] = []
         agree_n = 0
         not_comparable_n = 0
+        repaired_n = 0
         for node_id, entry in node_expr_trace.items():
             result = _raw_validate_composition_node(
                 raw_client=raw_client,
@@ -4488,15 +4594,17 @@ def _raw_formalize_preprocess(
             )
             agree_n += int(agrees)
             not_comparable_n += int(not_comparable)
+            repaired_n += int(result.get("repaired", False))
             surface_preview = entry["surface"][:70] + ("…" if len(entry["surface"]) > 70 else "")
+            repaired_tag = " [repaired]" if result.get("repaired") else ""
             if not result["ok"]:
-                status = f"⚠ validator error: {result['error']}"
+                status = f"⚠ validator error{repaired_tag}: {result['error']}"
             elif not_comparable:
-                status = "○ not comparable (no action in this span)"
+                status = f"○ not comparable{repaired_tag} (no action in this span)"
             elif agrees:
-                status = "✓ agree"
+                status = f"✓ agree{repaired_tag}"
             else:
-                status = "✗ DISAGREE"
+                status = f"✗ DISAGREE{repaired_tag}"
             print(f"    [{node_id}] ({entry['type']:12s}) {status}  — {surface_preview!r}")
             validation_report.append({
                 "node_id": node_id,
@@ -4505,6 +4613,7 @@ def _raw_formalize_preprocess(
                 "composed_expr": entry["expr"],
                 "validator_ok": result["ok"],
                 "validator_error": result["error"],
+                "validator_repaired": result.get("repaired", False),
                 "validator_expr": validated_expr,
                 "not_comparable": not_comparable,
                 "agrees": agrees,
@@ -4517,6 +4626,10 @@ def _raw_formalize_preprocess(
             f" ({not_comparable_n} not comparable, no action in span)"
             if comparable_n
             else f"0/0 comparable node(s) ({not_comparable_n} not comparable, no action in span)",
+        )
+        field(
+            "Validator repair retries",
+            f"{repaired_n}/{len(node_expr_trace)} node(s) needed the schema-repair retry to parse at all",
         )
         if run_dir is not None:
             (run_dir / "preprocess_composition_validation.json").write_text(
@@ -5660,10 +5773,14 @@ def main() -> None:
             "independently reformalize that node's full surface text with a "
             "separate LLM call and compare the two. Diagnostic only: disagreements "
             "are printed and written to preprocess_composition_validation.json in "
-            "the trace dir, but do NOT change the run's verdict. Adds one extra "
-            "LLM call per internal node on top of preprocess mode's existing "
-            "one-call-per-leaf cost — expect roughly double the Phase 1 call count "
-            "on a typical multi-clause item. Note: a node whose own span has no "
+            "the trace dir, but do NOT change the run's verdict. A malformed first "
+            "response gets ONE schema-repair retry (see "
+            "build_atom_list_repair_prompt) before being reported as a validator "
+            "error — so budget one extra LLM call per internal node in the common "
+            "case, up to two per node if repairs are needed; "
+            "preprocess_composition_validation.json and the printed summary both "
+            "report how many nodes actually needed the repair retry to parse at "
+            "all. Note: a node whose own span has no "
             "action (most antecedent-building conjunctions, e.g. 'A and B' before "
             "the 'then C') reports as not-comparable, not agree/disagree — the "
             "CAR-atom model this reuses can't express a bare fact-conjunction as "
