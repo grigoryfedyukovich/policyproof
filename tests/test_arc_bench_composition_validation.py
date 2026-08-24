@@ -9,6 +9,9 @@ compare the two -- purely diagnostic, never changes the run's verdict.
 
   - _fold_assertions_to_expr: AND together zero-or-more rule assertions
     into one comparable Expr                                    [pure]
+  - _should_validate_composition_node / _composition_node_status: the
+    skip-compound-spans / classify-the-result pure logic factored out of
+    _raw_formalize_preprocess's validation loop                 [pure]
   - _compare_composition_exprs: structural equivalence via the existing
     canonicalize_expr/semantic_hash machinery                   [pydantic]
   - _raw_validate_composition_node: the LLM half, mocked here via a fake
@@ -66,6 +69,48 @@ def _fake_raw_call(atom_list_json: str):
             call_counter[0] += 1
         return atom_list_json
     return _fake
+
+
+# ── _should_validate_composition_node / _composition_node_status ──────────
+# Pure classification helpers -- no pydantic, no LLM -- factored out of
+# _raw_formalize_preprocess's validation loop specifically so the growing
+# set of branches (skip / error / not-comparable / agree / disagree) has
+# somewhere to be tested directly instead of only reachable through a full
+# preprocess run.
+
+def test_should_validate_composition_node_at_threshold_runs(arc) -> None:
+    assert arc._should_validate_composition_node(2, 2) is True
+
+
+def test_should_validate_composition_node_under_threshold_runs(arc) -> None:
+    assert arc._should_validate_composition_node(1, 2) is True
+
+
+def test_should_validate_composition_node_over_threshold_skips(arc) -> None:
+    """The exact case that motivated this: a long, multi-fact policy
+    sentence (many leaves under one node) gets skipped rather than scored,
+    since the two formalization paths reliably diverge in shape there for
+    reasons that aren't about either side being wrong."""
+    assert arc._should_validate_composition_node(3, 2) is False
+
+
+def test_composition_node_status_validator_error_takes_priority(arc) -> None:
+    """A failed validator call is reported as an error regardless of what
+    not_comparable/agrees happen to be set to -- those are meaningless
+    when the validator didn't produce anything usable."""
+    assert arc._composition_node_status(validator_ok=False, not_comparable=True, agrees=True) == "validator_error"
+
+
+def test_composition_node_status_not_comparable(arc) -> None:
+    assert arc._composition_node_status(validator_ok=True, not_comparable=True, agrees=False) == "not_comparable"
+
+
+def test_composition_node_status_agree(arc) -> None:
+    assert arc._composition_node_status(validator_ok=True, not_comparable=False, agrees=True) == "agree"
+
+
+def test_composition_node_status_disagree(arc) -> None:
+    assert arc._composition_node_status(validator_ok=True, not_comparable=False, agrees=False) == "disagree"
 
 
 # ── _fold_assertions_to_expr ───────────────────────────────────────────────

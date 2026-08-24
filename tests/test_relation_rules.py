@@ -813,6 +813,10 @@ def test_compose_envelope_from_trees_node_expr_trace_out_records_internal_nodes(
     # this is what a caller re-sends to the LLM for independent re-formalization.
     assert trace["s0_0"]["surface"] == "you are aged 18 or over and you have lived in the UK for 12 months"
     assert trace["s0_"]["surface"] == text
+    # leaf_count: the conjunction combines its 2 direct leaves; the outer
+    # implication combines those same 2 plus the consequent's own leaf.
+    assert trace["s0_0"]["leaf_count"] == 2
+    assert trace["s0_"]["leaf_count"] == 3
     # The recorded expr must be the SAME object the envelope actually used --
     # not a re-derived, possibly-drifted copy.
     assert env["rules"][0]["assertion"] == trace["s0_"]["expr"]

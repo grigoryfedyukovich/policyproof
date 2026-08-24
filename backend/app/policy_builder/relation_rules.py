@@ -603,6 +603,27 @@ def parse_group_field(raw_group: Any) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
+def count_leaf_nodes(node: Any) -> int:
+    """Number of atomic (leaf) discourse-tree nodes under node, inclusive.
+
+    A leaf is a single per-clause LLM answer; an internal node's leaf count
+    is how many independent per-clause answers were combined to reach it.
+    Used by bench/arc_bench.py's --validate-composition to tell a "simple"
+    node (e.g. one antecedent leaf + one consequent leaf) from a "compound"
+    one (several loosely-bundled facts nested under one discourse-tree
+    node) -- the CAR-atom-list model a composition validator re-formalizes
+    through naturally wants to emit one atom per distinct fact, which lines
+    up with a simple node's structure but tends to diverge in SHAPE (not
+    necessarily content) from a compound node's single combined Expr, for
+    reasons that are about decomposition granularity rather than either
+    side being wrong. See _raw_validate_composition_node's docstring in
+    arc_bench.py for the two live examples that motivated this.
+    """
+    if node.is_leaf():
+        return 1
+    return sum(count_leaf_nodes(child) for child in node.children)
+
+
 def compose_envelope_from_trees(
     *,
     trees: list[Any],
@@ -646,14 +667,17 @@ def compose_envelope_from_trees(
     witness_premise_facts_out. If provided, every INTERNAL (non-leaf) node
     gather_expr successfully composes a non-None Expr for gets recorded as
     node_expr_trace_out[f"s{t_idx}_{path}"] = {"surface", "type", "path",
-    "expr"} -- one entry per discourse-tree combination step (implication,
-    exception, conjunction, disjunction, ...), keyed the same way as the
-    "s{t_idx}_{path}" job ids used elsewhere so a caller can line a node up
-    with its leaves' job ids. Leaves are never recorded here (there is
-    nothing to validate a leaf's own atom call against -- see
-    bench/arc_bench.py's composition-validation pass, which is the
-    consumer this exists for). Left None (the default), no extra work is
-    done and existing callers see no behavior change.
+    "expr", "leaf_count"} -- one entry per discourse-tree combination step
+    (implication, exception, conjunction, disjunction, ...), keyed the
+    same way as the "s{t_idx}_{path}" job ids used elsewhere so a caller
+    can line a node up with its leaves' job ids. "leaf_count" (see
+    count_leaf_nodes) is how many atomic per-clause answers were combined
+    to reach this node -- 2 for e.g. a plain "if A then B", more for a
+    node whose span bundles several loosely-related facts. Leaves are
+    never recorded here (there is nothing to validate a leaf's own atom
+    call against -- see bench/arc_bench.py's composition-validation pass,
+    which is the consumer this exists for). Left None (the default), no
+    extra work is done and existing callers see no behavior change.
     """
     witness_premise_facts: list[dict] = (
         witness_premise_facts_out if witness_premise_facts_out is not None else []
@@ -852,6 +876,7 @@ def compose_envelope_from_trees(
                 "type": node.type,
                 "path": path,
                 "expr": result,
+                "leaf_count": count_leaf_nodes(node),
             }
         return result
 

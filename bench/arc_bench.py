@@ -3082,6 +3082,42 @@ def _raw_validate_composition_node(
     return {"ok": True, "assertions": assertions, "error": None, "repaired": repaired}
 
 
+def _should_validate_composition_node(leaf_count: int, max_leaves: int) -> bool:
+    """Whether a node is simple enough for --validate-composition to call
+    the LLM on at all (see --validate-composition-max-leaves).
+
+    A node combining more than max_leaves atomic per-clause answers has
+    its surface text span several loosely-related facts (a long run-on
+    policy sentence bundling a decision, a procedural step, and a
+    conditional aside is a real example, not a hypothetical -- see
+    _raw_validate_composition_node's docstring), and the CAR-atom-list
+    model the validator re-formalizes through naturally wants to emit one
+    atom per distinct fact there, which reliably diverges in SHAPE (not
+    necessarily content) from the tree's single combined Expr. Skipping
+    the LLM call for these nodes entirely -- rather than calling it and
+    reporting a disagreement neither side is actually wrong about -- both
+    cuts real cost and keeps agree/disagree meaning what it says.
+    """
+    return leaf_count <= max_leaves
+
+
+def _composition_node_status(
+    *, validator_ok: bool, not_comparable: bool, agrees: bool,
+) -> str:
+    """Classify a validated (non-skipped) node: 'validator_error',
+    'not_comparable', 'agree', or 'disagree'. Pure and separate from
+    _should_validate_composition_node (the skip gate, checked earlier and
+    before ever calling the LLM) so each decision is independently
+    testable rather than tangled into one branchy block inline in
+    _raw_formalize_preprocess's validation loop.
+    """
+    if not validator_ok:
+        return "validator_error"
+    if not_comparable:
+        return "not_comparable"
+    return "agree" if agrees else "disagree"
+
+
 def _fold_assertions_to_expr(assertions: list[dict]) -> dict | None:
     """AND together zero or more rule assertions into one comparable Expr.
 
@@ -4267,6 +4303,7 @@ def _raw_formalize_preprocess(
     vocab_embed: bool = False,
     vocab_learn: bool = False,
     validate_composition: bool = False,
+    validate_composition_max_leaves: int = 2,
 ) -> Any:
     """Phase 1 preprocess mode: split → per-clause LLM → compose envelope.
 
@@ -4289,6 +4326,19 @@ def _raw_formalize_preprocess(
     rule from a condition+action pair, so it structurally cannot produce a
     bare conjunction-of-facts to compare against, regardless of whether the
     bottom-up composition was right.
+
+    validate_composition_max_leaves: a node combining more than this many
+    atomic per-clause answers (see count_leaf_nodes) is skipped entirely --
+    no LLM call made -- rather than scored agree/disagree. Confirmed live
+    on two real items: a long, multi-fact policy sentence gets reliably
+    decomposed differently by the two paths (several independent CAR atoms
+    vs. one combined Expr) for reasons that are about decomposition
+    granularity, not content correctness, which was swamping the
+    agree/disagree signal with structural noise neither side is actually
+    wrong about. Default 2 -- the simplest possible combination (e.g. one
+    antecedent leaf + one consequent leaf) -- based on that evidence; raise
+    it to score more (noisier) nodes, or to 1 to disable comparison
+    entirely while still seeing the discourse-tree structure itself.
     """
     from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
@@ -4554,7 +4604,28 @@ def _raw_formalize_preprocess(
         agree_n = 0
         not_comparable_n = 0
         repaired_n = 0
+        compound_skipped_n = 0
         for node_id, entry in node_expr_trace.items():
+            leaf_count = entry["leaf_count"]
+            surface_preview = entry["surface"][:70] + ("…" if len(entry["surface"]) > 70 else "")
+
+            if not _should_validate_composition_node(leaf_count, validate_composition_max_leaves):
+                compound_skipped_n += 1
+                print(
+                    f"    [{node_id}] ({entry['type']:12s}) ⊘ compound span skipped "
+                    f"({leaf_count} leaves > --validate-composition-max-leaves="
+                    f"{validate_composition_max_leaves})  — {surface_preview!r}"
+                )
+                validation_report.append({
+                    "node_id": node_id,
+                    "type": entry["type"],
+                    "surface": entry["surface"],
+                    "leaf_count": leaf_count,
+                    "composed_expr": entry["expr"],
+                    "status": "compound_skipped",
+                })
+                continue
+
             result = _raw_validate_composition_node(
                 raw_client=raw_client,
                 model=model,
@@ -4592,44 +4663,44 @@ def _raw_formalize_preprocess(
                 _compare_composition_exprs(entry["expr"], validated_expr)
                 if result["ok"] and not not_comparable else False
             )
-            agree_n += int(agrees)
-            not_comparable_n += int(not_comparable)
+            status_kind = _composition_node_status(
+                validator_ok=result["ok"], not_comparable=not_comparable, agrees=agrees,
+            )
+            agree_n += int(status_kind == "agree")
+            not_comparable_n += int(status_kind == "not_comparable")
             repaired_n += int(result.get("repaired", False))
-            surface_preview = entry["surface"][:70] + ("…" if len(entry["surface"]) > 70 else "")
             repaired_tag = " [repaired]" if result.get("repaired") else ""
-            if not result["ok"]:
-                status = f"⚠ validator error{repaired_tag}: {result['error']}"
-            elif not_comparable:
-                status = f"○ not comparable{repaired_tag} (no action in this span)"
-            elif agrees:
-                status = f"✓ agree{repaired_tag}"
-            else:
-                status = f"✗ DISAGREE{repaired_tag}"
-            print(f"    [{node_id}] ({entry['type']:12s}) {status}  — {surface_preview!r}")
+            status_text = {
+                "validator_error": f"⚠ validator error{repaired_tag}: {result['error']}",
+                "not_comparable": f"○ not comparable{repaired_tag} (no action in this span)",
+                "agree": f"✓ agree{repaired_tag}",
+                "disagree": f"✗ DISAGREE{repaired_tag}",
+            }[status_kind]
+            print(f"    [{node_id}] ({entry['type']:12s}) {status_text}  — {surface_preview!r}")
             validation_report.append({
                 "node_id": node_id,
                 "type": entry["type"],
                 "surface": entry["surface"],
+                "leaf_count": leaf_count,
                 "composed_expr": entry["expr"],
                 "validator_ok": result["ok"],
                 "validator_error": result["error"],
                 "validator_repaired": result.get("repaired", False),
                 "validator_expr": validated_expr,
-                "not_comparable": not_comparable,
-                "agrees": agrees,
+                "status": status_kind,
             })
         print()
-        comparable_n = len(node_expr_trace) - not_comparable_n
+        scored_n = len(node_expr_trace) - compound_skipped_n
+        comparable_n = scored_n - not_comparable_n
         field(
             "Composition agreement",
-            f"{agree_n}/{comparable_n} comparable node(s)"
-            f" ({not_comparable_n} not comparable, no action in span)"
-            if comparable_n
-            else f"0/0 comparable node(s) ({not_comparable_n} not comparable, no action in span)",
+            (f"{agree_n}/{comparable_n} comparable node(s)" if comparable_n else "0/0 comparable node(s)")
+            + f" ({not_comparable_n} not comparable, no action in span;"
+            f" {compound_skipped_n} compound span skipped, >{validate_composition_max_leaves} leaves)",
         )
         field(
             "Validator repair retries",
-            f"{repaired_n}/{len(node_expr_trace)} node(s) needed the schema-repair retry to parse at all",
+            f"{repaired_n}/{scored_n} scored node(s) needed the schema-repair retry to parse at all",
         )
         if run_dir is not None:
             (run_dir / "preprocess_composition_validation.json").write_text(
@@ -5790,6 +5861,22 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--validate-composition-max-leaves",
+        type=int,
+        default=2,
+        help=(
+            "With --validate-composition: skip (no LLM call) any node combining "
+            "more than this many atomic per-clause answers — a long, multi-fact "
+            "policy sentence gets reliably decomposed differently by the two "
+            "paths for reasons that are about decomposition granularity, not "
+            "content correctness (confirmed live: this was swamping the "
+            "agree/disagree signal with structural noise neither side is "
+            "actually wrong about). Default 2 — the simplest possible "
+            "combination. Raise to score more (noisier) nodes; set to 1 to see "
+            "the discourse-tree structure without ever scoring agree/disagree."
+        ),
+    )
+    parser.add_argument(
         "--vocab",
         default=None,
         help=(
@@ -6047,6 +6134,7 @@ def main() -> None:
                 vocab_embed=bool(args.vocab_embed),
                 vocab_learn=bool(args.vocab_learn),
                 validate_composition=bool(args.validate_composition),
+                validate_composition_max_leaves=int(args.validate_composition_max_leaves),
             )
         elif args.formalize_mode == "car_monolithic":
             print("  CAR-monolithic mode: whole evidence text → one LLM call for CAR atoms → compose …")
