@@ -186,6 +186,26 @@ def test_compare_composition_exprs_malformed_expr_is_a_mismatch_not_a_crash(arc)
     assert arc._compare_composition_exprs(bad, a) is False
 
 
+# ── build_atom_list_repair_prompt ──────────────────────────────────────────
+
+def test_atom_list_repair_prompt_covers_all_four_observed_mistakes(arc) -> None:
+    """Each of the four sub-failure kinds found by hand-inspecting real
+    repair-retry output (dev-0/dev-1, the 14/19 nodes that failed even
+    after the first repair attempt) needs its own worked example in the
+    prompt -- a single generic "fix the shape" instruction was already
+    tried (that's MISTAKE 1) and demonstrably wasn't enough on its own."""
+    prompt = arc.build_atom_list_repair_prompt()
+    assert "MISTAKE 1" in prompt and "MISTAKE 2" in prompt
+    assert "MISTAKE 3" in prompt and "MISTAKE 4" in prompt
+    # polarity/modality null vs. omit-the-key guidance
+    assert '"polarity": null' in prompt
+    assert "OMIT the key" in prompt
+    # unsupported.reason must be a string, not a bool
+    assert '"reason": true' in prompt
+    # no inventing new fields for content that doesn't fit
+    assert '"value": "215"' in prompt
+
+
 # ── _raw_validate_composition_node ─────────────────────────────────────────
 # Fixture scenario throughout: "If you are 18 or over, you may vote." --
 # gather_expr composes this (see the matching test in test_relation_rules.py)

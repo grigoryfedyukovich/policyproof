@@ -3343,6 +3343,19 @@ def build_atom_list_repair_prompt() -> str:
     "action_label":...}}) instead of nesting them under "condition"/
     "action" as AtomEnvelope requires. So this prompt shows the exact
     wrong-vs-right shape rather than describing the fix abstractly.
+
+    A second pass at real repair-retry output (still dev-0/dev-1, the 14
+    of 19 nodes where even the repair attempt failed) showed the top-level
+    nesting fix above works reliably -- every one of those 14 correctly
+    nested condition/action on the retry -- but a distinct, narrower
+    problem took its place: the model gets the OUTER shape right and then
+    guesses wrong on the CONSTRAINED fields inside it. Four observed
+    variants, all below, all now covered: polarity/modality set to null
+    (neither accepts it -- and both have a default, so omitting the key
+    entirely would have validated fine), unsupported.reason set to a
+    boolean instead of a string, and new fields invented on "action" to
+    hold content (e.g. a fee amount) that doesn't fit AtomAction's schema
+    at all.
     """
     return "\n".join([
         "You are a JSON-shape repairer for one CAR (condition/action/relation)",
@@ -3352,14 +3365,40 @@ def build_atom_list_repair_prompt() -> str:
         "     AtomListEnvelope (a JSON object: {\"atoms\": [...]})",
         "  3. validation_error — exactly what's wrong with candidate_atoms",
         "",
-        "The most common mistake, by far: putting a condition's or action's own",
+        "MISTAKE 1 (top-level shape) — putting a condition's or action's own",
         "fields directly on the atom instead of nesting them under \"condition\" /",
-        "\"action\". For example, this shape is WRONG:",
+        "\"action\". WRONG:",
         '  {"label": "18 or over", "modality": "may", "type": "action"}',
-        "The CORRECT shape nests it:",
+        "CORRECT:",
         '  {"kind": "action", "condition": null,',
         '   "action": {"label": "18 or over", "modality": "may", "group": null},',
         '   "relation": null, "unsupported": null}',
+        "",
+        "MISTAKE 2 (null instead of a real value, or instead of omitting the key)",
+        "  — condition.polarity only accepts the literal string \"positive\" or",
+        "  \"negative\", never null. action.modality only accepts \"may\", \"must\", or",
+        "  \"must_not\", never null. Both fields default to a sensible value",
+        "  (polarity to \"positive\", modality to \"may\") if you leave the key out",
+        "  entirely — so if you are not sure, OMIT the key, never write null.",
+        '  WRONG:   "condition": {"label": "court excuses", "polarity": null}',
+        '  CORRECT: "condition": {"label": "court excuses", "polarity": "positive"}',
+        "",
+        "MISTAKE 3 (wrong type inside unsupported) — unsupported.reason is always",
+        "a short STRING explaining why the atom couldn't be formalized, never a",
+        "boolean. WRONG:",
+        '  "unsupported": {"text": "apply using form C2", "reason": true}',
+        "CORRECT:",
+        '  "unsupported": {"text": "apply using form C2", "reason": "procedural step, no relation to formalize"}',
+        "",
+        "MISTAKE 4 (inventing new fields for content that doesn't fit) — action",
+        "only has \"label\", \"modality\", \"group\". If the source text has content",
+        "with nowhere to go (a fee amount, a date, a form number), do NOT invent",
+        "new keys to hold it — fold a short mention into the label, or drop it,",
+        "but never add a key that isn't label/modality/group. WRONG:",
+        '  "action": {"label": "court application cost", "value": "215", "unit": "GBP"}',
+        "CORRECT:",
+        '  "action": {"label": "pay the £215 court application fee", "modality": "must", "group": null}',
+        "",
         "Every atom in the repaired list needs exactly these five top-level keys:",
         '  "kind" ("condition"|"action"|"procedure"|"mixed"),',
         '  "condition" (null, or {"label", "polarity", "group"}),',
@@ -3367,9 +3406,10 @@ def build_atom_list_repair_prompt() -> str:
         '  "relation" (null, or one of "necessary"|"enables"|"prohibits"|',
         '    "alternative"|"exception"|"obligation"),',
         '  "unsupported" (null, or {"text", "reason"}).',
-        "No other keys are permitted anywhere in an atom (extra=\"forbid\") --",
-        "delete any stray top-level field once its value has been moved into",
-        "the right nested slot.",
+        "No other keys are permitted anywhere in an atom, or inside condition /",
+        "action / unsupported (extra=\"forbid\" everywhere) — delete any stray",
+        "field once its value has been moved into the right slot, or folded into",
+        "a label, per MISTAKE 4 above.",
         "",
         "Preserve every atom's actual condition/action/relation content exactly",
         "as candidate_atoms intended it — this is a SHAPE repair, not a content",
