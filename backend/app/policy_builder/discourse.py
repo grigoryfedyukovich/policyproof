@@ -80,6 +80,14 @@ _SENT_END = re.compile(
     r"(?<=[.!?])\s+(?=[A-Z\"'(])"          # classic sentence end
 )
 
+def _looks_like_complete_sentence(text: str) -> bool:
+    """Starts capitalized and ends with terminal punctuation -- ordinary
+    finished prose, as opposed to a bare list-item fragment (see
+    _join_soft_linebreaks's in_list stickiness, which exists specifically
+    because real list items routinely look nothing like this)."""
+    return bool(text) and text[0].isupper() and bool(re.search(r"[.!?]$", text))
+
+
 def _join_soft_linebreaks(para: str) -> str:
     """Turn single newlines that are just line-wrapping into spaces.
     Preserve breaks after ':' and before new capitalised sentences.
@@ -119,6 +127,17 @@ def _join_soft_linebreaks(para: str) -> str:
             seps.append(" ")
             in_list = True
             continue
+        # Two consecutive complete, properly-punctuated sentences (dev-0)
+        # mean we've left the bulleted list and are back in ordinary
+        # prose: a real list's own items are typically bare fragments
+        # (that's exactly what the stickiness above protects), so seeing
+        # this pattern this far past the list's own colon means the
+        # in_list state has gone stale. A DIFFERENT, unrelated colon-list
+        # appearing later in the same paragraph (no blank line between
+        # them) must be free to re-trigger in_list fresh via the check
+        # above, not inherit a leaked True from the first list.
+        if in_list and _looks_like_complete_sentence(prev) and _looks_like_complete_sentence(line):
+            in_list = False
         if in_list:
             continues = line.lower().startswith(("and ", "or ", "but "))
         else:
@@ -137,6 +156,7 @@ def _join_soft_linebreaks(para: str) -> str:
             out.append(line)
             seps.append(LIST_ITEM_BREAK if in_list else " ")
     return out[0] + "".join(sep + ln for sep, ln in zip(seps, out[1:]))
+
 
 
 def split_sentences(text: str) -> list[str]:

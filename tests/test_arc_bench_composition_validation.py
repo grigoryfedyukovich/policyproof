@@ -9,6 +9,10 @@ compare the two -- purely diagnostic, never changes the run's verdict.
 
   - _fold_assertions_to_expr: AND together zero-or-more rule assertions
     into one comparable Expr                                    [pure]
+  - _clean_composition_surface: strip the discourse parser's internal
+    LIST_ITEM_BREAK marker before it reaches an LLM or a printed/written
+    trace -- every other LLM-facing path in this codebase already did
+    this; the validator call was, for a while, the one that didn't [pure]
   - _should_validate_composition_node / _composition_node_status: the
     skip-compound-spans / classify-the-result pure logic factored out of
     _raw_formalize_preprocess's validation loop                 [pure]
@@ -111,6 +115,28 @@ def test_composition_node_status_agree(arc) -> None:
 
 def test_composition_node_status_disagree(arc) -> None:
     assert arc._composition_node_status(validator_ok=True, not_comparable=False, agrees=False) == "disagree"
+
+
+# ── _clean_composition_surface ─────────────────────────────────────────────
+
+def test_clean_composition_surface_replaces_list_item_break_with_space(arc) -> None:
+    """The exact real example: LIST_ITEM_BREAK sitting mid-sentence with no
+    surrounding whitespace, as seen live in --validate-composition surface
+    text before this fix ("...joint claim.\\ue000You and anyone...")."""
+    raw = "This is known as a joint claim.\ue000You and anyone you're applying with can claim."
+    cleaned = arc._clean_composition_surface(raw, list_item_break="\ue000")
+    assert "\ue000" not in cleaned
+    assert cleaned == "This is known as a joint claim. You and anyone you're applying with can claim."
+
+
+def test_clean_composition_surface_no_marker_present_is_a_no_op(arc) -> None:
+    text = "If you are 18 or over, you may vote."
+    assert arc._clean_composition_surface(text, list_item_break="\ue000") == text
+
+
+def test_clean_composition_surface_multiple_markers(arc) -> None:
+    raw = "a\ue000b\ue000c"
+    assert arc._clean_composition_surface(raw, list_item_break="\ue000") == "a b c"
 
 
 # ── _fold_assertions_to_expr ───────────────────────────────────────────────

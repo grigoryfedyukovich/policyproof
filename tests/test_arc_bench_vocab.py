@@ -794,12 +794,18 @@ def test_json_loads_exc_json_is_the_fix_and_stays_json_serializable() -> None:
 
 
 def test_arc_bench_repair_payload_sites_use_json_safe_validation_errors() -> None:
-    """Guards against a regression back to the raw .errors() call at either
-    of the two repair-payload construction sites in arc_bench.py.
+    """Guards against a regression back to the raw .errors() call at any of
+    the three repair-payload construction sites in arc_bench.py: Phase 1's
+    formalize_repair, Phase 2a's scenario-encoding repair fallback, and
+    --validate-composition's atom-list repair retry (_raw_validate_
+    composition_node) -- the newest of the three, added after the other
+    two and after this guard, and confirmed here to follow the same
+    dev-14-safe pattern rather than reintroducing the bug it guards
+    against.
     """
     src = (Path(_arc_bench.__file__)).read_text(encoding="utf-8")
     assert '"validation_error": first_exc.errors()' not in src
-    assert src.count('"validation_error": json.loads(first_exc.json())') == 2
+    assert src.count('"validation_error": json.loads(first_exc.json())') == 3
 
 
 # ---------------------------------------------------------------------------

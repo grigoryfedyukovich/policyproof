@@ -281,6 +281,60 @@ def test_multiline_eligibility_bullets_stay_separate_list_items() -> None:
     assert len(wrapped_trees) == 1
 
 
+def test_second_unrelated_colon_list_does_not_inherit_stale_in_list_state() -> None:
+    """Regression (dev-0): a real gov.uk page had TWO separate, unrelated
+    colon-introduced bulleted lists in the same paragraph (no blank line
+    between them), each naming the same court form with slightly
+    different wording. The first list's "'Family mediation and assessment
+    meeting' (form FM1)" correctly stayed intact. The second, several
+    sentences of ordinary prose later, did not: "a 'Family mediation
+    information and assessment meeting' form (FM1)" got cut in half at
+    its own embedded "and", landing "...a 'Family mediation information"
+    in one job and "assessment meeting' form (FM1)..." in the next.
+
+    Root cause: in_list is deliberately sticky for the rest of the
+    paragraph once a colon introduces a list (dev-13, see the other test
+    in this file) -- but with two separate lists in one paragraph, that
+    stickiness meant the first list's in_list=True state was still active
+    by the time the second, unrelated list's own items were being
+    processed, even though several complete prose sentences sat in
+    between. The fix: two consecutive complete, properly-punctuated
+    sentences (not bare list-fragment lines) reset in_list back to False,
+    so a later, unrelated colon can re-trigger it fresh.
+
+    This uses the real page's actual wording/quote characters, trimmed to
+    the minimal span that reproduces it -- confirmed against the live
+    document via a bisection that narrowed the trigger down to the exact
+    colon starting the first list.
+    """
+    text = (
+        "You\u2019ll need to send the following forms to your local family court:\n"
+        "\u2018Make an application in existing court proceedings relating to children\u2019 (form C2)\n"
+        "\u2018Family mediation and assessment meeting\u2019 (form FM1)\n"
+        "Apply\n"
+        "You can use a family mediator to help make arrangements with the child\u2019s family to avoid having to apply to the court.\n"
+        "It costs \u00a3215 to apply to the court. You may be able to get help with court fees if you\u2019re on benefits or a low income.\n"
+        "Applying to the court\n"
+        "Fill in these forms and send them to your local family court:\n"
+        "an \u2018Application for an order\u2019 (form C1)\n"
+        "a supporting statement (form C13A)\n"
+        "a \u2018Family mediation information and assessment meeting\u2019 form (FM1) to show you\u2019ve been through mediation or why you could not go\n"
+        "Make copies of your completed forms before you send your application to the court."
+    )
+    jobs = trees_to_llm_jobs(process_text(text))
+    clauses = [j["clause"] for j in jobs]
+    # The first list's title: unaffected either way, but must still work.
+    assert any(
+        "Family mediation and assessment meeting" in c and "information" not in c
+        for c in clauses
+    )
+    # The second, previously-broken list's title must survive whole in a
+    # single job -- not split across two.
+    assert any(
+        "Family mediation information and assessment meeting" in c for c in clauses
+    )
+
+
 def test_every_time_reverse_splits_into_antecedent_and_consequent() -> None:
     """Regression (dev-39, false-positive PASS): 'You can claim back 25p
     every time an individual donates £1 to your charity' has no recognized

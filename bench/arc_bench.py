@@ -3118,6 +3118,31 @@ def _composition_node_status(
     return "agree" if agrees else "disagree"
 
 
+def _clean_composition_surface(surface: str, *, list_item_break: str) -> str:
+    """Replace the discourse parser's internal LIST_ITEM_BREAK marker
+    (U+E000, a genuine list-item boundary awaiting proper list-splitting
+    elsewhere in discourse.py) with a plain space.
+
+    node.surface retains this marker -- every OTHER place that sends a
+    node's text to an LLM (trees_to_llm_jobs's own per-leaf job/prompt
+    construction) already does this replacement before using the text;
+    --validate-composition's validator call was, for a while, the one path
+    that didn't, so it was sending the model raw, unrendered private-use
+    codepoints sitting where a paragraph or list break should be.
+    Confirmed live: several real disagreements' surface text had a literal
+    "\\ue000" mid-sentence, which very plausibly confused both the
+    validator's own reading of the text and, more subtly, this function's
+    caller (leaf_count reflects the discourse tree's boundaries, not
+    whatever an LLM reading the marker as a stray token might infer).
+    Extracted as its own function -- despite being a single .replace()
+    call -- specifically so it has a name and is unit-testable on its own,
+    rather than an inline call buried in _raw_formalize_preprocess's
+    validation loop where a regression could only be caught by a full,
+    heavily-mocked end-to-end run.
+    """
+    return surface.replace(list_item_break, " ")
+
+
 def _fold_assertions_to_expr(assertions: list[dict]) -> dict | None:
     """AND together zero or more rule assertions into one comparable Expr.
 
@@ -4382,6 +4407,10 @@ def _raw_formalize_preprocess(
     """
     from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
+    try:
+        from app.policy_builder.discourse import LIST_ITEM_BREAK  # noqa: PLC0415
+    except ImportError:
+        LIST_ITEM_BREAK = "\ue000"  # matches discourse.py's own definition
 
     process_text, trees_to_llm_jobs, _reconstruct, _Node = _import_preprocessor()
 
@@ -4643,11 +4672,26 @@ def _raw_formalize_preprocess(
         validation_report: list[dict] = []
         agree_n = 0
         not_comparable_n = 0
+        error_n = 0
         repaired_n = 0
         compound_skipped_n = 0
         for node_id, entry in node_expr_trace.items():
             leaf_count = entry["leaf_count"]
-            surface_preview = entry["surface"][:70] + ("…" if len(entry["surface"]) > 70 else "")
+            # node.surface retains internal discourse-parser markers --
+            # LIST_ITEM_BREAK (U+E000) marks a genuine list-item boundary
+            # ahead of proper list-splitting elsewhere in discourse.py.
+            # Every OTHER place that sends a node's text to an LLM (see
+            # trees_to_llm_jobs's own per-leaf job/prompt construction)
+            # replaces it with a space first; --validate-composition's
+            # validator call was the one path that didn't, so it was
+            # sending the model raw, unrendered private-use codepoints
+            # sitting where a paragraph or list break should be (confirmed
+            # live: several real disagreements' surface text had literal
+            # "\ue000" mid-sentence). Cleaned once here so the LLM payload,
+            # the printed preview, and the JSON trace file's "surface"
+            # field are all consistent and all readable.
+            surface = _clean_composition_surface(entry["surface"], list_item_break=LIST_ITEM_BREAK)
+            surface_preview = surface[:70] + ("…" if len(surface) > 70 else "")
 
             if not _should_validate_composition_node(leaf_count, validate_composition_max_leaves):
                 compound_skipped_n += 1
@@ -4659,7 +4703,7 @@ def _raw_formalize_preprocess(
                 validation_report.append({
                     "node_id": node_id,
                     "type": entry["type"],
-                    "surface": entry["surface"],
+                    "surface": surface,
                     "leaf_count": leaf_count,
                     "composed_expr": entry["expr"],
                     "status": "compound_skipped",
@@ -4671,7 +4715,7 @@ def _raw_formalize_preprocess(
                 model=model,
                 timeout=timeout,
                 node_path=node_id,
-                node_surface=entry["surface"],
+                node_surface=surface,
                 proposal_id=proposal_id,
                 document_id=document_id,
                 span_id=span_id,
@@ -4708,6 +4752,7 @@ def _raw_formalize_preprocess(
             )
             agree_n += int(status_kind == "agree")
             not_comparable_n += int(status_kind == "not_comparable")
+            error_n += int(status_kind == "validator_error")
             repaired_n += int(result.get("repaired", False))
             repaired_tag = " [repaired]" if result.get("repaired") else ""
             status_text = {
@@ -4720,7 +4765,7 @@ def _raw_formalize_preprocess(
             validation_report.append({
                 "node_id": node_id,
                 "type": entry["type"],
-                "surface": entry["surface"],
+                "surface": surface,
                 "leaf_count": leaf_count,
                 "composed_expr": entry["expr"],
                 "validator_ok": result["ok"],
@@ -4731,11 +4776,21 @@ def _raw_formalize_preprocess(
             })
         print()
         scored_n = len(node_expr_trace) - compound_skipped_n
-        comparable_n = scored_n - not_comparable_n
+        # comparable_n counts only nodes where an actual apples-to-apples
+        # comparison happened -- agree_n + disagree_n. Both not_comparable
+        # (validator ran fine, structurally nothing to compare -- see
+        # --validate-composition's own caveat) and validator_error (the
+        # call never produced anything to compare at all, even after the
+        # repair retry) must be excluded from this denominator, not just
+        # not_comparable -- an earlier version of this line only subtracted
+        # not_comparable_n, which silently counted error nodes as failed
+        # comparisons and inflated the apparent disagreement rate.
+        comparable_n = scored_n - not_comparable_n - error_n
         field(
             "Composition agreement",
             (f"{agree_n}/{comparable_n} comparable node(s)" if comparable_n else "0/0 comparable node(s)")
             + f" ({not_comparable_n} not comparable, no action in span;"
+            f" {error_n} validator error even after repair;"
             f" {compound_skipped_n} compound span skipped, >{validate_composition_max_leaves} leaves)",
         )
         field(
