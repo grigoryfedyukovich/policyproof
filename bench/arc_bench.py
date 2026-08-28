@@ -2262,6 +2262,23 @@ def _coerce_atom_unsupported(raw: Any) -> dict[str, Any] | None:
     return {"text": text, "reason": reason}
 
 
+def _describe_atom_for_unsupported(raw: dict[str, Any]) -> str:
+    """Best-effort human-readable text for an unsupported placeholder atom,
+    built from whatever condition/action labels are present on the raw
+    atom -- so a malformed-relation atom's unsupported_fragment entry still
+    says what clause it was, not just that something went wrong."""
+    parts: list[str] = []
+    condition = raw.get("condition")
+    if isinstance(condition, dict) and isinstance(condition.get("label"), str):
+        parts.append(condition["label"])
+    action = raw.get("action")
+    if isinstance(action, dict) and isinstance(action.get("label"), str):
+        parts.append(action["label"])
+    if not parts and isinstance(raw.get("label"), str):
+        parts.append(raw["label"])
+    return " / ".join(p.strip() for p in parts if p.strip()) or "unlabeled clause"
+
+
 def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     """Reshape one candidate atom into AtomEnvelope's nested {kind,
     condition, action, relation, unsupported} shape.
@@ -2303,20 +2320,46 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
             else:
                 condition_raw = raw
 
+    # "relation" sometimes arrives as a sub-object (e.g. {"verb": ...,
+    # "action_label": ...}) instead of the plain string literal the schema
+    # wants. Whether that's safe to just drop depends on whether it was
+    # PRESENT at all:
+    #   - absent / explicit null: a genuine, common, and CORRECT signal for
+    #     plain sufficiency -- see relation_expr's own "enables / obligation
+    #     / None -- sufficiency only" comment. Fine to treat as None.
+    #   - present but unparseable: the model WAS asserting something about
+    #     how condition and action relate, and relation_expr compiles
+    #     "prohibits"/"exception" with a NEGATED antecedent or consequent
+    #     and "necessary" as a two-way implication -- all materially
+    #     different from, and in the negated cases literally the LOGICAL
+    #     OPPOSITE of, the plain-sufficiency rule silently defaulting to
+    #     None would produce (verified live: same condition/action, relation
+    #     "prohibits" vs None compile to `not X` vs `X` as the consequent).
+    #     We can't tell which relation was meant, so we don't guess -- and
+    #     we don't drop it silently either, since that risks compiling a
+    #     rule with inverted polarity that looks perfectly well-formed.
+    #     Surface it as unsupported (routed to unsupported_fragments by
+    #     compose_envelope_from_atoms, since condition/action are both
+    #     cleared) so it's reviewed instead of silently miscompiled.
+    relation_raw = raw.get("relation")
+    if relation_raw is not None and (
+        not isinstance(relation_raw, str) or relation_raw not in _ATOM_RELATION_VALUES
+    ):
+        return {
+            "kind": "procedure",
+            "condition": None,
+            "action": None,
+            "relation": None,
+            "unsupported": {
+                "text": _describe_atom_for_unsupported(raw),
+                "reason": f"relation field present but not a recognized value: {relation_raw!r}"[:500],
+            },
+        }
+    relation = relation_raw if isinstance(relation_raw, str) else None
+
     condition = _coerce_atom_condition(condition_raw) if condition_raw is not None else None
     action = _coerce_atom_action(action_raw) if action_raw is not None else None
     unsupported = _coerce_atom_unsupported(raw.get("unsupported"))
-
-    # "relation" sometimes arrives as a sub-object (e.g. {"verb": ...,
-    # "action_label": ...}) instead of the plain string literal the schema
-    # wants -- there's no reliable verb->relation-literal mapping to coerce
-    # that deterministically, so it's dropped (relation is optional) rather
-    # than guessed; a genuinely wrong relation is exactly the kind of thing
-    # worth spending the repair LLM call on if this atom ends up needing one
-    # for some other reason anyway.
-    relation = raw.get("relation")
-    if not isinstance(relation, str) or relation not in _ATOM_RELATION_VALUES:
-        relation = None
 
     kind = raw.get("kind")
     if kind not in _ATOM_KIND_VALUES:

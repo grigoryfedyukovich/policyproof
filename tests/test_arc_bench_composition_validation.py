@@ -280,6 +280,49 @@ def test_coerce_atom_dict_drops_an_unrecognized_relation_object(arc) -> None:
     assert fixed["relation"] is None
 
 
+def test_coerce_atom_dict_surfaces_present_but_malformed_relation_as_unsupported(arc) -> None:
+    """A relation that WAS present but couldn't be parsed must not be
+    silently dropped to None alongside a condition+action pair -- unlike
+    an atom with no relation key at all (a legitimate, correct signal for
+    plain sufficiency), relation_expr compiles "prohibits"/"exception"
+    with a NEGATED antecedent or consequent, so silently defaulting a
+    malformed one of those to None can compile the LOGICAL OPPOSITE of
+    what was meant, not just lose information. The atom must come back as
+    an unsupported placeholder (condition/action cleared, so
+    compose_envelope_from_atoms routes it to unsupported_fragments
+    instead of a rule) rather than a rule with silently-wrong polarity."""
+    from app.llm.schemas import AtomEnvelope  # noqa: PLC0415
+
+    fixed = arc._coerce_atom_dict({
+        "condition": {"label": "you are under 18"},
+        "action": {"label": "purchase alcohol", "modality": "may"},
+        "relation": {"verb": "prohibits", "action_label": "purchase alcohol"},
+    })
+    assert fixed["kind"] == "procedure"
+    assert fixed["condition"] is None
+    assert fixed["action"] is None
+    assert fixed["relation"] is None
+    assert fixed["unsupported"] is not None
+    assert "under 18" in fixed["unsupported"]["text"]
+    assert "purchase alcohol" in fixed["unsupported"]["text"]
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_atom_dict_absent_relation_still_means_plain_sufficiency(arc) -> None:
+    """The legitimate case this fix must NOT disturb: no relation key at
+    all (the common case -- most atoms don't state one) still means plain
+    sufficiency, not "malformed, surface as unsupported"."""
+    fixed = arc._coerce_atom_dict({
+        "condition": {"label": "18 or over"},
+        "action": {"label": "vote", "modality": "may"},
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["relation"] is None
+    assert fixed["unsupported"] is None
+    assert fixed["condition"]["label"] == "18 or over"
+    assert fixed["action"]["label"] == "vote"
+
+
 def test_coerce_atom_dict_returns_none_when_nothing_salvageable(arc) -> None:
     assert arc._coerce_atom_dict({"foo": "bar", "baz": 42}) is None
     assert arc._coerce_atom_dict("not a dict") is None

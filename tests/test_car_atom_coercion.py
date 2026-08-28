@@ -122,9 +122,9 @@ def test_coerce_single_atom_passes_through_an_already_valid_shape() -> None:
 
 def test_coerce_single_atom_drops_an_unrecognized_relation_object() -> None:
     """relation sometimes arrives as {"verb": ..., "action_label": ...}
-    instead of a plain string literal -- no reliable mapping to coerce
-    deterministically, so it's dropped (relation is optional) rather than
-    guessed."""
+    instead of a plain string literal -- kept as None (see the dedicated
+    unsupported-surfacing test below for what happens to the REST of the
+    atom in this case)."""
     fixed = _coerce_single_atom_dict({
         "action": {"label": "vote", "modality": "may"},
         "condition": None,
@@ -132,6 +132,68 @@ def test_coerce_single_atom_drops_an_unrecognized_relation_object() -> None:
     })
     assert fixed["relation"] is None
     AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_surfaces_present_but_malformed_relation_as_unsupported() -> None:
+    """A relation that WAS present but couldn't be parsed must not be
+    silently dropped to None alongside a condition+action pair. Unlike an
+    atom with no relation key at all (a legitimate, correct signal for
+    plain sufficiency -- see relation_expr's "enables / obligation / None
+    -- sufficiency only"), relation_expr compiles "prohibits"/"exception"
+    with a NEGATED antecedent or consequent and "necessary" as a two-way
+    implication -- verified live: the SAME condition/action pair compiles
+    to `not X` as the consequent with relation="prohibits" but to `X` with
+    relation=None, i.e. the LOGICAL OPPOSITE, not just missing information.
+    We can't tell which relation was meant, so the atom must come back as
+    an unsupported placeholder (condition/action cleared, so
+    compose_envelope_from_atoms routes it to unsupported_fragments instead
+    of a rule) rather than risk compiling a rule with inverted polarity
+    that looks perfectly well-formed."""
+    fixed = _coerce_single_atom_dict({
+        "condition": {"label": "you are under 18"},
+        "action": {"label": "purchase alcohol", "modality": "may"},
+        "relation": {"verb": "prohibits", "action_label": "purchase alcohol"},
+    })
+    assert fixed["kind"] == "procedure"
+    assert fixed["condition"] is None
+    assert fixed["action"] is None
+    assert fixed["relation"] is None
+    assert fixed["unsupported"] is not None
+    assert "under 18" in fixed["unsupported"]["text"]
+    assert "purchase alcohol" in fixed["unsupported"]["text"]
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_absent_relation_still_means_plain_sufficiency() -> None:
+    """The legitimate case this fix must NOT disturb: no relation key at
+    all (the common case) still means plain sufficiency, not "malformed,
+    surface as unsupported"."""
+    fixed = _coerce_single_atom_dict({
+        "condition": {"label": "18 or over"},
+        "action": {"label": "vote", "modality": "may"},
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["relation"] is None
+    assert fixed["unsupported"] is None
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_malformed_relation_compiles_to_unsupported_not_inverted_rule() -> None:
+    """End-to-end through the real compose step: the malformed-relation
+    atom above must produce ZERO rules and ONE unsupported_fragment, not a
+    rule with silently-wrong polarity."""
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms
+
+    fixed = _coerce_single_atom_dict({
+        "condition": {"label": "you are under 18"},
+        "action": {"label": "purchase alcohol", "modality": "may"},
+        "relation": {"verb": "prohibits", "action_label": "purchase alcohol"},
+    })
+    composed = compose_envelope_from_atoms(
+        [fixed], proposal_id="p", document_id="d", span_id="s",
+    )
+    assert composed["rules"] == []
+    assert len(composed["unsupported_fragments"]) == 1
 
 
 def test_coerce_single_atom_returns_none_when_nothing_salvageable() -> None:
