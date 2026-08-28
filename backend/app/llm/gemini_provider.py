@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.llm.cache import CachingStructuredOutputProvider
 from app.llm.config import LLMConfigurationError, LLMSettings
@@ -197,6 +198,27 @@ def _invoke_generate(
     ) from last_error
 
 
+def _validate_with_coerce(
+    schema: type[T], candidate: Any, coerce: Callable[[Any], Any] | None
+) -> T:
+    """model_validate(candidate), falling back to coerce(candidate) once if
+    that first validation fails and a coerce callback was given. Mirrors
+    OpenAIAPIKeyStructuredProvider._chat_generate's coerce-before-giving-up
+    order; a coerce failure re-raises the ORIGINAL error, not whatever
+    coerce/the second validate raised, so callers see the same failure they
+    would have without coerce.
+    """
+    try:
+        return schema.model_validate(candidate)
+    except ValidationError as first_exc:
+        if coerce is None:
+            raise
+        try:
+            return schema.model_validate(coerce(candidate))
+        except (ValidationError, TypeError, ValueError):
+            raise first_exc from None
+
+
 class GeminiStructuredProvider:
     """Google Gemini structured-output provider via ``google-genai``.
 
@@ -230,6 +252,7 @@ class GeminiStructuredProvider:
         system_prompt: str,
         payload: dict[str, Any],
         max_output_tokens: int,
+        coerce: Callable[[Any], Any] | None = None,
     ) -> ProviderResult[T]:
         request_id = str(uuid.uuid4())
         started = time.perf_counter()
@@ -248,9 +271,21 @@ class GeminiStructuredProvider:
         if isinstance(parsed_obj, schema):
             parsed = parsed_obj
         elif parsed_obj is not None:
-            parsed = schema.model_validate(parsed_obj)
+            parsed = _validate_with_coerce(schema, parsed_obj, coerce)
         else:
-            parsed = schema.model_validate_json(text)
+            # No native response_schema for this schema (see
+            # _RESPONSE_SCHEMA_ALLOWLIST) -- plain JSON-mime text, same raw
+            # shape-mistake exposure as OpenAIAPIKeyStructuredProvider's
+            # chat_completions mode, so the same coerce-before-giving-up
+            # treatment applies.
+            try:
+                candidate = json.loads(text)
+            except json.JSONDecodeError:
+                candidate = None
+            if candidate is None:
+                parsed = schema.model_validate_json(text)
+            else:
+                parsed = _validate_with_coerce(schema, candidate, coerce)
         latency_ms = int((time.perf_counter() - started) * 1_000)
         return ProviderResult(
             parsed=parsed,

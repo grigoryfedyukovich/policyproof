@@ -92,8 +92,9 @@ class CountingProvider:
         system_prompt: str,
         payload: dict[str, Any],
         max_output_tokens: int,
+        coerce: Any = None,
     ) -> ProviderResult[TinyEnvelope]:
-        del system_prompt, payload, max_output_tokens
+        del system_prompt, payload, max_output_tokens, coerce
         self.calls += 1
         return ProviderResult(
             parsed=schema(value="ok"),
@@ -317,6 +318,100 @@ def test_chat_mode_falls_back_when_gateway_rejects_structured_parameters() -> No
     assert "max_completion_tokens" not in chat.calls[1]
 
 
+# ── chat_completions coerce / markdown-fence handling ───────────────────────
+# Local/self-hosted models (Ollama and other OpenAI-compatible gateways) use
+# chat_completions mode, which has no server-side schema enforcement --
+# response_format is just {"type": "json_object"}. These cover the
+# resilience the production path was missing: a wrapping ``` fence, and a
+# well-characterized shape mistake (see app.llm.services.py's CAR-atom
+# coercion, tests/test_car_atom_coercion.py) rescued via `coerce` before
+# ever falling back to a second network call.
+
+class FlattenableEnvelope(BaseModel):
+    model_config = {"extra": "forbid"}
+    label: str
+    wrapped: bool
+
+
+def _flatten_coerce(raw: Any) -> Any:
+    """Stand-in for a real coerce callback: pretends the model sometimes
+    answers with {"lbl": ...} instead of {"label": ..., "wrapped": true}."""
+    if isinstance(raw, dict) and "lbl" in raw:
+        return {"label": raw["lbl"], "wrapped": True}
+    return raw
+
+
+def test_chat_mode_strips_a_wrapping_markdown_fence() -> None:
+    fenced = "```json\n" + TinyEnvelope(value="fenced-ok").model_dump_json() + "\n```"
+    chat = FakeChatCompletions(fenced)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=client, model_name="test-model", api_mode="chat_completions",
+        max_attempts=1, sleep=lambda _: None,
+    )
+    result = provider.generate(
+        schema=TinyEnvelope, system_prompt="Return JSON.",
+        payload={"input": "hello"}, max_output_tokens=100,
+    )
+    assert result.parsed.value == "fenced-ok"
+    assert len(chat.calls) == 1  # no retry needed once the fence is stripped
+
+
+def test_chat_mode_coerce_rescues_a_flattened_response_without_a_second_call() -> None:
+    chat = FakeChatCompletions(json.dumps({"lbl": "18 or over"}))
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=client, model_name="test-model", api_mode="chat_completions",
+        max_attempts=2, sleep=lambda _: None,
+    )
+    result = provider.generate(
+        schema=FlattenableEnvelope, system_prompt="Return JSON.",
+        payload={"input": "hello"}, max_output_tokens=100,
+        coerce=_flatten_coerce,
+    )
+    assert result.parsed.label == "18 or over"
+    assert result.parsed.wrapped is True
+    # Rescued locally -- max_attempts=2 was available but never needed.
+    assert len(chat.calls) == 1
+
+
+def test_chat_mode_coerce_failure_surfaces_the_original_validation_error() -> None:
+    """When coerce can't make sense of the response either, the caller
+    sees exactly the same failure as if no coerce had been given -- not a
+    coerce-internal error, and not a second network call for something
+    that isn't a transient failure."""
+    chat = FakeChatCompletions(json.dumps({"totally": "unrelated"}))
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=client, model_name="test-model", api_mode="chat_completions",
+        max_attempts=2, sleep=lambda _: None,
+    )
+    with pytest.raises(ProviderCallError, match="invalid_model_response"):
+        provider.generate(
+            schema=FlattenableEnvelope, system_prompt="Return JSON.",
+            payload={"input": "hello"}, max_output_tokens=100,
+            coerce=_flatten_coerce,
+        )
+    assert len(chat.calls) == 1  # ValidationError isn't transient -- no retry
+
+
+def test_chat_mode_with_no_coerce_behaves_exactly_as_before() -> None:
+    """coerce=None (the default) must reproduce the pre-existing failure
+    mode exactly -- this is the regression guard for every caller that
+    hasn't opted in."""
+    chat = FakeChatCompletions(json.dumps({"lbl": "18 or over"}))
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=client, model_name="test-model", api_mode="chat_completions",
+        max_attempts=1, sleep=lambda _: None,
+    )
+    with pytest.raises(ProviderCallError, match="invalid_model_response"):
+        provider.generate(
+            schema=FlattenableEnvelope, system_prompt="Return JSON.",
+            payload={"input": "hello"}, max_output_tokens=100,
+        )
+
+
 def test_provider_retries_one_transient_failure() -> None:
     responses = FakeResponses([TimeoutError("temporary"), _response("recovered")])
     sleeps: list[float] = []
@@ -512,6 +607,36 @@ def test_gemini_raw_client_raises_on_safety_block() -> None:
     )
     with pytest.raises(ProviderCallError, match="invalid_model_response"):
         raw.generate_structured(model="m", contents="x")
+
+
+def test_gemini_generate_coerce_rescues_json_mime_fallback() -> None:
+    """FlattenableEnvelope isn't in _RESPONSE_SCHEMA_ALLOWLIST (only
+    AtomEnvelope/AtomListEnvelope get native response_schema), so this
+    exercises the plain-JSON-mime fallback branch -- the same exposure
+    chat_completions mode has, just reached a different way."""
+    from app.llm.gemini_provider import GeminiStructuredProvider
+
+    class FakeModels:
+        def generate_content(self, **kwargs: Any) -> object:
+            return SimpleNamespace(
+                text='{"lbl": "18 or over"}',
+                parsed=None,
+                candidates=[SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"))],
+                usage_metadata=None,
+            )
+
+    provider = GeminiStructuredProvider(
+        client=SimpleNamespace(models=FakeModels()),
+        model_name="gemini-2.5-flash",
+        max_attempts=1,
+        sleep=lambda _: None,
+    )
+    result = provider.generate(
+        schema=FlattenableEnvelope, system_prompt="p", payload={},
+        max_output_tokens=16, coerce=_flatten_coerce,
+    )
+    assert result.parsed.label == "18 or over"
+    assert result.parsed.wrapped is True
 
 
 def test_gemini_factory_rejects_mismatched_provider() -> None:

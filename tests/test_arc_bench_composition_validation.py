@@ -232,6 +232,82 @@ def test_atom_list_repair_prompt_covers_all_four_observed_mistakes(arc) -> None:
     assert '"value": "215"' in prompt
 
 
+# ── _coerce_atom_dict / _coerce_atom_list_envelope ──────────────────────────
+# Direct tests of the pure coercion logic itself (elsewhere in this file it's
+# only exercised indirectly, through _raw_validate_composition_node's fake
+# _raw_call). Mirrors tests/test_car_atom_coercion.py, which covers the
+# separate, services.py-local copy of this same logic used in production.
+
+def test_coerce_atom_dict_nests_the_flattened_action_shape(arc) -> None:
+    fixed = arc._coerce_atom_dict({"label": "18 or over", "modality": "may", "type": "action"})
+    assert fixed == {
+        "kind": "action",
+        "condition": None,
+        "action": {"label": "18 or over", "modality": "may"},
+        "relation": None,
+        "unsupported": None,
+    }
+
+
+def test_coerce_atom_dict_drops_null_polarity(arc) -> None:
+    fixed = arc._coerce_atom_dict({"condition": {"label": "x", "polarity": None}, "action": None})
+    assert "polarity" not in fixed["condition"]
+
+
+def test_coerce_atom_dict_maps_fragment_to_text(arc) -> None:
+    fixed = arc._coerce_atom_dict({"unsupported": {"fragment": "apply using form C2", "reason": True}})
+    assert fixed["unsupported"] == {"text": "apply using form C2", "reason": "unsupported"}
+
+
+def test_coerce_atom_dict_strips_invented_fields(arc) -> None:
+    fixed = arc._coerce_atom_dict({
+        "action": {"label": "pay the court fee", "modality": "must", "value": "215", "unit": "GBP"},
+        "condition": None,
+        "symbol_id": "sym_001",
+    })
+    assert fixed["action"] == {"label": "pay the court fee", "modality": "must"}
+
+
+def test_coerce_atom_dict_drops_an_unrecognized_relation_object(arc) -> None:
+    """Regression: relation as {"verb": ..., "action_label": ...} (rather
+    than the plain string literal the schema wants) must not crash on the
+    `in`-a-frozenset membership check -- a dict isn't hashable."""
+    fixed = arc._coerce_atom_dict({
+        "action": {"label": "vote", "modality": "may"},
+        "condition": None,
+        "relation": {"verb": "requires", "action_label": "18 or over"},
+    })
+    assert fixed["relation"] is None
+
+
+def test_coerce_atom_dict_returns_none_when_nothing_salvageable(arc) -> None:
+    assert arc._coerce_atom_dict({"foo": "bar", "baz": 42}) is None
+    assert arc._coerce_atom_dict("not a dict") is None
+
+
+def test_coerce_atom_list_envelope_wraps_a_bare_list(arc) -> None:
+    result = arc._coerce_atom_list_envelope([{"label": "vote", "modality": "may", "type": "action"}])
+    assert len(result["atoms"]) == 1
+
+
+def test_coerce_atom_list_envelope_preserves_a_legitimately_empty_list(arc) -> None:
+    assert arc._coerce_atom_list_envelope({"atoms": []}) == {"atoms": []}
+
+
+def test_coerce_atom_list_envelope_unchanged_when_every_atom_unsalvageable(arc) -> None:
+    """Regression guard: a non-empty atoms list that coerces down to
+    nothing must come back UNCHANGED, not as a spuriously-valid empty
+    envelope -- that would look identical to a span with legitimately zero
+    atoms."""
+    raw = {"atoms": [{"foo": "bar", "baz": 42}]}
+    assert arc._coerce_atom_list_envelope(raw) is raw
+
+
+def test_coerce_atom_list_envelope_unchanged_when_top_level_unrecognizable(arc) -> None:
+    raw = {"totally": "unrelated"}
+    assert arc._coerce_atom_list_envelope(raw) is raw
+
+
 # ── _raw_validate_composition_node ─────────────────────────────────────────
 # Fixture scenario throughout: "If you are 18 or over, you may vote." --
 # gather_expr composes this (see the matching test in test_relation_rules.py)
@@ -350,20 +426,58 @@ def test_validate_composition_node_malformed_response_reports_error_not_crash(ar
     assert result["error"]
 
 
-def test_validate_composition_node_repairs_the_flattened_shape_from_real_runs(arc, monkeypatch) -> None:
+def test_validate_composition_node_coerces_the_flattened_shape_from_real_runs(arc, monkeypatch) -> None:
     """The exact malformed shape observed live in dev-0/dev-1 (19/19 and
     27/27 nodes respectively): condition/action fields flattened onto the
-    atom's top level instead of nested under "condition"/"action". First
-    call fails AtomListEnvelope validation; the repair retry (with
-    build_atom_list_repair_prompt, which shows this exact wrong-vs-right
-    shape) gets one attempt to fix it before this counts as a real
-    validator error."""
+    atom's top level instead of nested under "condition"/"action". Since
+    this is a well-characterized, deterministic shape mistake (see
+    _coerce_atom_list_envelope / build_atom_list_repair_prompt's
+    docstring), it must now be fixed by the free local coerce -- NOT by
+    spending a second LLM call on the repair retry. "repaired" reports
+    False (no second call was made) and only one _raw_call happens."""
     first_response = json.dumps({
         "atoms": [{
             "label": "18 or over",
             "modality": "may",
             "type": "action",
         }],
+    })
+    calls: list[str] = []
+
+    def _sequenced_fake(raw_client, *, model, system_prompt, user_payload,
+                         timeout, trace_label, run_dir=None, call_counter=None,
+                         replay_dir=None, response_schema=None, **_ignored):
+        calls.append(trace_label)
+        if call_counter is not None:
+            call_counter[0] += 1
+        if "repair" in trace_label:
+            raise AssertionError("coerce should have rescued this without a repair call")
+        return first_response
+
+    monkeypatch.setattr(arc, "_raw_call", _sequenced_fake)
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is True
+    assert result["repaired"] is False
+    assert result["error"] is None
+    assert len(result["assertions"]) == 1
+    # Coerce rescued it -- only the original attempt, no repair retry.
+    assert calls == ["validate_composition_s0_"]
+
+
+def test_validate_composition_node_repairs_a_shape_coerce_cannot_rescue(arc, monkeypatch) -> None:
+    """A malformed response coerce genuinely can't make sense of (nothing
+    label/condition/action/unsupported-shaped in the one atom-like object)
+    must still fall through to the repair LLM call, exactly as before --
+    coerce is a fast path in front of the repair retry, not a replacement
+    for it."""
+    first_response = json.dumps({
+        "atoms": [{"foo": "bar", "baz": 42}],
     })
     repaired_response = json.dumps({
         "atoms": [{
@@ -396,8 +510,6 @@ def test_validate_composition_node_repairs_the_flattened_shape_from_real_runs(ar
     assert result["repaired"] is True
     assert result["error"] is None
     assert len(result["assertions"]) == 1
-    # Both the original attempt and the repair retry must actually have
-    # been made -- not e.g. the repair prompt on the first call by mistake.
     assert calls == ["validate_composition_s0_", "validate_composition_repair_s0_"]
 
 

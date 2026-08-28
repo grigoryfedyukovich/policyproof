@@ -1813,6 +1813,32 @@ def _extract_token_usage(
     }
 
 
+# Matches a response that's ENTIRELY wrapped in a single ``` / ```json
+# fence (leading/trailing whitespace tolerated) -- e.g. a local model that
+# ignores "no markdown" and answers with:
+#   ```json
+#   {"atoms": [...]}
+#   ```
+_MARKDOWN_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL)
+
+
+def _strip_markdown_fence(content: str) -> str:
+    """Strip a wrapping ``` / ```json code fence some models add despite
+    every system prompt in this file ending with "no prose, no markdown".
+
+    Deliberately narrow: only strips a fence that wraps the WHOLE response.
+    Does not try to extract JSON embedded in surrounding prose -- that's a
+    much less certain transformation (which sentence is the "real" answer
+    when there's prose before *and* after the fence?) and is better left to
+    the repair pass, which gets to see the model's actual words and decide.
+    A response with no fence is returned unchanged.
+    """
+    if not isinstance(content, str):
+        return content
+    match = _MARKDOWN_FENCE_RE.match(content)
+    return match.group(1).strip() if match else content
+
+
 def _raw_call(
     client: Any,
     *,
@@ -1924,6 +1950,7 @@ def _raw_call(
         }
         response = client.chat.completions.create(**create_kwargs)
         content = response.choices[0].message.content or ""
+    content = _strip_markdown_fence(content)
     elapsed = time.monotonic() - call_start
     _LLM_CALL_TIMINGS.append(elapsed)
 
@@ -2146,6 +2173,214 @@ def _coerce_phase2_envelope(
             raw_dict.pop(key)
 
     return raw_dict
+
+
+# ── Deterministic CAR atom-list coercion ───────────────────────────────────
+# Mirrors _coerce_phase2_envelope's role for Phase 2, for AtomListEnvelope /
+# CAR (condition/action/relation) atoms -- see build_atom_list_repair_prompt's
+# docstring for the failure-mode data this is built from (two live runs,
+# 19/19 and 27/27 atom-list calls, all failing schema validation the SAME
+# way: the model flattens condition/action fields onto the atom's top
+# level instead of nesting them). That prompt already documents four
+# specific wrong-vs-right shapes; everything below fixes those same four
+# shapes deterministically, for free, before ever spending a second LLM
+# call on it. Applied before schema validation at every AtomListEnvelope
+# call site; a repair LLM call is the fallback for whatever coerce can't
+# make sense of, not the first resort.
+
+_ATOM_KIND_VALUES = frozenset({"condition", "action", "procedure", "mixed"})
+_ATOM_POLARITY_VALUES = frozenset({"positive", "negative"})
+_ATOM_MODALITY_VALUES = frozenset({"may", "must", "must_not"})
+_ATOM_RELATION_VALUES = frozenset({
+    "necessary", "enables", "prohibits", "alternative", "exception", "obligation",
+})
+# Keys that identify a dict as "atom-shaped" even when everything is flattened
+# onto the top level (MISTAKE 1) -- used to decide a bare dict is a single
+# atom rather than an unrelated/unrecognizable response.
+_ATOM_SHAPE_HINT_FIELDS = frozenset(
+    {"kind", "condition", "action", "relation", "unsupported", "label", "polarity", "modality", "type"}
+)
+
+
+def _coerce_atom_condition(raw: Any) -> dict[str, Any] | None:
+    """Coerce a candidate condition sub-object. None (not a dict, or no
+    usable label) means "nothing salvageable" -- caller drops it."""
+    if not isinstance(raw, dict):
+        return None
+    label = raw.get("label")
+    if not isinstance(label, str) or not label.strip():
+        return None
+    out: dict[str, Any] = {"label": label}
+    # MISTAKE 2: null instead of omitted for a field with a schema default --
+    # both AtomCondition.polarity and AtomAction.modality below default to a
+    # real value if the key is left out entirely, so a null (which neither
+    # accepts) is dropped rather than passed through to fail validation.
+    polarity = raw.get("polarity")
+    if polarity in _ATOM_POLARITY_VALUES:
+        out["polarity"] = polarity
+    group = raw.get("group")
+    if isinstance(group, dict):
+        out["group"] = group
+    return out
+
+
+def _coerce_atom_action(raw: Any) -> dict[str, Any] | None:
+    """Coerce a candidate action sub-object. See _coerce_atom_condition."""
+    if not isinstance(raw, dict):
+        return None
+    label = raw.get("label")
+    if not isinstance(label, str) or not label.strip():
+        return None
+    out: dict[str, Any] = {"label": label}
+    modality = raw.get("modality")
+    if modality in _ATOM_MODALITY_VALUES:
+        out["modality"] = modality
+    group = raw.get("group")
+    if isinstance(group, dict):
+        out["group"] = group
+    return out
+
+
+def _coerce_atom_unsupported(raw: Any) -> dict[str, Any] | None:
+    """Coerce a candidate unsupported sub-object.
+
+    Handles the same "fragment"->"text" quirk _normalize_raw already
+    patches for PolicyUnitEnvelope's unsupported_fragments (MISTAKE 3's
+    sibling), plus MISTAKE 3 itself: reason arriving as a non-string
+    (observed: a bare bool).
+    """
+    if not isinstance(raw, dict):
+        return None
+    text = raw.get("text")
+    if not isinstance(text, str) or not text.strip():
+        text = raw.get("fragment") if isinstance(raw.get("fragment"), str) else None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    reason = raw.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        reason = "unsupported"
+    return {"text": text, "reason": reason}
+
+
+def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
+    """Reshape one candidate atom into AtomEnvelope's nested {kind,
+    condition, action, relation, unsupported} shape.
+
+    Handles MISTAKE 1 (build_atom_list_repair_prompt): a condition's or
+    action's own fields (label, polarity/modality, plus a stray "type":
+    "condition"/"action" discriminator) sitting directly on the atom
+    instead of nested under "condition"/"action". Also strips every other
+    unrecognized key anywhere in the atom or its sub-objects (MISTAKE 4 --
+    symbol_id, expr, verb, or any other invented field: an atom must never
+    carry Rule/Expr content, per AtomEnvelope's own docstring).
+
+    Returns None when there's nothing salvageable at all (not a dict, or a
+    dict with no label/condition/action/unsupported content) -- caller
+    drops that atom rather than emitting a hollow placeholder.
+    """
+    if not isinstance(raw, dict):
+        return None
+
+    condition_raw = raw.get("condition")
+    action_raw = raw.get("action")
+
+    if not isinstance(condition_raw, dict) and not isinstance(action_raw, dict):
+        # Flattened shape: label/polarity/modality/type live at top level.
+        # A stray "type" discriminator settles which one it is; failing
+        # that, presence of "modality" (action-only field) vs "polarity"
+        # (condition-only field) does.
+        label = raw.get("label")
+        atom_type = raw.get("type")
+        if isinstance(label, str) and label.strip():
+            wants_action = atom_type == "action" or "modality" in raw
+            wants_condition = atom_type == "condition" or "polarity" in raw
+            if wants_action and not wants_condition:
+                action_raw = raw
+            elif wants_condition and not wants_action:
+                condition_raw = raw
+            elif atom_type == "action":
+                action_raw = raw
+            else:
+                condition_raw = raw
+
+    condition = _coerce_atom_condition(condition_raw) if condition_raw is not None else None
+    action = _coerce_atom_action(action_raw) if action_raw is not None else None
+    unsupported = _coerce_atom_unsupported(raw.get("unsupported"))
+
+    # "relation" sometimes arrives as a sub-object (e.g. {"verb": ...,
+    # "action_label": ...}) instead of the plain string literal the schema
+    # wants -- there's no reliable verb->relation-literal mapping to coerce
+    # that deterministically, so it's dropped (relation is optional) rather
+    # than guessed; a genuinely wrong relation is exactly the kind of thing
+    # worth spending the repair LLM call on if this atom ends up needing one
+    # for some other reason anyway.
+    relation = raw.get("relation")
+    if not isinstance(relation, str) or relation not in _ATOM_RELATION_VALUES:
+        relation = None
+
+    kind = raw.get("kind")
+    if kind not in _ATOM_KIND_VALUES:
+        if condition is not None and action is not None:
+            kind = "mixed"
+        elif action is not None:
+            kind = "action"
+        elif condition is not None:
+            kind = "condition"
+        elif unsupported is not None:
+            kind = "procedure"
+        else:
+            return None
+
+    if condition is None and action is None and unsupported is None:
+        return None
+
+    return {
+        "kind": kind,
+        "condition": condition,
+        "action": action,
+        "relation": relation,
+        "unsupported": unsupported,
+    }
+
+
+def _coerce_atom_list_envelope(raw: Any) -> Any:
+    """Deterministic shape repairs for known AtomListEnvelope quirks.
+
+    Handles:
+      1. A bare JSON list instead of {"atoms": [...]}.
+      2. A single bare atom (flattened or not) instead of a one-element list.
+      3. Per-atom MISTAKE 1-4 shape quirks, via _coerce_atom_dict.
+
+    Returns the input UNCHANGED (not a fabricated {"atoms": []}) when the
+    top level isn't recognizable as an atom or a list of atoms at all --
+    e.g. an unrelated dict -- OR when a recognized, non-empty atoms list
+    coerces down to nothing (every candidate atom was individually
+    unsalvageable). Both cases still fail schema validation normally (and
+    can still reach the repair LLM call) instead of silently reporting zero
+    atoms extracted, which would look identical to a span that legitimately
+    contained none.
+    """
+    if isinstance(raw, list):
+        raw = {"atoms": raw}
+    if not isinstance(raw, dict):
+        return raw
+
+    atoms = raw.get("atoms")
+    if atoms is None and _ATOM_SHAPE_HINT_FIELDS.intersection(raw):
+        atoms = [raw]  # whole response is one atom, not a list of them
+    if not isinstance(atoms, list):
+        return raw
+
+    coerced = [_coerce_atom_dict(atom) for atom in atoms]
+    kept = [atom for atom in coerced if atom is not None]
+    if atoms and not kept:
+        # Every candidate atom was unsalvageable -- report this as an
+        # unrecognized shape (falls through to normal validation failure,
+        # and from there to the repair path) rather than a spuriously-valid
+        # empty envelope, which would look identical to a span that
+        # legitimately contained zero atoms.
+        return raw
+    return {"atoms": kept}
 
 
 def _filter_vocabulary_for_text(
@@ -2908,12 +3143,31 @@ def _raw_formalize_car_monolithic(
 
     try:
         atom_list = AtomListEnvelope.model_validate_json(content)
-    except ValidationError as exc:
-        err("CAR atom-list response failed schema validation:")
-        for e in exc.errors():
-            loc = " → ".join(str(x) for x in e["loc"])
-            print(f"    [{loc}]  {e['msg']}")
-        raise
+    except ValidationError as first_exc:
+        # Deterministic coerce before giving up -- see
+        # _coerce_atom_list_envelope's docstring (mirrors
+        # _coerce_phase2_envelope for Phase 2; CAR atoms didn't get the
+        # same treatment until now). Free, and this mode has no LLM
+        # repair fallback of its own (that's the whole point of
+        # car_monolithic being one call per span), so a coerce win here is
+        # the difference between succeeding and aborting the item.
+        try:
+            candidate = json.loads(content)
+        except json.JSONDecodeError:
+            candidate = None
+        atom_list = None
+        if isinstance(candidate, (dict, list)):
+            try:
+                atom_list = AtomListEnvelope.model_validate(_coerce_atom_list_envelope(candidate))
+            except ValidationError:
+                atom_list = None
+        if atom_list is None:
+            err("CAR atom-list response failed schema validation:")
+            for e in first_exc.errors():
+                loc = " → ".join(str(x) for x in e["loc"])
+                print(f"    [{loc}]  {e['msg']}")
+            raise
+        print("    → recovered via deterministic coerce (see _coerce_atom_list_envelope)")
 
     print(f"    → {len(atom_list.atoms)} atom(s) extracted in one call")
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
@@ -2977,12 +3231,14 @@ def _raw_validate_composition_node(
 
     Returns {"ok": bool, "assertions": list[Expr dict], "error": str|None,
     "repaired": bool}. "repaired" is True only when the first AtomListEnvelope
-    response failed schema validation and a single repair retry (see
-    build_atom_list_repair_prompt) fixed it -- distinct from "ok": True,
-    "repaired": False (clean first try) so a caller/trace file can tell
-    "worked first time" apart from "needed a second call to work at all",
-    which matters for judging how much this feature actually costs in
-    practice. Never raises: this pass is diagnostic (see
+    response failed schema validation AND a deterministic coerce
+    (_coerce_atom_list_envelope) couldn't rescue it either, so a second LLM
+    call (see build_atom_list_repair_prompt) was actually spent -- a
+    malformed-but-coerced response still reports "repaired": False, same as
+    a clean first try, since no second call was made either way. This
+    distinction matters for judging how much this feature actually costs in
+    practice: "worked first time" or "fixed for free" vs. "needed a second
+    call to work at all". Never raises: this pass is diagnostic (see
     --validate-composition) and a malformed/unparseable validator response
     -- even after the repair retry -- must not take down a run that would
     otherwise have succeeded; it's reported via "error" instead, same
@@ -3021,45 +3277,66 @@ def _raw_validate_composition_node(
         try:
             atom_list = AtomListEnvelope.model_validate_json(content)
         except ValidationError as first_exc:
-            # Single repair retry -- mirrors the Phase 2a scenario-encoding
-            # repair fallback (see build_phase2_repair_prompt's call site)
-            # in shape, but with a purpose-built prompt: see
-            # build_atom_list_repair_prompt's docstring for why (this is a
-            # narrow, well-characterized shape mistake, not open-ended
-            # content repair). candidate_atoms falls back to the raw
-            # string when content wasn't even valid JSON, so the repair
-            # call still sees exactly what the model actually said rather
-            # than nothing.
+            # candidate_atoms falls back to the raw string when content
+            # wasn't even valid JSON, so whichever path below needs it
+            # (coerce or repair) still sees exactly what the model
+            # actually said rather than nothing.
             try:
                 candidate_atoms = json.loads(content)
             except json.JSONDecodeError:
                 candidate_atoms = content
-            repair_payload = {
-                "original_text": node_surface,
-                "candidate_atoms": candidate_atoms,
-                # first_exc.json() (pydantic's own JSON-safe error
-                # serialization), NOT first_exc.errors() directly -- the
-                # latter can embed a non-JSON-serializable ValueError in
-                # ctx.error for a custom-validator-raised error, which
-                # would crash THIS repair pass before the repair LLM call
-                # ever went out (confirmed live, dev-14 -- see the
-                # identical comment at the Phase 2a repair call site).
-                "validation_error": json.loads(first_exc.json()),
-            }
-            repair_content = _raw_call(
-                raw_client,
-                model=model,
-                system_prompt=build_atom_list_repair_prompt(),
-                user_payload=repair_payload,
-                timeout=timeout,
-                trace_label=f"validate_composition_repair_{node_path or 'root'}",
-                run_dir=run_dir,
-                call_counter=call_counter,
-                replay_dir=replay_dir,
-                response_schema=AtomListEnvelope,
-            )
-            atom_list = AtomListEnvelope.model_validate_json(repair_content)
-            repaired = True
+
+            # Deterministic coerce FIRST -- free, and per
+            # build_atom_list_repair_prompt's docstring the vast majority
+            # of these failures are the same well-characterized shape
+            # mistake every time (see _coerce_atom_list_envelope). Only
+            # fall through to a second LLM call (a full generation, not a
+            # local fix) when coerce genuinely can't make sense of it.
+            atom_list = None
+            if isinstance(candidate_atoms, (dict, list)):
+                try:
+                    atom_list = AtomListEnvelope.model_validate(
+                        _coerce_atom_list_envelope(candidate_atoms)
+                    )
+                except ValidationError:
+                    atom_list = None
+
+            if atom_list is not None:
+                repaired = False
+            else:
+                # Single repair retry -- mirrors the Phase 2a
+                # scenario-encoding repair fallback (see
+                # build_phase2_repair_prompt's call site) in shape, but
+                # with a purpose-built prompt: see
+                # build_atom_list_repair_prompt's docstring for why (this
+                # is a narrow, well-characterized shape mistake, not
+                # open-ended content repair).
+                repair_payload = {
+                    "original_text": node_surface,
+                    "candidate_atoms": candidate_atoms,
+                    # first_exc.json() (pydantic's own JSON-safe error
+                    # serialization), NOT first_exc.errors() directly -- the
+                    # latter can embed a non-JSON-serializable ValueError in
+                    # ctx.error for a custom-validator-raised error, which
+                    # would crash THIS repair pass before the repair LLM call
+                    # ever went out (confirmed live, dev-14 -- see the
+                    # identical comment at the Phase 2a repair call site).
+                    "validation_error": json.loads(first_exc.json()),
+                }
+                repair_content = _raw_call(
+                    raw_client,
+                    model=model,
+                    system_prompt=build_atom_list_repair_prompt(),
+                    user_payload=repair_payload,
+                    timeout=timeout,
+                    trace_label=f"validate_composition_repair_{node_path or 'root'}",
+                    run_dir=run_dir,
+                    call_counter=call_counter,
+                    replay_dir=replay_dir,
+                    response_schema=AtomListEnvelope,
+                )
+                atom_list = AtomListEnvelope.model_validate_json(repair_content)
+                repaired = True
         atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
         composed = compose_envelope_from_atoms(
             atoms,

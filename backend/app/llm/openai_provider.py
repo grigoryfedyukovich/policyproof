@@ -1,17 +1,33 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.llm.cache import CachingStructuredOutputProvider
 from app.llm.config import LLMConfigurationError, LLMSettings
 from app.llm.provider import ProviderCallError, ProviderResult, StructuredOutputProvider
 
 T = TypeVar("T", bound=BaseModel)
+
+# Matches a response that's ENTIRELY wrapped in a single ``` / ```json fence
+# (leading/trailing whitespace tolerated) -- local/self-hosted models in
+# chat_completions (JSON-object) mode sometimes add one despite the prompt
+# asking for JSON only; there's no server-side schema enforcement in this
+# mode to stop it. Deliberately narrow, mirrors bench/arc_bench.py's
+# _strip_markdown_fence: only strips a fence wrapping the WHOLE response,
+# never tries to pull JSON out of surrounding prose.
+_MARKDOWN_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL)
+
+
+def _strip_markdown_fence(content: str) -> str:
+    match = _MARKDOWN_FENCE_RE.match(content)
+    return match.group(1).strip() if match else content
 
 
 def _usage_payload(value: object) -> dict[str, Any] | None:
@@ -133,6 +149,7 @@ class OpenAIAPIKeyStructuredProvider:
         payload: dict[str, Any],
         max_output_tokens: int,
         request_id: str,
+        coerce: Callable[[Any], Any] | None,
     ) -> tuple[T, object]:
         chat_payload = {
             **payload,
@@ -146,7 +163,31 @@ class OpenAIAPIKeyStructuredProvider:
             content = getattr(getattr(choices[0], "message", None), "content", None)
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("Chat Completions returned empty JSON")
-            return schema.model_validate_json(content), response
+            content = _strip_markdown_fence(content)
+            try:
+                return schema.model_validate_json(content), response
+            except ValidationError as first_exc:
+                # Deterministic coerce before giving up -- this mode has no
+                # server-side schema enforcement (response_format is just
+                # {"type": "json_object"}), so a local/self-hosted model's
+                # well-characterized shape mistakes (see
+                # app.llm.services._coerce_atom_list_dict for the CAR-atom
+                # case this was built for) land here raw. Only used if the
+                # coerced value actually validates; otherwise the ORIGINAL
+                # error is what propagates, so callers without a coerce
+                # (or whose coerce can't help) see exactly the same failure
+                # as before this existed.
+                if coerce is None:
+                    raise
+                try:
+                    candidate = json.loads(content)
+                except json.JSONDecodeError:
+                    raise first_exc from None
+                try:
+                    coerced = schema.model_validate(coerce(candidate))
+                except (ValidationError, TypeError, ValueError):
+                    raise first_exc from None
+                return coerced, response
 
         messages = [
             {"role": "system", "content": system_prompt},
@@ -181,6 +222,7 @@ class OpenAIAPIKeyStructuredProvider:
         system_prompt: str,
         payload: dict[str, Any],
         max_output_tokens: int,
+        coerce: Callable[[Any], Any] | None = None,
     ) -> ProviderResult[T]:
         request_id = str(uuid.uuid4())
         started = time.perf_counter()
@@ -194,8 +236,11 @@ class OpenAIAPIKeyStructuredProvider:
                         payload=payload,
                         max_output_tokens=max_output_tokens,
                         request_id=request_id,
+                        coerce=coerce,
                     )
                 else:
+                    # Schema-constrained at the API (text_format=schema) --
+                    # no raw JSON-object stage for coerce to intervene on.
                     parsed, response = self._responses_generate(
                         schema=schema,
                         system_prompt=system_prompt,

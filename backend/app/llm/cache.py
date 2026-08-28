@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -120,6 +121,7 @@ class CachingStructuredOutputProvider:
         system_prompt: str,
         payload: dict[str, Any],
         max_output_tokens: int,
+        coerce: Callable[[Any], Any] | None = None,
     ) -> ProviderResult[T]:
         key_payload = {
             "provider": self.provider_name,
@@ -129,6 +131,9 @@ class CachingStructuredOutputProvider:
             "payload": payload,
             "max_output_tokens": max_output_tokens,
         }
+        # coerce is deterministic behavior tied to this build of the code,
+        # not request data -- deliberately NOT part of the cache key (it
+        # isn't JSON-serializable either).
         key = hashlib.sha256(
             json.dumps(
                 key_payload,
@@ -145,6 +150,7 @@ class CachingStructuredOutputProvider:
             system_prompt=system_prompt,
             payload=payload,
             max_output_tokens=max_output_tokens,
+            coerce=coerce,
         )
         self.cache.put(key, result)
         return result

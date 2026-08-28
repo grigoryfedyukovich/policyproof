@@ -262,6 +262,204 @@ def _empty_atom_answer() -> dict[str, Any]:
     }
 
 
+# ── Deterministic CAR atom shape coercion (production `coerce` callbacks) ──
+# Passed to StructuredOutputProvider.generate() for every AtomEnvelope /
+# AtomListEnvelope call below. A provider only invokes this AFTER its raw
+# JSON-object-mode response first fails schema validation, and only uses
+# the result if it then validates -- see StructuredOutputProvider's
+# docstring. This fixes, for free, the well-characterized shape mistake
+# local/self-hosted models (no server-side schema enforcement in plain
+# JSON-object mode) make on this schema: flattening a condition's/action's
+# own fields onto the atom's top level instead of nesting them under
+# "condition"/"action", among a few narrower sibling quirks -- see each
+# helper's docstring below.
+#
+# Deliberately a SEPARATE implementation from bench/arc_bench.py's
+# _coerce_atom_list_envelope / _coerce_atom_dict, not a shared import:
+# arc_bench.py keeps its own dependency-free copy so its tests can exercise
+# it without this module's pydantic + app.* import chain. Keep the two in
+# sync if the observed failure shapes change.
+
+_ATOM_KIND_VALUES = frozenset({"condition", "action", "procedure", "mixed"})
+_ATOM_POLARITY_VALUES = frozenset({"positive", "negative"})
+_ATOM_MODALITY_VALUES = frozenset({"may", "must", "must_not"})
+_ATOM_RELATION_VALUES = frozenset({
+    "necessary", "enables", "prohibits", "alternative", "exception", "obligation",
+})
+_ATOM_SHAPE_HINT_FIELDS = frozenset(
+    {"kind", "condition", "action", "relation", "unsupported", "label", "polarity", "modality", "type"}
+)
+
+
+def _coerce_condition_dict(raw: Any) -> dict[str, Any] | None:
+    """Coerce a candidate condition sub-object. None means "nothing
+    salvageable" -- caller drops it rather than emitting a hollow one."""
+    if not isinstance(raw, dict):
+        return None
+    label = raw.get("label")
+    if not isinstance(label, str) or not label.strip():
+        return None
+    out: dict[str, Any] = {"label": label}
+    # A null polarity (neither AtomCondition literal accepts null) is
+    # dropped rather than passed through -- the field defaults to
+    # "positive" if simply omitted, so this is strictly safe.
+    polarity = raw.get("polarity")
+    if polarity in _ATOM_POLARITY_VALUES:
+        out["polarity"] = polarity
+    group = raw.get("group")
+    if isinstance(group, dict):
+        out["group"] = group
+    return out
+
+
+def _coerce_action_dict(raw: Any) -> dict[str, Any] | None:
+    """Coerce a candidate action sub-object. See _coerce_condition_dict."""
+    if not isinstance(raw, dict):
+        return None
+    label = raw.get("label")
+    if not isinstance(label, str) or not label.strip():
+        return None
+    out: dict[str, Any] = {"label": label}
+    modality = raw.get("modality")
+    if modality in _ATOM_MODALITY_VALUES:
+        out["modality"] = modality
+    group = raw.get("group")
+    if isinstance(group, dict):
+        out["group"] = group
+    return out
+
+
+def _coerce_unsupported_dict(raw: Any) -> dict[str, Any] | None:
+    """Coerce a candidate unsupported sub-object: tolerates "fragment"
+    instead of "text" (the same quirk this codebase already patches for
+    PolicyUnitEnvelope's unsupported_fragments) and a non-string reason."""
+    if not isinstance(raw, dict):
+        return None
+    text = raw.get("text")
+    if not isinstance(text, str) or not text.strip():
+        text = raw.get("fragment") if isinstance(raw.get("fragment"), str) else None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    reason = raw.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        reason = "unsupported"
+    return {"text": text, "reason": reason}
+
+
+def _coerce_single_atom_dict(raw: Any) -> dict[str, Any] | None:
+    """Reshape one candidate atom into AtomEnvelope's nested {kind,
+    condition, action, relation, unsupported} shape.
+
+    Handles a condition's or action's own fields (label, polarity/modality,
+    plus a stray "type": "condition"/"action" discriminator) sitting
+    directly on the atom instead of nested under "condition"/"action", and
+    strips every other unrecognized key anywhere in the atom or its
+    sub-objects (an atom must never carry Rule/Expr content -- symbol_id,
+    declarations, expr -- per AtomEnvelope's own docstring).
+
+    Returns None when there's nothing salvageable at all.
+    """
+    if not isinstance(raw, dict):
+        return None
+
+    condition_raw = raw.get("condition")
+    action_raw = raw.get("action")
+
+    if not isinstance(condition_raw, dict) and not isinstance(action_raw, dict):
+        label = raw.get("label")
+        atom_type = raw.get("type")
+        if isinstance(label, str) and label.strip():
+            wants_action = atom_type == "action" or "modality" in raw
+            wants_condition = atom_type == "condition" or "polarity" in raw
+            if wants_action and not wants_condition:
+                action_raw = raw
+            elif wants_condition and not wants_action:
+                condition_raw = raw
+            elif atom_type == "action":
+                action_raw = raw
+            else:
+                condition_raw = raw
+
+    condition = _coerce_condition_dict(condition_raw) if condition_raw is not None else None
+    action = _coerce_action_dict(action_raw) if action_raw is not None else None
+    unsupported = _coerce_unsupported_dict(raw.get("unsupported"))
+
+    # relation sometimes arrives as a sub-object (e.g. {"verb": ...}) instead
+    # of the plain string literal the schema wants -- no reliable mapping to
+    # coerce that deterministically, so it's dropped (optional field) rather
+    # than guessed.
+    relation = raw.get("relation")
+    if not isinstance(relation, str) or relation not in _ATOM_RELATION_VALUES:
+        relation = None
+
+    kind = raw.get("kind")
+    if kind not in _ATOM_KIND_VALUES:
+        if condition is not None and action is not None:
+            kind = "mixed"
+        elif action is not None:
+            kind = "action"
+        elif condition is not None:
+            kind = "condition"
+        elif unsupported is not None:
+            kind = "procedure"
+        else:
+            return None
+
+    if condition is None and action is None and unsupported is None:
+        return None
+
+    return {
+        "kind": kind,
+        "condition": condition,
+        "action": action,
+        "relation": relation,
+        "unsupported": unsupported,
+    }
+
+
+def coerce_atom_envelope(raw: Any) -> Any:
+    """`coerce` callback for single-atom (AtomEnvelope) generate() calls --
+    see propose_via_discourse. Falls back to returning `raw` unchanged (so
+    normal schema validation still raises its usual error) when nothing
+    atom-shaped is recognizable at all, rather than fabricating a
+    placeholder atom that would silently misrepresent the clause."""
+    coerced = _coerce_single_atom_dict(raw) if isinstance(raw, dict) else None
+    return coerced if coerced is not None else raw
+
+
+def coerce_atom_list_envelope(raw: Any) -> Any:
+    """`coerce` callback for AtomListEnvelope (list) generate() calls --
+    see propose_via_car_monolithic. Handles a bare JSON list or a single
+    bare atom instead of {"atoms": [...]}, then _coerce_single_atom_dict's
+    per-atom shape repairs. Returns `raw` unchanged when the top level
+    isn't recognizable as an atom or a list of atoms at all, OR when a
+    recognized, non-empty atoms list coerces down to nothing (every
+    candidate atom was individually unsalvageable) -- both cases still fail
+    schema validation normally instead of silently reporting zero atoms
+    extracted, which would look identical to a span that legitimately
+    contained none."""
+    if isinstance(raw, list):
+        raw = {"atoms": raw}
+    if not isinstance(raw, dict):
+        return raw
+
+    atoms = raw.get("atoms")
+    if atoms is None and _ATOM_SHAPE_HINT_FIELDS.intersection(raw):
+        atoms = [raw]
+    if not isinstance(atoms, list):
+        return raw
+
+    coerced = [_coerce_single_atom_dict(atom) for atom in atoms]
+    kept = [atom for atom in coerced if atom is not None]
+    if atoms and not kept:
+        # Every candidate atom was unsalvageable -- report this as an
+        # unrecognized shape rather than a spuriously-valid empty envelope,
+        # which would look identical to a span that legitimately contained
+        # zero atoms.
+        return raw
+    return {"atoms": kept}
+
+
 class PolicyUnitFormalizationService:
     def __init__(
         self, provider: StructuredOutputProvider, *, prompt_version: str = "policy-unit-v0.2"
@@ -415,6 +613,7 @@ class PolicyUnitFormalizationService:
                     system_prompt=ATOM_PROMPT,
                     payload=payload,
                     max_output_tokens=600,
+                    coerce=coerce_atom_envelope,
                 )
                 atom_call_count += 1
                 atom = atom_result.parsed
@@ -535,6 +734,7 @@ class PolicyUnitFormalizationService:
                 system_prompt=CAR_LIST_PROMPT,
                 payload=payload,
                 max_output_tokens=4_000,
+                coerce=coerce_atom_list_envelope,
             )
             call_count += 1
             atoms = [atom_to_answer_dict(atom) for atom in result.parsed.atoms]

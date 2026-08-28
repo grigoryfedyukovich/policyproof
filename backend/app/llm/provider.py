@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Generic, Protocol, TypeVar
 
@@ -44,6 +44,18 @@ class ProviderResult(Generic[T]):
 
 
 class StructuredOutputProvider(Protocol):
+    """``coerce``, when given, is applied by an implementation that has a raw
+    JSON-object-mode response available to it (see
+    OpenAIAPIKeyStructuredProvider._chat_generate) -- ONLY after that
+    response first fails schema validation, and ONLY used if the coerced
+    result then validates. It never runs on a response that already
+    validated, and a coerce failure falls back to the original error
+    exactly as if no coerce had been given. Implementations that get the
+    response already schema-constrained at the API (native response_schema,
+    OpenAI Responses API) have no raw-JSON stage to apply it to and accept
+    the parameter only for interface compatibility.
+    """
+
     provider_name: str
     model_name: str
 
@@ -54,6 +66,7 @@ class StructuredOutputProvider(Protocol):
         system_prompt: str,
         payload: dict[str, Any],
         max_output_tokens: int,
+        coerce: Callable[[Any], Any] | None = None,
     ) -> ProviderResult[T]: ...
 
 
@@ -73,8 +86,9 @@ class FixtureStructuredOutputProvider:
         system_prompt: str,
         payload: dict[str, Any],
         max_output_tokens: int,
+        coerce: Callable[[Any], Any] | None = None,
     ) -> ProviderResult[T]:
-        del system_prompt, payload, max_output_tokens
+        del system_prompt, payload, max_output_tokens, coerce
         if not self._responses:
             raise ProviderCallError("fixture provider has no remaining responses")
         value = self._responses.popleft()
@@ -127,7 +141,13 @@ class OpenAIResponsesStructuredProvider:
         system_prompt: str,
         payload: dict[str, Any],
         max_output_tokens: int,
+        coerce: Callable[[Any], Any] | None = None,
     ) -> ProviderResult[T]:
+        # Schema-constrained at the API (text_format=schema) -- there's no
+        # raw JSON-object stage for coerce to intervene on, so it's simply
+        # unused here; accepted only so callers don't need to know which
+        # concrete provider they're holding.
+        del coerce
         try:
             response = self.client.responses.parse(
                 model=self.model_name,
