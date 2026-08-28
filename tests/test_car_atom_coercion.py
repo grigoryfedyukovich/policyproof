@@ -17,6 +17,7 @@ docstring).
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -205,6 +206,54 @@ def test_coerce_atom_list_returns_input_unchanged_when_every_atom_is_unsalvageab
         AtomListEnvelope.model_validate(raw)
 
 
+def test_coerce_atom_list_salvages_good_atoms_past_one_unfixable_bad_one() -> None:
+    """The core fix this test file exists to lock in: reshaping alone
+    isn't enough. AtomListEnvelope.model_validate() validates
+    atoms: list[AtomEnvelope] as ONE unit, so if coerce_atom_list_envelope
+    only reshaped every atom and handed the whole list back, ONE atom with
+    a problem _coerce_single_atom_dict's heuristics don't specifically fix
+    (here: a condition's `group` sub-object with the wrong inner shape --
+    reshaping only checks isinstance(group, dict), not what's inside it)
+    would fail validation for the WHOLE list and silently take 7 perfectly
+    correct atoms down with it. coerce_atom_list_envelope must instead
+    validate each reshaped atom individually and keep only the ones that
+    pass, so a problem specific to one atom can only ever cost that one
+    atom."""
+    atoms = []
+    for i in range(8):
+        if i == 4:
+            atoms.append({
+                "condition": {"label": "bad one", "group": {"not": "a valid AtomGroup"}},
+                "action": None,
+            })
+        else:
+            atoms.append({"condition": {"label": f"ok {i}"}, "action": None})
+
+    result = coerce_atom_list_envelope({"atoms": atoms})
+    assert len(result["atoms"]) == 7  # only the malformed one is lost
+
+    validated = AtomListEnvelope.model_validate(result)  # must not raise
+    assert len(validated.atoms) == 7
+    assert [a.condition.label for a in validated.atoms] == [
+        f"ok {i}" for i in range(8) if i != 4
+    ]
+
+
+def test_coerce_atom_list_drops_only_atoms_that_still_fail_after_reshaping() -> None:
+    """Sibling check to the above at a smaller scale, mixing a
+    flattened-but-fixable atom (MISTAKE 1 shape) with a
+    reshaped-but-still-invalid one, to confirm both code paths --
+    "fixed by reshaping" and "still invalid after reshaping, drop it" --
+    coexist correctly in the same list."""
+    result = coerce_atom_list_envelope({"atoms": [
+        {"label": "18 or over", "modality": "may", "type": "action"},  # flattened, fixable
+        {"condition": {"label": "bad", "group": {"not": "valid"}}, "action": None},  # unfixable
+    ]})
+    validated = AtomListEnvelope.model_validate(result)
+    assert len(validated.atoms) == 1
+    assert validated.atoms[0].action.label == "18 or over"
+
+
 # ── Wiring: the coerce callables actually reach provider.generate() ────────
 
 class _CapturingProvider:
@@ -257,6 +306,65 @@ def test_propose_via_car_monolithic_passes_the_list_coerce_callback() -> None:
     )
     assert provider.schemas_seen == [AtomListEnvelope]
     assert provider.coerce_seen == [coerce_atom_list_envelope]
+
+
+def test_propose_via_car_monolithic_salvages_a_good_atom_past_one_bad_one_in_one_call() -> None:
+    """Full pipeline, not just the coerce function in isolation: a REAL
+    OpenAIAPIKeyStructuredProvider in chat_completions mode (what Ollama
+    and other OpenAI-compatible local models actually use -- no
+    server-side schema enforcement there) parses a raw response with one
+    good atom and one atom that still fails validation even after
+    reshaping. The good atom must make it all the way through to the
+    composed PolicyUnitEnvelope, and it must happen in a SINGLE network
+    call -- no repair retry needed."""
+    from types import SimpleNamespace
+
+    from app.llm.openai_provider import OpenAIAPIKeyStructuredProvider
+
+    raw_content = json.dumps({
+        "atoms": [
+            {
+                "kind": "mixed",
+                "condition": {"label": "18 or over", "polarity": "positive"},
+                "action": {"label": "vote", "modality": "may"},
+                "relation": "enables",
+            },
+            {
+                "kind": "condition",
+                "condition": {"label": "a stray malformed clause", "group": {"not": "valid"}},
+            },
+        ],
+    })
+
+    class _FakeChatCompletions:
+        def __init__(self, content: str) -> None:
+            self.content = content
+            self.calls = 0
+
+        def create(self, **kwargs: Any) -> object:
+            self.calls += 1
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))],
+            )
+
+    chat = _FakeChatCompletions(raw_content)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=client, model_name="test-model", api_mode="chat_completions",
+        max_attempts=1, sleep=lambda _: None,
+    )
+
+    doc = _one_clause_document()
+    span_id = doc.spans[0].span_id
+    service = PolicyUnitFormalizationService(provider)
+    result = service.propose_via_car_monolithic(
+        document=doc, span_ids=[span_id], proposal_id="p", proposer_id="tester",
+    )
+
+    assert chat.calls == 1  # salvaged for free -- no retry, no second call
+    envelope = result.parsed
+    assert len(envelope.rules) == 1
+    assert envelope.rules[0].assertion.op == "implies"
 
 
 def test_propose_via_discourse_passes_the_single_atom_coerce_callback() -> None:

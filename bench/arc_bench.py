@@ -2383,6 +2383,42 @@ def _coerce_atom_list_envelope(raw: Any) -> Any:
     return {"atoms": kept}
 
 
+def _partial_validate_atoms(
+    coerced: Any, atom_schema: type, validation_error: type[BaseException]
+) -> tuple[list[Any], int]:
+    """Validate each atom in coerced["atoms"] INDIVIDUALLY against
+    atom_schema, keeping only the ones that pass -- the fallback tier
+    below _coerce_atom_list_envelope's reshaping, for when the whole-list
+    AtomListEnvelope.model_validate(coerced) call still fails.
+
+    That whole-list call validates `atoms: list[AtomEnvelope]` as one
+    unit: if even a single reshaped atom has a validation problem
+    _coerce_atom_dict's heuristics don't specifically know how to fix
+    (e.g. a condition's `group` sub-object with the wrong shape --
+    reported as atoms.4.condition.group by pydantic), that ONE atom fails
+    the whole list, discarding every other -- correct -- atom along with
+    it. Validating here per-atom means pydantic's own per-atom error is
+    exactly what decides that atom's fate, so a problem specific to one
+    atom can only ever cost that one atom.
+
+    Returns (kept_atom_instances, dropped_count). Takes atom_schema /
+    validation_error as parameters rather than importing AtomEnvelope /
+    pydantic.ValidationError itself, so this stays as dependency-free at
+    import time as every other coercion helper in this file -- the two
+    call sites already have both deferred-imported when they need this.
+    """
+    if not isinstance(coerced, dict) or not isinstance(coerced.get("atoms"), list):
+        return [], 0
+    kept: list[Any] = []
+    dropped = 0
+    for item in coerced["atoms"]:
+        try:
+            kept.append(atom_schema.model_validate(item))
+        except validation_error:
+            dropped += 1
+    return kept, dropped
+
+
 def _filter_vocabulary_for_text(
     vocab: dict[str, Any],
     text: str,
@@ -3118,7 +3154,7 @@ def _raw_formalize_car_monolithic(
     compose_envelope_from_atoms from app.policy_builder.relation_rules, so
     this mode can't drift from what production actually runs.
     """
-    from app.llm.schemas import AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
+    from app.llm.schemas import AtomEnvelope, AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
     from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
     from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
@@ -3156,18 +3192,34 @@ def _raw_formalize_car_monolithic(
         except json.JSONDecodeError:
             candidate = None
         atom_list = None
+        dropped = 0
         if isinstance(candidate, (dict, list)):
+            coerced = _coerce_atom_list_envelope(candidate)
             try:
-                atom_list = AtomListEnvelope.model_validate(_coerce_atom_list_envelope(candidate))
+                atom_list = AtomListEnvelope.model_validate(coerced)
             except ValidationError:
-                atom_list = None
+                # Coercion reshaped every atom it could, but the WHOLE
+                # list still doesn't validate -- see
+                # _partial_validate_atoms's docstring for why pydantic's
+                # own per-atom error, not another whole-list attempt, is
+                # what should decide each atom's fate from here.
+                kept, dropped = _partial_validate_atoms(coerced, AtomEnvelope, ValidationError)
+                if kept:
+                    atom_list = AtomListEnvelope(atoms=kept)
         if atom_list is None:
             err("CAR atom-list response failed schema validation:")
             for e in first_exc.errors():
                 loc = " → ".join(str(x) for x in e["loc"])
                 print(f"    [{loc}]  {e['msg']}")
             raise
-        print("    → recovered via deterministic coerce (see _coerce_atom_list_envelope)")
+        if dropped:
+            print(
+                f"    → recovered via deterministic coerce, {dropped} atom(s) "
+                "individually dropped (see _coerce_atom_list_envelope / "
+                "_partial_validate_atoms)"
+            )
+        else:
+            print("    → recovered via deterministic coerce (see _coerce_atom_list_envelope)")
 
     print(f"    → {len(atom_list.atoms)} atom(s) extracted in one call")
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
@@ -3230,22 +3282,29 @@ def _raw_validate_composition_node(
         the ground truth.
 
     Returns {"ok": bool, "assertions": list[Expr dict], "error": str|None,
-    "repaired": bool}. "repaired" is True only when the first AtomListEnvelope
-    response failed schema validation AND a deterministic coerce
-    (_coerce_atom_list_envelope) couldn't rescue it either, so a second LLM
-    call (see build_atom_list_repair_prompt) was actually spent -- a
-    malformed-but-coerced response still reports "repaired": False, same as
-    a clean first try, since no second call was made either way. This
-    distinction matters for judging how much this feature actually costs in
-    practice: "worked first time" or "fixed for free" vs. "needed a second
-    call to work at all". Never raises: this pass is diagnostic (see
+    "repaired": bool, "atoms_dropped": int}. "repaired" is True only when
+    the first AtomListEnvelope response failed schema validation AND a
+    deterministic coerce (_coerce_atom_list_envelope) couldn't rescue it
+    either, so a second LLM call (see build_atom_list_repair_prompt) was
+    actually spent -- a malformed-but-coerced response still reports
+    "repaired": False, same as a clean first try, since no second call was
+    made either way. "atoms_dropped" is the count of individual atoms lost
+    to per-atom validation after coercion (see _partial_validate_atoms) --
+    nonzero only when the whole-list validate still failed post-coerce but
+    SOME atoms were individually salvageable, so this happened without a
+    second call either. Together these three distinguish "worked first
+    time", "fixed for free" (repaired=False, atoms_dropped=0), "fixed for
+    free but lost some atoms" (repaired=False, atoms_dropped>0), and
+    "needed a second call to work at all" (repaired=True) -- which matters
+    for judging how much this feature actually costs in practice. Never
+    raises: this pass is diagnostic (see
     --validate-composition) and a malformed/unparseable validator response
     -- even after the repair retry -- must not take down a run that would
     otherwise have succeeded; it's reported via "error" instead, same
     spirit as the atom-parse-failure fallback a few hundred lines up in
     _raw_formalize_preprocess.
     """
-    from app.llm.schemas import AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
+    from app.llm.schemas import AtomEnvelope, AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
     from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
     from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
@@ -3261,6 +3320,7 @@ def _raw_validate_composition_node(
         compose_kwargs["canonical_action_id"] = canonical_action_id
 
     repaired = False
+    atoms_dropped = 0
     try:
         content = _raw_call(
             raw_client,
@@ -3293,16 +3353,34 @@ def _raw_validate_composition_node(
             # fall through to a second LLM call (a full generation, not a
             # local fix) when coerce genuinely can't make sense of it.
             atom_list = None
+            dropped = 0
             if isinstance(candidate_atoms, (dict, list)):
+                coerced = _coerce_atom_list_envelope(candidate_atoms)
                 try:
-                    atom_list = AtomListEnvelope.model_validate(
-                        _coerce_atom_list_envelope(candidate_atoms)
-                    )
+                    atom_list = AtomListEnvelope.model_validate(coerced)
                 except ValidationError:
-                    atom_list = None
+                    # Coercion reshaped every atom it could, but the WHOLE
+                    # list still doesn't validate -- see
+                    # _partial_validate_atoms's docstring for why
+                    # pydantic's own per-atom error, not another
+                    # whole-list attempt, is what should decide each
+                    # atom's fate from here. Only atoms that STILL don't
+                    # validate individually are lost; if any survive,
+                    # that's a real (if partial) recovery -- no repair
+                    # call needed.
+                    kept, dropped = _partial_validate_atoms(coerced, AtomEnvelope, ValidationError)
+                    if kept:
+                        atom_list = AtomListEnvelope(atoms=kept)
 
             if atom_list is not None:
                 repaired = False
+                atoms_dropped = dropped
+                if dropped:
+                    print(
+                        f"    → recovered via deterministic coerce, {dropped} "
+                        "atom(s) individually dropped (see _coerce_atom_list_envelope "
+                        "/ _partial_validate_atoms)"
+                    )
             else:
                 # Single repair retry -- mirrors the Phase 2a
                 # scenario-encoding repair fallback (see
@@ -3350,13 +3428,19 @@ def _raw_validate_composition_node(
     except (MemoryError, RecursionError):
         raise
     except Exception as exc:  # noqa: BLE001 -- diagnostic pass, must never take the run down
-        return {"ok": False, "assertions": [], "error": f"{type(exc).__name__}: {exc}", "repaired": repaired}
+        return {
+            "ok": False, "assertions": [], "error": f"{type(exc).__name__}: {exc}",
+            "repaired": repaired, "atoms_dropped": atoms_dropped,
+        }
 
     assertions = [
         r["assertion"] for r in composed.get("rules", [])
         if isinstance(r, dict) and r.get("assertion")
     ]
-    return {"ok": True, "assertions": assertions, "error": None, "repaired": repaired}
+    return {
+        "ok": True, "assertions": assertions, "error": None,
+        "repaired": repaired, "atoms_dropped": atoms_dropped,
+    }
 
 
 def _should_validate_composition_node(leaf_count: int, max_leaves: int) -> bool:
@@ -4951,6 +5035,7 @@ def _raw_formalize_preprocess(
         not_comparable_n = 0
         error_n = 0
         repaired_n = 0
+        dropped_atoms_n = 0
         compound_skipped_n = 0
         for node_id, entry in node_expr_trace.items():
             leaf_count = entry["leaf_count"]
@@ -5031,12 +5116,16 @@ def _raw_formalize_preprocess(
             not_comparable_n += int(status_kind == "not_comparable")
             error_n += int(status_kind == "validator_error")
             repaired_n += int(result.get("repaired", False))
+            dropped_atoms_n += result.get("atoms_dropped", 0)
             repaired_tag = " [repaired]" if result.get("repaired") else ""
+            dropped_tag = (
+                f" [{result['atoms_dropped']} atom(s) dropped]" if result.get("atoms_dropped") else ""
+            )
             status_text = {
-                "validator_error": f"⚠ validator error{repaired_tag}: {result['error']}",
-                "not_comparable": f"○ not comparable{repaired_tag} (no action in this span)",
-                "agree": f"✓ agree{repaired_tag}",
-                "disagree": f"✗ DISAGREE{repaired_tag}",
+                "validator_error": f"⚠ validator error{repaired_tag}{dropped_tag}: {result['error']}",
+                "not_comparable": f"○ not comparable{repaired_tag}{dropped_tag} (no action in this span)",
+                "agree": f"✓ agree{repaired_tag}{dropped_tag}",
+                "disagree": f"✗ DISAGREE{repaired_tag}{dropped_tag}",
             }[status_kind]
             print(f"    [{node_id}] ({entry['type']:12s}) {status_text}  — {surface_preview!r}")
             validation_report.append({
@@ -5048,6 +5137,7 @@ def _raw_formalize_preprocess(
                 "validator_ok": result["ok"],
                 "validator_error": result["error"],
                 "validator_repaired": result.get("repaired", False),
+                "validator_atoms_dropped": result.get("atoms_dropped", 0),
                 "validator_expr": validated_expr,
                 "status": status_kind,
             })
@@ -5074,6 +5164,13 @@ def _raw_formalize_preprocess(
             "Validator repair retries",
             f"{repaired_n}/{scored_n} scored node(s) needed the schema-repair retry to parse at all",
         )
+        if dropped_atoms_n:
+            field(
+                "Validator atoms dropped",
+                f"{dropped_atoms_n} atom(s) across {scored_n} scored node(s) individually "
+                "failed validation post-coerce and were dropped rather than costing "
+                "their whole node's response (see _partial_validate_atoms)",
+            )
         if run_dir is not None:
             (run_dir / "preprocess_composition_validation.json").write_text(
                 json.dumps(validation_report, indent=2, ensure_ascii=False),

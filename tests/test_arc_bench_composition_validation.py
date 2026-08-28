@@ -308,6 +308,60 @@ def test_coerce_atom_list_envelope_unchanged_when_top_level_unrecognizable(arc) 
     assert arc._coerce_atom_list_envelope(raw) is raw
 
 
+# ── _partial_validate_atoms ──────────────────────────────────────────────────
+# The tier below _coerce_atom_list_envelope's reshaping: when the WHOLE
+# coerced list still fails AtomListEnvelope.model_validate() because of a
+# problem in just one atom (e.g. a malformed `group` sub-object the
+# reshaping heuristics don't specifically know how to fix), this validates
+# each atom independently so only that one atom is lost instead of every
+# atom in the list.
+
+def test_partial_validate_atoms_keeps_the_good_ones_and_drops_only_the_bad_one(arc) -> None:
+    from app.llm.schemas import AtomEnvelope  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    coerced = {
+        "atoms": [
+            {"kind": "condition", "condition": {"label": f"ok {i}"}, "action": None,
+             "relation": None, "unsupported": None}
+            for i in range(3)
+        ] + [
+            # Reshaped by _coerce_atom_dict already, but still invalid: a
+            # malformed `group` sub-object isn't something the reshaping
+            # heuristics inspect the inner shape of.
+            {"kind": "condition",
+             "condition": {"label": "bad one", "group": {"not": "a valid AtomGroup"}},
+             "action": None, "relation": None, "unsupported": None},
+        ],
+    }
+    kept, dropped = arc._partial_validate_atoms(coerced, AtomEnvelope, ValidationError)
+    assert dropped == 1
+    assert len(kept) == 3
+    assert all(isinstance(atom, AtomEnvelope) for atom in kept)
+    assert [atom.condition.label for atom in kept] == ["ok 0", "ok 1", "ok 2"]
+
+
+def test_partial_validate_atoms_all_valid_drops_nothing(arc) -> None:
+    from app.llm.schemas import AtomEnvelope  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    coerced = {"atoms": [
+        {"kind": "action", "condition": None, "action": {"label": "vote", "modality": "may"},
+         "relation": None, "unsupported": None},
+    ]}
+    kept, dropped = arc._partial_validate_atoms(coerced, AtomEnvelope, ValidationError)
+    assert dropped == 0
+    assert len(kept) == 1
+
+
+def test_partial_validate_atoms_non_atoms_shape_returns_empty(arc) -> None:
+    from app.llm.schemas import AtomEnvelope  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    assert arc._partial_validate_atoms({"not_atoms": []}, AtomEnvelope, ValidationError) == ([], 0)
+    assert arc._partial_validate_atoms("not a dict", AtomEnvelope, ValidationError) == ([], 0)
+
+
 # ── _raw_validate_composition_node ─────────────────────────────────────────
 # Fixture scenario throughout: "If you are 18 or over, you may vote." --
 # gather_expr composes this (see the matching test in test_relation_rules.py)
@@ -338,6 +392,65 @@ def test_validate_composition_node_agrees_with_matching_reformalization(arc, mon
     )
     assert result["ok"] is True
     assert result["error"] is None
+
+    composed_expr = {
+        "op": "implies",
+        "antecedent": {"op": "ref", "symbol_id": "has_18_or_over"},
+        "consequent": {"op": "ref", "symbol_id": "may_vote"},
+    }
+    validated_expr = arc._fold_assertions_to_expr(result["assertions"])
+    assert arc._compare_composition_exprs(composed_expr, validated_expr) is True
+
+
+def test_validate_composition_node_salvages_good_atoms_past_one_unfixable_bad_one(arc, monkeypatch) -> None:
+    """The scenario this session's fix addresses directly: one atom (here,
+    a malformed `group` sub-object _coerce_atom_dict's reshaping doesn't
+    inspect the inner shape of) fails AtomListEnvelope.model_validate() for
+    the WHOLE list. The other, perfectly valid atom must survive that --
+    not get discarded along with it -- and NO repair call should be spent
+    doing it, since coerce + per-atom validation already recovered
+    everything recoverable for free."""
+    atom_list_json = json.dumps({
+        "atoms": [
+            {
+                "kind": "mixed",
+                "condition": {"label": "18 or over", "polarity": "positive", "group": None},
+                "action": {"label": "vote", "modality": "may", "group": None},
+                "relation": "enables",
+                "unsupported": None,
+            },
+            {
+                "kind": "condition",
+                "condition": {"label": "a stray malformed clause", "group": {"not": "valid"}},
+                "action": None, "relation": None, "unsupported": None,
+            },
+        ],
+    })
+    calls: list[str] = []
+
+    def _sequenced_fake(raw_client, *, model, system_prompt, user_payload,
+                         timeout, trace_label, run_dir=None, call_counter=None,
+                         replay_dir=None, response_schema=None, **_ignored):
+        calls.append(trace_label)
+        if call_counter is not None:
+            call_counter[0] += 1
+        if "repair" in trace_label:
+            raise AssertionError("partial validation should have salvaged the good atom for free")
+        return atom_list_json
+
+    monkeypatch.setattr(arc, "_raw_call", _sequenced_fake)
+
+    result = arc._raw_validate_composition_node(
+        raw_client=object(), model="fake-model", timeout=30.0,
+        node_path="s0_", node_surface="If you are 18 or over, you may vote.",
+        proposal_id="p", document_id="d", span_id="s",
+        run_dir=None, call_counter=[0], replay_dir=None,
+    )
+    assert result["ok"] is True
+    assert result["error"] is None
+    assert result["repaired"] is False
+    assert result["atoms_dropped"] == 1
+    assert calls == ["validate_composition_s0_"]  # no repair call needed
 
     composed_expr = {
         "op": "implies",

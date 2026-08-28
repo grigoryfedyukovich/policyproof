@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.documents.models import NormalizedDocument
 from app.dsl.ast import AliasDecl, EnumDecl, GroupDecl, PolicyModule, SymbolDecl
 from app.dsl.hashes import module_semantic_hash
@@ -431,13 +433,29 @@ def coerce_atom_list_envelope(raw: Any) -> Any:
     """`coerce` callback for AtomListEnvelope (list) generate() calls --
     see propose_via_car_monolithic. Handles a bare JSON list or a single
     bare atom instead of {"atoms": [...]}, then _coerce_single_atom_dict's
-    per-atom shape repairs. Returns `raw` unchanged when the top level
-    isn't recognizable as an atom or a list of atoms at all, OR when a
-    recognized, non-empty atoms list coerces down to nothing (every
-    candidate atom was individually unsalvageable) -- both cases still fail
-    schema validation normally instead of silently reporting zero atoms
-    extracted, which would look identical to a span that legitimately
-    contained none."""
+    per-atom shape repairs, THEN validates each reshaped atom individually
+    against AtomEnvelope and keeps only the ones that pass.
+
+    That last step matters on its own, separately from the reshaping:
+    AtomListEnvelope.model_validate() validates `atoms: list[AtomEnvelope]`
+    as one unit, so if this function merely reshaped every atom and
+    handed the whole list back, ONE atom with a validation problem
+    _coerce_single_atom_dict's heuristics don't specifically know how to
+    fix (e.g. a condition's `group` sub-object with the wrong shape --
+    reported as atoms.4.condition.group by pydantic) would fail that
+    single model_validate() call for the WHOLE list, discarding every
+    other atom along with it even though they were perfectly correct.
+    Validating each atom here, independently, means pydantic's own
+    per-atom error is exactly what decides that atom's fate, and a
+    problem specific to one atom can only ever cost that one atom.
+
+    Returns `raw` unchanged when the top level isn't recognizable as an
+    atom or a list of atoms at all, OR when a recognized, non-empty atoms
+    list comes out empty after reshaping + individual validation (every
+    candidate atom was individually unsalvageable) -- both cases still
+    fail schema validation normally instead of silently reporting zero
+    atoms extracted, which would look identical to a span that
+    legitimately contained none."""
     if isinstance(raw, list):
         raw = {"atoms": raw}
     if not isinstance(raw, dict):
@@ -449,8 +467,17 @@ def coerce_atom_list_envelope(raw: Any) -> Any:
     if not isinstance(atoms, list):
         return raw
 
-    coerced = [_coerce_single_atom_dict(atom) for atom in atoms]
-    kept = [atom for atom in coerced if atom is not None]
+    kept: list[dict[str, Any]] = []
+    for atom in atoms:
+        candidate = _coerce_single_atom_dict(atom)
+        if candidate is None:
+            continue
+        try:
+            AtomEnvelope.model_validate(candidate)
+        except ValidationError:
+            continue
+        kept.append(candidate)
+
     if atoms and not kept:
         # Every candidate atom was unsalvageable -- report this as an
         # unrecognized shape rather than a spuriously-valid empty envelope,
