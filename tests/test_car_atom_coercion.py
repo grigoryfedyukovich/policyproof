@@ -68,6 +68,72 @@ def test_coerce_single_atom_infers_action_from_modality_without_type_key() -> No
     assert fixed["condition"] is None
 
 
+def test_coerce_single_atom_rescues_flattened_condition_beside_a_nested_action() -> None:
+    """Live production failure (dev-0 trace, request
+    validate_composition_s11_ -- this exact payload, verbatim): the
+    condition's fields (label, polarity) were flattened onto the atom's
+    top level while the action was ALREADY correctly nested -- a
+    "partially flattened" shape the original flattening heuristic missed
+    entirely, since it only fired when BOTH condition and action were
+    absent. Before this fix, the condition was silently dropped and
+    compose_envelope_from_atoms produced `TRUE IMPLIES
+    may_get_help_with_court_fees` (an unconditional grant) instead of the
+    correct `on_benefits_or_low_income IMPLIES
+    may_get_help_with_court_fees` -- confirmed live, and the direct cause
+    of a composition-validation DISAGREE in that trace."""
+    fixed = _coerce_single_atom_dict({
+        "label": "on benefits or low income",
+        "polarity": "positive",
+        "relation": "necessary",
+        "action": {"label": "get help with court fees", "modality": "may"},
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["condition"] == {"label": "on benefits or low income", "polarity": "positive"}
+    assert fixed["action"] == {"label": "get help with court fees", "modality": "may"}
+    assert fixed["relation"] == "necessary"
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_rescues_flattened_action_beside_a_nested_condition() -> None:
+    """Symmetric case to the above: condition already nested, action's
+    fields (label, modality) flattened alongside it."""
+    fixed = _coerce_single_atom_dict({
+        "condition": {"label": "18 or over", "polarity": "positive"},
+        "label": "vote",
+        "modality": "may",
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["condition"] == {"label": "18 or over", "polarity": "positive"}
+    assert fixed["action"] == {"label": "vote", "modality": "may"}
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_partial_flatten_compiles_to_the_conditional_rule() -> None:
+    """End-to-end through the real compose step: the s11_ payload above
+    must produce a CONDITIONAL rule, not an unconditional grant."""
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms
+
+    fixed = _coerce_single_atom_dict({
+        "label": "on benefits or low income",
+        "polarity": "positive",
+        "relation": "necessary",
+        "action": {"label": "get help with court fees", "modality": "may"},
+    })
+    composed = compose_envelope_from_atoms(
+        [fixed], proposal_id="p", document_id="d", span_id="s",
+    )
+    assertion = composed["rules"][0]["assertion"]
+    assert assertion["op"] == "implies"
+    # The antecedent must reference the condition symbol -- NOT collapse
+    # to an unconditional `bool: true` guard, which is what the bug
+    # produced.
+    assert json.dumps(assertion) != json.dumps({
+        "op": "implies",
+        "antecedent": {"op": "bool", "bool_value": True},
+        "consequent": {"op": "ref", "symbol_id": "may_get_help_with_court_fees"},
+    })
+
+
 def test_coerce_single_atom_drops_null_polarity_instead_of_passing_it_through() -> None:
     """MISTAKE 2: polarity/modality as null (neither literal accepts null)
     -- must be OMITTED, not passed through, since the field has a real
@@ -90,6 +156,48 @@ def test_coerce_single_atom_maps_fragment_to_text_in_unsupported() -> None:
     # MISTAKE 3: non-string reason (observed: a bare bool) -> replaced with
     # a safe placeholder string rather than passed through to fail validation.
     assert fixed["unsupported"]["reason"] == "unsupported"
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_reassembles_flattened_unsupported_marker() -> None:
+    """Live production failure (dev-0 trace, request
+    validate_composition_s18_ -- this exact payload, verbatim): the model
+    flattened the unsupported marker AND its text onto the atom's top
+    level instead of nesting them, with "unsupported" itself reduced to a
+    bare `true` sentinel:
+      {"kind": "procedure", "unsupported": true, "text": "Fill in..."}
+    instead of {"unsupported": {"text": "Fill in...", "reason": "..."}}.
+    Before this fix, _coerce_single_atom_dict returned None for this atom
+    (unsupported wasn't a dict, so _coerce_unsupported_dict rejected it,
+    and there was no condition/action/label to fall back on either) and
+    the resulting empty atoms list forced an unnecessary repair LLM call."""
+    fixed = _coerce_single_atom_dict({
+        "kind": "procedure",
+        "unsupported": True,
+        "text": (
+            "Fill in 'Apply to keep your contact details confidential from "
+            "other parties in family proceedings' (form C8) and send it "
+            "with your application."
+        ),
+    })
+    assert fixed is not None
+    assert fixed["kind"] == "procedure"
+    assert fixed["unsupported"]["text"].startswith("Fill in 'Apply to keep")
+    assert fixed["unsupported"]["reason"] == "unsupported"
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_flattened_unsupported_string_becomes_reason() -> None:
+    """Sibling case: "unsupported" as a bare non-empty STRING (rather than
+    `true`) doubles as the reason when no more specific reason is given."""
+    fixed = _coerce_single_atom_dict({
+        "kind": "procedure",
+        "unsupported": "procedural step, not expressible",
+        "text": "Send the form to your local court.",
+    })
+    assert fixed is not None
+    assert fixed["unsupported"]["text"] == "Send the form to your local court."
+    assert fixed["unsupported"]["reason"] == "procedural step, not expressible"
     AtomEnvelope.model_validate(fixed)
 
 
@@ -176,6 +284,71 @@ def test_coerce_single_atom_absent_relation_still_means_plain_sufficiency() -> N
     assert fixed["relation"] is None
     assert fixed["unsupported"] is None
     AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_orphaned_relation_surfaces_as_unsupported() -> None:
+    """Live production failure (dev-0 trace, request
+    validate_composition_s8_0 -- this exact payload, verbatim): a VALID
+    relation ("necessary") with no condition present at all -- the model
+    tried to express the condition via an invented, non-schema "if": [...]
+    cross-reference to an earlier atom instead of nesting it in this one.
+    compose_envelope_from_atoms only calls relation_expr when BOTH
+    condition and action are present, so with no condition it silently
+    fell back to an UNCONDITIONAL `TRUE IMPLIES action` -- confirmed live:
+    "must ask court's permission" became unconditional instead of the
+    conditional obligation the source text actually describes. The atom
+    must come back as an unsupported placeholder, not a silently
+    unconditional rule."""
+    fixed = _coerce_single_atom_dict({
+        "label": "ask court's permission to apply",
+        "modality": "must",
+        "kind": "action",
+        "relation": "necessary",
+        "if": ["not fit one of these descriptions"],
+    })
+    assert fixed["kind"] == "procedure"
+    assert fixed["condition"] is None
+    assert fixed["action"] is None
+    assert fixed["relation"] is None
+    assert fixed["unsupported"] is not None
+    assert "ask court's permission" in fixed["unsupported"]["text"]
+    assert "necessary" in fixed["unsupported"]["reason"]
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_orphaned_relation_compiles_to_unsupported_not_unconditional_rule() -> None:
+    """End-to-end through the real compose step: the s8_0 payload above
+    must produce ZERO rules and ONE unsupported_fragment, not a silently
+    unconditional obligation."""
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms
+
+    fixed = _coerce_single_atom_dict({
+        "label": "ask court's permission to apply",
+        "modality": "must",
+        "kind": "action",
+        "relation": "necessary",
+        "if": ["not fit one of these descriptions"],
+    })
+    composed = compose_envelope_from_atoms(
+        [fixed], proposal_id="p", document_id="d", span_id="s",
+    )
+    assert composed["rules"] == []
+    assert len(composed["unsupported_fragments"]) == 1
+
+
+def test_coerce_single_atom_condition_only_orphaned_relation_is_not_flagged() -> None:
+    """The asymmetric case does NOT need the same treatment: relation set
+    with a condition but no action never reaches relation_expr either way
+    (compose_envelope_from_atoms requires both to emit a rule), so there's
+    no consequent for a lost relation to be silently misapplied to -- no
+    danger, and flagging it would just be noise."""
+    fixed = _coerce_single_atom_dict({
+        "condition": {"label": "on benefits or low income"},
+        "relation": "necessary",
+    })
+    assert fixed["kind"] == "condition"
+    assert fixed["unsupported"] is None
+    assert fixed["condition"] is not None
 
 
 def test_coerce_single_atom_malformed_relation_compiles_to_unsupported_not_inverted_rule() -> None:

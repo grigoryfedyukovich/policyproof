@@ -2300,15 +2300,16 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
 
     condition_raw = raw.get("condition")
     action_raw = raw.get("action")
+    label = raw.get("label")
+    atom_type = raw.get("type")
+    has_flattened_label = isinstance(label, str) and bool(label.strip())
 
     if not isinstance(condition_raw, dict) and not isinstance(action_raw, dict):
-        # Flattened shape: label/polarity/modality/type live at top level.
-        # A stray "type" discriminator settles which one it is; failing
-        # that, presence of "modality" (action-only field) vs "polarity"
-        # (condition-only field) does.
-        label = raw.get("label")
-        atom_type = raw.get("type")
-        if isinstance(label, str) and label.strip():
+        # Fully flattened: label/polarity/modality/type live at top level
+        # with NEITHER side nested. A stray "type" discriminator settles
+        # which one it is; failing that, presence of "modality"
+        # (action-only field) vs "polarity" (condition-only field) does.
+        if has_flattened_label:
             wants_action = atom_type == "action" or "modality" in raw
             wants_condition = atom_type == "condition" or "polarity" in raw
             if wants_action and not wants_condition:
@@ -2319,32 +2320,82 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
                 action_raw = raw
             else:
                 condition_raw = raw
+    elif not isinstance(condition_raw, dict) and isinstance(action_raw, dict):
+        # Partially flattened: action is already nested, but the
+        # CONDITION's own fields (label, polarity) sit on the atom's top
+        # level instead of nested alongside it -- verified live (dev-0
+        # trace, request validate_composition_s11_):
+        #   {"label": "on benefits or low income", "polarity": "positive",
+        #    "relation": "necessary",
+        #    "action": {"label": "get help with court fees", "modality": "may"}}
+        # Without this, the flattened condition was silently dropped and
+        # the compiled rule became an unconditional grant (confirmed live:
+        # `TRUE IMPLIES may_get_help_with_court_fees` instead of
+        # `on_benefits_or_low_income IMPLIES may_get_help_with_court_fees`)
+        # -- exactly the kind of silent, plausible-looking wrongness this
+        # whole coercion layer exists to avoid, not just a lost atom.
+        if has_flattened_label and atom_type != "action" and "modality" not in raw:
+            condition_raw = raw
+    elif not isinstance(action_raw, dict) and isinstance(condition_raw, dict):
+        # Symmetric case: condition already nested, action's own fields
+        # (label, modality) flattened alongside it.
+        if has_flattened_label and atom_type != "condition" and "polarity" not in raw:
+            action_raw = raw
 
     # "relation" sometimes arrives as a sub-object (e.g. {"verb": ...,
     # "action_label": ...}) instead of the plain string literal the schema
-    # wants. Whether that's safe to just drop depends on whether it was
-    # PRESENT at all:
-    #   - absent / explicit null: a genuine, common, and CORRECT signal for
-    #     plain sufficiency -- see relation_expr's own "enables / obligation
-    #     / None -- sufficiency only" comment. Fine to treat as None.
-    #   - present but unparseable: the model WAS asserting something about
-    #     how condition and action relate, and relation_expr compiles
-    #     "prohibits"/"exception" with a NEGATED antecedent or consequent
-    #     and "necessary" as a two-way implication -- all materially
-    #     different from, and in the negated cases literally the LOGICAL
-    #     OPPOSITE of, the plain-sufficiency rule silently defaulting to
-    #     None would produce (verified live: same condition/action, relation
-    #     "prohibits" vs None compile to `not X` vs `X` as the consequent).
-    #     We can't tell which relation was meant, so we don't guess -- and
-    #     we don't drop it silently either, since that risks compiling a
-    #     rule with inverted polarity that looks perfectly well-formed.
-    #     Surface it as unsupported (routed to unsupported_fragments by
-    #     compose_envelope_from_atoms, since condition/action are both
-    #     cleared) so it's reviewed instead of silently miscompiled.
+    # wants, or as a valid string with the condition it's supposed to
+    # relate to missing entirely. Whether either is safe to just
+    # drop/ignore depends on what was actually said:
+    #   - relation absent / explicit null: a genuine, common, and CORRECT
+    #     signal for plain sufficiency -- see relation_expr's own
+    #     "enables / obligation / None -- sufficiency only" comment. Fine
+    #     to treat as None.
+    #   - relation present but unparseable, OR present-and-valid but the
+    #     condition it relates to is missing: the model WAS asserting a
+    #     relationship between a condition and this action, and
+    #     compose_envelope_from_atoms only calls relation_expr when BOTH
+    #     condition and action are present -- with no condition, it
+    #     silently falls back to an UNCONDITIONAL `TRUE IMPLIES action`,
+    #     discarding the relation entirely (confirmed live, dev-0 trace,
+    #     request validate_composition_s8_0: the model tried to express
+    #     the condition via an invented, non-schema "if": [...]
+    #     cross-reference to an earlier atom instead of nesting it in
+    #     THIS atom -- "ask court's permission to apply" with
+    #     relation="necessary" and no condition compiled to an
+    #     unconditional "must ask court's permission", not the
+    #     conditional obligation the source text describes). And when a
+    #     condition IS present but the relation value itself is
+    #     unparseable, relation_expr compiles "prohibits"/"exception"
+    #     with a NEGATED antecedent or consequent and "necessary" as a
+    #     two-way implication -- all materially different from, and in
+    #     the negated cases literally the LOGICAL OPPOSITE of, the
+    #     plain-sufficiency rule silently defaulting to None would
+    #     produce (verified live: same condition/action, relation
+    #     "prohibits" vs None compile to `not X` vs `X` as the
+    #     consequent). Either way we can't tell what was meant, so we
+    #     don't guess -- and we don't drop it silently either, since both
+    #     cases risk compiling a rule that looks perfectly well-formed
+    #     but isn't what the source text said. Surface it as unsupported
+    #     (routed to unsupported_fragments by compose_envelope_from_atoms,
+    #     since condition/action are both cleared) so it's reviewed
+    #     instead of silently miscompiled.
     relation_raw = raw.get("relation")
-    if relation_raw is not None and (
+    relation_malformed = relation_raw is not None and (
         not isinstance(relation_raw, str) or relation_raw not in _ATOM_RELATION_VALUES
-    ):
+    )
+    condition = _coerce_atom_condition(condition_raw) if condition_raw is not None else None
+    action = _coerce_atom_action(action_raw) if action_raw is not None else None
+    relation_orphaned = (
+        not relation_malformed and relation_raw is not None
+        and condition is None and action is not None
+    )
+    if relation_malformed or relation_orphaned:
+        reason = (
+            f"relation field present but not a recognized value: {relation_raw!r}"
+            if relation_malformed
+            else f"relation {relation_raw!r} set but no condition present to attach it to"
+        )
         return {
             "kind": "procedure",
             "condition": None,
@@ -2352,14 +2403,30 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
             "relation": None,
             "unsupported": {
                 "text": _describe_atom_for_unsupported(raw),
-                "reason": f"relation field present but not a recognized value: {relation_raw!r}"[:500],
+                "reason": reason[:500],
             },
         }
     relation = relation_raw if isinstance(relation_raw, str) else None
 
-    condition = _coerce_atom_condition(condition_raw) if condition_raw is not None else None
-    action = _coerce_atom_action(action_raw) if action_raw is not None else None
-    unsupported = _coerce_atom_unsupported(raw.get("unsupported"))
+    # unsupported flattening: the same disease as the condition/action
+    # flattening above, but for procedure/unsupported atoms -- verified
+    # live (dev-0 trace, request validate_composition_s18_):
+    #   {"kind": "procedure", "unsupported": true, "text": "Fill in..."}
+    # instead of the nested {"unsupported": {"text": "...", "reason":
+    # "..."}}. Detect a non-dict TRUTHY "unsupported" marker (observed:
+    # bare `true`) with "text"/"fragment" sitting as a sibling key on the
+    # atom, and reassemble the nested shape those were meant to form.
+    unsupported_raw = raw.get("unsupported")
+    if not isinstance(unsupported_raw, dict) and unsupported_raw:
+        flattened_text = raw.get("text") if isinstance(raw.get("text"), str) else raw.get("fragment")
+        flattened_reason = raw.get("reason")
+        if not isinstance(flattened_reason, str) and isinstance(unsupported_raw, str):
+            # A bare unsupported STRING (rather than `true`) doubles as a
+            # reason if nothing more specific is given.
+            flattened_reason = unsupported_raw
+        if isinstance(flattened_text, str) and flattened_text.strip():
+            unsupported_raw = {"text": flattened_text, "reason": flattened_reason}
+    unsupported = _coerce_atom_unsupported(unsupported_raw)
 
     kind = raw.get("kind")
     if kind not in _ATOM_KIND_VALUES:

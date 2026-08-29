@@ -249,6 +249,43 @@ def test_coerce_atom_dict_nests_the_flattened_action_shape(arc) -> None:
     }
 
 
+def test_coerce_atom_dict_rescues_flattened_condition_beside_a_nested_action(arc) -> None:
+    """Live production failure (dev-0 trace, request
+    validate_composition_s11_ -- this exact payload, verbatim): the
+    condition's fields (label, polarity) were flattened onto the atom's
+    top level while the action was ALREADY correctly nested -- a
+    "partially flattened" shape the original flattening heuristic missed
+    entirely, since it only fired when BOTH condition and action were
+    absent. Before this fix the condition was silently dropped and
+    compose_envelope_from_atoms produced `TRUE IMPLIES
+    may_get_help_with_court_fees` (an unconditional grant) instead of the
+    correct conditional rule -- confirmed live, and the direct cause of a
+    composition-validation DISAGREE in that trace."""
+    fixed = arc._coerce_atom_dict({
+        "label": "on benefits or low income",
+        "polarity": "positive",
+        "relation": "necessary",
+        "action": {"label": "get help with court fees", "modality": "may"},
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["condition"] == {"label": "on benefits or low income", "polarity": "positive"}
+    assert fixed["action"] == {"label": "get help with court fees", "modality": "may"}
+    assert fixed["relation"] == "necessary"
+
+
+def test_coerce_atom_dict_rescues_flattened_action_beside_a_nested_condition(arc) -> None:
+    """Symmetric case to the above: condition already nested, action's
+    fields (label, modality) flattened alongside it."""
+    fixed = arc._coerce_atom_dict({
+        "condition": {"label": "18 or over", "polarity": "positive"},
+        "label": "vote",
+        "modality": "may",
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["condition"] == {"label": "18 or over", "polarity": "positive"}
+    assert fixed["action"] == {"label": "vote", "modality": "may"}
+
+
 def test_coerce_atom_dict_drops_null_polarity(arc) -> None:
     fixed = arc._coerce_atom_dict({"condition": {"label": "x", "polarity": None}, "action": None})
     assert "polarity" not in fixed["condition"]
@@ -257,6 +294,30 @@ def test_coerce_atom_dict_drops_null_polarity(arc) -> None:
 def test_coerce_atom_dict_maps_fragment_to_text(arc) -> None:
     fixed = arc._coerce_atom_dict({"unsupported": {"fragment": "apply using form C2", "reason": True}})
     assert fixed["unsupported"] == {"text": "apply using form C2", "reason": "unsupported"}
+
+
+def test_coerce_atom_dict_reassembles_flattened_unsupported_marker(arc) -> None:
+    """Live production failure (dev-0 trace, request
+    validate_composition_s18_ -- this exact payload, verbatim): the model
+    flattened the unsupported marker AND its text onto the atom's top
+    level, with "unsupported" reduced to a bare `true` sentinel, instead
+    of nesting them as {"unsupported": {"text": ..., "reason": ...}}.
+    Before this fix the atom was unsalvageable (returned None) and the
+    resulting empty atoms list forced an unnecessary repair LLM call --
+    confirmed live against this session's trace."""
+    fixed = arc._coerce_atom_dict({
+        "kind": "procedure",
+        "unsupported": True,
+        "text": (
+            "Fill in 'Apply to keep your contact details confidential from "
+            "other parties in family proceedings' (form C8) and send it "
+            "with your application."
+        ),
+    })
+    assert fixed is not None
+    assert fixed["kind"] == "procedure"
+    assert fixed["unsupported"]["text"].startswith("Fill in 'Apply to keep")
+    assert fixed["unsupported"]["reason"] == "unsupported"
 
 
 def test_coerce_atom_dict_strips_invented_fields(arc) -> None:
@@ -321,6 +382,50 @@ def test_coerce_atom_dict_absent_relation_still_means_plain_sufficiency(arc) -> 
     assert fixed["unsupported"] is None
     assert fixed["condition"]["label"] == "18 or over"
     assert fixed["action"]["label"] == "vote"
+
+
+def test_coerce_atom_dict_orphaned_relation_surfaces_as_unsupported(arc) -> None:
+    """Live production failure (dev-0 trace, request
+    validate_composition_s8_0 -- this exact payload, verbatim): a VALID
+    relation ("necessary") with no condition present at all -- the model
+    tried to express the condition via an invented, non-schema "if": [...]
+    cross-reference to an earlier atom instead of nesting it in this one.
+    compose_envelope_from_atoms only calls relation_expr when BOTH
+    condition and action are present, so with no condition it silently
+    fell back to an UNCONDITIONAL `TRUE IMPLIES action` -- confirmed live:
+    "must ask court's permission" became unconditional instead of the
+    conditional obligation the source text actually describes. The atom
+    must come back as an unsupported placeholder, not a silently
+    unconditional rule."""
+    fixed = arc._coerce_atom_dict({
+        "label": "ask court's permission to apply",
+        "modality": "must",
+        "kind": "action",
+        "relation": "necessary",
+        "if": ["not fit one of these descriptions"],
+    })
+    assert fixed["kind"] == "procedure"
+    assert fixed["condition"] is None
+    assert fixed["action"] is None
+    assert fixed["relation"] is None
+    assert fixed["unsupported"] is not None
+    assert "ask court's permission" in fixed["unsupported"]["text"]
+    assert "necessary" in fixed["unsupported"]["reason"]
+
+
+def test_coerce_atom_dict_condition_only_orphaned_relation_is_not_flagged(arc) -> None:
+    """The asymmetric case does NOT need the same treatment: relation set
+    with a condition but no action never reaches relation_expr either way
+    (compose_envelope_from_atoms requires both to emit a rule), so there's
+    no consequent for a lost relation to be silently misapplied to -- no
+    danger, and flagging it would just be noise."""
+    fixed = arc._coerce_atom_dict({
+        "condition": {"label": "on benefits or low income"},
+        "relation": "necessary",
+    })
+    assert fixed["kind"] == "condition"
+    assert fixed["unsupported"] is None
+    assert fixed["condition"] is not None
 
 
 def test_coerce_atom_dict_returns_none_when_nothing_salvageable(arc) -> None:
