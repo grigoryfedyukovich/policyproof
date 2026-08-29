@@ -1839,6 +1839,34 @@ def _strip_markdown_fence(content: str) -> str:
     return match.group(1).strip() if match else content
 
 
+def _is_transient_error(error: BaseException) -> bool:
+    """True for network-level failures worth retrying with a fresh
+    attempt -- timeouts, dropped connections, DNS hiccups -- as opposed to
+    schema/validation errors (never transient: retrying the exact same
+    malformed prompt won't fix a shape mistake, that's what coercion/repair
+    are for) or programming errors.
+
+    Mirrors app.llm.openai_provider._is_transient's intent, with the SAME
+    fix applied: the openai SDK's own APITimeoutError/APIConnectionError
+    are NOT subclasses of the builtin TimeoutError/ConnectionError/OSError,
+    so an isinstance check against just the builtins misses exactly the
+    error this was built for -- confirmed live (dev-5 trace): a plain 180s
+    httpx.ReadTimeout surfaced as openai.APITimeoutError with no
+    status_code at all, and _raw_call had no retry of ANY kind, so it took
+    the whole multi-hour run down with it.
+    """
+    status = getattr(error, "status_code", None)
+    if isinstance(status, int) and (status in {408, 409, 429} or status >= 500):
+        return True
+    if isinstance(error, (TimeoutError, ConnectionError, OSError)):
+        return True
+    try:
+        import openai  # noqa: PLC0415
+    except ImportError:
+        return False
+    return isinstance(error, openai.APIConnectionError)
+
+
 def _raw_call(
     client: Any,
     *,
@@ -1851,6 +1879,8 @@ def _raw_call(
     call_counter: list[int],
     replay_dir: Path | None = None,
     response_schema: type | None = None,
+    max_attempts: int = 3,
+    sleep: Any = time.sleep,
 ) -> str:
     """Provider-neutral LLM call; returns response content string.
 
@@ -1870,6 +1900,15 @@ def _raw_call(
     passes through, so it is the one place a held-out gold field or gold
     string can be caught regardless of which phase or mode triggered the
     call.
+
+    A network-level failure (timeout, dropped connection -- see
+    _is_transient_error) gets up to ``max_attempts`` tries with a short
+    backoff between them before propagating; a schema/validation error
+    from the response itself is never retried here (retrying the exact
+    same prompt against the exact same model wouldn't fix a shape mistake
+    -- that's what the coercion/repair layers built on top of this
+    function are for). replay mode never retries, since there's no
+    network call to fail.
     """
     call_counter[0] += 1
     n = call_counter[0]
@@ -1931,25 +1970,41 @@ def _raw_call(
     response = None
     if replay_dir is not None:
         content = _load_replay_response(replay_dir, trace_label)
-    elif hasattr(client, "generate_structured"):
-        # Gemini (and any future native structured client): schema at the API.
-        response = client.generate_structured(
-            model=model,
-            contents=combined,
-            schema=api_schema,
-            timeout=timeout,
-        )
-        content = response.choices[0].message.content or ""
     else:
-        # OpenAI-compatible path (OpenAI cloud / Ollama).
-        create_kwargs: dict[str, Any] = {
-            "model": model,
-            "messages": [{"role": "user", "content": combined}],
-            "response_format": {"type": "json_object"},
-            "timeout": timeout,
-        }
-        response = client.chat.completions.create(**create_kwargs)
-        content = response.choices[0].message.content or ""
+        content = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                if hasattr(client, "generate_structured"):
+                    # Gemini (and any future native structured client): schema at the API.
+                    response = client.generate_structured(
+                        model=model,
+                        contents=combined,
+                        schema=api_schema,
+                        timeout=timeout,
+                    )
+                    content = response.choices[0].message.content or ""
+                else:
+                    # OpenAI-compatible path (OpenAI cloud / Ollama).
+                    create_kwargs: dict[str, Any] = {
+                        "model": model,
+                        "messages": [{"role": "user", "content": combined}],
+                        "response_format": {"type": "json_object"},
+                        "timeout": timeout,
+                    }
+                    response = client.chat.completions.create(**create_kwargs)
+                    content = response.choices[0].message.content or ""
+                break
+            except (MemoryError, RecursionError):
+                raise
+            except Exception as error:
+                if attempt >= max_attempts or not _is_transient_error(error):
+                    raise
+                wait_s = min(2.0 * (2 ** (attempt - 1)), 30.0)
+                print(
+                    f"  ⚠ transient error on attempt {attempt}/{max_attempts} "
+                    f"({type(error).__name__}: {error}) -- retrying in {wait_s:.0f}s"
+                )
+                sleep(wait_s)
     content = _strip_markdown_fence(content)
     elapsed = time.monotonic() - call_start
     _LLM_CALL_TIMINGS.append(elapsed)
@@ -3026,6 +3081,41 @@ def infer_outcome_symbols(module: Any) -> list[str]:
     return [s for s in declared_order if s in sinks]
 
 
+def _dedupe_repeated_rule_text(context: dict[str, list[str]]) -> dict[str, list[str]]:
+    """When the SAME rendered rule text appears in more than one
+    candidate's list, keep the full text on its FIRST occurrence only and
+    replace every later occurrence with a short back-reference.
+
+    A single rule whose consequent asserts several candidate symbols at
+    once -- e.g. "(A OR B) AND (C OR D)" -- naturally produces this via
+    outcome_candidate_context's per-candidate loop: the same rendered rule
+    gets appended to every candidate it governs. Confirmed live (dev-5
+    trace, request #135 -- the "question" call that then timed out after
+    180s): one rule (r-006) was duplicated across 12 of the 12 surviving
+    candidates, accounting for ~7.3KB (32%) of a 23KB prompt on pure
+    repetition of the exact same text.
+
+    Preserves the exact dict[str, list[str]] shape callers/the prompt
+    already expect -- this only shrinks what's INSIDE the lists, not the
+    payload's structure -- so the model still sees, for every candidate,
+    that a rule governs it and can follow the reference to read it where
+    it first appears.
+    """
+    first_seen_at: dict[str, str] = {}
+    deduped: dict[str, list[str]] = {}
+    for candidate, rule_texts in context.items():
+        new_list = []
+        for text in rule_texts:
+            owner = first_seen_at.get(text)
+            if owner is None or owner == candidate:
+                first_seen_at.setdefault(text, candidate)
+                new_list.append(text)
+            else:
+                new_list.append(f"(same rule as for {owner!r} above)")
+        deduped[candidate] = new_list
+    return deduped
+
+
 def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, list[str]]:
     """For each outcome candidate, render the rule(s) that actually assert
     it -- source-derived name + structured English (WHEN/ASSERT) -- so the
@@ -3063,7 +3153,7 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
         for sid in _collect_symbol_ids(consequent):
             if sid in candidate_set and len(context[sid]) < 3:
                 context[sid].append(render_rule(rule, name_map))
-    return {sid: rules for sid, rules in context.items() if rules}
+    return _dedupe_repeated_rule_text({sid: rules for sid, rules in context.items() if rules})
 
 
 def _necessity_components(assertion: Any) -> tuple[Any, Any] | None:

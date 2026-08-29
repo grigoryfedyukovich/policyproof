@@ -240,6 +240,195 @@ def test_cap_outcome_candidate_rules_exact_count_unchanged(arc) -> None:
     assert list(capped.keys()) == [f"cand_{i}" for i in range(12)]
 
 
+# ── Reliability fixes from the dev-5 traceback ──────────────────────────────
+# openai.APITimeoutError, uncaught, crashed a 130+-call run mid Phase 2b
+# (request "question", _raw_encode_question) after a plain 180s network
+# stall -- _raw_call had no retry of any kind. Root-caused two things:
+# _raw_call's total lack of transient-error retry, and (compounding it) an
+# unusually bloated prompt from outcome_candidate_context duplicating the
+# same rule text once per candidate it happens to govern.
+
+def test_dedupe_repeated_rule_text_replaces_later_duplicates_with_a_reference(arc) -> None:
+    """Live production shape (dev-5 trace, request #135 -- the "question"
+    call that then timed out): one rule (r-006) duplicated across 12 of 12
+    surviving candidates, ~7.3KB (32%) of a 23KB prompt spent on pure
+    repetition of the identical text."""
+    big_rule = "RULE r-006 " + ("x" * 650)
+    other_rule = "RULE r-007 " + ("y" * 350)
+    context = {
+        "may_get_leave_pay_or_both": [big_rule],
+        "has_the_child": [big_rule, other_rule],
+        "must_not_be_eligible": [big_rule],
+        "has_parental_order_made": [big_rule],
+    }
+    deduped = arc._dedupe_repeated_rule_text(context)
+    # First occurrence keeps the full text.
+    assert deduped["may_get_leave_pay_or_both"] == [big_rule]
+    # Every later occurrence is replaced with a short back-reference --
+    # the info (a rule governs this candidate) survives, the bytes don't.
+    assert deduped["must_not_be_eligible"] != [big_rule]
+    assert "same rule as" in deduped["must_not_be_eligible"][0]
+    assert len(deduped["must_not_be_eligible"][0]) < 100
+    # A rule that ISN'T duplicated is untouched.
+    assert deduped["has_the_child"][1] == other_rule
+
+    before = sum(len(t) for v in context.values() for t in v)
+    after = sum(len(t) for v in deduped.values() for t in v)
+    assert after < before * 0.5  # meaningfully smaller, not just cosmetic
+
+
+def test_dedupe_repeated_rule_text_noop_when_nothing_repeats(arc) -> None:
+    context = {"cand_a": ["rule A text"], "cand_b": ["rule B text"]}
+    assert arc._dedupe_repeated_rule_text(context) == context
+
+
+def test_dedupe_repeated_rule_text_same_candidate_repeat_is_untouched(arc) -> None:
+    """A candidate whose OWN list happens to contain the same text twice
+    (e.g. a rule whose consequent mentions the same symbol more than
+    once) is not turned into a self-reference -- only cross-candidate
+    duplicates get replaced."""
+    context = {"cand_a": ["same text", "same text"]}
+    assert arc._dedupe_repeated_rule_text(context) == context
+
+
+def test_outcome_candidate_context_output_is_deduplicated(arc) -> None:
+    """outcome_candidate_context itself applies the dedup, not just a
+    standalone helper nobody calls."""
+    import inspect
+
+    source = inspect.getsource(arc.outcome_candidate_context)
+    assert "_dedupe_repeated_rule_text" in source
+
+
+def test_is_transient_error_flags_timeouts_and_connection_errors(arc) -> None:
+    """The exact exception type from the dev-5 crash (openai.APITimeoutError)
+    is not a subclass of the builtin TimeoutError/ConnectionError/OSError --
+    confirmed against the installed openai SDK, not assumed."""
+    import openai
+
+    assert arc._is_transient_error(openai.APITimeoutError(request=None)) is True
+    assert arc._is_transient_error(openai.APIConnectionError(request=None)) is True
+    assert arc._is_transient_error(TimeoutError("stdlib timeout")) is True
+    assert arc._is_transient_error(ConnectionError("stdlib connection")) is True
+
+
+def test_is_transient_error_does_not_flag_schema_or_value_errors(arc) -> None:
+    """Retrying a ValidationError against the identical prompt won't fix a
+    shape mistake -- that's coercion/repair's job, not a network retry's."""
+    assert arc._is_transient_error(ValueError("bad shape")) is False
+    assert arc._is_transient_error(RuntimeError("something else")) is False
+
+
+def test_is_transient_error_flags_5xx_and_429_status_codes(arc) -> None:
+    class _FakeHTTPError(Exception):
+        def __init__(self, status_code: int) -> None:
+            super().__init__(f"HTTP {status_code}")
+            self.status_code = status_code
+
+    assert arc._is_transient_error(_FakeHTTPError(429)) is True
+    assert arc._is_transient_error(_FakeHTTPError(503)) is True
+    assert arc._is_transient_error(_FakeHTTPError(404)) is False
+
+
+def test_raw_call_retries_a_transient_error_then_succeeds(arc) -> None:
+    """The direct fix for the dev-5 crash: a transient error on the first
+    attempt must not propagate immediately -- _raw_call retries (with the
+    injected `sleep` standing in for a real delay) and succeeds on a later
+    attempt, all within the SAME _raw_call invocation."""
+    import openai
+
+    calls = {"n": 0}
+
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise openai.APITimeoutError(request=None)
+            from types import SimpleNamespace
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))],
+            )
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.chat = type("_Chat", (), {"completions": _FakeCompletions()})()
+
+    sleeps: list[float] = []
+    content = arc._raw_call(
+        _FakeClient(),
+        model="fake-model",
+        system_prompt="do the thing",
+        user_payload={"x": 1},
+        timeout=30.0,
+        trace_label="test",
+        run_dir=None,
+        call_counter=[0],
+        max_attempts=3,
+        sleep=sleeps.append,
+    )
+    assert content == '{"ok": true}'
+    assert calls["n"] == 3
+    assert len(sleeps) == 2  # one wait before each of the two retries
+
+
+def test_raw_call_gives_up_after_max_attempts(arc) -> None:
+    import openai
+
+    class _AlwaysTimesOut:
+        def create(self, **kwargs):
+            raise openai.APITimeoutError(request=None)
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.chat = type("_Chat", (), {"completions": _AlwaysTimesOut()})()
+
+    with pytest.raises(openai.APITimeoutError):
+        arc._raw_call(
+            _FakeClient(),
+            model="fake-model",
+            system_prompt="do the thing",
+            user_payload={"x": 1},
+            timeout=30.0,
+            trace_label="test",
+            run_dir=None,
+            call_counter=[0],
+            max_attempts=3,
+            sleep=lambda _: None,
+        )
+
+
+def test_raw_call_does_not_retry_a_non_transient_error(arc) -> None:
+    """A programming/response error (not a network failure) must fail
+    immediately, on the FIRST attempt -- retrying it wastes an entire
+    extra (slow, local-model) round trip for an error that will recur
+    identically every time."""
+    calls = {"n": 0}
+
+    class _AlwaysBroken:
+        def create(self, **kwargs):
+            calls["n"] += 1
+            raise ValueError("not a network problem")
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.chat = type("_Chat", (), {"completions": _AlwaysBroken()})()
+
+    with pytest.raises(ValueError, match="not a network problem"):
+        arc._raw_call(
+            _FakeClient(),
+            model="fake-model",
+            system_prompt="do the thing",
+            user_payload={"x": 1},
+            timeout=30.0,
+            trace_label="test",
+            run_dir=None,
+            call_counter=[0],
+            max_attempts=3,
+            sleep=lambda _: None,
+        )
+    assert calls["n"] == 1
+
+
 # ── Task 3: group-member optional text ────────────────────────────────────────
 
 def test_group_member_accepts_optional_text() -> None:

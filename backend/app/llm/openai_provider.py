@@ -66,7 +66,21 @@ def _is_transient(error: Exception) -> bool:
         return True
     if isinstance(status, int) and status >= 500:
         return True
-    return isinstance(error, (TimeoutError, ConnectionError, OSError))
+    if isinstance(error, (TimeoutError, ConnectionError, OSError)):
+        return True
+    # The openai SDK's own timeout/connection exceptions (APITimeoutError,
+    # APIConnectionError) are NOT subclasses of the builtins above --
+    # confirmed live (dev-5 trace): a plain 180s httpx.ReadTimeout surfaces
+    # here as openai.APITimeoutError with no status_code at all, so without
+    # this check it fell through to "not transient" and never got retried,
+    # even though a request timeout is about as transient as errors get.
+    # Local import, not top-level: the openai SDK is an optional extra
+    # (see create_openai_api_key_provider_from_env's own lazy import
+    # above) -- by the time this function runs, a real openai-SDK call has
+    # already been attempted, so the import is guaranteed to succeed here.
+    import openai  # noqa: PLC0415
+
+    return isinstance(error, openai.APIConnectionError)
 
 
 def _is_gateway_request_error(error: Exception) -> bool:

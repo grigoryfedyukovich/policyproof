@@ -432,6 +432,33 @@ def test_provider_retries_one_transient_failure() -> None:
     assert sleeps == [0.5]
 
 
+def test_provider_retries_an_openai_sdk_timeout_error() -> None:
+    """Regression: openai.APITimeoutError / APIConnectionError are NOT
+    subclasses of the builtin TimeoutError/ConnectionError/OSError
+    _is_transient already checked -- confirmed against the installed
+    openai SDK, not assumed. Without this, a request timeout (exactly the
+    dev-5 traceback's openai.APITimeoutError, uncaught, from a plain 180s
+    httpx.ReadTimeout) would be misclassified as non-transient and given
+    up on after a single attempt."""
+    import openai
+
+    responses = FakeResponses([openai.APITimeoutError(request=None), _response("recovered")])
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=SimpleNamespace(responses=responses),
+        model_name="test-model",
+        max_attempts=2,
+        sleep=lambda _: None,
+    )
+    result = provider.generate(
+        schema=TinyEnvelope,
+        system_prompt="Return schema.",
+        payload={},
+        max_output_tokens=50,
+    )
+    assert result.parsed.value == "recovered"
+    assert result.metadata["attempts"] == 2
+
+
 def test_provider_does_not_retry_permanent_authentication_error() -> None:
     error = RuntimeError("authentication failed")
     error.status_code = 401  # type: ignore[attr-defined]
