@@ -152,6 +152,48 @@ _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
     "not_answerable",
 })
 
+# Fields whose content is HONESTLY derived from the source document via
+# Phase 1 formalization (compiled rules rendered back to English --
+# outcome_candidate_rules -- and filtered vocabulary labels --
+# policy_vocabulary), exempted from assert_no_benchmark_leak's gold-string
+# scan for exactly the reason Phase 1 payloads are exempted entirely (see
+# that function's own comment): an accurate extractive gold answer is
+# often a verbatim quote from the document, and honest, leak-free Phase 1
+# formalization (EVIDENCE_SOURCE_DOCUMENT mode -- see
+# resolve_evidence_source's docstring) can and should carry that fact
+# forward into the compiled policy the question/scenario phases reason
+# over. Scanning these fields would false-positive on exactly that kind of
+# honest formalization -- confirmed live (dev-0 trace): the gold answer
+# "within 10 days" is the source document's own stated deadline, correctly
+# formalized into a rule during Phase 1, and outcome_candidate_rules
+# correctly surfaced that rule's rendered text for Phase 2b to reason
+# over, which then hard-crashed the run.
+#
+# NOT exempted, and still scanned: every OTHER field, including "question"
+# and "scenario" themselves (a genuine leak pasted directly into either of
+# those, rather than arising from honest compiled-rule content, is exactly
+# what this scan exists to catch) and the unconditional withheld-KEY check
+# above (_withheld_key_path / _FORBIDDEN_GOLD_PAYLOAD_KEYS), which this
+# does not touch at all.
+_DOCUMENT_DERIVED_PAYLOAD_KEYS = frozenset({"outcome_candidate_rules", "policy_vocabulary"})
+
+
+def _blob_for_leak_scan(payload: Any) -> Any:
+    """Copy of `payload` with any _DOCUMENT_DERIVED_PAYLOAD_KEYS-named
+    sub-tree (at any depth) dropped, for building the substring-scan blob
+    in assert_no_benchmark_leak. Never mutates `payload` itself, and the
+    real payload sent to the model is never touched by this -- it only
+    affects what the SCAN sees."""
+    if isinstance(payload, dict):
+        return {
+            k: _blob_for_leak_scan(v)
+            for k, v in payload.items()
+            if str(k).lower() not in _DOCUMENT_DERIVED_PAYLOAD_KEYS
+        }
+    if isinstance(payload, list):
+        return [_blob_for_leak_scan(v) for v in payload]
+    return payload
+
 # Per-run isolation context. Set at the start of main() so _raw_call can
 # refuse a leaked payload without threading the item dict through every
 # formalize/encode helper.
@@ -1603,7 +1645,7 @@ def assert_no_benchmark_leak(
     label = (trace_label or "").lower()
     if "scenario" not in label and "question" not in label:
         return
-    blob = json.dumps(payload, ensure_ascii=False).lower()
+    blob = json.dumps(_blob_for_leak_scan(payload), ensure_ascii=False).lower()
     strings = leak_strings if leak_strings is not None else _HELD_OUT_LEAK_STRINGS
     for raw in strings:
         text = (raw or "").strip()

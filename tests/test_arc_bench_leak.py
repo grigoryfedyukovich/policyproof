@@ -240,6 +240,87 @@ def test_wh_value_gold_in_policy_text_is_allowed(arc) -> None:
     )
 
 
+def test_wh_value_gold_in_outcome_candidate_rules_is_allowed(arc) -> None:
+    """Live production crash (dev-0 traceback): the gold answer "within 10
+    days" is the source document's own stated deadline, correctly
+    formalized into a rule during Phase 1. outcome_candidate_rules
+    honestly surfaces that compiled rule's rendered text for Phase 2b to
+    reason over -- the same false-positive risk Phase 1 payloads are
+    exempted from entirely, just one hop later in the pipeline."""
+    arc.assert_no_benchmark_leak(
+        {
+            "question": "How long does the court have to respond?",
+            "outcome_candidates": ["must_respond_within_10_days"],
+            "outcome_candidate_rules": {
+                "must_respond_within_10_days": [
+                    "RULE r-019: the court must respond within 10 days of "
+                    "receiving your application.",
+                ],
+            },
+        },
+        trace_label="question",
+        leak_strings=["within 10 days"],
+    )
+
+
+def test_wh_value_gold_in_policy_vocabulary_is_allowed(arc) -> None:
+    """Same reasoning as outcome_candidate_rules, for the scenario phase:
+    policy_vocabulary is also compiled-from-document content, and a
+    vocabulary label can coincide with a document-derived gold answer."""
+    arc.assert_no_benchmark_leak(
+        {
+            "scenario": "The applicant is a first-time buyer.",
+            "policy_vocabulary": {
+                "symbols": {"must_respond_within_10_days": "must respond within 10 days"},
+            },
+        },
+        trace_label="scenario",
+        leak_strings=["within 10 days"],
+    )
+
+
+def test_gold_string_pasted_directly_into_question_is_still_rejected(arc) -> None:
+    """The outcome_candidate_rules/policy_vocabulary exemption must NOT
+    weaken protection for a genuine leak sitting anywhere ELSE in the same
+    payload -- a gold string pasted directly into "question" itself is
+    exactly the leak vector this scan exists to catch, and coexisting
+    honest outcome_candidate_rules content must not shield it."""
+    _raises(
+        arc.BenchmarkLeakError,
+        "gold string",
+        lambda: arc.assert_no_benchmark_leak(
+            {
+                "question": "Is the answer within 10 days? Please confirm.",
+                "outcome_candidate_rules": {
+                    "must_respond_within_10_days": ["RULE r-019: ... within 10 days ..."],
+                },
+            },
+            trace_label="question",
+            leak_strings=["within 10 days"],
+        ),
+    )
+
+
+def test_gold_key_leak_still_rejected_alongside_document_derived_fields(arc) -> None:
+    """The unconditional forbidden-KEY check (_withheld_key_path /
+    _FORBIDDEN_GOLD_PAYLOAD_KEYS) is untouched by the
+    outcome_candidate_rules/policy_vocabulary exemption -- a real gold KEY
+    leak is caught regardless of what else is in the payload."""
+    _raises(
+        arc.BenchmarkLeakError,
+        "held-out field",
+        lambda: arc.assert_no_benchmark_leak(
+            {
+                "question": "How long?",
+                "answers": ["within 10 days"],
+                "outcome_candidate_rules": {},
+            },
+            trace_label="question",
+            leak_strings=["within 10 days"],
+        ),
+    )
+
+
 def test_yes_no_gold_not_collected_as_scan_string(arc) -> None:
     item = {"answers": [["yes", ["if you have consent"]]]}
     assert arc.collect_held_out_leak_strings(item) == []
