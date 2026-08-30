@@ -192,6 +192,126 @@ def test_dangling_colon_list_head_does_not_compose_an_unconditional_rule() -> No
         assert consequent.get("symbol_id") != "may_get_reduced_rate"
 
 
+def test_exception_leaf_reusing_the_antecedent_symbol_does_not_compose_a_tautology() -> None:
+    """Live production bug, found via bench trace analysis (dev-3, dev-5,
+    dev-6, dev-8 -- four independent documents, all producing the
+    identical shape): a discourse "exception" leaf's atom sometimes reuses
+    its own governing ANTECEDENT's condition label instead of extracting
+    the exception clause's actual, distinct content (a discourse-
+    segmentation/atomization failure this fix cannot prevent -- it can
+    only stop the composer from emitting nonsense once it happens).
+
+    Before this fix, `ant IMPLIES (NOT(exc) IMPLIES main)` was composed
+    literally even when `exc == ant` (the same symbol), producing
+    `X IMPLIES (NOT(X) IMPLIES main)` -- a mathematical TAUTOLOGY (proven
+    by truth table: equivalent to `X IMPLIES (X OR main)`, true for every
+    assignment of X and main) that can never be violated and asserts
+    nothing about `main`, regardless of what `main` says. Confirmed live:
+    this exact shape sat right next to a clean, directly relevant sibling
+    rule in the same Phase 2b prompt and the model still failed to
+    confidently answer a question whose gold answer was "yes".
+
+    compose_envelope_from_trees must recognize `exc == ant` and drop the
+    self-cancelling exception wrapper, keeping `ant IMPLIES main` --
+    recovering the real content instead of emitting empty noise.
+    """
+    text = (
+        "If you are eligible, you must have had the vaccine against: "
+        "measles, mumps, rubella unless you had a medical exemption."
+    )
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    job_ids = {j["id"]: j for j in jobs}
+    assert job_ids["s0_0"]["role"] == "antecedent"
+    assert job_ids["s0_1.1"]["role"] == "exception"
+
+    def condition_answer(label: str, **extra: object) -> dict:
+        return {
+            "kind": "condition",
+            "condition": {"label": label, "polarity": "affirmative", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None,
+            "unsupported": None, **extra,
+        }
+
+    answers = {
+        "s0_0": condition_answer("eligible"),
+        "s0_1.0.0": {  # list_head, suppressed regardless of what's answered here
+            "kind": "action", "condition": None,
+            "action": {"label": "have had the vaccine", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_1.0.1": condition_answer("measles"),
+        "s0_1.0.2": condition_answer("mumps"),
+        "s0_1.0.3": condition_answer("rubella"),
+        # THE BUG TRIGGER: this exception leaf's atom reused the antecedent's
+        # OWN label ("eligible") instead of "medical exemption".
+        "s0_1.1": condition_answer(
+            "eligible", unsupported={"text": "medical exemption details", "reason": "mis-atomized"},
+        ),
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s0",
+    )
+
+    assert len(env["rules"]) == 1
+    assertion = env["rules"][0]["assertion"]
+    # Must NOT be the tautology shape (ant IMPLIES (NOT(ant) IMPLIES main)).
+    assert not (
+        assertion["consequent"].get("op") == "implies"
+        and assertion["consequent"].get("antecedent", {}).get("op") == "not"
+    )
+    # Must be the recovered, meaningful rule: eligible -> (measles AND mumps AND rubella).
+    assert assertion == implies(
+        ref("has_eligible"),
+        {"op": "and", "args": [ref("has_measles"), ref("has_mumps"), ref("has_rubella")]},
+    )
+
+
+def test_exception_leaf_with_a_genuinely_distinct_condition_is_unaffected() -> None:
+    """The fix above must not touch the normal, correct case: an exception
+    leaf whose condition is DIFFERENT from the antecedent composes exactly
+    as before (NOT(exc) IMPLIES main, nested inside ant IMPLIES ...)."""
+    text = "If you are told to attend a hearing, you must go unless the court excuses you."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    job_ids = {j["id"]: j for j in jobs}
+    assert job_ids["s0_0"]["role"] == "antecedent"
+    assert job_ids["s0_1.1"]["role"] == "exception"
+
+    answers = {
+        "s0_0": {
+            "kind": "condition",
+            "condition": {"label": "told to attend", "polarity": "affirmative", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_1.0": {
+            "kind": "action", "condition": None,
+            "action": {"label": "go to hearing", "modality": "must", "symbol_id": None, "group": None},
+            "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+        "s0_1.1": {
+            "kind": "condition",
+            "condition": {"label": "court excuses you", "polarity": "affirmative", "symbol_id": None, "group": None},
+            "action": None, "relation": None, "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p1", document_id="d1", span_id="s0",
+    )
+    assert len(env["rules"]) == 1
+    assertion = env["rules"][0]["assertion"]
+    # The genuine exception wrapper must survive intact.
+    assert assertion["op"] == "implies"
+    assert assertion["antecedent"] == ref("has_told_to_attend")
+    assert assertion["consequent"]["op"] == "implies"
+    assert assertion["consequent"]["antecedent"] == {"op": "not", "arg": ref("has_court_excuses_you")}
+    assert assertion["consequent"]["consequent"] == ref("must_go_to_hearing")
+
+
 def test_have_to_bare_declarative_third_person_subject_suppressed() -> None:
     """Regression (dev-125, bench trace archive): "have to"/"has to" is the
     same deontic obligation as "must", but the bare-declarative hedge check

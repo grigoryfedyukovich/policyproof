@@ -905,6 +905,38 @@ def compose_envelope_from_trees(
             cons = gather_expr(t_idx, node.children[1], child_path(1), "consequent")
             if ant is None or cons is None:
                 return None
+
+            # Self-negating exception: an "exception" node one level down
+            # in `cons` composes to NOT(exc) IMPLIES main (see the
+            # "exception" branch below) -- if `exc` is the exact same
+            # expression as THIS node's own `ant`, that means the
+            # "exception" leaf's atom reused its own governing condition's
+            # label instead of extracting whatever distinct content the
+            # exception clause actually described. Verified live across
+            # FOUR independent traces/documents (dev-3, dev-5, dev-6,
+            # dev-8), all producing the identical "X IMPLIES NOT X IMPLIES
+            # ..." shape from unrelated source text -- a reproducible
+            # discourse-segmentation/atomization failure mode, not a
+            # one-off. Mathematically, ant IMPLIES (NOT(ant) IMPLIES main)
+            # is a TAUTOLOGY (equivalent to ant IMPLIES (ant OR main),
+            # true for every assignment of ant and main -- verified by
+            # truth table) regardless of what `main` says: it can never be
+            # violated and asserts nothing, which is worse than useless --
+            # it's noise the question-answering phase has to read past
+            # (and, per the dev-3/5/6/8 traces, plausibly does: a clean,
+            # directly relevant sibling rule was visible in the SAME
+            # prompt and still didn't produce a confident match). Simplify
+            # cons down to just `main` -- dropping the broken, self-
+            # cancelling exception wrapper recovers the real content
+            # (main) while removing the tautological noise around it.
+            if (
+                isinstance(cons, dict) and cons.get("op") == "implies"
+                and isinstance(cons.get("antecedent"), dict)
+                and cons["antecedent"].get("op") == "not"
+                and cons["antecedent"].get("arg") == ant
+            ):
+                cons = cons["consequent"]
+
             rel = relation_from_discourse(
                 (node.meta or {}).get("discourse") or (node.connectors[0] if node.connectors else ""),
                 (node.meta or {}).get("pattern") or "",
