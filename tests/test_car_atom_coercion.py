@@ -351,6 +351,144 @@ def test_coerce_single_atom_condition_only_orphaned_relation_is_not_flagged() ->
     assert fixed["condition"] is not None
 
 
+def test_coerce_single_atom_valid_group_survives_reshaping() -> None:
+    """The legitimate case the group-shape fix must NOT disturb: a group
+    that's ALREADY correctly shaped (role_label + attribute_label) passes
+    through untouched."""
+    fixed = _coerce_single_atom_dict({
+        "condition": {
+            "label": "has parental responsibility",
+            "group": {"role_label": "everyone with parental responsibility", "attribute_label": "has parental responsibility"},
+        },
+        "action": None,
+    })
+    assert fixed["condition"]["group"] == {
+        "role_label": "everyone with parental responsibility",
+        "attribute_label": "has parental responsibility",
+    }
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_malformed_group_surfaces_as_unsupported() -> None:
+    """Live production failure (dev-4 trace, request
+    validate_composition_s27_ -- this exact payload, verbatim): the model
+    invented its own group shape, {"roles": [...], "quantifier": "..."},
+    instead of AtomGroup's actual (role_label, attribute_label) shape.
+    There's no reliable mapping from a role LIST plus a quantifier keyword
+    to that pair, so guessing one would risk fabricating content -- and
+    the old behavior (pass the group through unexamined) let the bad
+    group poison the WHOLE list's validation, which is what forced a
+    repair call that then failed too (both responses used the same wrong
+    group shape). The atom must come back as an unsupported placeholder
+    instead of either fabricating a group or failing validation."""
+    fixed = _coerce_single_atom_dict({
+        "label": "known as joint tenants",
+        "group": {"roles": ["you", "deceased"], "quantifier": "both"},
+        "relation": "enables",
+    })
+    assert fixed["kind"] == "procedure"
+    assert fixed["condition"] is None
+    assert fixed["action"] is None
+    assert fixed["unsupported"] is not None
+    assert "joint tenants" in fixed["unsupported"]["text"]
+    assert "role_label" in fixed["unsupported"]["reason"]
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_atom_list_malformed_group_no_longer_forces_a_repair() -> None:
+    """End-to-end: the full validate_composition_s27_ response (both
+    atoms, both with invented group shapes) must now coerce and validate
+    cleanly in one pass -- zero rules, two unsupported_fragments -- rather
+    than failing AtomListEnvelope validation and requiring a repair call
+    that (confirmed live) then ALSO failed for the same reason."""
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms
+
+    raw = {"atoms": [
+        {
+            "label": "known as joint tenants",
+            "group": {"roles": ["you", "deceased"], "quantifier": "both"},
+            "relation": "enables",
+        },
+        {
+            "label": "location is Scotland",
+            "group": {"roles": ["you"], "quantifier": "all"},
+            "polarity": "positive",
+            "relation": "necessary",
+            "modality": "must_be",
+        },
+    ]}
+    coerced = coerce_atom_list_envelope(raw)
+    validated = AtomListEnvelope.model_validate(coerced)  # must not raise
+    assert len(validated.atoms) == 2
+
+    composed = compose_envelope_from_atoms(
+        coerced["atoms"], proposal_id="p", document_id="d", span_id="s",
+    )
+    assert composed["rules"] == []
+    assert len(composed["unsupported_fragments"]) == 2
+
+
+def test_coerce_single_atom_falsy_group_is_treated_as_absent_not_malformed() -> None:
+    """Live production failure (dev-1 trace, request
+    validate_composition_s0_1 -- this exact payload, verbatim): "group":
+    false is the model's own way of saying "no group here", the same as
+    omitting the key entirely -- NOT an attempted-but-malformed value the
+    way {"roles": [...], "quantifier": "..."} was. Before this fix, the
+    truthiness check was "is not None" (True for `False`), so a benign
+    false-instead-of-omitted quirk threw away perfectly good
+    condition/action content and downgraded the whole atom to
+    unsupported for no reason."""
+    fixed = _coerce_single_atom_dict({
+        "label": "adopt child",
+        "modality": "may",
+        "condition": {"label": "age 21 or over", "group": False, "polarity": "positive"},
+        "relation": "necessary",
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["unsupported"] is None
+    assert fixed["condition"] == {"label": "age 21 or over", "polarity": "positive"}
+    assert fixed["action"] == {"label": "adopt child", "modality": "may"}
+    assert fixed["relation"] == "necessary"
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_accepts_consequent_as_an_action_alias() -> None:
+    """Live production failure (dev-1 trace, request
+    validate_composition_s0_1 -- this exact payload, verbatim): the model
+    used "consequent" as an alternate name for "action". Before this fix
+    it was just an unrecognized key that got silently dropped -- the atom
+    fell back to condition-only with its relation dangling and "child put
+    at risk" gone entirely, not even flagged as unsupported (since a
+    condition-only atom with no action never reaches the orphaned-relation
+    check -- see test_coerce_single_atom_condition_only_orphaned_relation_is_not_flagged
+    for why that asymmetric case is deliberately not flagged when the
+    action is GENUINELY absent; here it wasn't absent, just misnamed)."""
+    fixed = _coerce_single_atom_dict({
+        "label": "mental disability present",
+        "polarity": "positive",
+        "relation": "necessary",
+        "consequent": {"label": "child put at risk", "polarity": "positive"},
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["condition"] == {"label": "mental disability present", "polarity": "positive"}
+    assert fixed["action"]["label"] == "child put at risk"
+    assert fixed["relation"] == "necessary"
+    assert fixed["unsupported"] is None
+    AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_single_atom_consequent_does_not_override_a_real_action() -> None:
+    """"consequent" is only consulted as a FALLBACK -- an atom that
+    already has a proper "action" key must not have it silently swapped
+    out for a stray "consequent" key."""
+    fixed = _coerce_single_atom_dict({
+        "condition": {"label": "18 or over"},
+        "action": {"label": "vote", "modality": "may"},
+        "consequent": {"label": "should be ignored", "modality": "must"},
+    })
+    assert fixed["action"] == {"label": "vote", "modality": "may"}
+
+
 def test_coerce_single_atom_malformed_relation_compiles_to_unsupported_not_inverted_rule() -> None:
     """End-to-end through the real compose step: the malformed-relation
     atom above must produce ZERO rules and ONE unsupported_fragment, not a
@@ -447,25 +585,21 @@ def test_coerce_atom_list_salvages_good_atoms_past_one_unfixable_bad_one() -> No
     atoms: list[AtomEnvelope] as ONE unit, so if coerce_atom_list_envelope
     only reshaped every atom and handed the whole list back, ONE atom with
     a problem _coerce_single_atom_dict's heuristics don't specifically fix
-    (here: a condition's `group` sub-object with the wrong inner shape --
-    reshaping only checks isinstance(group, dict), not what's inside it)
-    would fail validation for the WHOLE list and silently take 7 perfectly
-    correct atoms down with it. coerce_atom_list_envelope must instead
-    validate each reshaped atom individually and keep only the ones that
-    pass, so a problem specific to one atom can only ever cost that one
-    atom."""
+    (here: a label over AtomCondition's max_length=200 -- reshaping checks
+    the label is a non-empty string, not its length) would fail validation
+    for the WHOLE list and silently take 7 perfectly correct atoms down
+    with it. coerce_atom_list_envelope must instead validate each reshaped
+    atom individually and keep only the ones that pass, so a problem
+    specific to one atom can only ever cost that one atom."""
     atoms = []
     for i in range(8):
         if i == 4:
-            atoms.append({
-                "condition": {"label": "bad one", "group": {"not": "a valid AtomGroup"}},
-                "action": None,
-            })
+            atoms.append({"condition": {"label": "x" * 250}, "action": None})
         else:
             atoms.append({"condition": {"label": f"ok {i}"}, "action": None})
 
     result = coerce_atom_list_envelope({"atoms": atoms})
-    assert len(result["atoms"]) == 7  # only the malformed one is lost
+    assert len(result["atoms"]) == 7  # only the over-length one is lost
 
     validated = AtomListEnvelope.model_validate(result)  # must not raise
     assert len(validated.atoms) == 7
@@ -482,7 +616,7 @@ def test_coerce_atom_list_drops_only_atoms_that_still_fail_after_reshaping() -> 
     coexist correctly in the same list."""
     result = coerce_atom_list_envelope({"atoms": [
         {"label": "18 or over", "modality": "may", "type": "action"},  # flattened, fixable
-        {"condition": {"label": "bad", "group": {"not": "valid"}}, "action": None},  # unfixable
+        {"condition": {"label": "x" * 250}, "action": None},  # unfixable: over max_length
     ]})
     validated = AtomListEnvelope.model_validate(result)
     assert len(validated.atoms) == 1

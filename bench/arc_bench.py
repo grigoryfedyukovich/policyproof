@@ -2257,6 +2257,21 @@ _ATOM_SHAPE_HINT_FIELDS = frozenset(
 )
 
 
+def _group_is_valid(group: Any) -> bool:
+    """True iff `group` matches AtomGroup's actual (role_label,
+    attribute_label) shape. Anything else -- e.g. the observed live
+    invention {"roles": ["you", "deceased"], "quantifier": "both"} -- is
+    NOT a group we can safely repair: there's no reliable mapping from a
+    role LIST plus a quantifier keyword to the single role_label/
+    attribute_label pair the schema wants, so guessing one risks
+    fabricating content, not just reformatting it."""
+    return (
+        isinstance(group, dict)
+        and isinstance(group.get("role_label"), str) and bool(group["role_label"].strip())
+        and isinstance(group.get("attribute_label"), str) and bool(group["attribute_label"].strip())
+    )
+
+
 def _coerce_atom_condition(raw: Any) -> dict[str, Any] | None:
     """Coerce a candidate condition sub-object. None (not a dict, or no
     usable label) means "nothing salvageable" -- caller drops it."""
@@ -2274,8 +2289,8 @@ def _coerce_atom_condition(raw: Any) -> dict[str, Any] | None:
     if polarity in _ATOM_POLARITY_VALUES:
         out["polarity"] = polarity
     group = raw.get("group")
-    if isinstance(group, dict):
-        out["group"] = group
+    if _group_is_valid(group):
+        out["group"] = {"role_label": group["role_label"], "attribute_label": group["attribute_label"]}
     return out
 
 
@@ -2291,8 +2306,8 @@ def _coerce_atom_action(raw: Any) -> dict[str, Any] | None:
     if modality in _ATOM_MODALITY_VALUES:
         out["modality"] = modality
     group = raw.get("group")
-    if isinstance(group, dict):
-        out["group"] = group
+    if _group_is_valid(group):
+        out["group"] = {"role_label": group["role_label"], "attribute_label": group["attribute_label"]}
     return out
 
 
@@ -2355,6 +2370,17 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
 
     condition_raw = raw.get("condition")
     action_raw = raw.get("action")
+    if not isinstance(action_raw, dict) and isinstance(raw.get("consequent"), dict):
+        # "consequent" sometimes shows up as an alternate name for "action"
+        # -- verified live (dev-1 trace, request validate_composition_s0_1):
+        #   {"label": "mental disability present", "relation": "necessary",
+        #    "consequent": {"label": "child put at risk", ...}}
+        # Without this, "consequent" is just an unrecognized key that gets
+        # silently dropped -- the action content isn't malformed, it's
+        # sitting under a synonym this atom never looked for, so the whole
+        # atom fell back to condition-only with its relation orphaned and
+        # the actual consequent content gone entirely.
+        action_raw = raw.get("consequent")
     label = raw.get("label")
     atom_type = raw.get("type")
     has_flattened_label = isinstance(label, str) and bool(label.strip())
@@ -2396,6 +2422,49 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
         # (label, modality) flattened alongside it.
         if has_flattened_label and atom_type != "condition" and "polarity" not in raw:
             action_raw = raw
+
+    # A "group" that's PRESENT but not a valid AtomGroup shape (role_label
+    # + attribute_label) is a different kind of mistake than a missing
+    # group -- see _group_is_valid's docstring for why there's no safe
+    # reshaping for it (verified live, dev-4 trace, request
+    # validate_composition_s27_: {"roles": ["you", "deceased"],
+    # "quantifier": "both"} instead of {"role_label": ..., "attribute_label":
+    # ...} -- a genuinely different structure, not a renaming). Silently
+    # dropping it and keeping the bare label would lose the multi-actor
+    # quantification the group exists to capture (e.g. "you AND the
+    # deceased jointly", not just "you"), which is exactly the kind of
+    # silent, load-bearing content loss this whole coercion layer exists
+    # to avoid -- so, like a malformed/orphaned relation, this atom is
+    # surfaced as unsupported instead of silently losing the group or
+    # (the pre-fix behavior) passing the bad group through unexamined and
+    # failing AtomListEnvelope validation for the whole list.
+    #
+    # bool(...) here, NOT "is not None" -- a FALSY group (observed live,
+    # dev-1 trace, request validate_composition_s0_1: "group": false) is
+    # the model's own way of saying "no group", same as omitting the key
+    # entirely, not an attempted-but-malformed value. Treating it as
+    # malformed would throw away perfectly good condition/action content
+    # over a benign false-instead-of-omitted quirk.
+    condition_group_bad = (
+        isinstance(condition_raw, dict) and bool(condition_raw.get("group"))
+        and not _group_is_valid(condition_raw.get("group"))
+    )
+    action_group_bad = (
+        isinstance(action_raw, dict) and bool(action_raw.get("group"))
+        and not _group_is_valid(action_raw.get("group"))
+    )
+    if condition_group_bad or action_group_bad:
+        bad_group = condition_raw.get("group") if condition_group_bad else action_raw.get("group")
+        return {
+            "kind": "procedure",
+            "condition": None,
+            "action": None,
+            "relation": None,
+            "unsupported": {
+                "text": _describe_atom_for_unsupported(raw),
+                "reason": f"group field present but not a valid role_label/attribute_label shape: {bad_group!r}"[:500],
+            },
+        }
 
     # "relation" sometimes arrives as a sub-object (e.g. {"verb": ...,
     # "action_label": ...}) instead of the plain string literal the schema

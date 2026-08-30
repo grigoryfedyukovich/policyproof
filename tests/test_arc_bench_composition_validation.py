@@ -286,6 +286,43 @@ def test_coerce_atom_dict_rescues_flattened_action_beside_a_nested_condition(arc
     assert fixed["action"] == {"label": "vote", "modality": "may"}
 
 
+def test_coerce_atom_dict_falsy_group_is_treated_as_absent_not_malformed(arc) -> None:
+    """Live production failure (dev-1 trace, request
+    validate_composition_s0_1 -- this exact payload, verbatim): "group":
+    false is the model's own way of saying "no group here", NOT an
+    attempted-but-malformed value. Before this fix, "is not None" (True
+    for `False`) threw away perfectly good condition/action content over
+    a benign false-instead-of-omitted quirk."""
+    fixed = arc._coerce_atom_dict({
+        "label": "adopt child",
+        "modality": "may",
+        "condition": {"label": "age 21 or over", "group": False, "polarity": "positive"},
+        "relation": "necessary",
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["unsupported"] is None
+    assert fixed["condition"] == {"label": "age 21 or over", "polarity": "positive"}
+    assert fixed["action"] == {"label": "adopt child", "modality": "may"}
+
+
+def test_coerce_atom_dict_accepts_consequent_as_an_action_alias(arc) -> None:
+    """Live production failure (dev-1 trace, request
+    validate_composition_s0_1 -- this exact payload, verbatim): "consequent"
+    used as an alternate name for "action". Before this fix it was an
+    unrecognized key that got silently dropped, losing "child put at
+    risk" entirely."""
+    fixed = arc._coerce_atom_dict({
+        "label": "mental disability present",
+        "polarity": "positive",
+        "relation": "necessary",
+        "consequent": {"label": "child put at risk", "polarity": "positive"},
+    })
+    assert fixed["kind"] == "mixed"
+    assert fixed["condition"] == {"label": "mental disability present", "polarity": "positive"}
+    assert fixed["action"]["label"] == "child put at risk"
+    assert fixed["unsupported"] is None
+
+
 def test_coerce_atom_dict_drops_null_polarity(arc) -> None:
     fixed = arc._coerce_atom_dict({"condition": {"label": "x", "polarity": None}, "action": None})
     assert "polarity" not in fixed["condition"]
@@ -552,12 +589,12 @@ def test_validate_composition_node_agrees_with_matching_reformalization(arc, mon
 
 def test_validate_composition_node_salvages_good_atoms_past_one_unfixable_bad_one(arc, monkeypatch) -> None:
     """The scenario this session's fix addresses directly: one atom (here,
-    a malformed `group` sub-object _coerce_atom_dict's reshaping doesn't
-    inspect the inner shape of) fails AtomListEnvelope.model_validate() for
-    the WHOLE list. The other, perfectly valid atom must survive that --
-    not get discarded along with it -- and NO repair call should be spent
-    doing it, since coerce + per-atom validation already recovered
-    everything recoverable for free."""
+    a label over AtomCondition's max_length=200 -- reshaping checks the
+    label is a non-empty string, not its length) fails
+    AtomListEnvelope.model_validate() for the WHOLE list. The other,
+    perfectly valid atom must survive that -- not get discarded along with
+    it -- and NO repair call should be spent doing it, since coerce + per-
+    atom validation already recovered everything recoverable for free."""
     atom_list_json = json.dumps({
         "atoms": [
             {
@@ -569,7 +606,7 @@ def test_validate_composition_node_salvages_good_atoms_past_one_unfixable_bad_on
             },
             {
                 "kind": "condition",
-                "condition": {"label": "a stray malformed clause", "group": {"not": "valid"}},
+                "condition": {"label": "x" * 250},
                 "action": None, "relation": None, "unsupported": None,
             },
         ],
