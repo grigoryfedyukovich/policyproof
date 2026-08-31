@@ -331,6 +331,121 @@ def test_long_gold_answer_is_collected(arc) -> None:
     assert arc.collect_held_out_leak_strings(item) == ["within 10 working days"]
 
 
+# ── strip_html: block-level structure preservation ─────────────────────────
+# Live production bug (dev-5 trace + gov.uk "Statutory Parental Bereavement
+# Pay and Leave" source document, confirmed by re-fetching it): strip_html
+# used to replace EVERY HTML tag -- headings, paragraph breaks, list items,
+# alike -- with a single space, then collapse ALL whitespace (including any
+# newlines) down to one more space. An entire multi-heading, multi-
+# paragraph, multi-bullet section of a real document collapsed into one
+# run-on string with no periods or newlines anywhere -- discourse.py's own
+# paragraph/list-item segmentation (split_sentences's blank-line paragraph
+# split; _join_soft_linebreaks's real-newline list-item detection) had
+# nothing left to find a boundary on, and several logically independent
+# eligibility rules got merged into one incoherent discourse tree.
+
+def test_strip_html_separates_heading_from_following_paragraph(arc) -> None:
+    """Reproduces the exact byte-for-byte trace fragment
+    ("...for the child An employee may be eligible...") that motivated
+    this fix, confirmed live before touching any code."""
+    html = (
+        "<h3>If the employee was not the child's parent but had day to "
+        "day responsibility for the child</h3>"
+        "<p>An employee may be eligible if they or their partner had:</p>"
+    )
+    result = arc.strip_html(html)
+    assert "child\n\nAn employee" in result
+    assert "child An employee" not in result  # the old, broken behavior
+
+
+def test_strip_html_separates_consecutive_list_items(arc) -> None:
+    """The other half of the same trace fragment
+    ("...date of the death day to day responsibility...")."""
+    html = (
+        "<ul><li>the child or baby living with them at their home for 4 "
+        "continuous weeks, ending with the date of the death</li>"
+        "<li>day to day responsibility for the child or baby's care "
+        "during that time</li></ul>"
+    )
+    result = arc.strip_html(html)
+    assert "date of the death\nday to day" in result
+    assert "date of the death day to day" not in result  # the old, broken behavior
+
+
+def test_strip_html_list_items_get_a_single_newline_not_a_blank_line(arc) -> None:
+    """Consecutive list items must NOT be separated by a blank line --
+    that would read as "list ended" rather than "next item", exactly the
+    off-by-one this fix had to avoid while adding the newline in the
+    first place."""
+    html = "<ul><li>first item</li><li>second item</li></ul>"
+    result = arc.strip_html(html)
+    assert "first item\nsecond item" in result
+    assert "first item\n\nsecond item" not in result
+
+
+def test_strip_html_inline_tags_still_become_a_space(arc) -> None:
+    """Non-block tags (formatting, links) keep the original behavior --
+    replaced with a space so adjacent words don't glue together."""
+    result = arc.strip_html("<p>Contact <strong>HMRC</strong> for a form.</p>")
+    assert "Contact HMRC for a form." in result
+
+
+def test_strip_html_collapses_only_horizontal_whitespace(arc) -> None:
+    """Excess blank lines and stray horizontal whitespace from the source
+    markup are still cleaned up -- this fix adds newlines back, it
+    doesn't stop cleaning up messy ones already there."""
+    html = "<p>First   paragraph.</p>\n\n\n\n<p>Second paragraph.</p>"
+    result = arc.strip_html(html)
+    assert "First paragraph." in result
+    assert "\n\n\n" not in result
+
+
+def test_collect_held_out_leak_strings_stays_single_line_for_a_multi_block_answer(arc) -> None:
+    """Regression: the gold-answer string returned here is matched with a
+    plain substring check against a json.dumps()'d payload blob
+    (assert_no_benchmark_leak), where a literal newline is escaped to the
+    two-character sequence "\\n" and would never match a raw newline byte
+    on this side. Any newline strip_html's structure-preserving fix might
+    introduce here must be collapsed back to a space."""
+    item = {"answers": [["<p>within</p><p>10 working days</p>", []]]}
+    result = arc.collect_held_out_leak_strings(item)
+    assert result == ["within 10 working days"]
+    assert "\n" not in result[0]
+
+
+def test_strip_html_then_discourse_split_separates_independent_rules(arc) -> None:
+    """End-to-end confirmation, through the REAL discourse parser: the
+    exact section structure (heading, eligibility list, a second "unless"
+    exception, and a subsection heading introducing an independent rule)
+    from the gov.uk source document that produced dev-5's incoherent rule
+    must now split into separate top-level trees instead of one merged
+    18-leaf tree. The precise leaf-level attachment doesn't need to be
+    perfect for this test -- only that the SUBSECTION HEADING boundary
+    (the root cause) is now respected, unlike before this fix."""
+    from app.policy_builder.discourse import process_text  # noqa: PLC0415
+
+    html = (
+        "<h2>If you were the child's parent or the parent's partner</h2>"
+        "<p>An employee will be eligible if, at the time of the child's "
+        "death or stillbirth, they were:</p>"
+        "<ul><li>the child's or baby's parent</li>"
+        "<li>the partner of the child's or baby's parent</li></ul>"
+        "<h3>If the employee was not the child's parent but had day to "
+        "day responsibility for the child</h3>"
+        "<p>An employee may be eligible if they or their partner had:</p>"
+        "<ul><li>the child or baby living with them at their home for 4 "
+        "continuous weeks</li>"
+        "<li>day to day responsibility for the child or baby's care</li></ul>"
+    )
+    plain = arc.strip_html(html)
+    trees = process_text(plain)
+    # Before this fix: ONE tree covering the whole section. After: the
+    # subsection heading starts a genuinely separate tree.
+    assert len(trees) > 1
+    surfaces = [t.surface for t in trees]
+    assert any("day to day responsibility for the child" in s for s in surfaces[1:])
+
+
 if __name__ == "__main__":
     loaded = _load_arc_bench()
     failed = 0

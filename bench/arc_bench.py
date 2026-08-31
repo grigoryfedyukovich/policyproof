@@ -1450,8 +1450,44 @@ def wrap_print(text: str, indent: str = INDENT, width: int = 72) -> None:
 # ── HTML helpers ──────────────────────────────────────────────────────────────
 
 def strip_html(text: str) -> str:
+    """HTML -> plain text, preserving block-level structure as newlines.
+
+    Block-level elements (headings, paragraphs, list containers, table
+    rows) become a BLANK line; list items and <br> become a single
+    newline. Every other tag (inline formatting: <a>, <strong>, <em>,
+    <span>, ...) is replaced with a space, same as before this function
+    tracked structure at all.
+
+    This matters because discourse.py's own sentence/paragraph/list-item
+    segmentation depends on exactly this signal: split_sentences()
+    splits paragraphs on a BLANK line, and _join_soft_linebreaks() only
+    recognizes a list-item boundary (vs. a plain word-wrap) via a real
+    "\\n" between lines. Before this fix, strip_html() replaced every
+    HTML tag -- headings, paragraph breaks, list items alike -- with a
+    single space and then collapsed ALL whitespace (including any
+    newlines) down to one space, so an entire multi-heading,
+    multi-paragraph, multi-bullet section of a real document collapsed
+    into one run-on string with no periods or newlines anywhere.
+    Confirmed live (dev-5 trace) AND reproduced exactly, byte for byte,
+    from a synthetic heading+paragraph+list-item HTML fragment before
+    this fix: the resulting text had a heading's last word running
+    directly into the next paragraph's first word ("...for the child An
+    employee may be eligible...") and one bullet's last word running
+    into the next bullet's first word ("...date of the death day to day
+    responsibility..."), with no separator of any kind. With no
+    boundaries left to find, several logically independent eligibility
+    rules from the source document got merged into one 18-leaf discourse
+    tree and composed into one materially incoherent rule.
+    """
+    text = re.sub(r"</?(?:h[1-6]|p|div|tr|table|ul|ol)(?:\s[^>]*)?>", "\n\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<(?:li|br)(?:\s[^>]*)?/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"\s+", " ", text)
+    # Collapse horizontal whitespace only -- a plain \s+ collapse (the
+    # pre-fix behavior) would erase the newlines just inserted above right
+    # back out.
+    text = re.sub(r"[ \t]+", " ", text)
+    text = "\n".join(line.strip() for line in text.split("\n"))
+    text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
 
@@ -1505,7 +1541,13 @@ def collect_held_out_leak_strings(item: dict[str, Any], answer_index: int = 0) -
     idx = min(max(answer_index, 0), len(answers) - 1)
     ans = answers[idx]
     text = ans[0] if isinstance(ans, (list, tuple)) else str(ans)
-    text = strip_html(str(text)).strip()
+    # strip_html() can now emit embedded newlines for a multi-block answer
+    # (see its own docstring) -- collapsed to spaces here because this
+    # string is matched with a plain substring check against a
+    # json.dumps()'d payload blob (assert_no_benchmark_leak), where a
+    # literal newline is escaped to the two-character sequence "\n" and
+    # would silently never match a raw newline byte on this side.
+    text = " ".join(strip_html(str(text)).split())
     if text and text.lower() not in {"yes", "no"} and len(text) >= 12:
         out.append(text)
     return out
