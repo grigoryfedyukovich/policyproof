@@ -538,6 +538,7 @@ def test_gemini_settings_from_env_require_api_key(monkeypatch: pytest.MonkeyPatc
         "GEMINI_MODEL",
         "OPENAI_TIMEOUT_SECONDS",
         "GEMINI_TIMEOUT_SECONDS",
+        "GOOGLE_GENAI_USE_VERTEXAI",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "gemini")
@@ -556,6 +557,142 @@ def test_gemini_settings_from_env_defaults(monkeypatch: pytest.MonkeyPatch) -> N
     assert settings.model == "gemini-2.5-flash"
     assert settings.timeout_seconds == 180.0
     assert settings.api_key_value == "test-key"
+
+
+def _clear_gemini_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "POLICYPROOF_LLM_PROVIDER",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GEMINI_MODEL",
+        "OPENAI_TIMEOUT_SECONDS",
+        "GEMINI_TIMEOUT_SECONDS",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+        "GOOGLE_CLOUD_PROJECT",
+        "GCLOUD_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_gemini_settings_from_env_vertex_ai_needs_no_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Vertex AI mode authenticates with Application Default Credentials, so a
+    missing GEMINI_API_KEY must not be an error -- that check firing anyway was
+    the whole reported failure ('GEMINI_API_KEY (or GOOGLE_API_KEY) is not
+    set.') for a correctly configured ADC/Vertex setup."""
+    _clear_gemini_env(monkeypatch)
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "1")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
+
+    settings = LLMSettings.from_env()
+    assert settings.provider == "gemini"
+    assert settings.vertex_ai is True
+    assert settings.vertex_project == "test-project"
+    assert settings.vertex_location == "global"  # GOOGLE_CLOUD_LOCATION default
+    assert settings.api_key is None
+    assert settings.api_key_value == ""
+
+
+def test_gemini_settings_vertex_ai_ignores_stray_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An API key left over in the environment must not silently flip auth back
+    to Gemini-API mode when Vertex/ADC was explicitly requested."""
+    _clear_gemini_env(monkeypatch)
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+    monkeypatch.setenv("GEMINI_API_KEY", "stray-key")
+
+    settings = LLMSettings.from_env()
+    assert settings.vertex_ai is True
+    assert settings.api_key is None
+    assert settings.vertex_location == "us-central1"
+
+
+def test_gemini_settings_vertex_ai_requires_project(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_gemini_env(monkeypatch)
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "1")
+    with pytest.raises(Exception, match="GOOGLE_CLOUD_PROJECT"):
+        LLMSettings.from_env()
+
+
+def test_gemini_sdk_client_uses_vertex_ai_without_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_make_sdk_client must build genai.Client(vertexai=True, project=...,
+    location=...) and pass no api_key at all in Vertex mode."""
+    import sys
+
+    from app.llm.gemini_provider import _make_sdk_client
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class FakeHttpOptions:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    fake_genai = SimpleNamespace(Client=FakeClient, types=SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "google", SimpleNamespace(genai=fake_genai))
+    monkeypatch.setitem(
+        sys.modules,
+        "google.genai",
+        SimpleNamespace(Client=FakeClient, types=SimpleNamespace(HttpOptions=FakeHttpOptions)),
+    )
+
+    settings = LLMSettings(
+        provider="gemini",
+        vertex_ai=True,
+        vertex_project="test-project",
+        vertex_location="global",
+        model="gemini-2.5-flash",
+    )
+    client = _make_sdk_client(settings)
+    assert isinstance(client, FakeClient)
+    assert client.kwargs["vertexai"] is True
+    assert client.kwargs["project"] == "test-project"
+    assert client.kwargs["location"] == "global"
+    assert "api_key" not in client.kwargs
+
+
+def test_gemini_sdk_client_uses_api_key_when_not_vertex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression guard on the untouched path: API-key mode must still build a
+    plain keyed client with no vertexai kwarg."""
+    import sys
+
+    from app.llm.gemini_provider import _make_sdk_client
+
+    class FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class FakeHttpOptions:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    fake_genai = SimpleNamespace(Client=FakeClient, types=SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "google", SimpleNamespace(genai=fake_genai))
+    monkeypatch.setitem(
+        sys.modules,
+        "google.genai",
+        SimpleNamespace(Client=FakeClient, types=SimpleNamespace(HttpOptions=FakeHttpOptions)),
+    )
+
+    settings = LLMSettings(provider="gemini", api_key="test-key", model="gemini-2.5-flash")
+    client = _make_sdk_client(settings)
+    assert client.kwargs["api_key"] == "test-key"
+    assert "vertexai" not in client.kwargs
 
 
 def test_gemini_api_schema_allowlist() -> None:

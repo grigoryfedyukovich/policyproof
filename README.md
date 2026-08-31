@@ -89,6 +89,38 @@ python bench/arc_bench.py \
   --formalize-mode preprocess
 ```
 
+### Live run (Gemini via Vertex AI / ADC)
+
+Same provider, no API key: authenticate once with Application Default
+Credentials and point the SDK at Vertex AI.
+
+```bash
+gcloud config set project YOUR_PROJECT_ID
+gcloud services enable aiplatform.googleapis.com
+gcloud auth application-default login
+gcloud auth application-default set-quota-project "$(gcloud config get-value project)"
+```
+
+```bash
+# .env at repo root
+POLICYPROOF_LLM_PROVIDER=gemini
+GOOGLE_GENAI_USE_VERTEXAI=1
+GOOGLE_CLOUD_PROJECT=your-project-id
+GOOGLE_CLOUD_LOCATION=global
+GEMINI_MODEL=gemini-2.5-flash
+OPENAI_TIMEOUT_SECONDS=180
+POLICYPROOF_LLM_CACHE_ENABLED=false
+
+python bench/arc_bench.py \
+  --base /path/to/ConditionalQA/v1_0 \
+  --item dev-12 \
+  --formalize-mode preprocess
+```
+
+`GEMINI_API_KEY` / `GOOGLE_API_KEY` are ignored in this mode; credentials come
+from ADC. `GOOGLE_CLOUD_PROJECT` (or `GCLOUD_PROJECT`) is required,
+`GOOGLE_CLOUD_LOCATION` defaults to `global`.
+
 ### Live local run (Ollama)
 
 ```bash

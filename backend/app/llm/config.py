@@ -46,6 +46,12 @@ DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_OLLAMA_MODEL = "llama3.1"
 DEFAULT_OLLAMA_API_KEY = "ollama"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_VERTEX_LOCATION = "global"
+
+
+def _env_flag(name: str) -> bool:
+    """True for the usual truthy spellings of a boolean env var."""
+    return os.getenv(name, "").strip().casefold() in {"1", "true", "yes", "on"}
 
 
 class LLMSettings(BaseModel):
@@ -57,13 +63,19 @@ class LLMSettings(BaseModel):
 
     - ``openai`` — OpenAI or any OpenAI-compatible cloud gateway (requires ``openai`` package)
     - ``ollama`` — local Ollama via its OpenAI-compatible ``/v1`` surface (requires ``openai`` package)
-    - ``gemini`` — Google Gemini API via ``google-genai`` (does **not** require ``openai``)
+    - ``gemini`` — Google Gemini via ``google-genai`` (does **not** require ``openai``);
+      either the Gemini API with ``GEMINI_API_KEY``/``GOOGLE_API_KEY``, or Vertex AI with
+      Application Default Credentials when ``GOOGLE_GENAI_USE_VERTEXAI=1`` (no API key;
+      requires ``GOOGLE_CLOUD_PROJECT``, optional ``GOOGLE_CLOUD_LOCATION``)
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     provider: Literal["disabled", "openai", "ollama", "gemini"] = "disabled"
     api_key: SecretStr | None = None
+    vertex_ai: bool = False
+    vertex_project: str | None = None
+    vertex_location: str | None = None
     model: str = "gpt-5.6"
     base_url: str | None = None
     api_key_header: str | None = None
@@ -84,13 +96,34 @@ class LLMSettings(BaseModel):
         )
         api_key: SecretStr | None
         default_api_mode: Literal["responses", "chat_completions"]
+        vertex_ai = False
+        vertex_project: str | None = None
+        vertex_location: str | None = None
         if provider == "ollama":
             api_key = SecretStr(os.getenv("OLLAMA_API_KEY", DEFAULT_OLLAMA_API_KEY))
             model = os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL).strip()
             base_url: str | None = os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL)
             default_api_mode = "chat_completions"
         elif provider == "gemini":
-            api_key = SecretStr(value) if (value := os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")) else None
+            # Vertex AI mode authenticates with Application Default Credentials
+            # (gcloud auth application-default login), so no API key is read or
+            # required -- and any key that happens to be in the environment is
+            # deliberately ignored rather than silently switching auth modes.
+            vertex_ai = _env_flag("GOOGLE_GENAI_USE_VERTEXAI")
+            if vertex_ai:
+                api_key = None
+                vertex_project = (
+                    os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCLOUD_PROJECT") or None
+                )
+                vertex_location = (
+                    os.getenv("GOOGLE_CLOUD_LOCATION") or DEFAULT_VERTEX_LOCATION
+                )
+            else:
+                api_key = (
+                    SecretStr(value)
+                    if (value := os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+                    else None
+                )
             model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
             base_url = None
             default_api_mode = "chat_completions"
@@ -102,6 +135,9 @@ class LLMSettings(BaseModel):
         return cls(
             provider=provider,
             api_key=api_key,
+            vertex_ai=vertex_ai,
+            vertex_project=vertex_project,
+            vertex_location=vertex_location,
             model=model,
             base_url=base_url,
             api_key_header=os.getenv("OPENAI_API_KEY_HEADER") or None,
@@ -134,8 +170,12 @@ class LLMSettings(BaseModel):
         if self.provider == "ollama":
             return DEFAULT_OLLAMA_API_KEY
         if self.provider == "gemini":
+            if self.vertex_ai:
+                # ADC supplies credentials at call time; there is no key to hand out.
+                return ""
             raise LLMConfigurationError(
-                "GEMINI_API_KEY (or GOOGLE_API_KEY) is required for the Gemini provider"
+                "GEMINI_API_KEY (or GOOGLE_API_KEY) is required for the Gemini provider "
+                "unless GOOGLE_GENAI_USE_VERTEXAI=1"
             )
         raise LLMConfigurationError("OPENAI_API_KEY is required for the OpenAI provider")
 
@@ -149,8 +189,14 @@ class LLMSettings(BaseModel):
             raise ValueError("OPENAI_API_KEY_HEADER must be a valid HTTP header name")
         if self.provider == "openai" and self.api_key is None:
             raise ValueError("OPENAI_API_KEY is required when POLICYPROOF_LLM_PROVIDER=openai")
-        if self.provider == "gemini" and self.api_key is None:
+        if self.provider == "gemini" and self.api_key is None and not self.vertex_ai:
             raise ValueError(
-                "GEMINI_API_KEY (or GOOGLE_API_KEY) is required when POLICYPROOF_LLM_PROVIDER=gemini"
+                "GEMINI_API_KEY (or GOOGLE_API_KEY) is required when "
+                "POLICYPROOF_LLM_PROVIDER=gemini unless GOOGLE_GENAI_USE_VERTEXAI=1"
+            )
+        if self.vertex_ai and not self.vertex_project:
+            raise ValueError(
+                "GOOGLE_CLOUD_PROJECT (or GCLOUD_PROJECT) is required when "
+                "GOOGLE_GENAI_USE_VERTEXAI=1"
             )
         return self

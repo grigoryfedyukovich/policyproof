@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from app.llm.cache import CachingStructuredOutputProvider
-from app.llm.config import LLMConfigurationError, LLMSettings
+from app.llm.config import DEFAULT_VERTEX_LOCATION, LLMConfigurationError, LLMSettings
 from app.llm.provider import ProviderCallError, ProviderResult, StructuredOutputProvider
 
 T = TypeVar("T", bound=BaseModel)
@@ -412,6 +412,17 @@ def _make_sdk_client(settings: LLMSettings) -> Any:
     http_options = None
     if settings.timeout_seconds > 0:
         http_options = types.HttpOptions(timeout=int(settings.timeout_seconds * 1000))
+    if settings.vertex_ai:
+        # Vertex AI / Application Default Credentials: the SDK resolves credentials
+        # itself (gcloud auth application-default login, workload identity, ...),
+        # so no api_key is passed at all. project/location are validated by
+        # LLMSettings, hence no re-check here.
+        return genai.Client(
+            vertexai=True,
+            project=settings.vertex_project,
+            location=settings.vertex_location or DEFAULT_VERTEX_LOCATION,
+            http_options=http_options,
+        )
     return genai.Client(api_key=settings.api_key_value, http_options=http_options)
 
 

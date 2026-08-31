@@ -52,6 +52,10 @@ CLI overrides on top of .env:
 Minimum .env for Gemini (recommended lightweight cloud path):
   POLICYPROOF_LLM_PROVIDER=gemini
   GEMINI_API_KEY=...
+  # or, for Vertex AI with Application Default Credentials (no API key):
+  #   GOOGLE_GENAI_USE_VERTEXAI=1
+  #   GOOGLE_CLOUD_PROJECT=your-project
+  #   GOOGLE_CLOUD_LOCATION=global
   GEMINI_MODEL=gemini-2.5-flash
   OPENAI_TIMEOUT_SECONDS=180
   OPENAI_MAX_ATTEMPTS=1
@@ -6361,7 +6365,11 @@ def _check_env() -> None:
             )
         print("  Gemini (lightweight, no openai package):\n")
         print("    POLICYPROOF_LLM_PROVIDER=gemini")
-        print("    GEMINI_API_KEY=...")
+        print("    GEMINI_API_KEY=...              # Gemini API mode")
+        print("    # or Vertex AI with Application Default Credentials:")
+        print("    #   GOOGLE_GENAI_USE_VERTEXAI=1")
+        print("    #   GOOGLE_CLOUD_PROJECT=your-project")
+        print("    #   GOOGLE_CLOUD_LOCATION=global")
         print("    GEMINI_MODEL=gemini-2.5-flash")
         print("    OPENAI_TIMEOUT_SECONDS=180")
         print("    OPENAI_MAX_ATTEMPTS=1")
@@ -6373,12 +6381,29 @@ def _check_env() -> None:
         print("    OPENAI_API_MODE=chat_completions")
         print("    OPENAI_TIMEOUT_SECONDS=180\n")
         sys.exit(1)
-    if provider == "gemini" and not (
-        os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    ):
-        print()
-        err("GEMINI_API_KEY (or GOOGLE_API_KEY) is not set.")
-        sys.exit(1)
+    if provider == "gemini":
+        # Vertex AI mode uses Application Default Credentials instead of a key
+        # (gcloud auth application-default login), so the key check below does
+        # not apply -- only the project does.
+        if os.environ.get("GOOGLE_GENAI_USE_VERTEXAI", "").strip().casefold() in {
+            "1", "true", "yes", "on"
+        }:
+            if not (
+                os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCLOUD_PROJECT")
+            ):
+                print()
+                err(
+                    "GOOGLE_CLOUD_PROJECT (or GCLOUD_PROJECT) is not set; it is required "
+                    "when GOOGLE_GENAI_USE_VERTEXAI=1."
+                )
+                sys.exit(1)
+        elif not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
+            print()
+            err(
+                "GEMINI_API_KEY (or GOOGLE_API_KEY) is not set "
+                "(or set GOOGLE_GENAI_USE_VERTEXAI=1 to use Vertex AI with ADC)."
+            )
+            sys.exit(1)
     if provider == "openai" and not os.environ.get("OPENAI_API_KEY"):
         print()
         err("OPENAI_API_KEY is not set.")
