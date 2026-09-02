@@ -204,6 +204,15 @@ def _blob_for_leak_scan(payload: Any) -> Any:
 _HELD_OUT_LEAK_STRINGS: list[str] = []
 _RUN_LEAK_META: dict[str, Any] = {}
 
+# Which LLM provider this process is talking to (settings.provider from
+# main()'s LLMSettings.from_env(), or "openai" in replay mode, where
+# _raw_call never reaches the network branch that reads this). Same
+# rationale as _HELD_OUT_LEAK_STRINGS above: _raw_call is the one choke
+# point every formalize/scenario/question/repair call funnels through, so
+# rather than thread a new "is this Ollama" parameter through every one of
+# those wrapper functions, it reads this instead.
+_LLM_PROVIDER_NAME = "openai"
+
 # Per-call wall-clock timings (seconds) for every _raw_call() this process
 # makes. Reset at the start of each item's run (see main()) — batch_run.py
 # gives each item its own subprocess, so there is never cross-item
@@ -2073,12 +2082,36 @@ def _raw_call(
                     content = response.choices[0].message.content or ""
                 else:
                     # OpenAI-compatible path (OpenAI cloud / Ollama).
+                    is_ollama = _LLM_PROVIDER_NAME == "ollama"
+                    response_format: dict[str, Any] = {"type": "json_object"}
                     create_kwargs: dict[str, Any] = {
                         "model": model,
                         "messages": [{"role": "user", "content": combined}],
-                        "response_format": {"type": "json_object"},
                         "timeout": timeout,
                     }
+                    if is_ollama:
+                        # See app.llm.ollama_provider (schema_has_recursive_defs /
+                        # ollama_response_format / OllamaStructuredProvider) for the
+                        # full rationale -- this mirrors the production provider's
+                        # call shaping exactly, since _raw_call talks to the raw
+                        # openai.OpenAI client directly and never goes through
+                        # OllamaStructuredProvider itself.
+                        from app.llm.config import (  # noqa: PLC0415
+                            DEFAULT_OLLAMA_NUM_PREDICT,
+                            DEFAULT_OLLAMA_TEMPERATURE,
+                            DEFAULT_OLLAMA_TOP_P,
+                        )
+                        from app.llm.ollama_provider import ollama_response_format  # noqa: PLC0415
+
+                        if response_schema is not None:
+                            response_format = ollama_response_format(response_schema)
+                        create_kwargs["temperature"] = DEFAULT_OLLAMA_TEMPERATURE
+                        create_kwargs["top_p"] = DEFAULT_OLLAMA_TOP_P
+                        create_kwargs["max_tokens"] = DEFAULT_OLLAMA_NUM_PREDICT
+                        create_kwargs["extra_body"] = {
+                            "options": {"num_predict": DEFAULT_OLLAMA_NUM_PREDICT}
+                        }
+                    create_kwargs["response_format"] = response_format
                     response = client.chat.completions.create(**create_kwargs)
                     content = response.choices[0].message.content or ""
                 break
@@ -6864,6 +6897,8 @@ def main() -> None:
     else:
         try:
             settings = LLMSettings.from_env()
+            global _LLM_PROVIDER_NAME
+            _LLM_PROVIDER_NAME = settings.provider
             if settings.provider == "gemini":
                 raw_client = create_gemini_raw_client(settings)
             elif settings.provider == "openai":

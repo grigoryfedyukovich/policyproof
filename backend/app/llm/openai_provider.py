@@ -125,6 +125,84 @@ class OpenAIAPIKeyStructuredProvider:
     def _headers(self, request_id: str) -> dict[str, str]:
         return {"X-Client-Request-Id": request_id}
 
+    def _response_format(self, schema: type[T]) -> dict[str, Any]:
+        """The ``response_format`` value for one chat_completions call.
+
+        Default: generic JSON-object mode -- there's no server-side schema
+        enforcement in this mode, which is why chat_completions has always
+        needed post-hoc pydantic validation (and the ``coerce`` escape
+        hatch) regardless of provider. Overridden by OllamaStructuredProvider
+        to request Ollama's native schema-constrained structured output for
+        schemas it can actually compile into a bounded decoding grammar
+        (see app.llm.ollama_provider.schema_has_recursive_defs). Left as-is
+        here for OpenAI-cloud chat_completions callers -- api_mode
+        "responses" is the schema-constrained path for real OpenAI.
+        """
+        del schema
+        return {"type": "json_object"}
+
+    def _token_limit_kwargs(self, max_output_tokens: int) -> dict[str, Any]:
+        """The kwarg(s) that cap output length for one chat_completions call.
+
+        Default: OpenAI's current field name, required by reasoning models
+        (o1/o3/gpt-5-reasoning-family reject the deprecated ``max_tokens``).
+        Overridden by OllamaStructuredProvider, whose /v1 compat layer maps
+        the *older* ``max_tokens`` name to its native num_predict and does
+        not recognize max_completion_tokens at all.
+        """
+        return {"max_completion_tokens": max_output_tokens}
+
+    def _sampling_kwargs(self) -> dict[str, Any]:
+        """Extra sampling kwargs for one chat_completions call.
+
+        Default: none -- OpenAI-cloud reasoning models reject an explicit
+        ``temperature``/``top_p`` outright, so this must stay opt-in per
+        provider rather than being forced on unconditionally. Overridden by
+        OllamaStructuredProvider to pin down local-model sampling.
+        """
+        return {}
+
+    def _parse_chat_content(
+        self,
+        *,
+        content: str | None,
+        schema: type[T],
+        coerce: Callable[[Any], Any] | None,
+    ) -> T:
+        """Validate one Chat Completions message body against ``schema``.
+
+        Shared by the base class's own ``_chat_generate`` and by
+        OllamaStructuredProvider's native-transport override, so the
+        markdown-fence stripping and ``coerce`` fallback behave identically
+        regardless of which HTTP path produced ``content``.
+        """
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Chat Completions returned empty JSON")
+        content = _strip_markdown_fence(content)
+        try:
+            return schema.model_validate_json(content)
+        except ValidationError as first_exc:
+            # Deterministic coerce before giving up -- this mode has no
+            # server-side schema enforcement (response_format is just
+            # {"type": "json_object"}), so a local/self-hosted model's
+            # well-characterized shape mistakes (see
+            # app.llm.services._coerce_atom_list_dict for the CAR-atom
+            # case this was built for) land here raw. Only used if the
+            # coerced value actually validates; otherwise the ORIGINAL
+            # error is what propagates, so callers without a coerce
+            # (or whose coerce can't help) see exactly the same failure
+            # as before this existed.
+            if coerce is None:
+                raise
+            try:
+                candidate = json.loads(content)
+            except json.JSONDecodeError:
+                raise first_exc from None
+            try:
+                return schema.model_validate(coerce(candidate))
+            except (ValidationError, TypeError, ValueError):
+                raise first_exc from None
+
     def _responses_generate(
         self,
         *,
@@ -175,33 +253,8 @@ class OpenAIAPIKeyStructuredProvider:
             if not choices:
                 raise ValueError("Chat Completions returned no choices")
             content = getattr(getattr(choices[0], "message", None), "content", None)
-            if not isinstance(content, str) or not content.strip():
-                raise ValueError("Chat Completions returned empty JSON")
-            content = _strip_markdown_fence(content)
-            try:
-                return schema.model_validate_json(content), response
-            except ValidationError as first_exc:
-                # Deterministic coerce before giving up -- this mode has no
-                # server-side schema enforcement (response_format is just
-                # {"type": "json_object"}), so a local/self-hosted model's
-                # well-characterized shape mistakes (see
-                # app.llm.services._coerce_atom_list_dict for the CAR-atom
-                # case this was built for) land here raw. Only used if the
-                # coerced value actually validates; otherwise the ORIGINAL
-                # error is what propagates, so callers without a coerce
-                # (or whose coerce can't help) see exactly the same failure
-                # as before this existed.
-                if coerce is None:
-                    raise
-                try:
-                    candidate = json.loads(content)
-                except json.JSONDecodeError:
-                    raise first_exc from None
-                try:
-                    coerced = schema.model_validate(coerce(candidate))
-                except (ValidationError, TypeError, ValueError):
-                    raise first_exc from None
-                return coerced, response
+            parsed = self._parse_chat_content(content=content, schema=schema, coerce=coerce)
+            return parsed, response
 
         messages = [
             {"role": "system", "content": system_prompt},
@@ -214,14 +267,19 @@ class OpenAIAPIKeyStructuredProvider:
             response = self.client.chat.completions.create(
                 model=self.model_name,
                 messages=messages,
-                response_format={"type": "json_object"},
-                max_completion_tokens=max_output_tokens,
+                response_format=self._response_format(schema),
                 extra_headers=self._headers(request_id),
+                **self._token_limit_kwargs(max_output_tokens),
+                **self._sampling_kwargs(),
             )
             return parse_response(response)
         except Exception as error:
             if not _is_gateway_request_error(error):
                 raise
+        # Bare retry: no response_format, no token cap, no sampling
+        # overrides -- the point is to drop whatever field the gateway
+        # just rejected as "unsupported parameter", and any of the above
+        # could be the culprit on a given provider, so all of them go.
         response = self.client.chat.completions.create(
             model=self.model_name,
             messages=messages,

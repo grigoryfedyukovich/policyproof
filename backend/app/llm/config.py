@@ -45,6 +45,16 @@ def _parse_literal_env[T: str](name: str, default: str, allowed: tuple[T, ...]) 
 DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_OLLAMA_MODEL = "llama3.1"
 DEFAULT_OLLAMA_API_KEY = "ollama"
+# Ollama's own default sampling (~0.8 temperature) is non-reproducible run to
+# run, which breaks bench diffing and cache hits alike; 0.0/0.1 are simply
+# "as deterministic as this knob gets" rather than a claim about output
+# quality. DEFAULT_OLLAMA_NUM_PREDICT is a generous-but-bounded ceiling on
+# response length -- see app.llm.ollama_provider for why an *unset* cap is
+# not the same as "unlimited" here (this SDK's max_completion_tokens field
+# name is silently ignored by Ollama's /v1 compat layer).
+DEFAULT_OLLAMA_TEMPERATURE = 0.0
+DEFAULT_OLLAMA_TOP_P = 0.1
+DEFAULT_OLLAMA_NUM_PREDICT = 4096
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_VERTEX_LOCATION = "global"
 
@@ -82,6 +92,13 @@ class LLMSettings(BaseModel):
     api_mode: Literal["responses", "chat_completions"] = "responses"
     timeout_seconds: float = Field(default=180.0, gt=0, le=600)
     max_attempts: int = Field(default=2, ge=1, le=2)
+    # Sampling/length knobs -- currently only read for provider=="ollama"
+    # (see app.llm.ollama_provider). None elsewhere: the OpenAI-cloud and
+    # Gemini paths have their own, provider-appropriate defaults and must
+    # not have temperature forced onto them (reasoning models reject it).
+    temperature: float | None = None
+    top_p: float | None = None
+    num_predict: int | None = None
     reasoning_effort: Literal["minimal", "low", "medium", "high"] = "low"
     cache_enabled: bool = True
     cache_max_entries: int = Field(default=512, ge=1, le=10_000)
@@ -99,11 +116,17 @@ class LLMSettings(BaseModel):
         vertex_ai = False
         vertex_project: str | None = None
         vertex_location: str | None = None
+        temperature: float | None = None
+        top_p: float | None = None
+        num_predict: int | None = None
         if provider == "ollama":
             api_key = SecretStr(os.getenv("OLLAMA_API_KEY", DEFAULT_OLLAMA_API_KEY))
             model = os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL).strip()
             base_url: str | None = os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL)
             default_api_mode = "chat_completions"
+            temperature = float(os.getenv("OLLAMA_TEMPERATURE", str(DEFAULT_OLLAMA_TEMPERATURE)))
+            top_p = float(os.getenv("OLLAMA_TOP_P", str(DEFAULT_OLLAMA_TOP_P)))
+            num_predict = int(os.getenv("OLLAMA_NUM_PREDICT", str(DEFAULT_OLLAMA_NUM_PREDICT)))
         elif provider == "gemini":
             # Vertex AI mode authenticates with Application Default Credentials
             # (gcloud auth application-default login), so no API key is read or
@@ -157,6 +180,9 @@ class LLMSettings(BaseModel):
             in {"1", "true", "yes", "on"},
             cache_max_entries=int(os.getenv("POLICYPROOF_LLM_CACHE_MAX_ENTRIES", "512")),
             cache_ttl_seconds=int(os.getenv("POLICYPROOF_LLM_CACHE_TTL_SECONDS", "86400")),
+            temperature=temperature,
+            top_p=top_p,
+            num_predict=num_predict,
         )
 
     @property

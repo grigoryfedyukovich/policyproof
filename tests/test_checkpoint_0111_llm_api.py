@@ -10,7 +10,12 @@ import pytest
 from app.llm import config as llm_config
 from app.llm.cache import CachingStructuredOutputProvider
 from app.llm.config import LLMSettings
-from app.llm.ollama_provider import OllamaStructuredProvider, create_ollama_provider
+from app.llm.ollama_provider import (
+    OllamaStructuredProvider,
+    create_ollama_provider,
+    ollama_response_format,
+    schema_has_recursive_defs,
+)
 from app.llm.openai_provider import (
     OpenAIAPIKeyStructuredProvider,
     create_openai_provider,
@@ -20,6 +25,7 @@ from app.llm.provider import (
     ProviderCallError,
     ProviderResult,
 )
+from app.llm.schemas import AtomEnvelope, AtomListEnvelope, PolicyUnitEnvelope, TranslationEnvelope
 from pydantic import BaseModel, ValidationError
 
 
@@ -847,3 +853,237 @@ def test_structured_output_provider_from_env_dispatches_to_gemini(
     )
     assert result.parsed.value == "ok"
     assert result.provider == "gemini"
+
+
+# ── Ollama call shaping: temperature/top_p, num_predict, native schema ──────
+# Ollama's /v1/chat/completions surface silently drops sampling determinism
+# (implicit ~0.8 temperature) and this SDK's max_completion_tokens field
+# (only max_tokens maps to its native num_predict -- ollama/ollama#7125), and
+# reportedly ignores response_format={"type":"json_object"}'s more useful
+# json_schema sibling for recursive schemas it can't compile into a bounded
+# grammar. These cover that OllamaStructuredProvider actually sends the
+# fields that fix each of those, without regressing the OpenAI-cloud path
+# (see the class-agnostic tests further up, which still pass unchanged).
+
+
+class RecursiveEnvelope(BaseModel):
+    model_config = {"extra": "forbid"}
+    label: str
+    child: RecursiveEnvelope | None = None
+
+
+class IndirectlyRecursiveA(BaseModel):
+    model_config = {"extra": "forbid"}
+    b: IndirectlyRecursiveB | None = None
+
+
+class IndirectlyRecursiveB(BaseModel):
+    model_config = {"extra": "forbid"}
+    a: IndirectlyRecursiveA | None = None
+
+
+def test_schema_has_recursive_defs_matches_real_dsl_schemas() -> None:
+    # AtomEnvelope / AtomListEnvelope deliberately don't carry Expr content
+    # (see their docstrings) -- flat, no cycle.
+    assert schema_has_recursive_defs(AtomEnvelope) is False
+    assert schema_has_recursive_defs(AtomListEnvelope) is False
+    # PolicyUnitEnvelope -> Rule -> Expr (self-referential via arg/args/
+    # left/right/antecedent/consequent) and TranslationEnvelope -> Claim ->
+    # Expr both have a real cycle.
+    assert schema_has_recursive_defs(PolicyUnitEnvelope) is True
+    assert schema_has_recursive_defs(TranslationEnvelope) is True
+
+
+def test_schema_has_recursive_defs_detects_self_and_indirect_cycles() -> None:
+    assert schema_has_recursive_defs(RecursiveEnvelope) is True
+    assert schema_has_recursive_defs(IndirectlyRecursiveA) is True
+    assert schema_has_recursive_defs(TinyEnvelope) is False
+
+
+def test_ollama_response_format_uses_native_schema_for_flat_schema() -> None:
+    fmt = ollama_response_format(TinyEnvelope)
+    assert fmt == {
+        "type": "json_schema",
+        "json_schema": {"name": "TinyEnvelope", "schema": TinyEnvelope.model_json_schema()},
+    }
+
+
+def test_ollama_response_format_falls_back_to_json_object_for_recursive_schema() -> None:
+    assert ollama_response_format(RecursiveEnvelope) == {"type": "json_object"}
+    assert ollama_response_format(PolicyUnitEnvelope) == {"type": "json_object"}
+
+
+def test_ollama_chat_call_sets_temperature_top_p_and_num_predict() -> None:
+    chat = FakeChatCompletions(TinyEnvelope(value="local-ok").model_dump_json())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OllamaStructuredProvider(
+        client=client,
+        model_name="llama3.1",
+        api_mode="chat_completions",
+        max_attempts=1,
+        sleep=lambda _: None,
+        temperature=0.0,
+        top_p=0.1,
+        num_predict=2048,
+    )
+    result = provider.generate(
+        schema=TinyEnvelope,
+        system_prompt="Return JSON.",
+        payload={"input": "hello"},
+        max_output_tokens=100,
+    )
+    assert result.parsed.value == "local-ok"
+    call = chat.calls[0]
+    assert call["temperature"] == 0.0
+    assert call["top_p"] == 0.1
+    # cap is min(max_output_tokens, num_predict); the caller's
+    # max_output_tokens=100 is the smaller of the two here.
+    assert call["max_tokens"] == 100
+    assert call["extra_body"] == {"options": {"num_predict": 100}}
+    assert call["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {"name": "TinyEnvelope", "schema": TinyEnvelope.model_json_schema()},
+    }
+
+
+def test_ollama_num_predict_setting_caps_a_larger_max_output_tokens() -> None:
+    chat = FakeChatCompletions(TinyEnvelope(value="local-ok").model_dump_json())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OllamaStructuredProvider(
+        client=client,
+        model_name="llama3.1",
+        api_mode="chat_completions",
+        max_attempts=1,
+        sleep=lambda _: None,
+        num_predict=500,
+    )
+    provider.generate(
+        schema=TinyEnvelope,
+        system_prompt="Return JSON.",
+        payload={},
+        max_output_tokens=4_000,
+    )
+    call = chat.calls[0]
+    assert call["max_tokens"] == 500
+    assert call["extra_body"] == {"options": {"num_predict": 500}}
+
+
+def test_ollama_chat_call_falls_back_when_gateway_rejects_native_fields() -> None:
+    chat = GatewayRejectingChatCompletions(TinyEnvelope(value="fallback-ok").model_dump_json())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OllamaStructuredProvider(
+        client=client,
+        model_name="llama3.1",
+        api_mode="chat_completions",
+        max_attempts=1,
+        sleep=lambda _: None,
+    )
+    result = provider.generate(
+        schema=TinyEnvelope,
+        system_prompt="Return JSON.",
+        payload={},
+        max_output_tokens=100,
+    )
+    assert result.parsed.value == "fallback-ok"
+    assert len(chat.calls) == 2
+    first, second = chat.calls
+    assert first["temperature"] == 0.0
+    assert "temperature" not in second
+    assert "max_tokens" not in second
+    assert "response_format" not in second
+
+
+def test_create_ollama_provider_reads_temperature_top_p_num_predict_from_settings() -> None:
+    settings = LLMSettings(
+        provider="ollama",
+        model="llama3.1",
+        api_mode="chat_completions",
+        cache_enabled=False,
+        temperature=0.2,
+        top_p=0.5,
+        num_predict=777,
+    )
+    chat = FakeChatCompletions(TinyEnvelope(value="ok").model_dump_json())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = create_ollama_provider(settings, client=client)
+    assert isinstance(provider, OllamaStructuredProvider)
+    assert provider.temperature == 0.2
+    assert provider.top_p == 0.5
+    assert provider.num_predict == 777
+
+
+def test_create_ollama_provider_defaults_temperature_top_p_num_predict() -> None:
+    settings = LLMSettings(
+        provider="ollama", model="llama3.1", api_mode="chat_completions", cache_enabled=False
+    )
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeChatCompletions("{}")))
+    provider = create_ollama_provider(settings, client=client)
+    assert isinstance(provider, OllamaStructuredProvider)
+    assert provider.temperature == 0.0
+    assert provider.top_p == 0.1
+    assert provider.num_predict == 4096
+
+
+def test_ollama_settings_from_env_reads_temperature_top_p_num_predict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_TEMPERATURE", "0.3")
+    monkeypatch.setenv("OLLAMA_TOP_P", "0.4")
+    monkeypatch.setenv("OLLAMA_NUM_PREDICT", "1234")
+
+    settings = LLMSettings.from_env()
+    assert settings.temperature == 0.3
+    assert settings.top_p == 0.4
+    assert settings.num_predict == 1234
+
+
+def test_ollama_settings_from_env_default_temperature_top_p_num_predict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("OLLAMA_TEMPERATURE", "OLLAMA_TOP_P", "OLLAMA_NUM_PREDICT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "ollama")
+
+    settings = LLMSettings.from_env()
+    assert settings.temperature == 0.0
+    assert settings.top_p == 0.1
+    assert settings.num_predict == 4096
+
+
+def test_openai_settings_from_env_leave_sampling_fields_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # These fields must stay None for non-Ollama providers: OpenAI-cloud
+    # reasoning models reject an explicit temperature/top_p outright, and
+    # OpenAIAPIKeyStructuredProvider's default _sampling_kwargs() (used for
+    # provider="openai") must keep returning {} unconditionally.
+    monkeypatch.setenv("POLICYPROOF_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+
+    settings = LLMSettings.from_env()
+    assert settings.temperature is None
+    assert settings.top_p is None
+    assert settings.num_predict is None
+
+
+def test_openai_cloud_chat_completions_still_send_no_sampling_overrides() -> None:
+    # Regression guard for the new _sampling_kwargs()/_token_limit_kwargs()
+    # hooks: the base (non-Ollama) provider must keep sending exactly what
+    # it always sent for real OpenAI-cloud chat_completions calls.
+    chat = FakeChatCompletions(TinyEnvelope(value="cloud-ok").model_dump_json())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=chat))
+    provider = OpenAIAPIKeyStructuredProvider(
+        client=client, model_name="test-model", api_mode="chat_completions",
+        max_attempts=1, sleep=lambda _: None,
+    )
+    provider.generate(
+        schema=TinyEnvelope, system_prompt="p", payload={}, max_output_tokens=50,
+    )
+    call = chat.calls[0]
+    assert call["response_format"] == {"type": "json_object"}
+    assert call["max_completion_tokens"] == 50
+    assert "temperature" not in call
+    assert "top_p" not in call
+    assert "max_tokens" not in call
+    assert "extra_body" not in call
