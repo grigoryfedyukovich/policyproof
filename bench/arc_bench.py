@@ -2351,6 +2351,433 @@ def _coerce_phase2_envelope(
     return raw_dict
 
 
+# ── Phase 2 CAR-atom path (local models) ────────────────────────────────────
+# Motivation: the Expr-authoring machinery just above (_EXPR_OP_ALIASES /
+# _EXPR_FIELD_ALIASES / _normalize_expr_dict / _coerce_phase2_envelope) exists
+# because Phase 2a/2b ask the model to directly author a full recursive Expr
+# tree (op names, arg/left/right/antecedent/consequent nesting) for the
+# premise/conclusion. Both build_premise_prompt and build_question_prompt's
+# own STAGE 4 already reduce that tree to a fixed, shallow shape in the
+# COMMON case (has_groups=False, i.e. no STAGE 4B aggregate tie-in needed):
+#   premise:    bool true (no facts) | ref/not (one fact) | and(args) (several)
+#   conclusion: bool false (no match) | ref (one candidate) | or(args) (several)
+# A local model doesn't need to reproduce the Expr AST's op vocabulary to
+# state that shape — it only needs to name WHICH symbol_ids apply, with what
+# polarity, exactly the same CAR-atom language (condition label + polarity)
+# Phase 1 already uses for the same job. build_premise_atom_prompt /
+# build_question_atom_prompt below ask for that flat list instead;
+# _compile_premise_atoms / _compile_conclusion_atoms do STAGE 4 deterministically.
+# No op-name or field-name mistake is even possible on this path, because the
+# model never writes Expr JSON at all.
+#
+# Scoped to has_groups=False by the call sites in _raw_translate_scenario /
+# _raw_encode_question: STAGE 4B's group-aggregate tie-in (an `eq` node
+# binding a plain Bool symbol to a forall/exists over a declared group) is a
+# genuinely different, low-frequency shape that doesn't reduce to a flat
+# signed-literal-or-selection list the same way. Items with groups keep
+# using the existing full-Expr prompts/path, for every provider, unchanged.
+
+
+def _resolve_atom_symbol_id(candidate: str, *, vocab: dict[str, Any]) -> str | None:
+    """Match one model-named symbol_id against THIS item's OWN declared
+    vocabulary.
+
+    Deliberately does not consult the cross-item learned vocab_ontology
+    (_load_vocab_ontology / _match_label_to_concept) used elsewhere in this
+    file: that ontology is a label-canonicalization aid for MINTING new
+    symbol_ids during Phase 1 formalization, and a guess from it is not
+    guaranteed to land on a symbol_id this specific already-compiled module
+    actually declares. Phase 2 only ever matches against an EXISTING,
+    closed vocabulary (policy_vocabulary(module)), so this only ever looks
+    there.
+
+    Tries, in order: exact symbol_id; case-insensitive symbol_id; exact
+    (case-insensitive) match against a symbol's declared name or any
+    alias; slug match (_slug_label) against symbol_id / name / aliases —
+    catches the model writing the *label* instead of the *symbol_id*
+    (e.g. "is an employee" for is_an_employee). Returns None — never
+    guesses — if nothing matches; the caller treats that exactly like an
+    unmatched Phase-1 CAR-atom clause: residual, not a premise/conclusion
+    fact.
+    """
+    candidate = (candidate or "").strip()
+    if not candidate:
+        return None
+    symbols = vocab.get("symbols") or []
+    by_id = {s.get("symbol_id"): s for s in symbols if s.get("symbol_id")}
+    if candidate in by_id:
+        return candidate
+    lowered = candidate.lower()
+    for sid, sym in by_id.items():
+        if sid.lower() == lowered:
+            return sid
+        if (sym.get("name") or "").strip().lower() == lowered:
+            return sid
+        if any((alias or "").strip().lower() == lowered for alias in sym.get("aliases") or []):
+            return sid
+    slug = _slug_label(candidate)
+    if slug:
+        for sid, sym in by_id.items():
+            if _slug_label(sid) == slug or _slug_label(sym.get("name") or "") == slug:
+                return sid
+            if any(_slug_label(str(alias)) == slug for alias in sym.get("aliases") or []):
+                return sid
+    return None
+
+
+def _compile_premise_atoms(
+    facts: list[dict[str, Any]],
+    *,
+    vocab: dict[str, Any],
+) -> tuple[dict[str, Any], list[str]]:
+    """Deterministically compile flat CAR-style premise atoms into a premise
+    Expr, mirroring build_premise_prompt's own STAGE 4 rule exactly: zero
+    matched facts -> bool true; one -> ref/not; several -> and(args).
+
+    Returns (premise Expr dict, dropped) where `dropped` lists the raw
+    symbol_id text of atoms that did not resolve against `vocab` (see
+    _resolve_atom_symbol_id) — the caller reports these as
+    unsupported_fragments rather than silently discarding them, the same
+    "if no vocabulary symbol fits, the clause is residual" rule the
+    full-Expr prompt states explicitly.
+    """
+    literals: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    dropped: list[str] = []
+    for fact in facts:
+        raw_sid = str(fact.get("symbol_id") or "").strip()
+        resolved = _resolve_atom_symbol_id(raw_sid, vocab=vocab)
+        if resolved is None:
+            if raw_sid:
+                dropped.append(raw_sid)
+            continue
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        node: dict[str, Any] = {"op": "ref", "symbol_id": resolved}
+        if fact.get("polarity") == "negative":
+            node = {"op": "not", "arg": node}
+        literals.append(node)
+    if not literals:
+        return {"op": "bool", "bool_value": True}, dropped
+    if len(literals) == 1:
+        return literals[0], dropped
+    return {"op": "and", "args": literals}, dropped
+
+
+def _compile_conclusion_atoms(
+    selected: list[str],
+    *,
+    outcome_candidates: list[str],
+) -> tuple[dict[str, Any], bool, list[str]]:
+    """Deterministically compile a flat selection of outcome_candidates into
+    a conclusion Expr, mirroring build_question_prompt's own STAGE 3 rule:
+    none selected -> matched=false + bool false (abstain sentinel, same as
+    today — the harness never runs a real entailment check against it);
+    one -> ref; several -> or(args) (alternative paths to the same
+    asked-about outcome).
+
+    Selections not present in `outcome_candidates` are dropped (never
+    invented — outcome_candidates is the exact, closed list the question
+    atom prompt is given, unlike premise facts there is no open vocabulary
+    to slug-match against here) and returned as `dropped` for the caller to
+    report.
+    """
+    allowed = list(dict.fromkeys(outcome_candidates))
+    picked: list[str] = []
+    seen: set[str] = set()
+    dropped: list[str] = []
+    for sid in selected:
+        sid = str(sid or "").strip()
+        if not sid:
+            continue
+        if sid not in allowed:
+            dropped.append(sid)
+            continue
+        if sid in seen:
+            continue
+        seen.add(sid)
+        picked.append(sid)
+    if not picked:
+        return {"op": "bool", "bool_value": False}, False, dropped
+    if len(picked) == 1:
+        return {"op": "ref", "symbol_id": picked[0]}, True, dropped
+    return {"op": "or", "args": [{"op": "ref", "symbol_id": s} for s in picked]}, True, dropped
+
+
+# Top-level fields allowed on the flat CAR-atom Phase-2 envelopes.
+_BENCH_PREMISE_ATOM_FIELDS = frozenset({
+    "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+    "facts", "ambiguities", "unsupported_fragments",
+})
+_BENCH_QUESTION_ATOM_FIELDS = frozenset({
+    "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+    "question_kind", "matched_outcome_candidates", "ambiguities", "unsupported_fragments",
+})
+
+
+def _coerce_phase2_atom_envelope(raw_dict: dict[str, Any], *, kind: str) -> dict[str, Any]:
+    """_coerce_phase2_envelope's two provider-agnostic repairs (echo-INPUT
+    "result" nesting, stray top-level keys), for the flat CAR-atom
+    envelopes. Nothing else applies here — there is no Expr tree, bare
+    boolean, or field-alias case to repair, because the model never
+    authors an Expr on this path at all.
+    """
+    if not isinstance(raw_dict, dict):
+        return raw_dict
+
+    result = raw_dict.get("result")
+    if isinstance(result, dict):
+        expected = ("facts",) if kind == "premise_atoms" else ("matched_outcome_candidates",)
+        if any(k in result for k in expected) and not any(k in raw_dict for k in expected):
+            promoted = dict(result)
+            for id_key in (
+                "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+            ):
+                if id_key in raw_dict and id_key not in promoted:
+                    promoted[id_key] = raw_dict[id_key]
+            raw_dict = promoted
+
+    for uf in raw_dict.get("unsupported_fragments", []) or []:
+        if isinstance(uf, dict) and "fragment" in uf and "text" not in uf:
+            uf["text"] = uf.pop("fragment")
+
+    allowed = (
+        _BENCH_PREMISE_ATOM_FIELDS if kind == "premise_atoms" else _BENCH_QUESTION_ATOM_FIELDS
+    )
+    for key in list(raw_dict.keys()):
+        if key not in allowed:
+            raw_dict.pop(key)
+
+    return raw_dict
+
+
+def build_premise_atom_prompt() -> str:
+    """Scenario compiler, CAR-atom path: facts only -> flat list of
+    (symbol_id, polarity). No Expr authoring — see the module comment
+    above _resolve_atom_symbol_id for why. Same STAGE 1-3 reasoning as
+    build_premise_prompt (segment the scenario, classify FACT_EXPLICIT
+    clauses, match to policy_vocabulary), stopping before that prompt's
+    STAGE 4 (binding facts into an Expr tree) — _compile_premise_atoms does
+    STAGE 4 deterministically instead. Only used when this item's
+    policy_vocabulary has no groups; build_premise_prompt is still used,
+    for every provider, whenever it does.
+    """
+    return "\n".join([
+        "You are a scenario compiler. You extract FACTS from a natural-language",
+        "scenario against an existing policy vocabulary. A separate, deterministic",
+        "step turns your facts into a formula — you never write logic yourself.",
+        "",
+        "STAGE 1 — SEGMENT THE SCENARIO",
+        "Split into atomic clauses (sentences, semicolon breaks, list items).",
+        "",
+        "STAGE 2 — CLASSIFY EACH CLAUSE",
+        "  • FACT_EXPLICIT   — states a concrete fact about a policy-relevant",
+        "                      condition (consent given/refused, age stated,",
+        "                      status held, amount paid, …)",
+        "  • INTENT          — desire or goal (\"I want to…\", \"I plan to…\")",
+        "  • IDENTITY        — who the speaker is, relationships, origin, history",
+        "  • QUESTION_ECHO   — restates or asks what is allowed (not your job)",
+        "  • OTHER           — colour, narrative, irrelevant detail",
+        "",
+        "STAGE 3 — MATCH FACTS TO VOCABULARY",
+        "Only FACT_EXPLICIT clauses may produce a fact. For each, find the ONE",
+        "symbol in policy_vocabulary.symbols whose meaning the clause actually",
+        "settles. Emit one entry in \"facts\" per matched clause:",
+        '  {"symbol_id": "<exact symbol_id from policy_vocabulary.symbols>",',
+        '   "polarity": "positive"}   — the clause states the fact IS true',
+        '  {"symbol_id": "<exact symbol_id>", "polarity": "negative"}',
+        "                              — the clause states the fact is NOT true",
+        "If no vocabulary symbol fits, the clause is residual, not a fact —",
+        "leave it out of \"facts\" (put it in unsupported_fragments instead).",
+        "",
+        "HARD CONSTRAINTS",
+        "  • Assert only what the scenario EXPLICITLY establishes.",
+        "  • \"I want to change the surname\" does NOT establish has_consent,",
+        "    may_change_surname, or may_apply_to_court.",
+        "  • Never use outcome / permission sinks (may_*, must_*) as facts in",
+        "    either polarity unless the scenario explicitly states that the",
+        "    permission already holds (positive) or has been denied/does not",
+        "    hold (negative) — don't pre-judge the answer by asserting a",
+        "    negative may_X just because the scenario sounds unfavorable;",
+        "    describe what's stated and let the rules decide.",
+        "  • Informal caregiving/relationship/helping language (\"I care for\",",
+        "    \"I look after\", \"I help her with\") does NOT establish a formal",
+        "    may_*/must_* permission, even when it echoes an action symbol's",
+        "    own wording. Only a clause stating the permission/obligation/",
+        "    status ITSELF as already holding is a fact for that symbol.",
+        "  • Use exact symbol_id values from policy_vocabulary — never invent",
+        "    one, never write the label instead of the id.",
+        "  • A stated age, date, or threshold is a comparison to resolve, not",
+        "    a symbol to reference on autopilot: \"a 17 year old\" does NOT",
+        "    make has_are_over_18 positive — it makes it negative.",
+        "  • Silently normalize / ignore minor grammatical noise in the",
+        "    scenario text (typos, subject-verb agreement slips). Do not",
+        "    refuse or leave facts empty solely because of minor grammar.",
+        "",
+        "STAGE 4 — RESIDUALS",
+        "INTENT, IDENTITY, OTHER, and unmatched FACT text → unsupported_fragments,",
+        "each as {\"text\": \"<quoted span>\", \"reason\": \"<why it's not a fact>\"}.",
+        "Do not invent symbols to absorb them.",
+        "",
+        "Emit exactly this shape (copy translator_id, policy_model_id,",
+        "policy_semantic_hash from INPUT):",
+        "{",
+        '  "schema_version": "0.2",',
+        '  "translator_id":        "<copy>",',
+        '  "policy_model_id":      "<copy>",',
+        '  "policy_semantic_hash": "<copy>",',
+        '  "facts":                 [ {"symbol_id": "...", "polarity": "positive"}, ... ],',
+        '  "ambiguities":           [],',
+        '  "unsupported_fragments": []',
+        "}",
+        "",
+        "NEGATIVE EXAMPLES — do not do these:",
+        "  • Do not echo INPUT fields (scenario, policy_vocabulary, …) back.",
+        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
+        "  • Do not write an \"op\"/Expr tree anywhere — \"facts\" is a flat list.",
+        "  • Return facts / ambiguities / … at the TOP LEVEL, nothing else.",
+        "",
+        "Return ONLY the JSON object — no prose, no stage notes.",
+    ])
+
+
+def build_question_atom_prompt() -> str:
+    """Question compiler, CAR-atom path: question -> flat SELECTION from
+    outcome_candidates (a small closed list, unlike the open policy_vocabulary
+    the premise side matches against). No Expr authoring — see the module
+    comment above _resolve_atom_symbol_id. Same STAGE 1-3 reasoning as
+    build_question_prompt, stopping before that prompt's Expr-assembly step;
+    _compile_conclusion_atoms builds the ref/or(args)/bool-false shape
+    deterministically instead. Only used when this item's policy_vocabulary
+    has no groups; build_question_prompt is still used, for every provider,
+    whenever it does.
+    """
+    return "\n".join([
+        "You are a question compiler. You decide which outcome_candidates a",
+        "natural-language question is asking about. A separate, deterministic",
+        "step turns your selection into a formula — you never write logic",
+        "yourself, and you are not given the gold answer.",
+        "",
+        "INPUT provides: question text, policy_vocabulary, outcome_candidates",
+        "(Bool sinks already declared by the policy compiler), and",
+        "outcome_candidate_rules — for each candidate, the actual rule(s) that",
+        "assert it, rendered as source name + structured English (WHEN/ASSERT).",
+        "",
+        "Judge fit from outcome_candidate_rules, not just the symbol_id text —",
+        "a name can look like a lexical match while its rule says something",
+        "narrower or different, and the reverse also holds: a real match can",
+        "share no words with the question at all. Read the rule.",
+        "",
+        "STAGE 1 — PARSE THE QUESTION",
+        "Identify the question kind:",
+        "  • YES_NO_PERMISSION  — Can / May / Am I allowed / Is it permitted …?",
+        "  • YES_NO_OBLIGATION  — Must / Do I have to / Am I required …?",
+        "  • YES_NO_FACT        — Is / Does / Has …? (status, eligibility)",
+        "  • WH_VALUE           — How much / How many / What rate …?",
+        "  • OTHER              — not expressible as a single Bool/value target",
+        "",
+        "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
+        "Name what a YES answer would affirm (e.g. changing the surname, applying",
+        "to the court, receiving a discount). Strip polarity words (can/must) to",
+        "get the underlying action or status.",
+        "",
+        "STAGE 3 — SELECT MATCHING CANDIDATES",
+        "Select every outcome_candidate whose RULE asserts that same underlying",
+        "action/status — zero, one, or several. Rules:",
+        "  • Use exact symbol_id strings from outcome_candidates only — never",
+        "    invent one, never select a policy_vocabulary symbol that isn't",
+        "    also in outcome_candidates.",
+        "  • If several candidates are alternative paths to the same goal the",
+        "    question asks about (direct permission OR court application OR",
+        "    post route), select all of them.",
+        "  • If exactly one candidate fits, select just that one.",
+        "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation",
+        "    candidates.",
+        "  • SEMANTIC FIT IS REQUIRED, judged by MEANING not WORDING — a",
+        "    candidate whose rule describes the same real-world action/status",
+        "    as the question is a match even with no shared words (e.g. \"get a",
+        "    payment\" answers \"can I claim compensation?\"). Don't select every",
+        "    candidate just because the list is short — unrelated candidates",
+        "    (e.g. equipment-provided for a cost question) stay out.",
+        "  • If nothing in outcome_candidates matches the asked action, select",
+        "    none and put the question in unsupported_fragments with a reason",
+        "    — the harness will ABSTAIN, not force a match. Never select",
+        "    everything as a fallback.",
+        "",
+        "STAGE 4 — DO NOT ENCODE THE SCENARIO",
+        "Your selection must reflect only what the QUESTION asks about, never",
+        "scenario facts (has_consent, ages, …) — those belong to the scenario",
+        "compiler, not here.",
+        "",
+        "Emit exactly this shape (copy translator_id, policy_model_id,",
+        "policy_semantic_hash from INPUT):",
+        "{",
+        '  "schema_version": "0.2",',
+        '  "translator_id":        "<copy>",',
+        '  "policy_model_id":      "<copy>",',
+        '  "policy_semantic_hash": "<copy>",',
+        '  "question_kind":        "YES_NO_PERMISSION",',
+        '  "matched_outcome_candidates": [ "<symbol_id from outcome_candidates>", ... ],',
+        '  "ambiguities":           [],',
+        '  "unsupported_fragments": []',
+        "}",
+        "",
+        "NEGATIVE EXAMPLES — do not do these:",
+        "  • Do not echo INPUT fields (question, outcome_candidates, …) back.",
+        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
+        "  • Do not write an \"op\"/Expr tree anywhere.",
+        "  • Return matched_outcome_candidates / … at the TOP LEVEL, nothing else.",
+        "",
+        "Return ONLY the JSON object — no prose, no stage notes.",
+    ])
+
+
+def build_phase2_atom_repair_prompt(*, kind: str) -> str:
+    """Repair prompt for the flat CAR-atom Phase-2 envelopes — mirrors
+    build_phase2_repair_prompt's structure/rules, adapted to the flat shape
+    (no Expr field to describe)."""
+    if kind == "premise_atoms":
+        role = "scenario compiler"
+        target = "premise fact-list envelope"
+        shape = (
+            '{"schema_version","translator_id","policy_model_id",'
+            '"policy_semantic_hash","facts","ambiguities","unsupported_fragments"}'
+        )
+        field_hint = "facts"
+    else:
+        role = "question compiler"
+        target = "outcome-selection envelope"
+        shape = (
+            '{"schema_version","translator_id","policy_model_id",'
+            '"policy_semantic_hash","question_kind","matched_outcome_candidates",'
+            '"ambiguities","unsupported_fragments"}'
+        )
+        field_hint = "matched_outcome_candidates"
+
+    return "\n".join([
+        f"You are a {role} repairer. You receive:",
+        "  1. original_text — the source scenario or question paragraph",
+        f"  2. candidate_envelope — an invalid {target} JSON from a prior attempt",
+        "  3. validation_error — why the candidate failed schema validation",
+        "",
+        f"Return a corrected {target} that satisfies the schema.",
+        "",
+        "Rules:",
+        "  • Copy translator_id, policy_model_id, policy_semantic_hash from the",
+        "    candidate (or from INPUT identity fields) when present.",
+        f"  • Put {field_hint} at the TOP LEVEL — do not nest under \"result\"",
+        "    or any other key.",
+        "  • Do not echo INPUT fields back into the response.",
+        "  • Do not write an \"op\"/Expr tree anywhere — this envelope is flat.",
+        f"  • Emit exactly: {shape}",
+        "  • Return ONLY the JSON object — no prose, no markdown.",
+        "",
+        "INPUT is a JSON object with keys original_text, candidate_envelope,",
+        "and validation_error.",
+    ])
+
+
 # ── Deterministic CAR atom-list coercion ───────────────────────────────────
 # Mirrors _coerce_phase2_envelope's role for Phase 2, for AtomListEnvelope /
 # CAR (condition/action/relation) atoms -- see build_atom_list_repair_prompt's
@@ -2905,7 +3332,7 @@ def build_phase2_repair_prompt(*, kind: str) -> str:
 
     return "\n".join([
         f"You are a {role} repairer. You receive:",
-        f"  1. original_text — the source scenario or question paragraph",
+        "  1. original_text — the source scenario or question paragraph",
         f"  2. candidate_envelope — an invalid {target} JSON from a prior attempt",
         "  3. validation_error — why the candidate failed schema validation",
         "",
@@ -6088,6 +6515,141 @@ def _finalize_premise_envelope(
     return new_envelope
 
 
+def _raw_translate_scenario_atoms(
+    *,
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    scenario_text: str,
+    vocab: dict[str, Any],
+    user_payload: dict[str, Any],
+    envelope_cls: type,
+    run_dir: Path | None,
+    call_counter: list[int],
+    replay_dir: Path | None,
+) -> Any:
+    """Phase 2a, CAR-atom path (local models, has_groups=False only -- see
+    the call site in _raw_translate_scenario). Asks for a flat list of
+    (symbol_id, polarity) facts instead of a premise Expr, deterministically
+    compiles it into one via _compile_premise_atoms, and returns an
+    `envelope_cls` instance -- the exact same type the full-Expr path
+    returns, so callers (Phase 3 verification, the sink-repair pass in
+    _finalize_premise_envelope) never need to know which path produced it.
+    """
+    from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415
+
+    class _Atom(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        symbol_id: str = Field(min_length=1, max_length=64)
+        polarity: str = "positive"
+
+    class _AtomEnvelope(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        schema_version: str
+        translator_id: str
+        policy_model_id: str
+        policy_semantic_hash: str
+        facts: list[_Atom] = Field(default_factory=list)
+        ambiguities: list[dict[str, Any]] = Field(default_factory=list)
+        unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
+
+    def _once() -> str:
+        return _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=build_premise_atom_prompt(),
+            user_payload=user_payload,
+            timeout=timeout,
+            trace_label="scenario_atoms",
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+            response_schema=_AtomEnvelope,
+        )
+
+    try:
+        content = _once()
+    except (TimeoutError, OSError, ConnectionError) as exc:
+        err(f"Scenario atom encoding timed out or failed transport ({exc}); retrying once …")
+        content = _once()
+
+    try:
+        raw_dict = json.loads(content)
+    except json.JSONDecodeError as exc:
+        err(f"Scenario atom encoding response is not valid JSON: {exc}")
+        raise
+
+    if isinstance(raw_dict, dict):
+        raw_dict = _coerce_phase2_atom_envelope(raw_dict, kind="premise_atoms")
+    else:
+        err(
+            "Scenario atom encoding response is not a JSON object "
+            f"(got {type(raw_dict).__name__}); will attempt repair"
+        )
+        raw_dict = _wrap_non_dict_phase2_response(raw_dict)
+
+    def _build_envelope(atom_dict: dict[str, Any]) -> Any:
+        premise, dropped = _compile_premise_atoms(
+            [f for f in (atom_dict.get("facts") or []) if isinstance(f, dict)],
+            vocab=vocab,
+        )
+        unsupported = list(atom_dict.get("unsupported_fragments") or [])
+        for sid in dropped:
+            unsupported.append({
+                "text": sid,
+                "reason": "symbol_id did not match this item's policy vocabulary",
+            })
+        return envelope_cls.model_validate({
+            "schema_version": atom_dict.get("schema_version") or "0.2",
+            "translator_id": atom_dict.get("translator_id") or user_payload["translator_id"],
+            "policy_model_id": atom_dict.get("policy_model_id") or user_payload["policy_model_id"],
+            "policy_semantic_hash": (
+                atom_dict.get("policy_semantic_hash") or user_payload["policy_semantic_hash"]
+            ),
+            "premise": premise,
+            "group_instantiations": [],
+            "ambiguities": atom_dict.get("ambiguities") or [],
+            "unsupported_fragments": unsupported,
+        })
+
+    try:
+        atoms = _AtomEnvelope.model_validate(raw_dict)
+        return _build_envelope(atoms.model_dump())
+    except ValidationError as first_exc:
+        err("Scenario atom encoding failed schema validation:")
+        for e in first_exc.errors():
+            loc = " → ".join(str(x) for x in e["loc"])
+            print(f"    [{loc}]  {e['msg']}")
+        err("Attempting Phase 2a atom repair pass …")
+        repair_payload = {
+            "original_text": scenario_text,
+            "candidate_envelope": raw_dict,
+            "validation_error": json.loads(first_exc.json()),
+        }
+        try:
+            repair_content = _raw_call(
+                raw_client,
+                model=model,
+                system_prompt=build_phase2_atom_repair_prompt(kind="premise_atoms"),
+                user_payload=repair_payload,
+                timeout=timeout,
+                trace_label="scenario_atoms_repair",
+                run_dir=run_dir,
+                call_counter=call_counter,
+                replay_dir=replay_dir,
+                response_schema=_AtomEnvelope,
+            )
+            repair_dict = json.loads(repair_content)
+            if not isinstance(repair_dict, dict):
+                raise ValueError("repair response is not a JSON object")
+            repair_dict = _coerce_phase2_atom_envelope(repair_dict, kind="premise_atoms")
+            atoms = _AtomEnvelope.model_validate(repair_dict)
+            return _build_envelope(atoms.model_dump())
+        except Exception as repair_exc:
+            err(f"Scenario atom repair also failed: {repair_exc}")
+            raise first_exc from repair_exc
+
+
 def _raw_translate_scenario(
     *,
     raw_client: Any,
@@ -6124,6 +6686,7 @@ def _raw_translate_scenario(
 
     full_vocab = policy_vocabulary(module)
     filtered_vocab = _filter_vocabulary_for_text(full_vocab, scenario_text)
+    has_groups = bool(filtered_vocab.get("groups"))
 
     user_payload = {
         "translator_id":        translator_id,
@@ -6132,6 +6695,36 @@ def _raw_translate_scenario(
         "scenario":              scenario_text,
         "policy_vocabulary":     filtered_vocab,
     }
+
+    if _LLM_PROVIDER_NAME == "ollama" and not has_groups:
+        # See the "Phase 2 CAR-atom path" comment above _resolve_atom_symbol_id
+        # for why: this item has no groups, so its premise is guaranteed to
+        # reduce to the flat bool-true/ref-or-not/and(args) shape
+        # _compile_premise_atoms builds deterministically -- no reason to
+        # ask a local model to author that Expr JSON by hand.
+        envelope = _raw_translate_scenario_atoms(
+            raw_client=raw_client,
+            model=model,
+            timeout=timeout,
+            scenario_text=scenario_text,
+            vocab=filtered_vocab,
+            user_payload=user_payload,
+            envelope_cls=_BenchPremiseEnvelope,
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
+        return _finalize_premise_envelope(
+            envelope,
+            scenario_text=scenario_text,
+            vocab=filtered_vocab,
+            raw_client=raw_client,
+            model=model,
+            timeout=timeout,
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
 
     def _once() -> str:
         return _raw_call(
@@ -6251,6 +6844,137 @@ def _raw_translate_scenario(
             raise first_exc from repair_exc
 
 
+def _raw_encode_question_atoms(
+    *,
+    raw_client: Any,
+    model: str,
+    timeout: float,
+    question_text: str,
+    outcome_candidates: list[str],
+    user_payload: dict[str, Any],
+    envelope_cls: type,
+    run_dir: Path | None,
+    call_counter: list[int],
+    replay_dir: Path | None,
+) -> Any:
+    """Phase 2b, CAR-atom path (local models, has_groups=False only -- see
+    the call site in _raw_encode_question). Asks for a flat selection from
+    `outcome_candidates` instead of a conclusion Expr, deterministically
+    compiles it into one via _compile_conclusion_atoms, and returns an
+    `envelope_cls` instance -- the exact same type the full-Expr path
+    returns.
+    """
+    from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415
+
+    class _AtomEnvelope(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        schema_version: str
+        translator_id: str
+        policy_model_id: str
+        policy_semantic_hash: str
+        question_kind: str = "OTHER"
+        matched_outcome_candidates: list[str] = Field(default_factory=list)
+        ambiguities: list[dict[str, Any]] = Field(default_factory=list)
+        unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
+
+    def _once() -> str:
+        return _raw_call(
+            raw_client,
+            model=model,
+            system_prompt=build_question_atom_prompt(),
+            user_payload=user_payload,
+            timeout=timeout,
+            trace_label="question_atoms",
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+            response_schema=_AtomEnvelope,
+        )
+
+    try:
+        content = _once()
+    except (TimeoutError, OSError, ConnectionError) as exc:
+        err(f"Question atom encoding timed out or failed transport ({exc}); retrying once …")
+        content = _once()
+
+    try:
+        raw_dict = json.loads(content)
+    except json.JSONDecodeError as exc:
+        err(f"Question atom encoding response is not valid JSON: {exc}")
+        raise
+
+    if isinstance(raw_dict, dict):
+        raw_dict = _coerce_phase2_atom_envelope(raw_dict, kind="question_atoms")
+    else:
+        err(
+            "Question atom encoding response is not a JSON object "
+            f"(got {type(raw_dict).__name__}); will attempt repair"
+        )
+        raw_dict = _wrap_non_dict_phase2_response(raw_dict)
+
+    def _build_envelope(atom_dict: dict[str, Any]) -> Any:
+        conclusion, matched, dropped = _compile_conclusion_atoms(
+            list(atom_dict.get("matched_outcome_candidates") or []),
+            outcome_candidates=outcome_candidates,
+        )
+        unsupported = list(atom_dict.get("unsupported_fragments") or [])
+        for sid in dropped:
+            unsupported.append({
+                "text": sid,
+                "reason": "symbol_id was not one of the given outcome_candidates",
+            })
+        return envelope_cls.model_validate({
+            "schema_version": atom_dict.get("schema_version") or "0.2",
+            "translator_id": atom_dict.get("translator_id") or user_payload["translator_id"],
+            "policy_model_id": atom_dict.get("policy_model_id") or user_payload["policy_model_id"],
+            "policy_semantic_hash": (
+                atom_dict.get("policy_semantic_hash") or user_payload["policy_semantic_hash"]
+            ),
+            "question_kind": atom_dict.get("question_kind") or "OTHER",
+            "matched": matched,
+            "conclusion": conclusion,
+            "ambiguities": atom_dict.get("ambiguities") or [],
+            "unsupported_fragments": unsupported,
+        })
+
+    try:
+        atoms = _AtomEnvelope.model_validate(raw_dict)
+        return _build_envelope(atoms.model_dump())
+    except ValidationError as first_exc:
+        err("Question atom encoding failed schema validation:")
+        for e in first_exc.errors():
+            loc = " → ".join(str(x) for x in e["loc"])
+            print(f"    [{loc}]  {e['msg']}")
+        err("Attempting Phase 2b atom repair pass …")
+        repair_payload = {
+            "original_text": question_text,
+            "candidate_envelope": raw_dict,
+            "validation_error": json.loads(first_exc.json()),
+        }
+        try:
+            repair_content = _raw_call(
+                raw_client,
+                model=model,
+                system_prompt=build_phase2_atom_repair_prompt(kind="question_atoms"),
+                user_payload=repair_payload,
+                timeout=timeout,
+                trace_label="question_atoms_repair",
+                run_dir=run_dir,
+                call_counter=call_counter,
+                replay_dir=replay_dir,
+                response_schema=_AtomEnvelope,
+            )
+            repair_dict = json.loads(repair_content)
+            if not isinstance(repair_dict, dict):
+                raise ValueError("repair response is not a JSON object")
+            repair_dict = _coerce_phase2_atom_envelope(repair_dict, kind="question_atoms")
+            atoms = _AtomEnvelope.model_validate(repair_dict)
+            return _build_envelope(atoms.model_dump())
+        except Exception as repair_exc:
+            err(f"Question atom repair also failed: {repair_exc}")
+            raise first_exc from repair_exc
+
+
 def _raw_encode_question(
     *,
     raw_client: Any,
@@ -6284,6 +7008,7 @@ def _raw_encode_question(
 
     full_vocab = policy_vocabulary(module)
     filtered_vocab = _filter_vocabulary_for_text(full_vocab, question_text)
+    has_groups = bool(filtered_vocab.get("groups"))
     rules_ctx = _cap_outcome_candidate_rules(
         outcome_candidate_context(module, outcome_candidates),
         question_text=question_text,
@@ -6298,6 +7023,26 @@ def _raw_encode_question(
         "outcome_candidate_rules": rules_ctx,
         "policy_vocabulary":     filtered_vocab,
     }
+
+    if _LLM_PROVIDER_NAME == "ollama" and not has_groups:
+        # See the "Phase 2 CAR-atom path" comment above _resolve_atom_symbol_id
+        # for why: with no groups this item's conclusion is guaranteed to
+        # reduce to the flat bool-false/ref/or(args) shape
+        # _compile_conclusion_atoms builds deterministically from a plain
+        # selection out of outcome_candidates -- no reason to ask a local
+        # model to author that Expr JSON by hand.
+        return _raw_encode_question_atoms(
+            raw_client=raw_client,
+            model=model,
+            timeout=timeout,
+            question_text=question_text,
+            outcome_candidates=outcome_candidates,
+            user_payload=user_payload,
+            envelope_cls=_BenchQuestionEnvelope,
+            run_dir=run_dir,
+            call_counter=call_counter,
+            replay_dir=replay_dir,
+        )
 
     def _once() -> str:
         return _raw_call(
