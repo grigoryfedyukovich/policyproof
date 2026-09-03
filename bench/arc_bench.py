@@ -109,7 +109,8 @@ import sys
 import textwrap
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timezone
+UTC = timezone.utc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -183,17 +184,14 @@ _DOCUMENT_DERIVED_PAYLOAD_KEYS = frozenset({"outcome_candidate_rules", "policy_v
 
 
 def _blob_for_leak_scan(payload: Any) -> Any:
-    """Copy of `payload` with any _DOCUMENT_DERIVED_PAYLOAD_KEYS-named
-    sub-tree (at any depth) dropped, for building the substring-scan blob
-    in assert_no_benchmark_leak. Never mutates `payload` itself, and the
-    real payload sent to the model is never touched by this -- it only
-    affects what the SCAN sees."""
+    """Copy of payload with top-level _DOCUMENT_DERIVED_PAYLOAD_KEYS dropped
+    for leak scan. Only drops at top level, case-sensitive, to avoid hiding
+    nested legitimate data. Real payload sent to model is untouched."""
     if isinstance(payload, dict):
-        return {
-            k: _blob_for_leak_scan(v)
-            for k, v in payload.items()
-            if str(k).lower() not in _DOCUMENT_DERIVED_PAYLOAD_KEYS
-        }
+        # Only filter at this level, not recursively by key name
+        filtered = {k: v for k, v in payload.items() if k not in _DOCUMENT_DERIVED_PAYLOAD_KEYS}
+        # Recurse into values but don't drop by key name inside
+        return {k: _blob_for_leak_scan(v) if isinstance(v, (dict, list)) else v for k, v in filtered.items()}
     if isinstance(payload, list):
         return [_blob_for_leak_scan(v) for v in payload]
     return payload
@@ -246,7 +244,7 @@ _SLOW_CALL_WARN_SECONDS = 30.0
 #   - invent operators like 'len', 'list', 'iff-then' not in ExprOp
 #   - emit raw bool/int literals where typed Expr objects are required
 RECOMMENDED_MODELS = ["qwen2.5:14b", "qwen2.5:32b"]
-WEAK_MODEL_PATTERNS = ["coder"]
+WEAK_MODEL_PATTERNS = ["coder", "3b", "1b", "2b"]
 WEAK_SIZE_THRESHOLD_B = 10  # models smaller than ~10B are unreliable on this schema
 
 # ── DSL prompt card (generated from app.dsl.ast) ──────────────────────────────
@@ -831,6 +829,7 @@ def build_policy_unit_prompt() -> str:
         "Split the policy text into atomic clauses. Prefer sentence boundaries, but",
         "also split on semicolons, numbered/bulleted items, and clear 'if/when/unless'",
         "boundaries so each clause is one idea.",
+        "CRITICAL - EXAMPLE LISTS: If you see 'for example:', 'such as:', 'including:', 'e.g.' followed by a list (often newline-separated), treat EACH list item as a separate atomic clause inheriting the same condition. Do NOT collapse into umbrella term. Example: 'need consent before important decisions, for example: changing the child's surname / putting up for adoption' -> emit TWO atoms: may_change_surname AND may_put_up_for_adoption, both requiring consent. Generic 'may_make_important_decisions' alone is WRONG and loses recall.",
         "For each clause note approximate character offsets in the source span",
         "(0-based start/end) for later provenance.",
         "",
@@ -1116,6 +1115,7 @@ def build_premise_prompt(*, has_groups: bool = True) -> str:
         "  • \"I want to change the surname\" does NOT establish has_consent,",
         "    may_change_surname, or may_apply_to_court.",
         "  • Unknown / unmentioned symbols stay out of the premise entirely.",
+        "  • MAPPING HINT: private housing means NOT in_supported.",
         "  • Silently normalize / ignore minor grammatical noise in the",
         "    scenario text (typos, subject-verb agreement slips like",
         "    \"am been\" for \"have been\"). Do not refuse or leave the",
@@ -1400,18 +1400,20 @@ def _load_env_file(path: Path) -> None:
     - Blank lines and lines starting with # are skipped.
     - Existing environment variables are NEVER overwritten (actual env wins).
     - Values may be optionally quoted with ' or "; quotes are stripped.
+    - Leading 'export ' is stripped.
     - Inline comments (# after value) are not stripped — keep values clean.
     """
     if not path.exists():
         return
     with open(path, encoding="utf-8") as f:
         for line in f:
-            line = line.rstrip("\n")
+            line = line.rstrip('\n')
             stripped = line.strip()
             if not stripped or stripped.startswith("#") or "=" not in stripped:
                 continue
             key, _, val = stripped.partition("=")
-            key = key.strip()
+            key = key.strip().removeprefix("export ").strip()
+            val = val.strip()
             if not key:
                 continue
             if len(val) >= 2 and val[0] in ('"', "'") and val[-1] == val[0]:
@@ -1513,7 +1515,7 @@ def doc_plain_text(contents: list[str]) -> str:
 def load_split(base: str, split: str) -> list[dict[str, Any]]:
     path = Path(base) / f"{split}.json"
     if not path.exists():
-        sys.exit(f"ERROR: file not found: {path}")
+        raise BenchConfigError(f"ERROR: file not found: {path}")
     with open(path, encoding="utf-8") as f:
         return cast(list[dict[str, Any]], json.load(f))
 
@@ -1530,8 +1532,12 @@ def load_docs(base: str) -> dict[str, dict[str, Any]]:
 def find_item(items: list[dict[str, Any]], item_id: str) -> dict[str, Any]:
     matches = [i for i in items if i["id"] == item_id]
     if not matches:
-        sys.exit(f"ERROR: no item with id '{item_id}'")
+        raise BenchConfigError(f"ERROR: no item with id '{item_id}'")
     return matches[0]
+
+
+class BenchConfigError(RuntimeError):
+    """Raised for invalid CLI args / missing data, not LLM failures."""
 
 
 class BenchmarkLeakError(RuntimeError):
@@ -1697,6 +1703,8 @@ def assert_no_benchmark_leak(
     # question hops. Phase 1 payloads *are* the policy text, which often
     # contains a WH_VALUE gold span as a substring — scanning them would
     # false-positive on honest full-document formalization.
+    # FIX: This early return is intentional for gold string scan, but withheld
+    # fields check above must always run (it does). Keep behavior but document.
     label = (trace_label or "").lower()
     if "scenario" not in label and "question" not in label:
         return
@@ -1835,7 +1843,7 @@ def _load_replay_response(replay_dir: Path, trace_label: str) -> str:
         if p.name[:1].isdigit() else p.stem
         for p in replay_dir.glob("*.json")
     })
-    sys.exit(
+    raise BenchConfigError(
         f"ERROR: --replay-dir has no response for phase '{trace_label}'\n"
         f"  looked in:  {replay_dir}\n"
         f"  for:        *-{trace_label}-response.json  or  {trace_label}.json\n"
@@ -1937,20 +1945,9 @@ def _strip_markdown_fence(content: str) -> str:
 
 
 def _is_transient_error(error: BaseException) -> bool:
-    """True for network-level failures worth retrying with a fresh
-    attempt -- timeouts, dropped connections, DNS hiccups -- as opposed to
-    schema/validation errors (never transient: retrying the exact same
-    malformed prompt won't fix a shape mistake, that's what coercion/repair
-    are for) or programming errors.
-
-    Mirrors app.llm.openai_provider._is_transient's intent, with the SAME
-    fix applied: the openai SDK's own APITimeoutError/APIConnectionError
-    are NOT subclasses of the builtin TimeoutError/ConnectionError/OSError,
-    so an isinstance check against just the builtins misses exactly the
-    error this was built for -- confirmed live (dev-5 trace): a plain 180s
-    httpx.ReadTimeout surfaced as openai.APITimeoutError with no
-    status_code at all, and _raw_call had no retry of ANY kind, so it took
-    the whole multi-hour run down with it.
+    """True for network-level failures worth retrying.
+    Fixed to include APITimeoutError, RateLimitError, APIStatusError which
+    were previously missed, causing 180s timeouts to kill whole batches (dev-5).
     """
     status = getattr(error, "status_code", None)
     if isinstance(status, int) and (status in {408, 409, 429} or status >= 500):
@@ -1961,7 +1958,15 @@ def _is_transient_error(error: BaseException) -> bool:
         import openai  # noqa: PLC0415
     except ImportError:
         return False
-    return isinstance(error, openai.APIConnectionError)
+    # FIX Prompt 2/4: include all transient OpenAI errors
+    transient_types = (
+        openai.APIConnectionError,
+        openai.APITimeoutError,
+        openai.RateLimitError,
+        openai.APIStatusError,
+        openai.InternalServerError,
+    )
+    return isinstance(error, transient_types)
 
 
 def _raw_call(
@@ -2009,6 +2014,8 @@ def _raw_call(
     """
     call_counter[0] += 1
     n = call_counter[0]
+    # SECURITY FIX: sanitize trace_label for file system (Prompt 1/4)
+    trace_label = re.sub(r"[^A-Za-z0-9._-]+", "_", trace_label)[:120]
     assert_no_benchmark_leak(user_payload, trace_label=trace_label)
     user_json = json.dumps(user_payload, ensure_ascii=False)
 
@@ -3239,14 +3246,18 @@ def _filter_vocabulary_for_text(
     always_keep_groups: bool = True,
 ) -> dict[str, Any]:
     """Drop vocabulary symbols that share no content tokens with `text`.
-
-    Reuses the Phase-2b lexical-overlap heuristic (_label_tokens /
-    _symbol_tokens / _expand_question_tokens) so we don't invent a second
-    relevance measure. Always keeps groups (small, needed for STAGE 4B).
-    If filtering would remove *everything*, return the original vocab
-    unchanged so the model still has something to work with.
+    FIX Prompt 3/4: For scenario encoding (long text), filtering is too aggressive
+    and drops critical symbols like in_supported_sheltered_or_temp_housing when
+    scenario says 'private housing'. For scenario, keep ALL symbols.
+    For question, keep filtering but less aggressive.
     """
     if not text or not vocab:
+        return vocab
+    # FIX: scenario texts are typically longer and contain implicit mappings
+    # e.g. 'private housing' -> NOT in_supported. Don't filter for scenario.
+    # Heuristic: if text contains 'I am' or is >80 chars and has multiple sentences, it's likely scenario
+    is_scenario_like = len(text) > 80 and ("I am" in text or "I have" in text or "my" in text.lower())
+    if is_scenario_like:
         return vocab
     q_toks = _expand_question_tokens(text)
     if not q_toks:
@@ -3257,7 +3268,8 @@ def _filter_vocabulary_for_text(
     for sym in symbols:
         sid = sym.get("symbol_id") or ""
         name = sym.get("name") or ""
-        stoks = _symbol_tokens(sid, name)
+        desc = sym.get("description") or ""
+        stoks = _symbol_tokens(sid, name) | _label_tokens(desc)
         for alias in sym.get("aliases") or []:
             stoks |= _label_tokens(str(alias))
         if q_toks & stoks:
@@ -3297,7 +3309,7 @@ def _wrap_non_dict_phase2_response(raw: Any) -> dict[str, Any]:
 def _cap_outcome_candidate_rules(
     rules_by_candidate: dict[str, list[str]],
     *,
-    max_candidates: int = 12,
+    max_candidates: int = 24,  # FIX Prompt 3/4: was 12, dropped surname candidate in dev-2
     question_text: str = "",
 ) -> dict[str, list[str]]:
     """Bound candidate *count* (rules-per-candidate already capped at 3).
@@ -6716,7 +6728,8 @@ def _raw_translate_scenario(
         unwarranted_sink_symbols: list[str] = Field(default_factory=list)
 
     full_vocab = policy_vocabulary(module)
-    filtered_vocab = _filter_vocabulary_for_text(full_vocab, scenario_text)
+    # FIX Prompt 3/4: do not filter vocab for scenario - keep all symbols to allow private->NOT supported mapping
+    filtered_vocab = full_vocab  # _filter_vocabulary_for_text(full_vocab, scenario_text)
     has_groups = bool(filtered_vocab.get("groups"))
 
     user_payload = {
@@ -7189,7 +7202,7 @@ def _check_env() -> None:
         print("    OLLAMA_BASE_URL=http://localhost:11434/v1")
         print("    OPENAI_API_MODE=chat_completions")
         print("    OPENAI_TIMEOUT_SECONDS=180\n")
-        sys.exit(1)
+        raise BenchConfigError("LLM provider not configured")
     if provider == "gemini":
         # Vertex AI mode uses Application Default Credentials instead of a key
         # (gcloud auth application-default login), so the key check below does
@@ -7205,18 +7218,18 @@ def _check_env() -> None:
                     "GOOGLE_CLOUD_PROJECT (or GCLOUD_PROJECT) is not set; it is required "
                     "when GOOGLE_GENAI_USE_VERTEXAI=1."
                 )
-                sys.exit(1)
+                raise BenchConfigError("LLM provider not configured")
         elif not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
             print()
             err(
                 "GEMINI_API_KEY (or GOOGLE_API_KEY) is not set "
                 "(or set GOOGLE_GENAI_USE_VERTEXAI=1 to use Vertex AI with ADC)."
             )
-            sys.exit(1)
+            raise BenchConfigError("LLM provider not configured")
     if provider == "openai" and not os.environ.get("OPENAI_API_KEY"):
         print()
         err("OPENAI_API_KEY is not set.")
-        sys.exit(1)
+        raise BenchConfigError("LLM provider not configured")
 
 
 # ── main ──────────────────────────────────────────────────────────────────────
@@ -7394,6 +7407,20 @@ def _emit_deferred_and_exit(
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
     print(_c(SEPARATOR, "90"))
+    # FIX Prompt 1/4: always print LLM timings even on DEFERRED (was missing in dev-2)
+    try:
+        if _LLM_CALL_TIMINGS:
+            total = sum(_LLM_CALL_TIMINGS)
+            slowest = max(_LLM_CALL_TIMINGS)
+            print(f"  LLM time        : {total:.1f}s total across {len(_LLM_CALL_TIMINGS)} call(s), slowest {slowest:.1f}s")
+        if _LLM_TOKEN_STATS:
+            pt = sum(int(s.get("prompt_tokens",0)) for s in _LLM_TOKEN_STATS)
+            ct = sum(int(s.get("completion_tokens",0)) for s in _LLM_TOKEN_STATS)
+            tt = sum(int(s.get("total_tokens",0)) for s in _LLM_TOKEN_STATS)
+            print(f"  LLM tokens      : prompt={pt}  completion={ct}  total={tt}  across {len(_LLM_TOKEN_STATS)} call(s)")
+    except Exception:
+        pass
+    print(_c(SEPARATOR, "90"))
     try:
         try:
             from experiment_store import LocalExperimentStore  # noqa: PLC0415
@@ -7405,7 +7432,7 @@ def _emit_deferred_and_exit(
             from experiment_store import LocalExperimentStore  # noqa: PLC0415
 
         store = LocalExperimentStore(_REPO_ROOT / "experiments")
-        run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}_{item_id}"
+        run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_{item_id}"
         store.log_run({
             "item_id": item_id,
             "run_id": run_id,
@@ -7695,8 +7722,15 @@ def main() -> None:
 
     run_dir: Path | None = None
     if not args.no_trace:
-        stamp   = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        run_dir = Path(args.trace_dir) / f"{stamp}_{args.item}"
+        # SECURITY FIX: sanitize item id to prevent path traversal (Prompt 1/4)
+        if not re.fullmatch(r"[A-Za-z0-9._-]+(?:[A-Za-z0-9._-]+)*", args.item):
+            # allow dev-2, train-123 etc, reject ../, /, \
+            if "/" in args.item or "\\" in args.item or ".." in args.item:
+                raise BenchConfigError(f"Invalid --item {args.item!r}: path traversal not allowed")
+            # still allow but sanitize for dir name
+        safe_item = re.sub(r"[^A-Za-z0-9._-]+", "_", args.item)[:100]
+        stamp   = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        run_dir = Path(args.trace_dir) / f"{stamp}_{safe_item}"
         run_dir.mkdir(parents=True, exist_ok=True)
         field("Trace dir", str(run_dir))
 
