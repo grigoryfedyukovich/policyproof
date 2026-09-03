@@ -429,6 +429,157 @@ def test_raw_call_does_not_retry_a_non_transient_error(arc) -> None:
     assert calls["n"] == 1
 
 
+def test_raw_call_ollama_falls_back_to_json_object_on_grammar_compile_400(
+    arc, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Confirmed live (dev-0 trace, first-ever atom_s0_ call): Ollama's
+    grammar compiler can reject the native schema-constrained
+    response_format outright -- 400 'Failed to initialize samplers: failed
+    to parse grammar' -- rather than silently ignoring it. _raw_call must
+    retry once as plain json_object and succeed, not crash the whole run.
+    """
+    import httpx
+    import openai
+    from pydantic import BaseModel
+
+    class TinyEnvelope(BaseModel):
+        value: str
+
+    monkeypatch.setattr(arc, "_LLM_PROVIDER_NAME", "ollama")
+
+    calls: list[dict] = []
+
+    class _FakeCompletions:
+        def create(self, **kwargs):
+            from types import SimpleNamespace
+
+            calls.append(kwargs)
+            if kwargs["response_format"].get("type") == "json_schema":
+                request = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
+                response = httpx.Response(
+                    400,
+                    request=request,
+                    json={
+                        "error": {
+                            "code": 400,
+                            "message": "Failed to initialize samplers: failed to parse grammar",
+                            "type": "invalid_request_error",
+                        }
+                    },
+                )
+                raise openai.BadRequestError(
+                    "Error code: 400 - failed to parse grammar", response=response, body=None,
+                )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"value": "ok"}'))],
+            )
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.chat = type("_Chat", (), {"completions": _FakeCompletions()})()
+
+    content = arc._raw_call(
+        _FakeClient(),
+        model="qwen2.5:14b",
+        system_prompt="do the thing",
+        user_payload={"x": 1},
+        timeout=30.0,
+        trace_label="test",
+        run_dir=None,
+        call_counter=[0],
+        max_attempts=1,
+        sleep=lambda _: None,
+        response_schema=TinyEnvelope,
+    )
+    assert content == '{"value": "ok"}'
+    assert len(calls) == 2
+    assert calls[0]["response_format"]["type"] == "json_schema"
+    assert calls[1]["response_format"] == {"type": "json_object"}
+    # The retry must NOT throw away temperature/top_p/num_predict -- the
+    # grammar compiler is what rejected the request, not the sampling knobs.
+    assert calls[1]["temperature"] == calls[0]["temperature"]
+    assert calls[1]["max_tokens"] == calls[0]["max_tokens"]
+
+
+def test_raw_call_ollama_reraises_a_non_grammar_400(
+    arc, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The json_object fallback is scoped to the schema-constrained
+    request specifically -- a 400 that happens on the (already
+    unconstrained) retry, or on a non-Ollama call, must still propagate."""
+    import httpx
+    import openai
+    from pydantic import BaseModel
+
+    class TinyEnvelope(BaseModel):
+        value: str
+
+    monkeypatch.setattr(arc, "_LLM_PROVIDER_NAME", "ollama")
+
+    class _AlwaysRejects:
+        def create(self, **kwargs):
+            request = httpx.Request("POST", "http://localhost:11434/v1/chat/completions")
+            response = httpx.Response(400, request=request, json={"error": {"message": "nope"}})
+            raise openai.BadRequestError("Error code: 400 - nope", response=response, body=None)
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.chat = type("_Chat", (), {"completions": _AlwaysRejects()})()
+
+    with pytest.raises(openai.BadRequestError):
+        arc._raw_call(
+            _FakeClient(),
+            model="qwen2.5:14b",
+            system_prompt="do the thing",
+            user_payload={"x": 1},
+            timeout=30.0,
+            trace_label="test",
+            run_dir=None,
+            call_counter=[0],
+            max_attempts=1,
+            sleep=lambda _: None,
+            response_schema=TinyEnvelope,
+        )
+
+
+def test_raw_call_non_ollama_grammar_style_400_is_not_swallowed(
+    arc, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fallback is Ollama-specific (_LLM_PROVIDER_NAME == "ollama") --
+    a real OpenAI-cloud 400 must still propagate rather than silently
+    retrying as json_object (real OpenAI-cloud calls never request
+    Ollama's native json_schema response_format in the first place, so
+    there is nothing to retry into)."""
+    import httpx
+    import openai
+
+    monkeypatch.setattr(arc, "_LLM_PROVIDER_NAME", "openai")
+
+    class _AlwaysRejects:
+        def create(self, **kwargs):
+            request = httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+            response = httpx.Response(400, request=request, json={"error": {"message": "nope"}})
+            raise openai.BadRequestError("Error code: 400 - nope", response=response, body=None)
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.chat = type("_Chat", (), {"completions": _AlwaysRejects()})()
+
+    with pytest.raises(openai.BadRequestError):
+        arc._raw_call(
+            _FakeClient(),
+            model="gpt-test",
+            system_prompt="do the thing",
+            user_payload={"x": 1},
+            timeout=30.0,
+            trace_label="test",
+            run_dir=None,
+            call_counter=[0],
+            max_attempts=1,
+            sleep=lambda _: None,
+        )
+
+
 # ── Task 3: group-member optional text ────────────────────────────────────────
 
 def test_group_member_accepts_optional_text() -> None:

@@ -2102,6 +2102,9 @@ def _raw_call(
                             DEFAULT_OLLAMA_TOP_P,
                         )
                         from app.llm.ollama_provider import ollama_response_format  # noqa: PLC0415
+                        from app.llm.openai_provider import (  # noqa: PLC0415
+                            _is_gateway_request_error,
+                        )
 
                         if response_schema is not None:
                             response_format = ollama_response_format(response_schema)
@@ -2112,7 +2115,35 @@ def _raw_call(
                             "options": {"num_predict": DEFAULT_OLLAMA_NUM_PREDICT}
                         }
                     create_kwargs["response_format"] = response_format
-                    response = client.chat.completions.create(**create_kwargs)
+                    try:
+                        response = client.chat.completions.create(**create_kwargs)
+                    except Exception as native_format_exc:
+                        # Confirmed live (dev-0 trace): Ollama/llama.cpp's grammar
+                        # compiler can reject a schema it can't turn into a GBNF
+                        # grammar outright -- "400 Failed to initialize samplers:
+                        # failed to parse grammar" -- rather than silently
+                        # ignoring it the way ollama/ollama#10001 describes for
+                        # other builds/schemas. The production provider already
+                        # tolerates this (OpenAIAPIKeyStructuredProvider._chat_
+                        # generate retries bare on any _is_gateway_request_error);
+                        # _raw_call talks to the client directly and had no such
+                        # net, so this crashed the whole bench run. Retry ONLY
+                        # the one thing that plausibly caused a schema-shaped
+                        # 400 -- drop back to unconstrained json_object and keep
+                        # everything else (temperature/top_p/max_tokens are not
+                        # what a grammar compiler chokes on).
+                        if not (
+                            is_ollama
+                            and response_format.get("type") == "json_schema"
+                            and _is_gateway_request_error(native_format_exc)
+                        ):
+                            raise
+                        err(
+                            "Ollama rejected the native schema-constrained request "
+                            f"({native_format_exc}); retrying as json_object …"
+                        )
+                        create_kwargs["response_format"] = {"type": "json_object"}
+                        response = client.chat.completions.create(**create_kwargs)
                     content = response.choices[0].message.content or ""
                 break
             except (MemoryError, RecursionError):
