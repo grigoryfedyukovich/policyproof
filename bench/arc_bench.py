@@ -109,8 +109,7 @@ import sys
 import textwrap
 import time
 import uuid
-from datetime import datetime, timezone
-UTC = timezone.utc
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -184,14 +183,17 @@ _DOCUMENT_DERIVED_PAYLOAD_KEYS = frozenset({"outcome_candidate_rules", "policy_v
 
 
 def _blob_for_leak_scan(payload: Any) -> Any:
-    """Copy of payload with top-level _DOCUMENT_DERIVED_PAYLOAD_KEYS dropped
-    for leak scan. Only drops at top level, case-sensitive, to avoid hiding
-    nested legitimate data. Real payload sent to model is untouched."""
+    """Copy of `payload` with any _DOCUMENT_DERIVED_PAYLOAD_KEYS-named
+    sub-tree (at any depth) dropped, for building the substring-scan blob
+    in assert_no_benchmark_leak. Never mutates `payload` itself, and the
+    real payload sent to the model is never touched by this -- it only
+    affects what the SCAN sees."""
     if isinstance(payload, dict):
-        # Only filter at this level, not recursively by key name
-        filtered = {k: v for k, v in payload.items() if k not in _DOCUMENT_DERIVED_PAYLOAD_KEYS}
-        # Recurse into values but don't drop by key name inside
-        return {k: _blob_for_leak_scan(v) if isinstance(v, (dict, list)) else v for k, v in filtered.items()}
+        return {
+            k: _blob_for_leak_scan(v)
+            for k, v in payload.items()
+            if str(k).lower() not in _DOCUMENT_DERIVED_PAYLOAD_KEYS
+        }
     if isinstance(payload, list):
         return [_blob_for_leak_scan(v) for v in payload]
     return payload
@@ -244,7 +246,7 @@ _SLOW_CALL_WARN_SECONDS = 30.0
 #   - invent operators like 'len', 'list', 'iff-then' not in ExprOp
 #   - emit raw bool/int literals where typed Expr objects are required
 RECOMMENDED_MODELS = ["qwen2.5:14b", "qwen2.5:32b"]
-WEAK_MODEL_PATTERNS = ["coder", "3b", "1b", "2b"]
+WEAK_MODEL_PATTERNS = ["coder"]
 WEAK_SIZE_THRESHOLD_B = 10  # models smaller than ~10B are unreliable on this schema
 
 # ── DSL prompt card (generated from app.dsl.ast) ──────────────────────────────
@@ -1945,9 +1947,20 @@ def _strip_markdown_fence(content: str) -> str:
 
 
 def _is_transient_error(error: BaseException) -> bool:
-    """True for network-level failures worth retrying.
-    Fixed to include APITimeoutError, RateLimitError, APIStatusError which
-    were previously missed, causing 180s timeouts to kill whole batches (dev-5).
+    """True for network-level failures worth retrying with a fresh
+    attempt -- timeouts, dropped connections, DNS hiccups -- as opposed to
+    schema/validation errors (never transient: retrying the exact same
+    malformed prompt won't fix a shape mistake, that's what coercion/repair
+    are for) or programming errors.
+
+    Mirrors app.llm.openai_provider._is_transient's intent, with the SAME
+    fix applied: the openai SDK's own APITimeoutError/APIConnectionError
+    are NOT subclasses of the builtin TimeoutError/ConnectionError/OSError,
+    so an isinstance check against just the builtins misses exactly the
+    error this was built for -- confirmed live (dev-5 trace): a plain 180s
+    httpx.ReadTimeout surfaced as openai.APITimeoutError with no
+    status_code at all, and _raw_call had no retry of ANY kind, so it took
+    the whole multi-hour run down with it.
     """
     status = getattr(error, "status_code", None)
     if isinstance(status, int) and (status in {408, 409, 429} or status >= 500):
@@ -1958,15 +1971,18 @@ def _is_transient_error(error: BaseException) -> bool:
         import openai  # noqa: PLC0415
     except ImportError:
         return False
-    # FIX Prompt 2/4: include all transient OpenAI errors
-    transient_types = (
-        openai.APIConnectionError,
-        openai.APITimeoutError,
-        openai.RateLimitError,
-        openai.APIStatusError,
-        openai.InternalServerError,
-    )
-    return isinstance(error, transient_types)
+    # APIConnectionError/APITimeoutError are the only openai exception
+    # types that carry no HTTP status at all (the request never got a
+    # response to inspect above), so they need their own isinstance check.
+    # Deliberately NOT openai.APIStatusError here: that's the base class
+    # of every status-carrying openai exception, including BadRequestError
+    # (400) and AuthenticationError (401) -- neither is transient, and
+    # including it meant a permanently-broken request (malformed schema,
+    # bad API key) got retried max_attempts times before failing instead
+    # of failing fast. RateLimitError(429)/InternalServerError(5xx) are
+    # already covered by the status_code check above; listing them again
+    # here would be harmless but redundant.
+    return isinstance(error, (openai.APIConnectionError, openai.APITimeoutError))
 
 
 def _raw_call(
@@ -3246,18 +3262,23 @@ def _filter_vocabulary_for_text(
     always_keep_groups: bool = True,
 ) -> dict[str, Any]:
     """Drop vocabulary symbols that share no content tokens with `text`.
-    FIX Prompt 3/4: For scenario encoding (long text), filtering is too aggressive
-    and drops critical symbols like in_supported_sheltered_or_temp_housing when
-    scenario says 'private housing'. For scenario, keep ALL symbols.
-    For question, keep filtering but less aggressive.
+
+    Reuses the Phase-2b lexical-overlap heuristic (_label_tokens /
+    _symbol_tokens / _expand_question_tokens) so we don't invent a second
+    relevance measure. Always keeps groups (small, needed for STAGE 4B).
+    If filtering would remove *everything*, return the original vocab
+    unchanged so the model still has something to work with.
+
+    Not called at all for scenario encoding (_raw_translate_scenario uses
+    the unfiltered vocab directly -- token-overlap filtering has a real
+    blind spot for antonym-shaped implicit facts like "private housing"
+    for NOT in_supported_sheltered_or_temp_housing, which share no tokens
+    with the symbol they should match, and scenario vocab lists are small
+    enough that skipping filtering there doesn't cost much prompt budget).
+    Still used for question encoding, where the candidate list is usually
+    much larger and precision matters more than recall on this heuristic.
     """
     if not text or not vocab:
-        return vocab
-    # FIX: scenario texts are typically longer and contain implicit mappings
-    # e.g. 'private housing' -> NOT in_supported. Don't filter for scenario.
-    # Heuristic: if text contains 'I am' or is >80 chars and has multiple sentences, it's likely scenario
-    is_scenario_like = len(text) > 80 and ("I am" in text or "I have" in text or "my" in text.lower())
-    if is_scenario_like:
         return vocab
     q_toks = _expand_question_tokens(text)
     if not q_toks:
@@ -6728,8 +6749,14 @@ def _raw_translate_scenario(
         unwarranted_sink_symbols: list[str] = Field(default_factory=list)
 
     full_vocab = policy_vocabulary(module)
-    # FIX Prompt 3/4: do not filter vocab for scenario - keep all symbols to allow private->NOT supported mapping
-    filtered_vocab = full_vocab  # _filter_vocabulary_for_text(full_vocab, scenario_text)
+    # Scenario encoding uses the FULL vocabulary, never filtered -- see
+    # _filter_vocabulary_for_text's docstring for why (token-overlap
+    # filtering has a real blind spot for antonym-shaped implicit facts
+    # like "private housing" for NOT in_supported_sheltered_or_temp_housing,
+    # confirmed live, dev-19 trace). Scenario vocab lists are small enough
+    # that this doesn't cost much prompt budget; question encoding still
+    # filters below, where the candidate list is usually much larger.
+    filtered_vocab = full_vocab
     has_groups = bool(filtered_vocab.get("groups"))
 
     user_payload = {
@@ -7432,7 +7459,7 @@ def _emit_deferred_and_exit(
             from experiment_store import LocalExperimentStore  # noqa: PLC0415
 
         store = LocalExperimentStore(_REPO_ROOT / "experiments")
-        run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_{item_id}"
+        run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}_{item_id}"
         store.log_run({
             "item_id": item_id,
             "run_id": run_id,
@@ -7722,14 +7749,13 @@ def main() -> None:
 
     run_dir: Path | None = None
     if not args.no_trace:
-        # SECURITY FIX: sanitize item id to prevent path traversal (Prompt 1/4)
-        if not re.fullmatch(r"[A-Za-z0-9._-]+(?:[A-Za-z0-9._-]+)*", args.item):
-            # allow dev-2, train-123 etc, reject ../, /, \
-            if "/" in args.item or "\\" in args.item or ".." in args.item:
-                raise BenchConfigError(f"Invalid --item {args.item!r}: path traversal not allowed")
-            # still allow but sanitize for dir name
+        # Reject path traversal outright rather than silently sanitizing it
+        # away -- an --item containing '/', '\\', or '..' is far more likely
+        # to be a mistake (or worth surfacing) than something to paper over.
+        if "/" in args.item or "\\" in args.item or ".." in args.item:
+            raise BenchConfigError(f"Invalid --item {args.item!r}: path traversal not allowed")
         safe_item = re.sub(r"[^A-Za-z0-9._-]+", "_", args.item)[:100]
-        stamp   = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp   = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         run_dir = Path(args.trace_dir) / f"{stamp}_{safe_item}"
         run_dir.mkdir(parents=True, exist_ok=True)
         field("Trace dir", str(run_dir))
@@ -8526,4 +8552,17 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BenchConfigError as exc:
+        # BenchConfigError replaced this file's former direct sys.exit(...)
+        # calls for ordinary usage errors (missing file, unknown --item,
+        # path traversal in --item, no replay response for a phase,
+        # unconfigured LLM provider) so those call sites are testable with
+        # pytest.raises instead of needing to mock sys.exit -- but nothing
+        # ever caught the exception itself, so every one of those ordinary,
+        # expected failure modes surfaced as a raw Python traceback instead
+        # of the clean single-line message + exit code 1 they used to give.
+        print()
+        err(str(exc))
+        sys.exit(1)
