@@ -910,3 +910,108 @@ def test_phase2_repair_prompt_shapes(arc) -> None:
     assert "result" in p.lower()
     q = arc.build_phase2_repair_prompt(kind="question")
     assert "conclusion" in q.lower()
+
+
+# ── dev-111: verdict-mapping polarity fix for not(ref(must_X)) + INVALID ──────
+#
+# Real FN (incorrect denial): "Is it ok for the company not holding a
+# consultation?" (25 redundancies, no consultation held). Phase 2b encoded
+# this double-negative question as not(ref(must_follow_collective_
+# consultation)) -- a reasonable reading of "is it ok NOT to consult", per
+# the bug writeup. Phase 3 found this INVALID (r-005 forces consultation at
+# >=20 redundancies), and the unflipped VALID->yes / INVALID->no mapping
+# reported a confident, wrong FAIL/no against a gold "yes". Root cause was
+# the verdict mapping assuming the conclusion IS the affirmative answer to
+# the question, with no handling for a conclusion that's already a
+# negation. _negated_positive_modality_ref is the fix: the mirror image, on
+# the INVALID side, of what _bare_negative_modality_ref already does on the
+# VALID side for a bare must_not_* symbol -- see main()'s Finding.INVALID
+# branch for how it's wired into the verdict. Full pipeline behavior is
+# verified by replaying dev-111's real evidence+LLM-answers from the bench
+# trace archive (same verification method used for the dev-111 relation-
+# rules regression covered in tests/test_relation_rules.py); these tests
+# pin the pure-function contract the fix depends on.
+
+def test_negated_positive_modality_ref_detects_dev_111_shape(arc) -> None:
+    conclusion = {
+        "op": "not",
+        "arg": {"op": "ref", "symbol_id": "must_follow_collective_consultation"},
+    }
+    assert arc._negated_positive_modality_ref(conclusion) == "must_follow_collective_consultation"
+
+
+def test_negated_positive_modality_ref_also_fires_for_may_symbols(arc) -> None:
+    """default_action_id guarantees every action symbol_id starts with
+    exactly one of must_not_/must_/may_ -- this must catch a negated may_*
+    ref too, not just must_*."""
+    conclusion = {"op": "not", "arg": {"op": "ref", "symbol_id": "may_claim_expenses"}}
+    assert arc._negated_positive_modality_ref(conclusion) == "may_claim_expenses"
+
+
+def test_negated_positive_modality_ref_ignores_must_not_symbols(arc) -> None:
+    """not(ref(must_not_X)) is a distinct, doubly-negative shape with no
+    confirmed live example -- must NOT be caught by this function (that
+    would silently double-flip an already-negative symbol on top of an
+    explicit not, same scope-discipline policy as the sibling function)."""
+    conclusion = {"op": "not", "arg": {"op": "ref", "symbol_id": "must_not_hand_over"}}
+    assert arc._negated_positive_modality_ref(conclusion) is None
+
+
+def test_negated_positive_modality_ref_ignores_bare_ref(arc) -> None:
+    """A bare positive ref (no `not` wrapper at all) is the plain default
+    case the naive mapping already handles correctly -- not this
+    function's job."""
+    conclusion = {"op": "ref", "symbol_id": "must_follow_collective_consultation"}
+    assert arc._negated_positive_modality_ref(conclusion) is None
+
+
+def test_negated_positive_modality_ref_ignores_nested_not(arc) -> None:
+    """Only a bare, one-level not(ref(X)) is handled -- matches
+    _bare_negative_modality_ref's own scope discipline of only firing on
+    the exact confirmed shape, not guessing at deeper nesting."""
+    conclusion = {
+        "op": "and",
+        "args": [
+            {"op": "not", "arg": {"op": "ref", "symbol_id": "must_follow_collective_consultation"}},
+            {"op": "ref", "symbol_id": "has_consent"},
+        ],
+    }
+    assert arc._negated_positive_modality_ref(conclusion) is None
+
+
+def test_negated_positive_modality_ref_ignores_non_ref_arg(arc) -> None:
+    conclusion = {
+        "op": "not",
+        "arg": {"op": "and", "args": [{"op": "ref", "symbol_id": "must_follow_collective_consultation"}]},
+    }
+    assert arc._negated_positive_modality_ref(conclusion) is None
+
+
+def test_negated_positive_modality_ref_ignores_non_not_op(arc) -> None:
+    conclusion = {
+        "op": "implies",
+        "antecedent": {"op": "bool", "bool_value": True},
+        "consequent": {"op": "ref", "symbol_id": "must_follow_collective_consultation"},
+    }
+    assert arc._negated_positive_modality_ref(conclusion) is None
+
+
+def test_negated_positive_modality_ref_takes_no_question_text(arc) -> None:
+    """Unlike _bare_negative_modality_ref, this detector is deliberately
+    NOT gated by _question_text_has_negation_cue -- confirmed live,
+    dev-111's own question contains " not ", which would have blocked the
+    flip if the same guard were reused here. Locking in the signature so a
+    future edit can't silently wire the guard back in."""
+    import inspect
+    assert list(inspect.signature(arc._negated_positive_modality_ref).parameters) == ["conclusion"]
+
+
+def test_bare_negative_modality_ref_unaffected_by_dev_111_fix(arc) -> None:
+    """Sanity check that the sibling function's existing (VALID-side,
+    bare-ref-only) scope is untouched by this change."""
+    assert arc._bare_negative_modality_ref(
+        {"op": "ref", "symbol_id": "must_not_be_a_human"}
+    ) == "must_not_be_a_human"
+    assert arc._bare_negative_modality_ref(
+        {"op": "not", "arg": {"op": "ref", "symbol_id": "must_not_be_a_human"}}
+    ) is None
