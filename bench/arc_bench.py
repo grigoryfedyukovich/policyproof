@@ -6260,25 +6260,27 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     symbol (i.e. X is NOT itself a `must_not_*` symbol), return X's
     symbol_id; otherwise None.
 
-    Root cause this exists for (confirmed live, dev-111 -- "Is it ok for
-    the company not holding a consultation?", 25 redundancies, no
-    consultation held): a double-negative question like this is a
-    reasonable-looking Phase 2b encoding as the literal negation of the
-    underlying obligation -- `not(ref(must_follow_collective_
-    consultation))` ("is it true they are NOT required to follow
-    consultation"). `verify_claim` then reports Finding.INVALID when that
-    conclusion is refuted -- i.e. when `not(must_follow_X)` cannot hold,
-    which happens exactly when `must_follow_X` itself is forced true (here,
-    by r-005 at >=20 redundancies). The naive INVALID -> "no" mapping
-    treats that refutation as a plain "no" answer to the question, but the
-    conclusion carries one explicit `not` on top of a plain
-    positive-modality symbol -- so this INVALID finding is the mirror
-    image of what `_bare_negative_modality_ref` already catches on the
-    VALID side: a correctly-derived finding (sink_load_bearing is false,
-    the derivation itself is trusted) whose surface polarity, not its
-    soundness, was reported backwards. Gold for dev-111 is "yes"; left
-    unflipped, the script produced a confident, wrong "no" -- an active
-    false negative ("FN incorrect denial"), not a safe abstain.
+    Unlike `_bare_negative_modality_ref`, this is NOT a polarity-flip
+    detector -- it's an ambiguity detector. See the call site (main(),
+    Finding.INVALID branch) for the full writeup of why: dev-111 and
+    dev-156 both produce this exact shape, and provably need OPPOSITE
+    yes/no answers (dev-111: not(ref(must_follow_collective_consultation))
+    + INVALID needed PASS/yes; dev-156: not(ref(may_opt_out_of_open_
+    register)) + INVALID needed FAIL/no). No discriminator based on the
+    Expr shape, the must_*/may_* prefix, or the presence of a negation cue
+    in the question text was found that separates the two without just
+    curve-fitting to these two examples -- so this function no longer
+    tries to guess a direction. It only flags that the shape occurred, so
+    the call site can abstain instead of picking a side.
+
+    Grounding for treating this shape as inherently untrustworthy rather
+    than attempting a narrower guess: the Phase 2b question-compiler
+    prompt's own worked examples (STAGE 3 in build_question_prompt) never
+    show a sink wrapped in an outer `not(...)` -- every example is a bare
+    `ref` or an `or` of refs. Whenever Phase 2b emits `not(ref(sink))`, it
+    is already improvising past what its own contract documents, which is
+    exactly why the resulting shape carries no reliable signal for which
+    way "the negation holds" should be read as yes vs no.
 
     Deliberately narrow, matching `_bare_negative_modality_ref`'s scope
     discipline: only a bare `not(ref(X))`, one level deep -- not nested
@@ -6286,18 +6288,6 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     `must_not_*` symbol (`not(ref(must_not_X))` is a distinct shape with
     no confirmed live example yet, so -- same policy as the sibling
     function -- it's left alone here rather than guessed at).
-
-    Unlike `_bare_negative_modality_ref`, this is deliberately NOT gated
-    on the absence of a question-negation cue: the whole reason Phase 2b
-    reaches for this `not(ref(...))` shape in the first place is typically
-    that the question itself is phrased negatively (dev-111's question
-    contains " not "), so requiring the opposite would make this check
-    dead on arrival -- confirmed live: `_question_text_has_negation_cue`
-    would have blocked this exact flip.
-
-    See the call site (main(), Finding.INVALID branch) for how this feeds
-    the same primary-polarity-flip machinery `_bare_negative_modality_ref`
-    feeds on the VALID side, just toward the opposite verdict word.
     """
     if not isinstance(conclusion, dict) or conclusion.get("op") != "not":
         return None
@@ -8432,27 +8422,38 @@ def main() -> None:
     # now). This one catches a CONCLUSION that was soundly derived --
     # sink_load_bearing is false, the derivation is trusted -- but whose
     # own negative polarity got reported as the wrong yes/no word. Applied
-    # only to the case that would otherwise become a plain PASS.
+    # only to the case that would otherwise become a plain PASS; the
+    # symmetric case (Finding.INVALID on a must_not_* conclusion) has no
+    # confirmed real instance to seed a fix from, so it's left alone
+    # rather than guessed at.
     #
-    # There are two distinct "symmetric" cases here, not one, and they
-    # get different treatment:
-    #   - Finding.INVALID on a *bare ref* to a must_not_* symbol still has
-    #     no confirmed real instance to seed a fix from, so it's left
-    #     alone rather than guessed at.
-    #   - Finding.INVALID on an *explicit* `not(ref(must_X/may_X))` -- a
-    #     literal `not` wrapped around a plain positive-modality symbol,
-    #     as opposed to a bare ref to an inherently-negative symbol name
-    #     -- IS a confirmed real instance (dev-111, see
-    #     _negated_positive_modality_ref's docstring) and IS handled just
-    #     below, flipping the naive FAIL/no to PASS/yes. Note this one is
-    #     deliberately NOT gated on an absent negation cue, unlike the
-    #     must_not_* case above -- see that function's docstring for why
-    #     the gate would be backwards here.
+    # A related but DIFFERENT shape -- Finding.INVALID on an *explicit*
+    # `not(ref(must_X/may_X))` conclusion, a literal `not` wrapped around
+    # a plain positive-modality symbol -- is handled below by
+    # ambiguous_negated_conclusion, and deliberately NOT as a polarity
+    # flip. History: an earlier version of this code flipped that shape to
+    # PASS/yes, seeded from dev-111 ("Is it ok for the company not holding
+    # a consultation?", claimed gold "yes"). dev-156 ("Will I have to stay
+    # with the open register?", conclusion `not(ref(may_opt_out_of_open_
+    # register))`, r-005 unconditionally asserts `may_opt_out_of_open_
+    # register`) proved that flip UNSOUND: it turned a correct TRUE
+    # NEGATIVE (FAIL/no) into a confident FALSE POSITIVE (PASS/yes) --
+    # worse than the FN it was meant to fix. dev-111 and dev-156 have the
+    # identical `not(ref(<positive-modality-symbol>))` shape yet need
+    # opposite verdicts -- no discriminator based on the Expr shape, the
+    # must_*/may_* prefix, or a question-text negation cue separates them
+    # without just curve-fitting to these two examples (see
+    # _negated_positive_modality_ref's docstring for why the shape itself
+    # is inherently unreliable here, not just under-evidenced). So rather
+    # than guess a direction a second time, Finding.INVALID on this shape
+    # abstains instead of committing either way -- see
+    # ambiguous_negated_conclusion below. See tests/test_arc_bench_
+    # phase2.py's dev-111/dev-156 tests for the pinned behavior.
     #
     # Primary (sound) and heuristic findings are deliberately handled
     # differently here, not just checked once and treated the same way:
-    # a primary VALID/INVALID is a sound proof, so a detected polarity
-    # mismatch can be confidently reclassified. A heuristic VALID is
+    # a primary VALID is a sound proof, so a detected polarity mismatch
+    # can be confidently reclassified as FAIL/no. A heuristic VALID is
     # explicitly NOT a sound proof to begin with (see the heuristic pass
     # above -- "never merged into a plain PASS, never turns abstain into
     # a no") -- stacking "heuristic, and also polarity-corrected" would
@@ -8461,11 +8462,11 @@ def main() -> None:
     # confident "no"; it just discards the heuristic result and falls
     # through to DEFERRED, same as if the heuristic pass hadn't found
     # anything usable.
-    primary_polarity_flip_to_no = None
+    primary_polarity_flip = None
     if result.finding == Finding.VALID and not sink_load_bearing:
         negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
         if negative_sid and not _question_text_has_negation_cue(question_text):
-            primary_polarity_flip_to_no = negative_sid
+            primary_polarity_flip = negative_sid
             warn(
                 f"Conclusion '{negative_sid}' is a negative-modality fact "
                 "(must_not_*) proven VALID -- that means the negative holds, "
@@ -8474,19 +8475,20 @@ def main() -> None:
                 "naive PASS/yes a bare VALID finding would otherwise give."
             )
 
-    primary_polarity_flip_to_yes = None
+    ambiguous_negated_conclusion = None
     if result.finding == Finding.INVALID and not sink_load_bearing:
         negated_positive_sid = _negated_positive_modality_ref(conclusion_expr.model_dump())
         if negated_positive_sid:
-            primary_polarity_flip_to_yes = negated_positive_sid
+            ambiguous_negated_conclusion = negated_positive_sid
             warn(
                 f"Conclusion 'not(ref({negated_positive_sid}))' -- an "
                 "explicit negation of a plain must/may fact, not a bare "
-                "must_not_* symbol -- found INVALID. That means the "
-                f"negation itself is false, i.e. '{negated_positive_sid}' "
-                "holds. Reporting this as PASS/yes rather than the naive "
-                "FAIL/no a bare INVALID finding on an explicitly-negated "
-                "conclusion would otherwise give."
+                "must_not_* symbol -- found INVALID. That means "
+                f"'{negated_positive_sid}' itself holds, but this Expr shape "
+                "has been confirmed to need OPPOSITE yes/no answers on "
+                "different live items (dev-111 vs dev-156) with no reliable "
+                "way to tell them apart, so this abstains rather than "
+                "guessing a direction."
             )
 
     if heuristic_result is not None and heuristic_result.finding == Finding.VALID:
@@ -8502,10 +8504,10 @@ def main() -> None:
             )
             heuristic_result = None
 
-    if primary_polarity_flip_to_no is not None:
+    if primary_polarity_flip is not None:
         verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
-    elif primary_polarity_flip_to_yes is not None:
-        verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
+    elif ambiguous_negated_conclusion is not None:
+        verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
     elif result.finding == Finding.VALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
     elif result.finding == Finding.INVALID and not sink_load_bearing:
