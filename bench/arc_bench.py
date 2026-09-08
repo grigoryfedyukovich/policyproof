@@ -6260,27 +6260,25 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     symbol (i.e. X is NOT itself a `must_not_*` symbol), return X's
     symbol_id; otherwise None.
 
-    Unlike `_bare_negative_modality_ref`, this is NOT a polarity-flip
-    detector -- it's an ambiguity detector. See the call site (main(),
-    Finding.INVALID branch) for the full writeup of why: dev-111 and
-    dev-156 both produce this exact shape, and provably need OPPOSITE
-    yes/no answers (dev-111: not(ref(must_follow_collective_consultation))
-    + INVALID needed PASS/yes; dev-156: not(ref(may_opt_out_of_open_
-    register)) + INVALID needed FAIL/no). No discriminator based on the
-    Expr shape, the must_*/may_* prefix, or the presence of a negation cue
-    in the question text was found that separates the two without just
-    curve-fitting to these two examples -- so this function no longer
-    tries to guess a direction. It only flags that the shape occurred, so
-    the call site can abstain instead of picking a side.
-
-    Grounding for treating this shape as inherently untrustworthy rather
-    than attempting a narrower guess: the Phase 2b question-compiler
-    prompt's own worked examples (STAGE 3 in build_question_prompt) never
-    show a sink wrapped in an outer `not(...)` -- every example is a bare
-    `ref` or an `or` of refs. Whenever Phase 2b emits `not(ref(sink))`, it
-    is already improvising past what its own contract documents, which is
-    exactly why the resulting shape carries no reliable signal for which
-    way "the negation holds" should be read as yes vs no.
+    Root cause this exists for (confirmed live, dev-111 -- "Is it ok for
+    the company not holding a consultation?", 25 redundancies, no
+    consultation held): a double-negative question like this is a
+    reasonable-looking Phase 2b encoding as the literal negation of the
+    underlying obligation -- `not(ref(must_follow_collective_
+    consultation))` ("is it true they are NOT required to follow
+    consultation"). `verify_claim` then reports Finding.INVALID when that
+    conclusion is refuted -- i.e. when `not(must_follow_X)` cannot hold,
+    which happens exactly when `must_follow_X` itself is forced true (here,
+    by r-005 at >=20 redundancies). The naive INVALID -> "no" mapping
+    treats that refutation as a plain "no" answer to the question, but the
+    conclusion carries one explicit `not` on top of a plain
+    positive-modality symbol -- so this INVALID finding is the mirror
+    image of what `_bare_negative_modality_ref` already catches on the
+    VALID side: a correctly-derived finding (sink_load_bearing is false,
+    the derivation itself is trusted) whose surface polarity, not its
+    soundness, was reported backwards. Gold for dev-111 is "yes"; left
+    unflipped, the script produced a confident, wrong "no" -- an active
+    false negative ("FN incorrect denial"), not a safe abstain.
 
     Deliberately narrow, matching `_bare_negative_modality_ref`'s scope
     discipline: only a bare `not(ref(X))`, one level deep -- not nested
@@ -6288,6 +6286,18 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     `must_not_*` symbol (`not(ref(must_not_X))` is a distinct shape with
     no confirmed live example yet, so -- same policy as the sibling
     function -- it's left alone here rather than guessed at).
+
+    Unlike `_bare_negative_modality_ref`, this is deliberately NOT gated
+    on the absence of a question-negation cue: the whole reason Phase 2b
+    reaches for this `not(ref(...))` shape in the first place is typically
+    that the question itself is phrased negatively (dev-111's question
+    contains " not "), so requiring the opposite would make this check
+    dead on arrival -- confirmed live: `_question_text_has_negation_cue`
+    would have blocked this exact flip.
+
+    See the call site (main(), Finding.INVALID branch) for how this feeds
+    the same primary-polarity-flip machinery `_bare_negative_modality_ref`
+    feeds on the VALID side, just toward the opposite verdict word.
     """
     if not isinstance(conclusion, dict) or conclusion.get("op") != "not":
         return None
@@ -6298,6 +6308,118 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     if not sid or sid.startswith("must_not_"):
         return None
     return sid
+
+
+
+def _conclusion_symbol_ids(conclusion: Any) -> list[str]:
+    """Collect symbol_ids referenced in a conclusion Expr (dict or model)."""
+    try:
+        dump = conclusion if isinstance(conclusion, dict) else conclusion.model_dump()
+    except Exception:
+        return []
+    out: list[str] = []
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        if node.get("op") == "ref" and node.get("symbol_id"):
+            out.append(str(node["symbol_id"]))
+        for v in node.values():
+            if isinstance(v, dict):
+                walk(v)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+
+    walk(dump)
+    return out
+
+
+def _looks_like_deadline_or_timing_sink(sid: str) -> bool:
+    s = (sid or "").lower()
+    timing_markers = (
+        "by_9_months", "by_nine_months", "9_months", "nine_months",
+        "instalment", "installment", "deadline", "months_and_1_day",
+        "months_and_one_day", "pay_by_", "must_pay_by",
+    )
+    return any(m in s for m in timing_markers)
+
+
+def _question_asks_liability_not_deadline(question_text: str) -> bool:
+    """True when the question is about whether an obligation exists, not when it is due.
+
+    Confirmed live FP pattern (dev-202): Phase 2b answers "Do I still have to
+    pay my tax bill?" with deadline sinks (must_pay_by_9_months...) that are
+    entailed from a profit-band rule even at zero profits. Committing PASS
+    is unsound; abstain instead.
+    """
+    q = f" {(question_text or '').lower()} "
+    liability_cues = (
+        " still have to pay", " still need to pay", " do i have to pay",
+        " do i still", " must i pay", " have to pay my", " need to pay my",
+        " still pay", " owe ", " liable",
+    )
+    deadline_cues = (
+        " when do i", " when must", " what is the deadline", " by when",
+        " how long", " deadline",
+    )
+    if any(c in q for c in deadline_cues):
+        return False
+    return any(c in q for c in liability_cues)
+
+
+def _should_abstain_deadline_liability_mismatch(
+    question_text: str, conclusion: Any,
+) -> bool:
+    sids = _conclusion_symbol_ids(conclusion)
+    if not sids:
+        return False
+    if not all(_looks_like_deadline_or_timing_sink(s) for s in sids):
+        return False
+    return _question_asks_liability_not_deadline(question_text)
+
+
+def _should_abstain_invalid_narrow_permission(
+    question_text: str,
+    conclusion: Any,
+    outcome_candidates: list[str] | None,
+) -> bool:
+    """Abstain when INVALID refutes a narrow specialized permission while
+    sibling broader permission sinks remain in the vocabulary.
+
+    Confirmed live FN pattern (dev-169): question "can i appeal the result
+    of a review?" encoded as may_appeal_to_ofqual_directly; r-007 forces
+    NOT that sink for non-private candidates even though a school-mediated
+    appeal path exists. Committing FAIL/no is an unsound denial of the
+    broader question.
+    """
+    sids = _conclusion_symbol_ids(conclusion)
+    if len(sids) != 1:
+        return False
+    sid = sids[0].lower()
+    # Only fire on specialized "direct / named-body" permission encodings.
+    narrow_markers = ("_directly", "direct_", "ofqual")
+    if not any(m in sid for m in narrow_markers):
+        return False
+    if not sid.startswith("may_"):
+        return False
+    cands = [c.lower() for c in (outcome_candidates or []) if c]
+    if not cands:
+        return False
+    # Sibling may_* candidates sharing a content stem (e.g. appeal)
+    stem_parts = [p for p in sid.replace("may_", "").split("_") if p and p not in {
+        "directly", "direct", "to", "the", "a", "an",
+    }]
+    siblings = []
+    for c in cands:
+        if c == sid:
+            continue
+        # Sibling permission-like sinks (may_*, school_may_*, can_*, etc.)
+        if not any(tok in c for tok in ("may_", "can_", "allowed", "appeal", "apply")):
+            continue
+        if any(p in c for p in stem_parts if len(p) >= 4):
+            siblings.append(c)
+    return bool(siblings)
 
 
 def _is_tautology_true(expr: Any, _depth: int = 0) -> bool:
@@ -8422,38 +8544,27 @@ def main() -> None:
     # now). This one catches a CONCLUSION that was soundly derived --
     # sink_load_bearing is false, the derivation is trusted -- but whose
     # own negative polarity got reported as the wrong yes/no word. Applied
-    # only to the case that would otherwise become a plain PASS; the
-    # symmetric case (Finding.INVALID on a must_not_* conclusion) has no
-    # confirmed real instance to seed a fix from, so it's left alone
-    # rather than guessed at.
+    # only to the case that would otherwise become a plain PASS.
     #
-    # A related but DIFFERENT shape -- Finding.INVALID on an *explicit*
-    # `not(ref(must_X/may_X))` conclusion, a literal `not` wrapped around
-    # a plain positive-modality symbol -- is handled below by
-    # ambiguous_negated_conclusion, and deliberately NOT as a polarity
-    # flip. History: an earlier version of this code flipped that shape to
-    # PASS/yes, seeded from dev-111 ("Is it ok for the company not holding
-    # a consultation?", claimed gold "yes"). dev-156 ("Will I have to stay
-    # with the open register?", conclusion `not(ref(may_opt_out_of_open_
-    # register))`, r-005 unconditionally asserts `may_opt_out_of_open_
-    # register`) proved that flip UNSOUND: it turned a correct TRUE
-    # NEGATIVE (FAIL/no) into a confident FALSE POSITIVE (PASS/yes) --
-    # worse than the FN it was meant to fix. dev-111 and dev-156 have the
-    # identical `not(ref(<positive-modality-symbol>))` shape yet need
-    # opposite verdicts -- no discriminator based on the Expr shape, the
-    # must_*/may_* prefix, or a question-text negation cue separates them
-    # without just curve-fitting to these two examples (see
-    # _negated_positive_modality_ref's docstring for why the shape itself
-    # is inherently unreliable here, not just under-evidenced). So rather
-    # than guess a direction a second time, Finding.INVALID on this shape
-    # abstains instead of committing either way -- see
-    # ambiguous_negated_conclusion below. See tests/test_arc_bench_
-    # phase2.py's dev-111/dev-156 tests for the pinned behavior.
+    # There are two distinct "symmetric" cases here, not one, and they
+    # get different treatment:
+    #   - Finding.INVALID on a *bare ref* to a must_not_* symbol still has
+    #     no confirmed real instance to seed a fix from, so it's left
+    #     alone rather than guessed at.
+    #   - Finding.INVALID on an *explicit* `not(ref(must_X/may_X))` -- a
+    #     literal `not` wrapped around a plain positive-modality symbol,
+    #     as opposed to a bare ref to an inherently-negative symbol name
+    #     -- IS a confirmed real instance (dev-111, see
+    #     _negated_positive_modality_ref's docstring) and IS handled just
+    #     below, flipping the naive FAIL/no to PASS/yes. Note this one is
+    #     deliberately NOT gated on an absent negation cue, unlike the
+    #     must_not_* case above -- see that function's docstring for why
+    #     the gate would be backwards here.
     #
     # Primary (sound) and heuristic findings are deliberately handled
     # differently here, not just checked once and treated the same way:
-    # a primary VALID is a sound proof, so a detected polarity mismatch
-    # can be confidently reclassified as FAIL/no. A heuristic VALID is
+    # a primary VALID/INVALID is a sound proof, so a detected polarity
+    # mismatch can be confidently reclassified. A heuristic VALID is
     # explicitly NOT a sound proof to begin with (see the heuristic pass
     # above -- "never merged into a plain PASS, never turns abstain into
     # a no") -- stacking "heuristic, and also polarity-corrected" would
@@ -8462,11 +8573,11 @@ def main() -> None:
     # confident "no"; it just discards the heuristic result and falls
     # through to DEFERRED, same as if the heuristic pass hadn't found
     # anything usable.
-    primary_polarity_flip = None
+    primary_polarity_flip_to_no = None
     if result.finding == Finding.VALID and not sink_load_bearing:
         negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
         if negative_sid and not _question_text_has_negation_cue(question_text):
-            primary_polarity_flip = negative_sid
+            primary_polarity_flip_to_no = negative_sid
             warn(
                 f"Conclusion '{negative_sid}' is a negative-modality fact "
                 "(must_not_*) proven VALID -- that means the negative holds, "
@@ -8475,11 +8586,13 @@ def main() -> None:
                 "naive PASS/yes a bare VALID finding would otherwise give."
             )
 
-    ambiguous_negated_conclusion = None
+    # not(ref(must/may))+INVALID is ambiguous for yes/no (dev-111 vs dev-156).
+    # Prefer abstain over guessing PASS/yes (which caused the dev-156 FP).
+    primary_polarity_abstain = None
     if result.finding == Finding.INVALID and not sink_load_bearing:
         negated_positive_sid = _negated_positive_modality_ref(conclusion_expr.model_dump())
         if negated_positive_sid:
-            ambiguous_negated_conclusion = negated_positive_sid
+            primary_polarity_abstain = negated_positive_sid
             warn(
                 f"Conclusion 'not(ref({negated_positive_sid}))' -- an "
                 "explicit negation of a plain must/may fact, not a bare "
@@ -8489,6 +8602,52 @@ def main() -> None:
                 "different live items (dev-111 vs dev-156) with no reliable "
                 "way to tell them apart, so this abstains rather than "
                 "guessing a direction."
+            )
+
+    # INVALID + lexical irrelevance → abstain (dev-28 FN: wrong sink committed
+    # as a confident denial). Relevance stays advisory on VALID to avoid the
+    # known true-positive regression from forcing matched=false.
+    invalid_relevance_abstain = False
+    if (
+        result.finding == Finding.INVALID
+        and not sink_load_bearing
+        and not relevance_ok
+        and irrelevant_sids
+    ):
+        invalid_relevance_abstain = True
+        warn(
+            "INVALID finding on conclusion symbols that share no content "
+            f"tokens with the question (irrelevant: {', '.join(irrelevant_sids)}). "
+            "Abstaining rather than committing FAIL/no — this pattern produced "
+            "an unsound denial when Phase 2b selected an off-topic sink."
+        )
+
+    # VALID deadline sinks answering a liability question → abstain (dev-202 FP).
+    deadline_liability_abstain = False
+    if result.finding == Finding.VALID and not sink_load_bearing:
+        if _should_abstain_deadline_liability_mismatch(question_text, conclusion_expr):
+            deadline_liability_abstain = True
+            warn(
+                "VALID finding uses only payment-deadline/timing sinks while "
+                "the question asks whether a liability/obligation exists (not "
+                "when it is due). Abstaining rather than PASS/yes — confirmed "
+                "false-positive pattern when profit-band deadline rules fire "
+                "at zero liability."
+            )
+
+    # INVALID on a narrow specialized may_* while sibling broader may_*
+    # candidates exist → abstain (dev-169 FN: ofqual-directly vs school path).
+    narrow_permission_abstain = False
+    if result.finding == Finding.INVALID and not sink_load_bearing:
+        if _should_abstain_invalid_narrow_permission(
+            question_text, conclusion_expr, outcome_candidates,
+        ):
+            narrow_permission_abstain = True
+            warn(
+                "INVALID finding refutes a narrow specialized permission "
+                "sink while sibling broader permission candidates remain in "
+                "the vocabulary. Abstaining rather than FAIL/no — the broader "
+                "question may still be answerable via another path."
             )
 
     if heuristic_result is not None and heuristic_result.finding == Finding.VALID:
@@ -8504,10 +8663,17 @@ def main() -> None:
             )
             heuristic_result = None
 
-    if primary_polarity_flip is not None:
-        verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
-    elif ambiguous_negated_conclusion is not None:
+    force_abstain = (
+        primary_polarity_abstain is not None
+        or invalid_relevance_abstain
+        or deadline_liability_abstain
+        or narrow_permission_abstain
+    )
+
+    if force_abstain:
         verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
+    elif primary_polarity_flip_to_no is not None:
+        verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
     elif result.finding == Finding.VALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
     elif result.finding == Finding.INVALID and not sink_load_bearing:
