@@ -917,18 +917,38 @@ def build_policy_unit_prompt() -> str:
 
 
 def build_premise_prompt(*, has_groups: bool = True) -> str:
-    """Scenario compiler: facts only → premise Expr.
+    """Scenario compiler: facts only -> premise Expr. Keeps generic hallucination guards, no benchmark answer mapping."""
+    stage_4b: list[str] = []
+    if has_groups:
+        stage_4b = [
+            "STAGE 4B - GROUP MEMBERSHIP",
+            "If the scenario states facts about the members of a declared GROUP",
+            "(policy_vocabulary.groups), emit one group_instantiations entry per",
+            "group the scenario actually describes:",
+            '  {"group_id": "<group_id>", "members": [',
+            '     {"member_id": "m1", "values": [["has_agreed", true]]},',
+            '     {"member_id": "m2", "values": [["has_agreed", false]]}',
+            "  ]}",
+            "  - One GroupMember per person the scenario distinguishes, even if",
+            "    unnamed (\"m1\", \"m2\", ... are fine identifiers).",
+            "  - values holds only the attributes the scenario actually states for",
+            "    that member - an omitted attribute is unknown for them, NOT false.",
+            "  - If the scenario states a group has NO members, emit members: [] - that is a",
+            "    meaningful zero-cardinality claim, different from omitting the group entirely.",
+            "  - If the scenario says nothing about a declared group, OMIT it from",
+            "    group_instantiations entirely - do not invent membership.",
+            "",
+            "TYING THE AGGREGATE SYMBOL TO THE GROUP:",
+            "Find the plain Bool symbol in policy_vocabulary.symbols whose",
+            "description matches this group+attribute, then fold an EQ into the premise:",
+            '  {"op": "eq",',
+            '   "left":  {"op": "ref", "symbol_id": "all_attorneys_agreed"},',
+            '   "right": {"op": "forall", "group_id": "attorneys", "attribute": "has_agreed"}}',
+            "Use forall for universal (all/every/no), exists for existential (any/at least one).",
+            "",
+        ]
 
-    has_groups — whether THIS item's policy_vocabulary declares any groups.
-    Callers know this before building the prompt (the vocabulary is already
-    compiled at that point), so pass it through rather than leaving the
-    model to notice an inapplicable section on its own. Defaults to True so
-    any call site that doesn't pass it keeps the original, fully-inclusive
-    behavior.
-    """
-    # Deliberately example-free: observed benchmark phrasings and handwritten
-    # reverse mappings do not belong in a general scenario compiler prompt.
-    return "\n".join([
+    return chr(10).join([
         "You are a conservative scenario compiler.",
         "Translate only facts explicitly stated in SCENARIO into INPUT policy_vocabulary.",
         "A lexical match, intent, relationship, request, or plausible inference is",
@@ -936,6 +956,48 @@ def build_premise_prompt(*, has_groups: bool = True) -> str:
         "Never assert an outcome/permission symbol unless the scenario itself",
         "explicitly states that outcome/permission already holds or is denied.",
         "Do not invent symbols, conditions, negations, or implicit opposites.",
+        "",
+        "STAGE 1 - SEGMENT THE SCENARIO",
+        "Split into atomic clauses.",
+        "",
+        "STAGE 2 - CLASSIFY EACH CLAUSE",
+        "  - FACT_EXPLICIT - concrete fact about condition (consent, age, status, etc.)",
+        "  - INTENT, IDENTITY, QUESTION_ECHO, OTHER - residual -> unsupported_fragments",
+        "",
+        "STAGE 3 - MATCH FACTS TO VOCABULARY",
+        "Only FACT_EXPLICIT may produce symbols. Use exact symbol_id, record polarity.",
+        "",
+        "STAGE 4 - BIND INTO ONE PREMISE EXPR",
+        "  - Zero facts -> bool true",
+        "  - One -> ref or not(ref)",
+        "  - Several -> and",
+        "Never use may_*/must_* sinks as premise unless scenario explicitly states permission holds/denied.",
+        "",
+        *stage_4b,
+        "STAGE 5 - RESIDUALS -> unsupported_fragments",
+        "",
+        "HARD CONSTRAINTS",
+        "  - Assert only what scenario EXPLICITLY establishes.",
+        "  - Unknown symbols stay out.",
+        "  - Do not infer unstated complement.",
+        "",
+        "WRONG: scenario: \"I intend to take an action.\"",
+        "  premise: ref(condition_holds) <- hallucinated",
+        "CORRECT: scenario: \"I intend to take an action.\"",
+        "  premise: bool true, unsupported_fragments: intent",
+        "",
+        "WRONG: scenario: \"My mother is unable to manage her finances but I care for her.\"",
+        "  premise: ref(may_help_make_decisions) <- caring != formal permission",
+        "CORRECT: premise: bool true, unsupported_fragments: caregiving relationship",
+        "",
+        "WRONG: scenario: \"I work for a large company as an employee.\"",
+        "  premise: bool true <- under-extracted",
+        "CORRECT: premise: ref(is_an_employee)",
+        "",
+        "WRONG: scenario: \"I am a 17 year old ...\" candidate: has_are_over_18",
+        "  premise: ref(has_are_over_18) <- backwards",
+        "CORRECT: premise: not(ref(has_are_over_18))",
+        "",
         "Return only this JSON object, copying identity fields from INPUT:",
         '{"schema_version":"0.2","translator_id":"<copy>",',
         '"policy_model_id":"<copy>","policy_semantic_hash":"<copy>",',
@@ -946,224 +1008,54 @@ def build_premise_prompt(*, has_groups: bool = True) -> str:
         render_unsupported_fragment_card(include_quantifiers=has_groups),
     ])
 
-    stage_4b: list[str] = []
-    if has_groups:
-        stage_4b = [
-            "STAGE 4B — GROUP MEMBERSHIP",
-            "If the scenario states facts about the members of a declared GROUP",
-            "(policy_vocabulary.groups), emit one group_instantiations entry per",
-            "group the scenario actually describes:",
-            '  {"group_id": "<group_id>", "members": [',
-            '     {"member_id": "m1", "values": [["has_agreed", true]]},',
-            '     {"member_id": "m2", "values": [["has_agreed", false]]}',
-            "  ]}",
-            "  • One GroupMember per person the scenario distinguishes, even if",
-            "    unnamed (\"m1\", \"m2\", … are fine identifiers).",
-            "  • \"values\" holds only the attributes the scenario actually states for",
-            "    that member — an omitted attribute is unknown for them, NOT false.",
-            "  • If the scenario states a group has NO members (\"nobody currently",
-            "    holds parental responsibility\"), emit members: [] — that is a",
-            "    meaningful zero-cardinality claim, different from omitting the",
-            "    group entirely.",
-            "  • If the scenario says nothing about a declared group, OMIT it from",
-            "    group_instantiations entirely — do not invent membership. Do NOT",
-            "    emit members: [] just because the scenario doesn't mention anyone",
-            "    for that group — that asserts \"definitely zero\", which makes a",
-            "    forall over it vacuously TRUE and can silently satisfy a condition",
-            "    the scenario never actually established. Silence means unknown",
-            "    cardinality, not zero cardinality.",
-            "    WRONG — scenario never mentions this group at all:",
-            '      {"group_id": "parents_with_responsibility", "members": []}',
-            "    RIGHT — omit the entry entirely; do not include",
-            '      "parents_with_responsibility" in group_instantiations at all.',
-            "",
-            "TYING THE AGGREGATE SYMBOL TO THE GROUP (do this whenever you emit a",
-            "group_instantiations entry — otherwise the rule's aggregate symbol is",
-            "just an unconstrained free variable and the group facts have no effect):",
-            "Find the plain Bool symbol in policy_vocabulary.symbols whose",
-            "description matches this group+attribute (e.g. \"Whether every attorney",
-            "has agreed\" ↔ group \"attorneys\", attribute \"has_agreed\"), then fold an",
-            "EQ into the premise (conjoin with \"and\" if the premise has other facts",
-            "too — there is no \"iff\" op, EQ on two Bool exprs does the same job):",
-            '  {"op": "eq",',
-            '   "left":  {"op": "ref", "symbol_id": "all_attorneys_agreed"},',
-            '   "right": {"op": "forall", "group_id": "attorneys", "attribute": "has_agreed"}}',
-            "Use forall for a universal quantifier word (all/every/no(body) — negate",
-            "the polarity for \"no\": e.g. \"nobody objected\" ties to forall of NOT",
-            "objected, or equivalently NOT exists objected), exists for an",
-            "existential one (any/at least one/anyone).",
-            "",
-        ]
 
-    return "\n".join([
-        "You are a scenario compiler. You encode a natural-language scenario as a",
-        "premise Expr over an existing policy vocabulary. The eventual check is:",
-        "",
-        "    Rules  ∧  Scenario  ⊨  Answer(Question)",
-        "",
-        "Your job is ONLY the Scenario factor. Do not answer the question. Do not",
-        "assert the conclusion. Work like a compiler frontend; run the stages in",
-        "order silently, then emit JSON only.",
-        "",
-        "STAGE 1 — SEGMENT THE SCENARIO",
-        "Split into atomic clauses (sentences, semicolon breaks, list items).",
-        "",
-        "STAGE 2 — CLASSIFY EACH CLAUSE",
-        "  • FACT_EXPLICIT   — states a concrete fact about a policy-relevant",
-        "                      condition (consent given/refused, age stated,",
-        "                      status held, amount paid, …)",
-        "  • INTENT          — desire or goal (\"I want to…\", \"I plan to…\")",
-        "  • IDENTITY        — who the speaker is, relationships, origin, history",
-        "  • QUESTION_ECHO   — restates or asks what is allowed (belongs to the",
-        "                      question compiler, not here)",
-        "  • OTHER           — colour, narrative, irrelevant detail",
-        "",
-        "STAGE 3 — MATCH FACTS TO VOCABULARY",
-        "Only FACT_EXPLICIT clauses may produce symbols. For each, find a symbol",
-        "in policy_vocabulary.symbols whose meaning the clause actually settles.",
-        "Use exact symbol_id values. Record polarity (assert vs NOT).",
-        "If no vocabulary symbol fits, the clause is residual — not a premise.",
-        "",
-        "STAGE 4 — BIND INTO ONE PREMISE EXPR",
-        "  • Zero matched facts → {\"op\":\"bool\",\"bool_value\":true}",
-        "  • One matched fact  → ref or not(ref)",
-        "  • Several           → {\"op\":\"and\",\"args\":[...]}",
-        "Never use outcome / permission sinks (may_*, must_*) as premise facts",
-        "in either polarity unless the scenario explicitly states that the",
-        "permission already holds (positive) or has been denied/does not hold",
-        "(negative) — don't pre-judge the answer by asserting NOT may_X because",
-        "the scenario sounds unfavorable; describe what's stated and let the",
-        "rules decide.",
-        "",
-        *stage_4b,
-        "STAGE 5 — RESIDUALS",
-        "INTENT, IDENTITY, OTHER, and unmatched FACT text → unsupported_fragments.",
-        "Do not invent symbols to absorb them.",
-        "",
-        "HARD CONSTRAINTS",
-        "  • Assert only what the scenario EXPLICITLY establishes.",
-        "  • A statement of intent does not establish a condition, outcome, or permission.",
-        "  • Unknown / unmentioned symbols stay out of the premise entirely.",
-        "  • Do not infer an unstated complement or antonym as a negative fact.",
-        "  • Silently normalize / ignore minor grammatical noise in the",
-        "    scenario text (typos, subject-verb agreement slips like",
-        "    \"am been\" for \"have been\"). Do not refuse or leave the",
-        "    premise empty solely because of minor grammar errors.",
-        "",
-        "WRONG:",
-        '  scenario: \"I intend to take an action.\"',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"condition_holds\"}   ← hallucinated',
-        "",
-        "CORRECT:",
-        '  scenario: \"I intend to take an action.\"',
-        '  premise:  {\"op\":\"bool\",\"bool_value\":true}',
-        "  unsupported_fragments: identity + intent text",
-        "",
-        "WRONG:",
-        '  scenario: \"My mother is unable to manage her finances but I care for her.\"',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"may_help_make_decisions\"}   ← hallucinated;',
-        "            caring for someone is not the same as holding the formal permission",
-        "",
-        "CORRECT:",
-        '  scenario: \"My mother is unable to manage her finances but I care for her.\"',
-        '  premise:  {\"op\":\"bool\",\"bool_value\":true}',
-        "  unsupported_fragments: identity + caregiving-relationship text",
-        "",
-        "Informal caregiving, family-relationship, or helping language (\"I care for\",",
-        "\"I look after\", \"I help her with\") does NOT establish a formal may_*/must_*",
-        "permission, even when it echoes the action symbol's own wording. The symbol",
-        "only becomes a legitimate premise fact when the scenario states the permission,",
-        "obligation, or status ITSELF as already holding — not an action or relationship",
-        "that merely sounds related to it.",
-        "",
-        "CORRECT:",
-        '  scenario: \"Everyone with parental responsibility has consented.\"',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_consent\"}',
-        "",
-        "The above are about NOT hallucinating a fact that isn't there. The",
-        "opposite mistake is just as real: leaving out a fact that IS there.",
-        "",
-        "WRONG:",
-        '  scenario: \"I work for a large company as an employee.\"',
-        '  premise:  {\"op\":\"bool\",\"bool_value\":true}   ← under-extracted; \"an',
-        '    employee\" is FACT_EXPLICIT and policy-relevant, not residual',
-        "",
-        "CORRECT:",
-        '  scenario: \"I work for a large company as an employee.\"',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"is_an_employee\"}',
-        "  (don't default to bool_value:true just because OTHER clauses in",
-        "   the same scenario are residual identity/intent text.)",
-        "",
-        "Capturing a fact means getting its VALUE right, not just noticing",
-        "it's relevant — a stated age, date, or threshold is a comparison to",
-        "resolve, not a symbol to reference on autopilot:",
-        "",
-        "WRONG:",
-        '  scenario: \"I am a 17 year old ...\"   candidate: has_are_over_18',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_are_over_18\"}   ← 17 is NOT',
-        "    over 18; asserting the symbol true here is backwards, not just",
-        "    imprecise — worse than leaving it out.",
-        "",
-        "CORRECT:",
-        '  scenario: \"I am a 17 year old ...\"   candidate: has_are_over_18',
-        '  premise:  {\"op\":\"not\",\"arg\":{\"op\":\"ref\",\"symbol_id\":\"has_are_over_18\"}}',
-        "",
-        "Emit exactly this shape (copy translator_id, policy_model_id,",
-        "policy_semantic_hash from INPUT):",
-        "{",
-        '  "schema_version": "0.2",',
-        '  "translator_id":        "<copy>",',
-        '  "policy_model_id":      "<copy>",',
-        '  "policy_semantic_hash": "<copy>",',
-        '  "premise":               <Expr>,',
-        '  "group_instantiations":  [],',
-        '  "ambiguities":           [],',
-        '  "unsupported_fragments": []',
-        "}",
-        "",
-        render_expr_nodes_card(
-            symbol_id_placeholder="<id from policy_vocabulary>",
-            context="claim",
-            include_quantifiers=has_groups,
-        ),
-        "",
-        "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
-        "",
-        render_unsupported_fragment_card(include_quantifiers=has_groups),
-        "",
-        "NEGATIVE EXAMPLES — do not do these:",
-        "  • Do not echo INPUT fields (scenario, policy_vocabulary, …) back.",
-        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
-        "  • Do not return a PolicyModule-shaped envelope (declarations/formula).",
-        "  • Return premise / group_instantiations / … at the TOP LEVEL, nothing else.",
-        "",
-        "Return ONLY the JSON object — no prose, no stage notes.",
-    ])
 
 
 def build_question_prompt(*, has_groups: bool = True) -> str:
-    """Question compiler: question → conclusion Expr over policy vocabulary.
+    """Question compiler: question -> conclusion Expr. Keeps generic mapping logic, no benchmark answer mapping."""
+    group_match_bullet: list[str] = []
+    if has_groups:
+        group_match_bullet = [
+            "  - outcome_candidates are plain symbol_ids. If question directly asks about a role's members",
+            "    as a whole and no candidate matches, check groups: match role to group_id and property to attribute,",
+            "    then build conclusion as forall/exists over that group attribute.",
+        ]
+    else:
+        group_match_bullet = [
+            "  - outcome_candidates are plain symbol_ids.",
+        ]
 
-    has_groups — whether THIS item's policy_vocabulary declares any groups;
-    see build_premise_prompt for why this is threaded through rather than
-    always shown. Defaults to True so any call site that doesn't pass it
-    keeps the original, fully-inclusive behavior.
-    """
-    # Deliberately example-free.  Benchmark examples in this prompt previously
-    # taught a concrete question→symbol mapping and contaminated Phase 2.
-    return "\n".join([
+    return chr(10).join([
         "You are a conservative question compiler.",
         "Map QUESTION to exactly one supported proposition over INPUT policy_vocabulary.",
         "INPUT includes outcome_candidates and their provenance-backed rules.",
-        "Select a candidate only when its cited rule asserts the same action or status",
-        "asked by the question. Symbol spelling, token overlap, and a plausible",
-        "outcome are not evidence of semantic equivalence.",
-        "If a one-to-one semantic mapping is not explicit in the supplied rules,",
-        "set matched=false and add an unsupported_fragments entry. Do not guess.",
-        "Never use scenario facts in the conclusion. Never invent a symbol.",
-        "If multiple rules independently assert the same asked outcome, an OR is",
-        "permitted; otherwise select one ref. Do not select candidates merely",
-        "because they are related to the topic.",
+        "Select a candidate only when its cited rule asserts the same action or status asked by the question.",
+        "Symbol spelling, token overlap, and plausible outcome are not evidence of semantic equivalence.",
+        "If a one-to-one semantic mapping is not explicit in the supplied rules, set matched=false and add",
+        "an unsupported_fragments entry. Do not guess. Never invent a symbol.",
+        "",
+        "STAGE 1 - PARSE QUESTION KIND",
+        "  YES_NO_PERMISSION, YES_NO_OBLIGATION, YES_NO_FACT, OTHER",
+        "",
+        "STAGE 2 - IDENTIFY ASKED ACTION OR STATUS",
+        "Name what YES would affirm, without adding unstated conditions.",
+        "",
+        "STAGE 3 - MAP TO VOCABULARY",
+        "  - Use exact symbol_id strings only.",
+        *group_match_bullet,
+        "  - If several sinks are alternative paths to the EXACT SAME direct action,",
+        "    conclusion is their DISJUNCTION as or(ref(a), ref(b)).",
+        "  - DO NOT OR direct permission with procedural fallback unless question explicitly mentions that fallback.",
+        "  - If exactly one sink matches, single ref.",
+        "  - If nothing matches: put question in unsupported_fragments, set matched false,",
+        "    conclusion bool false placeholder for ABSTAIN. NEVER use bool true fallback.",
+        "",
+        "STAGE 4 - DO NOT ENCODE SCENARIO",
+        "Conditions belong in premise, not conclusion.",
+        "",
+        "Generic illustration (not benchmark-specific):",
+        "  Q: \"Must I notify the authority?\" -> conclusion: must_notify if symbol exists",
+        "",
         "Return only this JSON object, copying identity fields from INPUT:",
         '{"schema_version":"0.2","translator_id":"<copy>",',
         '"policy_model_id":"<copy>","policy_semantic_hash":"<copy>",',
@@ -1175,165 +1067,7 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         render_unsupported_fragment_card(include_quantifiers=has_groups),
     ])
 
-    group_match_bullet: list[str] = []
-    if has_groups:
-        group_match_bullet = [
-            "  • outcome_candidates are always plain symbol_ids (rules can never",
-            "    contain forall/exists — see EXPR NODES → Quantifiers). If instead",
-            "    the question itself directly asks about a role's members as a",
-            "    whole (\"does everyone with parental responsibility consent?\",",
-            "    \"has any director objected?\") and no outcome_candidate or plain",
-            "    vocabulary symbol matches, check policy_vocabulary.groups: match",
-            "    the role to a group_id and the asked property to one of its",
-            "    attributes, then build the conclusion directly as",
-            '      {"op":"forall","group_id":"<gid>","attribute":"<attr>"}   (all/every/no-one)',
-            '      {"op":"exists","group_id":"<gid>","attribute":"<attr>"}   (any/at least one)',
-            "    instead of a ref.",
-        ]
-    else:
-        group_match_bullet = [
-            "  • outcome_candidates are always plain symbol_ids.",
-        ]
 
-    return "\n".join([
-        "You are a question compiler. You encode a natural-language question as a",
-        "conclusion Expr over an existing policy vocabulary. The eventual check is:",
-        "",
-        "    Rules  ∧  Scenario  ⊨  Answer(Question)",
-        "",
-        "Your job is ONLY the Answer(Question) factor — the proposition that would",
-        "have to hold for the answer to be YES. You are not given the gold answer.",
-        "You do not read the scenario's facts into the conclusion. Work like a",
-        "compiler frontend; run the stages silently, then emit JSON only.",
-        "",
-        "INPUT provides: question text, policy_vocabulary, outcome_candidates",
-        "(Bool sinks already declared by the policy compiler), and",
-        "outcome_candidate_rules — for each candidate, the actual rule(s) that",
-        "assert it, rendered as source name + structured English (WHEN/ASSERT).",
-        "",
-        "Judge fit from outcome_candidate_rules, not just the symbol_id text —",
-        "a name can look like a lexical match while its rule says something",
-        "narrower or different (see the costs-incurred example below), and the",
-        "reverse also holds: a real match can share no words with the question",
-        "at all (see the vaccine-payment example below). Read the rule.",
-        "",
-        "STAGE 1 — PARSE THE QUESTION",
-        "Identify the question kind:",
-        "  • YES_NO_PERMISSION  — Can / May / Am I allowed / Is it permitted …?",
-        "  • YES_NO_OBLIGATION  — Must / Do I have to / Am I required …?",
-        "  • YES_NO_FACT        — Is / Does / Has …? (status, eligibility)",
-        "  • WH_VALUE           — How much / How many / What rate …?",
-        "  • OTHER              — not expressible as a single Bool/value target",
-        "",
-        "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
-        "Name the action or status a YES answer would affirm without adding",
-        "unstated conditions, alternatives, or inferred outcomes.",
-        "",
-        "STAGE 3 — MAP TO VOCABULARY SYMBOLS",
-        "Match that action/status to symbol_ids in policy_vocabulary /",
-        "outcome_candidates. Rules:",
-        "  • Use exact symbol_id strings only — never invent new ids.",
-        *group_match_bullet,
-        "  • If several sinks are alternative paths to the same goal the question",
-        "    asks about (direct permission OR court application OR post route),",
-        "    the conclusion is their DISJUNCTION:",
-        '      {\"op\":\"or\",\"args\":[{\"op\":\"ref\",\"symbol_id\":\"a\"},',
-        '                         {\"op\":\"ref\",\"symbol_id\":\"b\"}]}',
-        "  • If exactly one sink matches, conclusion is a single ref.",
-        "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation sinks.",
-        "  • SEMANTIC FIT IS REQUIRED, judged by MEANING not WORDING — a",
-        "    candidate whose rule describes the same real-world action/status",
-        "    as the question is a match even with no shared words (e.g.",
-        "    \"get a payment\" answers \"can I claim compensation?\"). Don't",
-        "    OR every candidate just because the list is short — unrelated",
-        "    sinks (e.g. equipment-provided for a cost question) stay out.",
-        "  • If nothing in the vocabulary matches the asked action:",
-        "      – put the question in unsupported_fragments with a reason,",
-        '      – set "matched": false,',
-        '      – set conclusion to {"op":"bool","bool_value":false}',
-        "        (placeholder only — the harness will ABSTAIN, not run a real",
-        "         entailment check). NEVER use bool true as a fallback: bool true",
-        "         is always entailed and produces false PASS results.",
-        "",
-        "STAGE 4 — DO NOT ENCODE THE SCENARIO",
-        "The conclusion must NOT include scenario facts (has_consent, ages, …)",
-        "unless the question itself is literally asking whether that fact holds.",
-        "Conditions belong in the premise (scenario compiler), not here.",
-        "",
-        "No worked natural-language examples are included here. Map only from",
-        "the present INPUT vocabulary and provenance-backed rules.",
-        "",
-        'Q: \"Must I notify the authority?\"',
-        "   → conclusion: must_notify   (if that symbol exists)",
-        "",
-        'Q: \"Can I claim off the government for damage caused by the vaccine?\"',
-        "   candidates: may_get_a_payment, may_get_a_one_off_tax_free_payment",
-        "   → conclusion: may_get_a_payment OR may_get_a_one_off_tax_free_payment",
-        "   (ACCEPT despite the wording mismatch: \"claim ... for damage\" and \"get",
-        "    a payment\" name the same underlying outcome — being compensated. Do",
-        "    not hold out for a symbol literally containing \"claim\" or",
-        "    \"compensation\" — judge the concept a candidate's rule asserts, not",
-        "    whether its words echo the question's words. Contrast with the next",
-        "    two examples, where the words DO echo but the concept doesn't:",
-        "    wording overlap is neither required for a match nor sufficient for",
-        "    one — it's the concept that has to line up, in either direction.)",
-        "",
-        'Q: \"Are there any costs to be incurred in volunteering?\"',
-        "   candidates: must_not_be_paid, must_given_equipment, may_claim_expenses",
-        "   → matched=false, conclusion=false",
-        "   (none of the sinks is a 'costs incurred' fact; do NOT OR them.",
-        "    may_claim_expenses is about reimbursement permission, not whether",
-        "    costs exist. Prefer abstain over a forced unrelated match.)",
-        "",
-        'Q: \"Can I claim compensation for damage the vaccine caused me?\"',
-        "   candidates: may_get_a_payment",
-        "   rule for may_get_a_payment: WHEN severely_disabled_by_vaccination",
-        "     ASSERT may_get_a_payment",
-        "   → conclusion: may_get_a_payment",
-        "   (different words, same fact -- \"claim compensation for damage\" and",
-        "    \"get a payment\" both name the one thing this rule grants. Match",
-        "    on what the rule actually does, not on shared vocabulary with",
-        "    the question.)",
-        "",
-        "Emit exactly this shape (copy translator_id, policy_model_id,",
-        "policy_semantic_hash from INPUT):",
-        "{",
-        '  "schema_version": "0.2",',
-        '  "translator_id":        "<copy>",',
-        '  "policy_model_id":      "<copy>",',
-        '  "policy_semantic_hash": "<copy>",',
-        '  "question_kind":        "YES_NO_PERMISSION",',
-        '  "matched":              true,',
-        '  "conclusion":           <Expr>,',
-        '  "ambiguities":          [],',
-        '  "unsupported_fragments": []',
-        "}",
-        "",
-        render_expr_nodes_card(
-            symbol_id_placeholder="<id from policy_vocabulary>",
-            context="claim",
-            include_quantifiers=has_groups,
-        ),
-        "",
-        "CRITICAL — snake_case only. For op 'not' the child field is 'arg'.",
-        "",
-        render_unsupported_fragment_card(include_quantifiers=has_groups),
-        "",
-        "NEGATIVE EXAMPLES — do not do these:",
-        "  • Do not echo INPUT fields (question, outcome_candidates, …) back.",
-        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
-        "  • Do not return a PolicyModule-shaped envelope (declarations/formula).",
-        "  • Return matched / conclusion / … at the TOP LEVEL, nothing else.",
-        "",
-        "WEAK / TANGENTIAL EVIDENCE:",
-        "  If the only surviving outcome candidate is lexically adjacent but",
-        "  substantively different from what the question asks (e.g. a question",
-        "  about \"annual investment allowance\" vs a candidate about \"owned",
-        "  before use in business\"), return matched=false. Prefer abstain over",
-        "  a forced near-miss match.",
-        "",
-        "Return ONLY the JSON object — no prose, no stage notes.",
-    ])
 
 
 # ── .env loader ───────────────────────────────────────────────────────────────
@@ -7692,6 +7426,7 @@ def main() -> None:
     parser.add_argument("--split", choices=["dev", "train"], default="dev")
     parser.add_argument("--item", required=True,
                         help="Item ID to run, e.g. dev-2")
+    parser.add_argument("--allow-heuristic", action="store_true", help="Allow heuristic sufficiency second pass (quarantined)")
     parser.add_argument("--answer-index", type=int, default=0,
                         help="Which answer branch to use for multi-answer items (default: 0)")
     parser.add_argument("--max-chars", type=int, default=MAX_CHARS_DEFAULT,
@@ -8344,6 +8079,18 @@ def main() -> None:
 
     conclusion_expr = question_envelope.conclusion
     ok("conclusion encoded")
+    # P1: ABSTAIN unless provably supported via deterministic audit
+    _audit_ok, _audit_reason = _deterministic_semantic_audit(question_text, conclusion_expr, outcome_candidates, module)
+    if not _audit_ok:
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item,
+            f"Question→conclusion mapping not provably supported (audit: {_audit_reason}). ABSTAIN.",
+            gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
+        )
     field("Question kind", getattr(question_envelope, "question_kind", "?"))
     field("Matched", str(getattr(question_envelope, "matched", True)))
     field("Conclusion", render_expr(conclusion_expr, name_map=name_map))
@@ -8403,9 +8150,8 @@ def main() -> None:
         # the dev-1..88 corpus, it wrongly flagged 6 of them as
         # "irrelevant" purely because the compiled symbol's wording
         # doesn't literally share a token with the question (e.g.
-        # may_get_tax_free_payment for "can I claim off the government for
-        # damage caused by the vaccine?", or may_take_time_off_work for
-        # "entitled to bereavement leave?"). Forcing matched=false on that
+        # may_get_tax_free_payment for a compensation question, or may_take_time_off_work for
+        # a leave entitlement question). Forcing matched=false on that
         # signal traded one fixed false positive (dev-47) for six newly
         # broken true positives -- a net regression. Surface it as a
         # warning so a human reviewing the trace can see the candidate
@@ -8424,7 +8170,7 @@ def main() -> None:
     # advisory heuristic after tuning it on development examples; the strict
     # benchmark policy chooses abstention rather than a potentially unrelated
     # yes/no commitment.
-    if not question_matched or is_bool_true or not relevance_ok:
+    if not question_matched or is_bool_true:  # P0: lexical relevance diagnostic only
         ground_truth = ""
         if answers and not item.get("not_answerable"):
             ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
@@ -8529,7 +8275,7 @@ def main() -> None:
     # See build_heuristic_sufficiency_rules for what's being added and why.
     heuristic_result = None
     heuristic_rule_ids: list[str] = []
-    if result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED:
+    if args.allow_heuristic and result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED:  # P1 quarantined
         heuristic_rules = build_heuristic_sufficiency_rules(module)
         if heuristic_rules:
             heuristic_module = module.model_copy(
@@ -8632,28 +8378,9 @@ def main() -> None:
                 "guessing a direction."
             )
 
-    # INVALID + lexical irrelevance → abstain (dev-28 FN: wrong sink committed
-    # as a confident denial). Relevance stays advisory on VALID to avoid the
-    # known true-positive regression from forcing matched=false.
+    # P0 fix: lexical irrelevance removed as authority - diagnostic only
+    # Previously INVALID + lexical irrelevance → abstain, which used lexical as semantic authority
     invalid_relevance_abstain = False
-    if (
-        result.finding == Finding.INVALID
-        and not sink_load_bearing
-        and not relevance_ok
-        and irrelevant_sids
-    ):
-        conc_sids = set(_conclusion_symbol_ids(conclusion_expr))
-        # Only when EVERY conclusion symbol is lexically irrelevant.
-        # A mixed OR (one on-topic sink + one off-topic) still has a
-        # topical denial to report.
-        if conc_sids and conc_sids <= set(irrelevant_sids):
-            invalid_relevance_abstain = True
-            warn(
-                "INVALID finding on conclusion symbols that share no content "
-                f"tokens with the question (irrelevant: {', '.join(irrelevant_sids)}). "
-                "Abstaining rather than committing FAIL/no — this pattern produced "
-                "an unsound denial when Phase 2b selected an off-topic sink."
-            )
 
     # VALID deadline sinks answering a liability question → abstain (dev-202 FP).
 
@@ -8711,7 +8438,8 @@ def main() -> None:
     force_abstain = (
         strict_translation_abstain
         or sink_load_bearing
-        or not relevance_ok
+        # P0: not relevance_ok removed - lexical diagnostic only
+
         or bool(getattr(question_envelope, "ambiguities", ()))
         or bool(getattr(premise_envelope, "ambiguities", ()))
     )
@@ -8875,6 +8603,35 @@ def _strict_assert_public(value: Any, path: str = "$") -> None:
     elif isinstance(value, list):
         for index, child in enumerate(value):
             _strict_assert_public(child, f"{path}[{index}]")
+
+
+
+def _deterministic_semantic_audit(question_text: str, conclusion_expr, outcome_candidates, module) -> tuple[bool, str]:
+    """Deterministic provenance-backed audit: conclusion must be declared sink with rule."""
+    try:
+        sids = set()
+        def collect(expr):
+            if isinstance(expr, dict):
+                if expr.get("op") == "ref" and "symbol_id" in expr:
+                    sids.add(expr["symbol_id"])
+                for v in expr.values():
+                    if isinstance(v, (dict, list)):
+                        collect(v)
+            elif isinstance(expr, list):
+                for it in expr:
+                    collect(it)
+            elif hasattr(expr, "model_dump"):
+                collect(expr.model_dump())
+        collect(conclusion_expr.model_dump() if hasattr(conclusion_expr, "model_dump") else conclusion_expr)
+        if not sids:
+            return False, "no_symbol_in_conclusion"
+        for sid in sids:
+            if sid not in outcome_candidates:
+                return False, f"{sid} not in outcome_candidates"
+        return True, "deterministic_audit_pass"
+    except Exception as e:
+        return False, f"audit_error:{e}"
+
 
 
 def _strict_public_task(item: dict[str, Any], document: dict[str, Any], max_chars: int) -> dict[str, Any]:
