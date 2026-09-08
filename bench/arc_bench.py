@@ -6363,8 +6363,8 @@ def _looks_like_deadline_or_timing_sink(sid: str) -> bool:
 def _question_asks_liability_not_deadline(question_text: str) -> bool:
     """True when the question is about whether an obligation exists, not when/how it is paid.
 
-    Confirmed live FP (dev-202): "Do I still have to pay my tax bill?" encoded
-    as deadline sinks entailed from a profit-band rule even at zero profits.
+    Confirmed live FP: liability-existence questions encoded as deadline/
+    timing sinks entailed from a profit-band rule even at zero liability.
     """
     q = f" {(question_text or '').lower()} "
     # If the question itself is about timing or payment mode, the deadline
@@ -6380,7 +6380,7 @@ def _question_asks_liability_not_deadline(question_text: str) -> bool:
     # in instalments?" (that would also contain "do i have to pay").
     liability_cues = (
         " still have to pay", " still need to pay", " do i still",
-        " still pay", " tax bill", " owe ", " liable",
+        " still pay", " owe ", " liable",
         " have to pay my", " need to pay my",
     )
     return any(c in q for c in liability_cues)
@@ -6404,10 +6404,10 @@ def _should_abstain_invalid_narrow_permission(
 ) -> bool:
     """Abstain when INVALID refutes a specialized permission the question did not ask.
 
-    Confirmed live FN (dev-169): "can i appeal the result of a review?" encoded
-    as may_appeal_to_ofqual_directly while a school-mediated appeal sink exists.
-    If the question itself names the specialist path (directly / ofqual / …),
-    INVALID is answering the asked question and must still be allowed to FAIL.
+    Confirmed live FN: a broad permission question encoded as a specialized
+    may_*_directly sink while a broader sibling permission remains. If the
+    question itself names the specialist path (e.g. "directly"), INVALID is
+    answering the asked question and must still be allowed to FAIL.
     """
     sids = _conclusion_symbol_ids(conclusion)
     if len(sids) != 1:
@@ -6415,7 +6415,7 @@ def _should_abstain_invalid_narrow_permission(
     sid = sids[0].lower()
     if not sid.startswith("may_"):
         return False
-    specializers = [tok for tok in ("directly", "ofqual") if tok in sid]
+    specializers = [tok for tok in ("directly",) if tok in sid]
     if not specializers:
         return False
     q = f" {(question_text or '').lower()} "
@@ -6425,7 +6425,7 @@ def _should_abstain_invalid_narrow_permission(
     cands = [c.lower() for c in (outcome_candidates or []) if c]
     if not cands:
         return False
-    drop = {"may", "directly", "direct", "to", "the", "a", "an", "ofqual"}
+    drop = {"may", "directly", "direct", "to", "the", "a", "an"}
     stem_parts = [p for p in sid.split("_") if p and p not in drop and len(p) >= 4]
     if not stem_parts:
         return False
@@ -6437,6 +6437,8 @@ def _should_abstain_invalid_narrow_permission(
         if any(p in c for p in stem_parts):
             return True
     return False
+
+
 
 
 def _is_tautology_true(expr: Any, _depth: int = 0) -> bool:
@@ -8653,7 +8655,7 @@ def main() -> None:
             )
 
     # INVALID on a narrow specialized may_* while sibling broader may_*
-    # candidates exist → abstain (dev-169 FN: ofqual-directly vs school path).
+    # candidates exist → abstain (broad question vs specialized may_*_directly).
     narrow_permission_abstain = False
     if result.finding == Finding.INVALID and not sink_load_bearing:
         if _should_abstain_invalid_narrow_permission(
@@ -8666,6 +8668,7 @@ def main() -> None:
                 "the vocabulary. Abstaining rather than FAIL/no — the broader "
                 "question may still be answerable via another path."
             )
+
 
     if heuristic_result is not None and heuristic_result.finding == Finding.VALID:
         heuristic_negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
