@@ -3,12 +3,25 @@ bench/arc_bench.py
 ==================
 ConditionalQA × PolicyProof — single-item terminal experiment runner.
 
+STRICT EVALUATION REVISION
+--------------------------
+This version is intentionally conservative. Its default CLI retains the
+PolicyProof formalization → scenario → question → solver flow, but uses only
+the complete source document; annotator spans and mutable evaluation vocabulary
+are refused. Prompt templates are example-free, question mapping uses complete
+candidate context plus a provenance-backed semantic audit, and any incomplete,
+ambiguous, or unsupported translation abstains. The optional sealed-adapter
+helper near the end is available for external isolation experiments.
+
+Gold labels remain for post-run reporting only.  An abstention is reported as
+an abstention for either gold label; it is never counted as a true negative.
+Non-binary ConditionalQA answers remain unscored rather than being inferred
+from a Boolean solver finding.
+
 Pipeline (no server, no database):
   1. Load one QA item from ConditionalQA dev/train split.
-  2. Build a NormalizedDocument from the source document (default) or,
-     if --evidence-source oracle-spans, from annotator evidence spans.
-     Oracle spans are gold evidence that support the answer — they leak
-     retrieval and must be opted into, never silent.
+  2. Build a NormalizedDocument from the complete source document. Annotator
+     evidence spans are evaluation labels and are rejected as model input.
   3. FORMALIZE (Phase 1)  — policy text → PolicyModule (Rules).
        Modes (CLI --formalize-mode):
          monolithic      — one LLM call on the whole evidence block, freeform
@@ -31,12 +44,8 @@ Evidence / leakage
 Default Phase 1 input is the **full source document**, not annotator
 `evidences`. Those spans are gold evidence that already locate the
 answer; using them silently turns ConditionalQA into an oracle-retrieval
-task. Restore the old behavior with:
-
-  --evidence-source oracle-spans
-
-`--vocab-learn` is refused on `--split dev` unless you also pass
-`--allow-eval-vocab-learn` (eval labels must not enter the lexicon).
+task. This revision rejects `oracle-spans` entirely. `--vocab-learn` is also
+refused on every split: evaluated runs must use a frozen vocabulary.
 
 Configuration
 -------------
@@ -91,9 +100,9 @@ Usage
   python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
       --evidence-source document
 
-  # Explicit oracle retrieval (annotator spans that support the answer):
+  # `oracle-spans` is intentionally rejected by this revision.
   python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
-      --evidence-source oracle-spans
+      --evidence-source document
 
 Install (Gemini path — no OpenAI, no CUDA):
   cd policyproof && pip install -e ".[gemini]"
@@ -102,10 +111,14 @@ Install (Gemini path — no OpenAI, no CUDA):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 import uuid
@@ -140,12 +153,19 @@ if str(_BENCH_DIR) not in sys.path:
 # ── constants ─────────────────────────────────────────────────────────────────
 SEPARATOR = "─" * 72
 DEFAULT_BASE = "./ConditionalQA-master/v1_0"
-MAX_CHARS_DEFAULT = 10_000
+# A source document must be evaluated in full.  This is a safety ceiling, not
+# a retrieval budget: a document above it causes an abstention/configuration
+# error rather than silently dropping its tail.
+MAX_CHARS_DEFAULT = 1_000_000
 INDENT = "  "
 DEFAULT_TRACE_DIR = "./bench/traces"
 EVIDENCE_SOURCE_DOCUMENT = "document"
 EVIDENCE_SOURCE_ORACLE_SPANS = "oracle-spans"
-EVIDENCE_SOURCE_CHOICES = (EVIDENCE_SOURCE_DOCUMENT, EVIDENCE_SOURCE_ORACLE_SPANS)
+# ConditionalQA's ``evidences`` are annotator-selected answer-supporting
+# spans.  They are not a retrieval result and therefore cannot be a valid
+# input to an end-to-end evaluation.  Keep the legacy name solely to produce a
+# clear configuration error below; do not make it a selectable mode.
+EVIDENCE_SOURCE_CHOICES = (EVIDENCE_SOURCE_DOCUMENT,)
 
 # Gold / eval fields that must never appear as keys in an LLM payload.
 _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
@@ -538,7 +558,7 @@ def render_declarations_card() -> str:
         "Always declare BOTH:",
         "  • condition symbols (inputs: consent, age, status, …)",
         "  • at least one outcome/action symbol (the permission or result the",
-        "    policy decides — e.g. may_change_surname, may_apply).",
+        "    policy decides — e.g. may_perform_action, may_use_alternative_path).",
         "A module with only condition symbols and no action symbol is incomplete.",
         "",
         "── SymbolDecl ──",
@@ -627,7 +647,7 @@ def render_rule_card() -> str:
         '  IF <antecedent> THEN <consequent>  →  {"op":"implies","antecedent":<Expr>,"consequent":<Expr>}',
         "",
         "OUTCOME SYMBOL (mandatory):",
-        "  The policy regulates some action or permission (e.g. may_change_surname,",
+        "  The policy regulates some action or permission (e.g. may_perform_action,",
         "  may_apply, discount_applies). You MUST:",
         "  1. Declare that action as a Bool SymbolDecl.",
         "  2. Use a ref to that symbol as the consequent of at least one rule.",
@@ -635,8 +655,8 @@ def render_rule_card() -> str:
         "  (e.g. NOT consent IMPLIES false). That names no governed action and the",
         "  pipeline cannot verify anything.",
         "  Prefer positive permission form:",
-        "    has_consent  →  may_change_surname",
-        "    NOT has_consent → may_apply_to_court   (when the text says so)",
+        "    condition_holds  →  may_perform_action",
+        "    NOT condition_holds → may_use_alternative_path   (when the text says so)",
     ])
 
 
@@ -699,121 +719,6 @@ def render_provenance_card() -> str:
     ])
 
 
-_POLICY_UNIT_WORKED_EXAMPLE = """\
-═══════════════════════════════════════════════════════════════
-COMPILED EXAMPLE — consent + alternative path
-═══════════════════════════════════════════════════════════════
-Source: "You need consent of everyone with parental responsibility
-before changing the child's surname. If you cannot get consent, you can
-ask the court to decide. Use form C2."
-
-Stage 1 segments → two normative clauses + one procedure.
-Stage 2 → OBLIGATION/CONDITION ("need…before"), ALTERNATIVE ("if you cannot"),
-          PROCEDURE ("use form C2").
-Stage 3 conditions → has_consent (Bool).
-Stage 4 actions  → may_change_surname (direct path), may_apply_to_court (alt).
-Stage 6 bind:
-  "need consent before change" → IF has_consent THEN may_change_surname
-                               AND IF NOT has_consent THEN NOT may_change_surname
-  "if cannot get consent, ask court" → IF NOT has_consent THEN may_apply_to_court
-  (necessity half is kept for the direct path; the alternative is a different action)
-Stage 7 → form C2 is unsupported_fragments, not a rule.
-
-Declarations:
-  has_consent : Bool                 ← input
-  may_change_surname : Bool          ← output (direct)
-  may_apply_to_court : Bool          ← output (alternative)
-
-Rules:
-  has_consent      → may_change_surname
-  NOT has_consent  → NOT may_change_surname
-  NOT has_consent  → may_apply_to_court
-
-WRONG (pipeline cannot use this):
-  NOT has_consent → false     ← bare bool consequent, no named action
-
-═══════════════════════════════════════════════════════════════
-WORKED EXAMPLE (full JSON)
-═══════════════════════════════════════════════════════════════
-Policy text: "Seniors (age over 65) may apply for a 40% discount.
-              If a discount applies, a $10 processing fee is charged."
-
-{
-  "schema_version": "0.2",
-  "proposal_id":  "<copy>",
-  "proposer_id":  "<copy>",
-  "document_id":  "<copy>",
-  "span_ids":     ["<copy>"],
-  "declarations": [
-    {
-      "kind": "symbol", "symbol_id": "age",
-      "name": "Age", "sort": {"kind": "Int"},
-      "bounds": {"minimum": "0", "maximum": "150"},
-      "description": "Applicant age in years.",
-      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 30}]
-    },
-    {
-      "kind": "symbol", "symbol_id": "is_senior",
-      "name": "Is senior", "sort": {"kind": "Bool"},
-      "description": "Whether the applicant qualifies as a senior (age > 65).",
-      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 30}]
-    },
-    {
-      "kind": "symbol", "symbol_id": "discount_applies",
-      "name": "Discount applies", "sort": {"kind": "Bool"},
-      "description": "Whether a discount is granted.",
-      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 50}]
-    },
-    {
-      "kind": "symbol", "symbol_id": "processing_fee",
-      "name": "Processing fee", "sort": {"kind": "Real"},
-      "description": "Flat fee charged when a discount applies.",
-      "provenance": [{"span_id": "<span_id>", "start": 51, "end": 110}]
-    }
-  ],
-  "rules": [
-    {
-      "rule_id": "r-001", "name": "Senior eligibility",
-      "guard": {"op": "bool", "bool_value": true},
-      "assertion": {
-        "op": "implies",
-        "antecedent": {"op": "gt", "left": {"op": "ref", "symbol_id": "age"},
-                                   "right": {"op": "int", "int_value": 65}},
-        "consequent": {"op": "ref", "symbol_id": "is_senior"}
-      },
-      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 30}]
-    },
-    {
-      "rule_id": "r-002", "name": "Senior discount",
-      "guard": {"op": "bool", "bool_value": true},
-      "assertion": {
-        "op": "implies",
-        "antecedent": {"op": "ref", "symbol_id": "is_senior"},
-        "consequent": {"op": "ref", "symbol_id": "discount_applies"}
-      },
-      "provenance": [{"span_id": "<span_id>", "start": 0, "end": 50}]
-    },
-    {
-      "rule_id": "r-003", "name": "Processing fee when discount applies",
-      "guard": {"op": "bool", "bool_value": true},
-      "assertion": {
-        "op": "implies",
-        "antecedent": {"op": "ref", "symbol_id": "discount_applies"},
-        "consequent": {
-          "op": "eq",
-          "left":  {"op": "ref", "symbol_id": "processing_fee"},
-          "right": {"op": "real", "real_value": {"numerator": 10, "denominator": 1}}
-        }
-      },
-      "provenance": [{"span_id": "<span_id>", "start": 51, "end": 110}]
-    }
-  ],
-  "ambiguities": [],
-  "unsupported_fragments": []
-}
-"""
-
-
 def build_policy_unit_prompt() -> str:
     """Formalize prompt: compilation-style reasoning pipeline + AST cards."""
     return "\n".join([
@@ -831,7 +736,7 @@ def build_policy_unit_prompt() -> str:
         "Split the policy text into atomic clauses. Prefer sentence boundaries, but",
         "also split on semicolons, numbered/bulleted items, and clear 'if/when/unless'",
         "boundaries so each clause is one idea.",
-        "CRITICAL - EXAMPLE LISTS: If you see 'for example:', 'such as:', 'including:', 'e.g.' followed by a list (often newline-separated), treat EACH list item as a separate atomic clause inheriting the same condition. Do NOT collapse into umbrella term. Example: 'need consent before important decisions, for example: changing the child's surname / putting up for adoption' -> emit TWO atoms: may_change_surname AND may_put_up_for_adoption, both requiring consent. Generic 'may_make_important_decisions' alone is WRONG and loses recall.",
+        "When source text gives an illustrative list under one condition, preserve each listed action rather than inventing an umbrella action.",
         "For each clause note approximate character offsets in the source span",
         "(0-based start/end) for later provenance.",
         "",
@@ -875,7 +780,7 @@ def build_policy_unit_prompt() -> str:
         "═══════════════════════════════════════════════════════════════",
         "From PERMISSION / OBLIGATION / PROHIBITION clauses, identify what the",
         "policy decides or controls — the action, status, or entitlement:",
-        "  e.g. may_change_surname, must_notify, benefit_payable, application_accepted.",
+        "  e.g. may_perform_action, must_notify, benefit_payable, application_accepted.",
         "Each such action becomes a Bool symbol (unless the text clearly assigns a",
         "numeric result). These symbols are OUTPUTS — they must appear as rule",
         "consequents (or the thing equated in the consequent).",
@@ -1002,7 +907,10 @@ def build_policy_unit_prompt() -> str:
         "",
         render_unsupported_fragment_card(),
         "",
-        _POLICY_UNIT_WORKED_EXAMPLE.rstrip(),
+        # Do not include a policy worked example here.  Concrete examples can
+        # encode a benchmark item's answer mapping and turn the prompt into a
+        # hidden lookup table.  The generated schema cards above are enough to
+        # specify the formal language without teaching a task-specific rule.
         "",
         "Return ONLY the JSON object — no prose, no markdown fences, no stage notes.",
     ])
@@ -1018,6 +926,26 @@ def build_premise_prompt(*, has_groups: bool = True) -> str:
     any call site that doesn't pass it keeps the original, fully-inclusive
     behavior.
     """
+    # Deliberately example-free: observed benchmark phrasings and handwritten
+    # reverse mappings do not belong in a general scenario compiler prompt.
+    return "\n".join([
+        "You are a conservative scenario compiler.",
+        "Translate only facts explicitly stated in SCENARIO into INPUT policy_vocabulary.",
+        "A lexical match, intent, relationship, request, or plausible inference is",
+        "not an explicit fact. Leave it out and record it in unsupported_fragments.",
+        "Never assert an outcome/permission symbol unless the scenario itself",
+        "explicitly states that outcome/permission already holds or is denied.",
+        "Do not invent symbols, conditions, negations, or implicit opposites.",
+        "Return only this JSON object, copying identity fields from INPUT:",
+        '{"schema_version":"0.2","translator_id":"<copy>",',
+        '"policy_model_id":"<copy>","policy_semantic_hash":"<copy>",',
+        '"premise":<Expr>,"group_instantiations":[],"ambiguities":[],',
+        '"unsupported_fragments":[]}',
+        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>",
+                               context="claim", include_quantifiers=has_groups),
+        render_unsupported_fragment_card(include_quantifiers=has_groups),
+    ])
+
     stage_4b: list[str] = []
     if has_groups:
         stage_4b = [
@@ -1114,21 +1042,20 @@ def build_premise_prompt(*, has_groups: bool = True) -> str:
         "",
         "HARD CONSTRAINTS",
         "  • Assert only what the scenario EXPLICITLY establishes.",
-        "  • \"I want to change the surname\" does NOT establish has_consent,",
-        "    may_change_surname, or may_apply_to_court.",
+        "  • A statement of intent does not establish a condition, outcome, or permission.",
         "  • Unknown / unmentioned symbols stay out of the premise entirely.",
-        "  • MAPPING HINT: private housing means NOT in_supported.",
+        "  • Do not infer an unstated complement or antonym as a negative fact.",
         "  • Silently normalize / ignore minor grammatical noise in the",
         "    scenario text (typos, subject-verb agreement slips like",
         "    \"am been\" for \"have been\"). Do not refuse or leave the",
         "    premise empty solely because of minor grammar errors.",
         "",
         "WRONG:",
-        '  scenario: \"I am a guardian. I want to change his surname.\"',
-        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"has_consent\"}   ← hallucinated',
+        '  scenario: \"I intend to take an action.\"',
+        '  premise:  {\"op\":\"ref\",\"symbol_id\":\"condition_holds\"}   ← hallucinated',
         "",
         "CORRECT:",
-        '  scenario: \"I am a guardian. I want to change his surname.\"',
+        '  scenario: \"I intend to take an action.\"',
         '  premise:  {\"op\":\"bool\",\"bool_value\":true}',
         "  unsupported_fragments: identity + intent text",
         "",
@@ -1222,6 +1149,32 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
     always shown. Defaults to True so any call site that doesn't pass it
     keeps the original, fully-inclusive behavior.
     """
+    # Deliberately example-free.  Benchmark examples in this prompt previously
+    # taught a concrete question→symbol mapping and contaminated Phase 2.
+    return "\n".join([
+        "You are a conservative question compiler.",
+        "Map QUESTION to exactly one supported proposition over INPUT policy_vocabulary.",
+        "INPUT includes outcome_candidates and their provenance-backed rules.",
+        "Select a candidate only when its cited rule asserts the same action or status",
+        "asked by the question. Symbol spelling, token overlap, and a plausible",
+        "outcome are not evidence of semantic equivalence.",
+        "If a one-to-one semantic mapping is not explicit in the supplied rules,",
+        "set matched=false and add an unsupported_fragments entry. Do not guess.",
+        "Never use scenario facts in the conclusion. Never invent a symbol.",
+        "If multiple rules independently assert the same asked outcome, an OR is",
+        "permitted; otherwise select one ref. Do not select candidates merely",
+        "because they are related to the topic.",
+        "Return only this JSON object, copying identity fields from INPUT:",
+        '{"schema_version":"0.2","translator_id":"<copy>",',
+        '"policy_model_id":"<copy>","policy_semantic_hash":"<copy>",',
+        '"question_kind":"YES_NO_PERMISSION|YES_NO_OBLIGATION|YES_NO_FACT|OTHER",',
+        '"matched":true,"conclusion":<Expr>,"ambiguities":[],',
+        '"unsupported_fragments":[]}',
+        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>",
+                               context="claim", include_quantifiers=has_groups),
+        render_unsupported_fragment_card(include_quantifiers=has_groups),
+    ])
+
     group_match_bullet: list[str] = []
     if has_groups:
         group_match_bullet = [
@@ -1273,9 +1226,8 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "  • OTHER              — not expressible as a single Bool/value target",
         "",
         "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
-        "Name what a YES answer would affirm (e.g. changing the surname, applying",
-        "to the court, receiving a discount). Strip polarity words (can/must) to",
-        "get the underlying action or status.",
+        "Name the action or status a YES answer would affirm without adding",
+        "unstated conditions, alternatives, or inferred outcomes.",
         "",
         "STAGE 3 — MAP TO VOCABULARY SYMBOLS",
         "Match that action/status to symbol_ids in policy_vocabulary /",
@@ -1308,17 +1260,8 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "unless the question itself is literally asking whether that fact holds.",
         "Conditions belong in the premise (scenario compiler), not here.",
         "",
-        "EXAMPLES",
-        'Q: \"Can I apply to change his surname to mine?\"',
-        "   candidates: may_change_surname, may_apply_to_court",
-        "   → conclusion: may_change_surname OR may_apply_to_court",
-        "   (YES means some path to the name-change goal is open)",
-        "",
-        'Q: \"May I change the child\'s surname if everyone has consented?\"',
-        "   → conclusion: may_change_surname",
-        "   (the \"if consented\" clause is scenario/condition, not part of",
-        "    the conclusion symbol — but if it appears only in the question",
-        "    text as a hypothetical, still target the permission asked about)",
+        "No worked natural-language examples are included here. Map only from",
+        "the present INPUT vocabulary and provenance-backed rules.",
         "",
         'Q: \"Must I notify the authority?\"',
         "   → conclusion: must_notify   (if that symbol exists)",
@@ -1588,9 +1531,9 @@ def resolve_evidence_source(
     ``document`` (default, leak-free): full source document only. Never
     falls back to annotator spans — that would reintroduce oracle retrieval.
 
-    ``oracle-spans``: annotator ``evidences`` that support the gold answer.
-    Falls back to the document only when the item has no spans, and then
-    ``oracle_evidence`` is False.
+    ``oracle-spans`` was accepted by older versions but is now rejected.  A
+    prominently labelled oracle run still contaminates aggregate metrics and
+    makes it too easy for callers to mix incomparable numbers.
     """
     source = (evidence_source or EVIDENCE_SOURCE_DOCUMENT).strip().lower()
     if source not in EVIDENCE_SOURCE_CHOICES:
@@ -1598,25 +1541,25 @@ def resolve_evidence_source(
             f"unknown --evidence-source {evidence_source!r}; "
             f"expected one of {EVIDENCE_SOURCE_CHOICES}"
         )
-    span_text = "\n".join(
-        strip_html(ev) for ev in (evidences or []) if strip_html(str(ev))
-    ).strip()
+    # Do not even derive a candidate string from ``evidences`` here.  Keeping
+    # oracle spans out of this path avoids accidental trace/log exposure and
+    # makes the document-only contract locally obvious.
     doc_text = (document_text or "").strip()
-    cap = max(int(max_chars), 0)
+    cap = int(max_chars)
+    if cap <= 0:
+        raise BenchConfigError("--max-chars must be positive; partial/empty evidence is not evaluated")
     if source == EVIDENCE_SOURCE_ORACLE_SPANS:
-        if span_text:
-            return (
-                span_text[:cap],
-                "oracle annotator spans (gold evidence)",
-                True,
-            )
-        return (
-            doc_text[:cap],
-            "full source document (no annotator spans on item)",
-            False,
+        raise BenchConfigError(
+            "oracle annotator spans are evaluation labels, not retrieval input; "
+            "this runner accepts only --evidence-source document"
         )
     if doc_text:
-        return doc_text[:cap], "full source document (no gold spans)", False
+        if len(doc_text) > cap:
+            raise BenchConfigError(
+                f"source document is {len(doc_text)} characters, above --max-chars={cap}; "
+                "refusing to score a truncated document"
+            )
+        return doc_text, "full source document (no gold spans)", False
     return "", "full source document missing", False
 
 
@@ -1626,12 +1569,17 @@ def vocab_learn_block_reason(
     split: str,
     allow_eval_vocab_learn: bool,
 ) -> str | None:
-    """Return an error message if eval-set lexicon growth would leak, else None."""
-    if vocab_learn and split == "dev" and not allow_eval_vocab_learn:
+    """Disallow benchmark-time vocabulary mutation on every split.
+
+    The former dev-only block missed the larger reproducibility problem: a
+    mutable ontology lets the outcome of one run change the inputs of a later
+    one.  A vocabulary can be trained and versioned outside this harness, but
+    this evaluator must consume a frozen file.
+    """
+    if vocab_learn:
         return (
-            "--vocab-learn on --split dev writes eval-item labels into the "
-            "lexicon (train/test leakage). Use --split train, or pass "
-            "--allow-eval-vocab-learn to override."
+            "--vocab-learn is disabled: benchmark runs must use a frozen "
+            "vocabulary and may not mutate it from any evaluated item."
         )
     return None
 
@@ -2618,6 +2566,17 @@ def build_premise_atom_prompt() -> str:
     for every provider, whenever it does.
     """
     return "\n".join([
+        "You are a conservative scenario compiler.",
+        "Select only explicit scenario facts from INPUT policy_vocabulary.",
+        "Do not infer permissions, outcomes, negation, or facts from intent,",
+        "relationships, requests, or lexical similarity. Mark all uncertain text",
+        "unsupported rather than selecting a symbol.",
+        "Return only the required top-level JSON fields: schema_version,",
+        "translator_id, policy_model_id, policy_semantic_hash, facts,",
+        "ambiguities, unsupported_fragments.",
+    ])
+
+    return "\n".join([
         "You are a scenario compiler. You extract FACTS from a natural-language",
         "scenario against an existing policy vocabulary. A separate, deterministic",
         "step turns your facts into a formula — you never write logic yourself.",
@@ -2647,8 +2606,7 @@ def build_premise_atom_prompt() -> str:
         "",
         "HARD CONSTRAINTS",
         "  • Assert only what the scenario EXPLICITLY establishes.",
-        "  • \"I want to change the surname\" does NOT establish has_consent,",
-        "    may_change_surname, or may_apply_to_court.",
+        "  • A statement of intent does not establish a condition, outcome, or permission.",
         "  • Never use outcome / permission sinks (may_*, must_*) as facts in",
         "    either polarity unless the scenario explicitly states that the",
         "    permission already holds (positive) or has been denied/does not",
@@ -2708,6 +2666,17 @@ def build_question_atom_prompt() -> str:
     whenever it does.
     """
     return "\n".join([
+        "You are a conservative question compiler.",
+        "Select an outcome candidate only when the supplied rule provenance",
+        "explicitly asserts the same action or status asked in QUESTION.",
+        "Token overlap and topical relation are not semantic proof. If uncertain,",
+        "select none and record the question as unsupported.",
+        "Return only the required top-level JSON fields: schema_version,",
+        "translator_id, policy_model_id, policy_semantic_hash, question_kind,",
+        "matched_outcome_candidates, ambiguities, unsupported_fragments.",
+    ])
+
+    return "\n".join([
         "You are a question compiler. You decide which outcome_candidates a",
         "natural-language question is asking about. A separate, deterministic",
         "step turns your selection into a formula — you never write logic",
@@ -2732,9 +2701,8 @@ def build_question_atom_prompt() -> str:
         "  • OTHER              — not expressible as a single Bool/value target",
         "",
         "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
-        "Name what a YES answer would affirm (e.g. changing the surname, applying",
-        "to the court, receiving a discount). Strip polarity words (can/must) to",
-        "get the underlying action or status.",
+        "Name the action or status a YES answer would affirm without adding",
+        "unstated conditions, alternatives, or inferred outcomes.",
         "",
         "STAGE 3 — SELECT MATCHING CANDIDATES",
         "Select every outcome_candidate whose RULE asserts that same underlying",
@@ -3271,10 +3239,10 @@ def _filter_vocabulary_for_text(
 
     Not called at all for scenario encoding (_raw_translate_scenario uses
     the unfiltered vocab directly -- token-overlap filtering has a real
-    blind spot for antonym-shaped implicit facts like "private housing"
-    for NOT in_supported_sheltered_or_temp_housing, which share no tokens
-    with the symbol they should match, and scenario vocab lists are small
-    enough that skipping filtering there doesn't cost much prompt budget).
+    blind spot for antonym-shaped implicit facts, which can share no tokens
+    with a corresponding negated symbol. Scenario vocabularies are normally
+    small enough that skipping filtering there does not increase prompt size
+    materially).
     Still used for question encoding, where the candidate list is usually
     much larger and precision matters more than recall on this heuristic.
     """
@@ -3330,10 +3298,10 @@ def _wrap_non_dict_phase2_response(raw: Any) -> dict[str, Any]:
 def _cap_outcome_candidate_rules(
     rules_by_candidate: dict[str, list[str]],
     *,
-    max_candidates: int = 24,  # FIX Prompt 3/4: was 12, dropped surname candidate in dev-2
+    max_candidates: int = 24,
     question_text: str = "",
 ) -> dict[str, list[str]]:
-    """Bound candidate *count* (rules-per-candidate already capped at 3).
+    """Return the complete candidate context without semantic pruning.
 
     `infer_outcome_symbols` returns candidates in module declaration order,
     which has no relationship to relevance for the current question -- for
@@ -3347,30 +3315,13 @@ def _cap_outcome_candidate_rules(
     truncation when no question text is given or nothing overlaps at all --
     never raise, never drop everything.
     """
-    if len(rules_by_candidate) <= max_candidates:
-        return rules_by_candidate
-
-    items = list(rules_by_candidate.items())
-    q_toks = _expand_question_tokens(question_text) if question_text else frozenset()
-    if not q_toks:
-        return dict(items[:max_candidates])
-
-    def _overlap(entry: tuple[str, list[str]]) -> int:
-        sid, rule_lines = entry
-        toks = set(_symbol_tokens(sid))
-        for line in rule_lines:
-            toks |= _label_tokens(line)
-        return len(q_toks & toks)
-
-    scored = [(_overlap(entry), idx, entry) for idx, entry in enumerate(items)]
-    # Highest overlap first; original declaration order as tiebreaker so
-    # candidates with equal (including zero) relevance don't get reshuffled.
-    scored.sort(key=lambda t: (-t[0], t[1]))
-    if scored[0][0] == 0:
-        # Nothing overlaps the question at all -- relevance ranking would be
-        # noise, not signal. Fall back to plain positional truncation.
-        return dict(items[:max_candidates])
-    return dict(entry for _, _, entry in scored[:max_candidates])
+    # Candidate filtering is itself a question-answering decision.  A lexical
+    # gate can delete the correct candidate before the question compiler sees
+    # it, so it creates unobservable false negatives and benchmark-specific
+    # selection bias. Prompt-size pressure is not a justification for changing
+    # the candidate set: callers must abstain or use a separately evaluated
+    # retrieval component.
+    return rules_by_candidate
 
 
 def build_phase2_repair_prompt(*, kind: str) -> str:
@@ -3903,6 +3854,13 @@ def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
     page), just narrower than "no other information exists for this
     symbol at all," which was too strict to fire on the common case.
     """
+    # A necessary condition is not evidence that it is sufficient.  Earlier
+    # benchmark runs exposed this optional guessed direction as
+    # PASS_HEURISTIC; even with a label, such a result is an unsupported
+    # affirmative answer.  Keep this function as a compatibility no-op for
+    # callers/imports, but never synthesize a rule from missing information.
+    return []
+
     from app.dsl.ast import Expr, Rule  # noqa: PLC0415
 
     # Group every rule by which symbol(s) it governs as a consequent.
@@ -4792,8 +4750,8 @@ def _match_label_to_concept(
     """Map label → symbol_id.
 
     Only uses the *learned/loaded ontology* (exact + soft substring on listed
-    labels). Does **not** apply domain keyword heuristics (no surname→X, no
-    court→Y). Unknown labels get a deterministic slug from the text itself.
+    labels). Does **not** apply domain keyword heuristics. Unknown labels get
+    a deterministic slug from the text itself.
     """
     key = re.sub(r"\s+", " ", (label or "").lower().strip())
     key = key.replace("'", "'").replace("'", "'")
@@ -6350,64 +6308,16 @@ def _conclusion_symbol_ids(conclusion: Any) -> list[str]:
     return out
 
 
-def _looks_like_deadline_or_timing_sink(sid: str) -> bool:
-    s = (sid or "").lower()
-    timing_markers = (
-        "by_9_months", "by_nine_months", "9_months", "nine_months",
-        "instalment", "installment", "deadline", "months_and_1_day",
-        "months_and_one_day", "pay_by_", "must_pay_by",
-    )
-    return any(m in s for m in timing_markers)
-
-
-def _question_asks_liability_not_deadline(question_text: str) -> bool:
-    """True when the question is about whether an obligation exists, not when/how it is paid.
-
-    Confirmed live FP: liability-existence questions encoded as deadline/
-    timing sinks entailed from a profit-band rule even at zero liability.
-    """
-    q = f" {(question_text or '').lower()} "
-    # If the question itself is about timing or payment mode, the deadline
-    # sink IS the asked proposition — do not abstain.
-    payment_mode_or_when_cues = (
-        " when do i", " when must", " what is the deadline", " by when",
-        " how long", " deadline", " instalment", " installment",
-        " pay in instal", " pay in install", " how do i pay",
-    )
-    if any(c in q for c in payment_mode_or_when_cues):
-        return False
-    # Existence of a bill / remaining liability — not mere "do I have to pay
-    # in instalments?" (that would also contain "do i have to pay").
-    liability_cues = (
-        " still have to pay", " still need to pay", " do i still",
-        " still pay", " owe ", " liable",
-        " have to pay my", " need to pay my",
-    )
-    return any(c in q for c in liability_cues)
-
-
-def _should_abstain_deadline_liability_mismatch(
-    question_text: str, conclusion: Any,
-) -> bool:
-    sids = _conclusion_symbol_ids(conclusion)
-    if not sids:
-        return False
-    if not all(_looks_like_deadline_or_timing_sink(s) for s in sids):
-        return False
-    return _question_asks_liability_not_deadline(question_text)
 
 
 def _should_abstain_invalid_narrow_permission(
-    question_text: str,
     conclusion: Any,
     outcome_candidates: list[str] | None,
 ) -> bool:
-    """Abstain when INVALID refutes a specialized permission the question did not ask.
+    """INVALID on a specialized may_*_directly while a broader sibling may_* exists.
 
-    Confirmed live FN: a broad permission question encoded as a specialized
-    may_*_directly sink while a broader sibling permission remains. If the
-    question itself names the specialist path (e.g. "directly"), INVALID is
-    answering the asked question and must still be allowed to FAIL.
+    Purely structural: conclusion shape + outcome vocabulary only. Does not
+    inspect question text (which would encode evaluation-set phrasing).
     """
     sids = _conclusion_symbol_ids(conclusion)
     if len(sids) != 1:
@@ -6415,12 +6325,7 @@ def _should_abstain_invalid_narrow_permission(
     sid = sids[0].lower()
     if not sid.startswith("may_"):
         return False
-    specializers = [tok for tok in ("directly",) if tok in sid]
-    if not specializers:
-        return False
-    q = f" {(question_text or '').lower()} "
-    # Question already targets the narrow path → keep the INVALID denial.
-    if all(tok in q for tok in specializers):
+    if "directly" not in sid:
         return False
     cands = [c.lower() for c in (outcome_candidates or []) if c]
     if not cands:
@@ -6936,12 +6841,8 @@ def _raw_translate_scenario(
 
     full_vocab = policy_vocabulary(module)
     # Scenario encoding uses the FULL vocabulary, never filtered -- see
-    # _filter_vocabulary_for_text's docstring for why (token-overlap
-    # filtering has a real blind spot for antonym-shaped implicit facts
-    # like "private housing" for NOT in_supported_sheltered_or_temp_housing,
-    # confirmed live, dev-19 trace). Scenario vocab lists are small enough
-    # that this doesn't cost much prompt budget; question encoding still
-    # filters below, where the candidate list is usually much larger.
+    # _filter_vocabulary_for_text's docstring for why. No phase may use
+    # lexical filtering to delete semantic candidates before translation.
     filtered_vocab = full_vocab
     has_groups = bool(filtered_vocab.get("groups"))
 
@@ -6953,7 +6854,10 @@ def _raw_translate_scenario(
         "policy_vocabulary":     filtered_vocab,
     }
 
-    if _LLM_PROVIDER_NAME == "ollama" and not has_groups:
+    # The atom shortcut cannot carry the required semantic audit, so the
+    # benchmark always uses the full envelope path regardless of provider.
+    use_atom_shortcut = False
+    if use_atom_shortcut and _LLM_PROVIDER_NAME == "ollama" and not has_groups:
         # See the "Phase 2 CAR-atom path" comment above _resolve_atom_symbol_id
         # for why: this item has no groups, so its premise is guaranteed to
         # reduce to the flat bool-true/ref-or-not/and(args) shape
@@ -7033,8 +6937,13 @@ def _raw_translate_scenario(
         )
     content = json.dumps(raw_dict, ensure_ascii=False)
 
+    class _ScenarioSemanticAudit(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        supported: bool
+        reason: str
+
     def _finalize(envelope: Any) -> Any:
-        return _finalize_premise_envelope(
+        finalized = _finalize_premise_envelope(
             envelope,
             scenario_text=scenario_text,
             vocab=filtered_vocab,
@@ -7045,6 +6954,41 @@ def _raw_translate_scenario(
             call_counter=call_counter,
             replay_dir=replay_dir,
         )
+        audit_payload = {
+            "scenario": scenario_text,
+            "candidate_premise": finalized.premise.model_dump(),
+            "policy_vocabulary": filtered_vocab,
+        }
+        audit_prompt = "\n".join([
+            "You are a strict scenario-grounding auditor.",
+            "Decide whether candidate_premise contains only facts explicitly",
+            "stated in scenario using the supplied policy_vocabulary.",
+            "Do not accept lexical similarity, intent, relationship, request,",
+            "plausible inference, or an unstated complement as support.",
+            "If any asserted fact is unsupported or mapping is ambiguous, set",
+            "supported=false. Return only {\"supported\":true|false,\"reason\":\"...\"}.",
+        ])
+        try:
+            audit_content = _raw_call(
+                raw_client, model=model, system_prompt=audit_prompt,
+                user_payload=audit_payload, timeout=timeout,
+                trace_label="scenario_semantic_audit", run_dir=run_dir,
+                call_counter=call_counter, replay_dir=replay_dir,
+                response_schema=_ScenarioSemanticAudit,
+            )
+            audit = _ScenarioSemanticAudit.model_validate_json(audit_content)
+        except Exception as exc:
+            audit = _ScenarioSemanticAudit(
+                supported=False, reason=f"semantic audit unavailable: {type(exc).__name__}",
+            )
+        if audit.supported:
+            return finalized
+        return finalized.model_copy(update={
+            "unsupported_fragments": [*finalized.unsupported_fragments, {
+                "text": scenario_text,
+                "reason": f"scenario-grounding audit abstained: {audit.reason}",
+            }],
+        })
 
     try:
         return _finalize(_BenchPremiseEnvelope.model_validate_json(content))
@@ -7264,12 +7208,12 @@ def _raw_encode_question(
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
     full_vocab = policy_vocabulary(module)
-    filtered_vocab = _filter_vocabulary_for_text(full_vocab, question_text)
-    has_groups = bool(filtered_vocab.get("groups"))
-    rules_ctx = _cap_outcome_candidate_rules(
-        outcome_candidate_context(module, outcome_candidates),
-        question_text=question_text,
-    )
+    # Do not condition the vocabulary or outcome-rule context on question
+    # tokens before the model makes its mapping. That would be a hidden,
+    # unvalidated semantic classifier in the benchmark harness.
+    filtered_vocab = full_vocab
+    has_groups = bool(full_vocab.get("groups"))
+    rules_ctx = outcome_candidate_context(module, outcome_candidates)
 
     user_payload = {
         "translator_id":        translator_id,
@@ -7281,7 +7225,9 @@ def _raw_encode_question(
         "policy_vocabulary":     filtered_vocab,
     }
 
-    if _LLM_PROVIDER_NAME == "ollama" and not has_groups:
+    # Keep provider behavior uniform: the shortcut lacks semantic-link audit.
+    use_atom_shortcut = False
+    if use_atom_shortcut and _LLM_PROVIDER_NAME == "ollama" and not has_groups:
         # See the "Phase 2 CAR-atom path" comment above _resolve_atom_symbol_id
         # for why: with no groups this item's conclusion is guaranteed to
         # reduce to the flat bool-false/ref/or(args) shape
@@ -7315,6 +7261,76 @@ def _raw_encode_question(
             response_schema=_BenchQuestionEnvelope,
         )
 
+    class _QuestionSemanticAudit(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        supported: bool
+        reason: str
+
+    def _require_semantic_link(envelope: Any) -> Any:
+        """Attach an abstention fragment unless rule provenance supports mapping."""
+        # This is a deterministic provenance gate, separate from the LLM
+        # audit below. A conclusion with no referenced outcome, or one whose
+        # referenced outcome has no governing source rule in the context the
+        # compiler saw, cannot be a supported answer target. In particular it
+        # prevents a solver proof of a bare condition/fallback expression from
+        # becoming a yes/no answer to a policy-outcome question.
+        conclusion_ids = _collect_symbol_ids(envelope.conclusion)
+        missing_rule_context = sorted(
+            symbol_id for symbol_id in conclusion_ids
+            if not rules_ctx.get(symbol_id)
+        )
+        if not conclusion_ids or missing_rule_context:
+            detail = (
+                "no outcome symbol in conclusion"
+                if not conclusion_ids
+                else "no governing rule context for: " + ", ".join(missing_rule_context)
+            )
+            return envelope.model_copy(update={
+                "matched": False,
+                "unsupported_fragments": [*envelope.unsupported_fragments, {
+                    "text": question_text,
+                    "reason": f"provenance gate abstained: {detail}",
+                }],
+            })
+        audit_payload = {
+            "question": question_text,
+            "candidate_conclusion": envelope.conclusion.model_dump(),
+            "outcome_candidates": outcome_candidates,
+            "outcome_candidate_rules": rules_ctx,
+        }
+        audit_prompt = "\n".join([
+            "You are a strict semantic-link auditor.",
+            "Decide whether candidate_conclusion expresses exactly the claim",
+            "asked in question, and whether every referenced outcome candidate",
+            "has governing source rules in outcome_candidate_rules.",
+            "Do not infer equivalence from topical similarity, token overlap,",
+            "or a plausible policy result. If mapping is incomplete, broad,",
+            "narrow, ambiguous, or unsupported, set supported=false.",
+            'Return only {"supported": true|false, "reason": "..."}.',
+        ])
+        try:
+            content = _raw_call(
+                raw_client, model=model, system_prompt=audit_prompt,
+                user_payload=audit_payload, timeout=timeout,
+                trace_label="question_semantic_audit", run_dir=run_dir,
+                call_counter=call_counter, replay_dir=replay_dir,
+                response_schema=_QuestionSemanticAudit,
+            )
+            audit = _QuestionSemanticAudit.model_validate_json(content)
+        except Exception as exc:
+            audit = _QuestionSemanticAudit(
+                supported=False, reason=f"semantic audit unavailable: {type(exc).__name__}",
+            )
+        if audit.supported:
+            return envelope
+        return envelope.model_copy(update={
+            "matched": False,
+            "unsupported_fragments": [*envelope.unsupported_fragments, {
+                "text": question_text,
+                "reason": f"semantic-link audit abstained: {audit.reason}",
+            }],
+        })
+
     try:
         content = _once()
     except (TimeoutError, OSError, ConnectionError) as exc:
@@ -7339,7 +7355,7 @@ def _raw_encode_question(
     content = json.dumps(raw_dict, ensure_ascii=False)
 
     try:
-        return _BenchQuestionEnvelope.model_validate_json(content)
+        return _require_semantic_link(_BenchQuestionEnvelope.model_validate_json(content))
     except ValidationError as first_exc:
         err("Question encoding failed schema validation:")
         for e in first_exc.errors():
@@ -7377,9 +7393,9 @@ def _raw_encode_question(
                     repair_dict[k] = raw_dict.get(k) or user_payload.get(k)
             _normalize_raw(repair_dict)
             repair_dict = _coerce_phase2_envelope(repair_dict, kind="question")
-            return _BenchQuestionEnvelope.model_validate_json(
+            return _require_semantic_link(_BenchQuestionEnvelope.model_validate_json(
                 json.dumps(repair_dict, ensure_ascii=False)
-            )
+            ))
         except Exception as repair_exc:
             err(f"Question repair also failed: {repair_exc}")
             raise first_exc from repair_exc
@@ -7518,8 +7534,8 @@ def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[st
       FAIL (no)  + no       → True negative
       FAIL (no)  + yes      → False negative  (soundness violation — an
                                active wrong commitment, not a safe abstain)
-      DEFERRED   + yes      → False negative  (costs recall, not soundness)
-      DEFERRED   + no       → True negative
+      DEFERRED   + yes/no   → Abstention (reported separately; not a correct
+                               negative and not part of committed accuracy)
 
     Returns (label, ansi_color) or None if ground_truth isn't plain yes/no.
     """
@@ -7531,16 +7547,8 @@ def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[st
         ("PASS", "no"):      ("FALSE POSITIVE — incorrect approval (unsound!)", "31"),
         ("FAIL", "no"):      ("TRUE NEGATIVE — correct denial", "32"),
         ("FAIL", "yes"):     ("FALSE NEGATIVE — incorrect denial (unsound!)", "31"),
-        ("DEFERRED", "yes"): ("FALSE NEGATIVE — abstained, not unsound (costs recall)", "33"),
-        ("DEFERRED", "no"):  ("TRUE NEGATIVE — correctly deferred", "32"),
-        # Heuristic tier (Option 3): scored SEPARATELY from plain PASS so the
-        # heuristic's own accuracy is visible rather than folded into the
-        # sound-verification accuracy number. A heuristic false positive is
-        # still a soundness violation -- it's just one this session's fixes
-        # deliberately chose to allow, clearly labeled, in exchange for
-        # recall on "must:"-only rule sets. See build_heuristic_sufficiency_rules.
-        ("PASS_HEURISTIC", "yes"): ("TRUE POSITIVE (heuristic) — correct, but relied on an unverified completeness assumption", "36"),
-        ("PASS_HEURISTIC", "no"):  ("FALSE POSITIVE (heuristic) — incorrect approval (unsound; the completeness assumption was wrong)", "31"),
+        ("DEFERRED", "yes"): ("ABSTENTION — no committed answer (excluded from committed accuracy)", "33"),
+        ("DEFERRED", "no"):  ("ABSTENTION — no committed answer (excluded from committed accuracy)", "33"),
     }
     return table.get((verdict_str, gt))
 
@@ -7687,16 +7695,14 @@ def main() -> None:
     parser.add_argument("--answer-index", type=int, default=0,
                         help="Which answer branch to use for multi-answer items (default: 0)")
     parser.add_argument("--max-chars", type=int, default=MAX_CHARS_DEFAULT,
-                        help="Max characters of source document sent to LLM")
+                        help="Safety ceiling for the complete source document; oversized documents are refused, never truncated")
     parser.add_argument(
         "--evidence-source",
         choices=list(EVIDENCE_SOURCE_CHOICES),
         default=EVIDENCE_SOURCE_DOCUMENT,
         help=(
-            "Phase 1 policy text. 'document' (default) uses the full source "
-            "document — no annotator gold spans. 'oracle-spans' uses ConditionalQA "
-            "evidences (annotator spans that support the answer); this is oracle "
-            "retrieval and is tagged oracle_evidence=true in logs."
+            "Phase 1 policy text. Only 'document' is accepted: the complete "
+            "source document, with no annotator gold spans."
         ),
     )
     parser.add_argument("--solver-timeout-ms", type=int, default=3_000,
@@ -7793,20 +7799,16 @@ def main() -> None:
         "--vocab-learn",
         action="store_true",
         help=(
-            "After preprocess formalization, append this run's label→symbol_id "
-            "mappings into policy_vocab.json (lazy lexicon growth). Monotonic: "
-            "never deletes; creates concepts for novel ids. Opt-in so default "
-            "runs stay reproducible. Refused on --split dev unless "
-            "--allow-eval-vocab-learn is also set (eval labels must not enter "
-            "the lexicon)."
+            "Deprecated and refused. Evaluation runs require a frozen vocabulary; "
+            "this option is retained only to give old invocations a clear error."
         ),
     )
     parser.add_argument(
         "--allow-eval-vocab-learn",
         action="store_true",
         help=(
-            "Permit --vocab-learn on --split dev. Off by default because growing "
-            "the lexicon from eval items is train/test leakage."
+            "Deprecated compatibility flag. It cannot override the frozen-"
+            "vocabulary requirement."
         ),
     )
     parser.add_argument(
@@ -8101,6 +8103,10 @@ def main() -> None:
 
     errors   = [d for d in diagnostics if d.severity == DiagnosticSeverity.ERROR]
     warnings = [d for d in diagnostics if d.severity == DiagnosticSeverity.WARNING]
+    # This runner is deliberately selective: a warning means the formalized
+    # policy has not cleared its own evidence/validation checks.  It may still
+    # be useful for diagnosis, but it is not a basis for a benchmark answer.
+    formalization_uncertain = bool(errors or warnings)
 
     for d in errors:
         err(f"[{d.code}] {d.message}")
@@ -8237,6 +8243,7 @@ def main() -> None:
             formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
+    scenario_unsupported = bool(premise_envelope.unsupported_fragments)
     for uf in premise_envelope.unsupported_fragments:
         warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
 
@@ -8331,6 +8338,7 @@ def main() -> None:
             formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
+    question_unsupported = bool(question_envelope.unsupported_fragments)
     for uf in question_envelope.unsupported_fragments:
         warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
 
@@ -8411,7 +8419,12 @@ def main() -> None:
             "heuristic's limited vocabulary — verdict is NOT overridden; "
             "review the conclusion above."
         )
-    if not question_matched or is_bool_true:
+    # A conclusion that cannot be connected to the question's terminology is
+    # not a sufficiently auditable target.  The prior runner left this as an
+    # advisory heuristic after tuning it on development examples; the strict
+    # benchmark policy chooses abstention rather than a potentially unrelated
+    # yes/no commitment.
+    if not question_matched or is_bool_true or not relevance_ok:
         ground_truth = ""
         if answers and not item.get("not_answerable"):
             ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
@@ -8423,7 +8436,8 @@ def main() -> None:
         _emit_deferred_and_exit(
             args.item,
             "Question encoding produced no usable conclusion "
-            f"(matched={question_matched}, tautology_true={is_bool_true}). "
+            f"(matched={question_matched}, tautology_true={is_bool_true}, "
+            f"lexically_relevant={relevance_ok}). "
             "Abstaining — will not treat Rules ⊨ TRUE as a PASS.",
             ground_truth,
             formalize_mode=args.formalize_mode, model_label=model_label,
@@ -8642,24 +8656,13 @@ def main() -> None:
             )
 
     # VALID deadline sinks answering a liability question → abstain (dev-202 FP).
-    deadline_liability_abstain = False
-    if result.finding == Finding.VALID and not sink_load_bearing:
-        if _should_abstain_deadline_liability_mismatch(question_text, conclusion_expr):
-            deadline_liability_abstain = True
-            warn(
-                "VALID finding uses only payment-deadline/timing sinks while "
-                "the question asks whether a liability/obligation exists (not "
-                "when it is due). Abstaining rather than PASS/yes — confirmed "
-                "false-positive pattern when profit-band deadline rules fire "
-                "at zero liability."
-            )
 
     # INVALID on a narrow specialized may_* while sibling broader may_*
     # candidates exist → abstain (broad question vs specialized may_*_directly).
     narrow_permission_abstain = False
     if result.finding == Finding.INVALID and not sink_load_bearing:
         if _should_abstain_invalid_narrow_permission(
-            question_text, conclusion_expr, outcome_candidates,
+            conclusion_expr, outcome_candidates,
         ):
             narrow_permission_abstain = True
             warn(
@@ -8683,23 +8686,42 @@ def main() -> None:
             )
             heuristic_result = None
 
+    strict_translation_abstain = (
+        formalization_uncertain
+        or scenario_unsupported
+        or question_unsupported
+    )
+    if strict_translation_abstain:
+        reasons: list[str] = []
+        if formalization_uncertain:
+            reasons.append("formalization diagnostics")
+        if scenario_unsupported:
+            reasons.append("unsupported scenario fragment")
+        if question_unsupported:
+            reasons.append("unsupported question fragment")
+        warn(
+            "Strict benchmark gate: " + ", ".join(reasons) +
+            "; abstaining rather than treating an incomplete translation as proof."
+        )
+
+    # One general terminal rule replaces the corpus-specific polarity and
+    # narrow-permission rescue branches above: any semantic/translation doubt
+    # abstains for BOTH solver directions. VALID/INVALID proves only the
+    # selected proposition, so it cannot override a failed semantic link.
     force_abstain = (
-        primary_polarity_abstain is not None
-        or invalid_relevance_abstain
-        or deadline_liability_abstain
-        or narrow_permission_abstain
+        strict_translation_abstain
+        or sink_load_bearing
+        or not relevance_ok
+        or bool(getattr(question_envelope, "ambiguities", ()))
+        or bool(getattr(premise_envelope, "ambiguities", ()))
     )
 
     if force_abstain:
         verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
-    elif primary_polarity_flip_to_no is not None:
-        verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
     elif result.finding == Finding.VALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
     elif result.finding == Finding.INVALID and not sink_load_bearing:
         verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
-    elif heuristic_result is not None and heuristic_result.finding == Finding.VALID:
-        verdict_str, verdict_color, verdict_word = "PASS_HEURISTIC", "36", "yes (heuristic)"
     else:
         verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
 
@@ -8713,7 +8735,7 @@ def main() -> None:
             print(_c(label, color))
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
-            if verdict_str in ("PASS", "FAIL", "PASS_HEURISTIC"):
+            if verdict_str in ("PASS", "FAIL"):
                 # Committed verdict against non-boolean gold: the yes/no
                 # table above has nothing to say about it either way, so
                 # without this it's silently unaudited. Best-effort only —
@@ -8823,18 +8845,208 @@ def main() -> None:
         warn(f"Failed to write offline artifacts: {artifact_exc}")
 
 
+_STRICT_PROTOCOL = "conditionalqa-sealed-v1"
+_STRICT_FORBIDDEN_KEYS = frozenset({
+    "answer", "answers", "answer_index", "evidence", "evidences", "gold",
+    "gold_answer", "ground_truth", "id", "item_id", "label", "labels",
+    "not_answerable", "oracle", "oracle_evidence", "url",
+})
+_MAX_PARTICIPANT_OUTPUT_BYTES = 1_000_000
+
+
+def _strict_digest(value: Any) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True,
+                         separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _strict_assert_public(value: Any, path: str = "$") -> None:
+    """Reject accidental evaluator fields in the participant input.
+
+    This is a key-based firewall.  It must not scan document text for a gold
+    string: an answer can legitimately appear in the policy document the
+    participant is supposed to reason over.
+    """
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if str(key).lower() in _STRICT_FORBIDDEN_KEYS:
+                raise BenchConfigError(f"sealed task contains forbidden field {path}.{key}")
+            _strict_assert_public(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _strict_assert_public(child, f"{path}[{index}]")
+
+
+def _strict_public_task(item: dict[str, Any], document: dict[str, Any], max_chars: int) -> dict[str, Any]:
+    """Build the complete, whitelist-only task disclosed to a participant."""
+    source = doc_plain_text(document.get("contents") or [])
+    scenario = strip_html(str(item.get("scenario") or ""))
+    question = strip_html(str(item.get("question") or ""))
+    if not source or not scenario or not question:
+        raise BenchConfigError("item lacks a complete source document, scenario, or question")
+    if len(source) > max_chars:
+        raise BenchConfigError(
+            f"source document ({len(source)} chars) exceeds --max-chars={max_chars}; "
+            "the sealed evaluator refuses partial documents"
+        )
+    task = {
+        "protocol": _STRICT_PROTOCOL,
+        # Do not disclose item IDs or URLs: known corpus identifiers make
+        # lookup/memorisation an avoidable source of benchmark contamination.
+        "document": source,
+        "scenario": scenario,
+        "question": question,
+        "response_contract": {
+            "decisions": ["yes", "no", "abstain"],
+            "committed_answer_requires_exact_document_citation": True,
+            "abstain_when_unsupported": True,
+        },
+    }
+    _strict_assert_public(task)
+    return task
+
+
+def _strict_parse_response(raw: str, document: str) -> tuple[str, str]:
+    """Validate an adapter result, converting every protocol failure to abstain."""
+    if len(raw.encode("utf-8")) > _MAX_PARTICIPANT_OUTPUT_BYTES:
+        return "abstain", "participant_stdout_too_large"
+    try:
+        result = json.loads(raw)
+    except json.JSONDecodeError:
+        return "abstain", "participant_response_not_json"
+    if not isinstance(result, dict) or set(result) != {"decision", "reason", "citations"}:
+        return "abstain", "participant_response_wrong_schema"
+    decision, reason, citations = result["decision"], result["reason"], result["citations"]
+    if decision not in {"yes", "no", "abstain"}:
+        return "abstain", "participant_response_bad_decision"
+    if not isinstance(reason, str) or not reason.strip() or not isinstance(citations, list):
+        return "abstain", "participant_response_missing_reason_or_citations"
+    if decision == "abstain":
+        return "abstain", "participant_abstained"
+    if not citations:
+        return "abstain", "committed_answer_without_citation"
+    for citation in citations:
+        if not isinstance(citation, dict) or set(citation) != {"start", "end", "quote"}:
+            return "abstain", "citation_wrong_schema"
+        start, end, quote = citation["start"], citation["end"], citation["quote"]
+        if not isinstance(start, int) or not isinstance(end, int) or not isinstance(quote, str):
+            return "abstain", "citation_wrong_types"
+        if start < 0 or end <= start or end > len(document):
+            return "abstain", "citation_out_of_range"
+        if document[start:end] != quote or not quote.strip():
+            return "abstain", "citation_not_exact_document_span"
+    return decision, "participant_committed_with_exact_citation"
+
+
+def _strict_run_participant(command: str, task: dict[str, Any], timeout_seconds: float) -> tuple[str, str, str]:
+    """Run an adapter with only a public task file as its declared input.
+
+    The empty working directory and minimal environment prevent accidental
+    inheritance of a dataset path. This is an evaluation boundary, not a
+    security sandbox against a deliberately malicious executable.
+    """
+    if command.count("{input}") != 1:
+        raise BenchConfigError("--participant must contain exactly one '{input}' placeholder")
+    with tempfile.TemporaryDirectory(prefix="conditionalqa-sealed-") as temp_dir:
+        input_path = Path(temp_dir) / "task.json"
+        input_path.write_text(json.dumps(task, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        try:
+            argv = shlex.split(command.replace("{input}", str(input_path)))
+        except ValueError as exc:
+            raise BenchConfigError(f"invalid --participant command: {exc}") from exc
+        if not argv:
+            raise BenchConfigError("--participant command is empty")
+        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR") if key in os.environ}
+        env["CONDITIONALQA_SEALED_PROTOCOL"] = _STRICT_PROTOCOL
+        try:
+            completed = subprocess.run(
+                argv, cwd=temp_dir, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=timeout_seconds, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return "abstain", "participant_timeout", ""
+        except OSError as exc:
+            return "abstain", f"participant_launch_error:{type(exc).__name__}", ""
+        if completed.returncode != 0:
+            return "abstain", f"participant_exit_{completed.returncode}", completed.stdout
+        decision, reason = _strict_parse_response(completed.stdout, task["document"])
+        return decision, reason, completed.stdout
+
+
+def _strict_gold_label(item: dict[str, Any]) -> str | None:
+    """Read gold only after inference; decline non-binary/multi-answer labels."""
+    if item.get("not_answerable"):
+        return None
+    answers = item.get("answers")
+    if not isinstance(answers, list) or len(answers) != 1:
+        return None
+    first = answers[0]
+    raw = first[0] if isinstance(first, (list, tuple)) and first else first
+    label = strip_html(str(raw or "")).strip().lower()
+    return label if label in {"yes", "no"} else None
+
+
+def strict_main() -> None:
+    """Default benchmark entry point: sealed inference, then separate score."""
+    parser = argparse.ArgumentParser(
+        description="ConditionalQA sealed evaluator (abstain over unsupported answers)",
+    )
+    parser.add_argument("--base", default=DEFAULT_BASE, help="ConditionalQA v1_0 directory")
+    parser.add_argument("--split", choices=["dev", "train"], default="dev")
+    parser.add_argument("--item", required=True, help="Item ID; never disclosed to the participant")
+    parser.add_argument("--participant", help="Adapter command with one {input} placeholder")
+    parser.add_argument("--emit-input", type=Path, help="Write sealed input JSON (may be combined with --participant)")
+    parser.add_argument("--trace-dir", type=Path, help="Write public task, adapter stdout, and trace-safe outcome")
+    parser.add_argument("--timeout-seconds", type=float, default=180.0)
+    parser.add_argument("--max-chars", type=int, default=MAX_CHARS_DEFAULT)
+    args = parser.parse_args()
+    if args.timeout_seconds <= 0 or args.max_chars <= 0:
+        raise BenchConfigError("--timeout-seconds and --max-chars must be positive")
+
+    item = find_item(load_split(args.base, args.split), args.item)
+    documents = load_docs(args.base)
+    document = documents.get(item.get("url"))
+    if not document:
+        raise BenchConfigError("source document missing for selected item")
+    task = _strict_public_task(item, document, args.max_chars)
+    if args.emit_input:
+        args.emit_input.parent.mkdir(parents=True, exist_ok=True)
+        args.emit_input.write_text(json.dumps(task, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    if args.trace_dir:
+        args.trace_dir.mkdir(parents=True, exist_ok=True)
+        (args.trace_dir / "public_task.json").write_text(
+            json.dumps(task, ensure_ascii=False, sort_keys=True), encoding="utf-8"
+        )
+    if not args.participant:
+        print(json.dumps({"protocol": _STRICT_PROTOCOL, "task_sha256": _strict_digest(task), "prepared": True}, sort_keys=True))
+        return
+
+    decision, reason, raw_response = _strict_run_participant(args.participant, task, args.timeout_seconds)
+    gold = _strict_gold_label(item)  # deliberately after the participant exits
+    correct_commit: bool | None = None if decision == "abstain" or gold is None else decision == gold
+    record = {
+        "protocol": _STRICT_PROTOCOL,
+        "task_sha256": _strict_digest(task),
+        "decision": decision,
+        "reason": reason,
+        "scored": gold is not None,
+        # ``None`` distinguishes abstention/unscorable from an incorrect
+        # commitment. It must never be folded into a true-negative count.
+        "correct_commit": correct_commit,
+    }
+    if args.trace_dir:
+        (args.trace_dir / "participant_stdout.txt").write_text(raw_response, encoding="utf-8")
+        (args.trace_dir / "outcome.json").write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+    print(json.dumps(record, ensure_ascii=False, sort_keys=True))
+
+
 if __name__ == "__main__":
     try:
+        # The maintained benchmark path is the PolicyProof runner above.  Its
+        # question stage now uses full candidate context plus an independent
+        # semantic-link audit; the sealed helper remains available for external
+        # adapter experiments but is not a substitute for this runner.
         main()
     except BenchConfigError as exc:
-        # BenchConfigError replaced this file's former direct sys.exit(...)
-        # calls for ordinary usage errors (missing file, unknown --item,
-        # path traversal in --item, no replay response for a phase,
-        # unconfigured LLM provider) so those call sites are testable with
-        # pytest.raises instead of needing to mock sys.exit -- but nothing
-        # ever caught the exception itself, so every one of those ordinary,
-        # expected failure modes surfaced as a raw Python traceback instead
-        # of the clean single-line message + exit code 1 they used to give.
-        print()
-        err(str(exc))
-        sys.exit(1)
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
