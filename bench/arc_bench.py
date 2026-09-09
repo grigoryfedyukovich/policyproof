@@ -6924,31 +6924,31 @@ def _raw_encode_question(
         reason: str
 
     def _require_semantic_link(envelope: Any) -> Any:
-        """Attach an abstention fragment unless rule provenance supports mapping."""
-        # This is a deterministic provenance gate, separate from the LLM
-        # audit below. A conclusion with no referenced outcome, or one whose
-        # referenced outcome has no governing source rule in the context the
-        # compiler saw, cannot be a supported answer target. In particular it
-        # prevents a solver proof of a bare condition/fallback expression from
-        # becoming a yes/no answer to a policy-outcome question.
-        conclusion_ids = _collect_symbol_ids(envelope.conclusion)
-        missing_rule_context = sorted(
-            symbol_id for symbol_id in conclusion_ids
-            if not rules_ctx.get(symbol_id)
+        """Hard gate: deterministic audit first, then LLM link judgment.
+
+        The two checks are deliberately distinct and both fail-closed:
+          * ``_deterministic_semantic_audit`` — no LLM; every conclusion
+            symbol must be a declared Phase-1 sink with a governing rule.
+          * ``_QuestionSemanticAudit`` (trace_label
+            ``question_semantic_audit``) — LLM judgment of whether that
+            conclusion actually answers the asked question.
+
+        A solver proof of a bare condition/fallback expression must not
+        become a yes/no answer to a policy-outcome question.
+        """
+        det_ok, det_reason = _deterministic_semantic_audit(
+            question_text, envelope.conclusion, outcome_candidates, module,
         )
-        if not conclusion_ids or missing_rule_context:
-            detail = (
-                "no outcome symbol in conclusion"
-                if not conclusion_ids
-                else "no governing rule context for: " + ", ".join(missing_rule_context)
-            )
+        if not det_ok:
+            warn(f"deterministic semantic audit: {det_reason}")
             return envelope.model_copy(update={
                 "matched": False,
                 "unsupported_fragments": [*envelope.unsupported_fragments, {
                     "text": question_text,
-                    "reason": f"provenance gate abstained: {detail}",
+                    "reason": f"deterministic semantic audit abstained: {det_reason}",
                 }],
             })
+        ok(f"deterministic semantic audit: {det_reason}")
         audit_payload = {
             "question": question_text,
             "candidate_conclusion": envelope.conclusion.model_dump(),
@@ -8002,8 +8002,13 @@ def main() -> None:
 
     conclusion_expr = question_envelope.conclusion
     ok("conclusion encoded")
-    # P1: ABSTAIN unless provably supported via deterministic audit
-    _audit_ok, _audit_reason = _deterministic_outcome_presence_check(question_text, conclusion_expr, outcome_candidates, module)
+    # Independent of the LLM ``question_semantic_audit`` that already ran
+    # inside ``_raw_encode_question``. This is the missing deterministic
+    # half of the semantic gate: no LLM, fail-closed, must pass before Z3.
+    _audit_ok, _audit_reason = _deterministic_semantic_audit(
+        question_text, conclusion_expr, outcome_candidates, module,
+    )
+    field("Deterministic semantic audit", _audit_reason)
     if not _audit_ok:
         gt = ""
         if answers and not item.get("not_answerable"):
@@ -8470,31 +8475,108 @@ def _strict_assert_public(value: Any, path: str = "$") -> None:
 
 
 
-def _deterministic_outcome_presence_check(question_text: str, conclusion_expr, outcome_candidates, module) -> tuple[bool, str]:
-    """Deterministic provenance-backed audit: conclusion must be declared sink with rule."""
+def _deterministic_semantic_audit(
+    question_text: str,
+    conclusion_expr: Any,
+    outcome_candidates: list[str] | None,
+    module: Any,
+) -> tuple[bool, str]:
+    """Deterministic (non-LLM) support check for question→conclusion mapping.
+
+    This is the function the Phase 2b hard gate calls. It is *not* the
+    LLM ``question_semantic_audit`` / ``_QuestionSemanticAudit`` hop, and
+    it is *not* the lexical-overlap diagnostic
+    (``conclusion_relevant_to_question``).
+
+    A mapping is deterministically supported iff:
+      1. the conclusion names at least one symbol,
+      2. every named symbol is a declared Phase-1 outcome sink
+         (``outcome_candidates``), and
+      3. every named symbol is actually asserted by at least one compiled
+         rule in ``module``.
+
+    Fail-closed: any exception, empty mapping, undeclared sink, or
+    missing governing rule returns ``(False, reason)``. Reasons are
+    prefixed ``deterministic_semantic_audit:`` so traces cannot be
+    confused with LLM-audit output.
+
+    ``question_text`` is part of the public call contract (callers pass
+    the asked question for tracing) but is not a decision input —
+    guessing the mapping from question tokens is the LLM audit's job.
+    """
+    _ = question_text  # call-contract only; not used in the decision
     try:
-        sids = set()
-        def collect(expr):
-            if isinstance(expr, dict):
-                if expr.get("op") == "ref" and "symbol_id" in expr:
-                    sids.add(expr["symbol_id"])
-                for v in expr.values():
-                    if isinstance(v, (dict, list)):
-                        collect(v)
-            elif isinstance(expr, list):
-                for it in expr:
-                    collect(it)
-            elif hasattr(expr, "model_dump"):
-                collect(expr.model_dump())
-        collect(conclusion_expr.model_dump() if hasattr(conclusion_expr, "model_dump") else conclusion_expr)
+        try:
+            sids = set(_collect_symbol_ids(conclusion_expr))
+        except Exception:
+            sids = set(_conclusion_symbol_ids(conclusion_expr))
         if not sids:
-            return False, "no_symbol_in_conclusion"
-        for sid in sids:
-            if sid not in outcome_candidates:
-                return False, f"{sid} not in outcome_candidates"
-        return True, "deterministic_audit_pass"
-    except Exception as e:
-        return False, f"audit_error:{e}"
+            return False, "deterministic_semantic_audit:no_symbol_in_conclusion"
+        candidate_set = set(outcome_candidates or ())
+        not_sinks = sorted(sid for sid in sids if sid not in candidate_set)
+        if not_sinks:
+            return False, (
+                "deterministic_semantic_audit:not_declared_sink:"
+                + ",".join(not_sinks)
+            )
+        ungoverned = sorted(
+            sid for sid in sids
+            if not _symbol_has_governing_rule(module, sid)
+        )
+        if ungoverned:
+            return False, (
+                "deterministic_semantic_audit:no_governing_rule:"
+                + ",".join(ungoverned)
+            )
+        return True, (
+            "deterministic_semantic_audit:pass:"
+            + ",".join(sorted(sids))
+        )
+    except Exception as exc:
+        return False, (
+            f"deterministic_semantic_audit:error:{type(exc).__name__}:{exc}"
+        )
+
+
+def _symbol_has_governing_rule(module: Any, symbol_id: str) -> bool:
+    """True iff some compiled rule asserts ``symbol_id`` as a consequent.
+
+    Structural only — walks ``module.rules``, no LLM, no renderer. Used
+    exclusively by ``_deterministic_semantic_audit``.
+    """
+    if module is None or not symbol_id:
+        return False
+    for rule in getattr(module, "rules", None) or ():
+        assertion = getattr(rule, "assertion", None)
+        if assertion is None:
+            continue
+        op = getattr(getattr(assertion, "op", None), "value", getattr(assertion, "op", None))
+        consequent = (
+            getattr(assertion, "consequent", None)
+            if op == "implies"
+            else assertion
+        )
+        if consequent is None:
+            continue
+        try:
+            asserted = _collect_symbol_ids(consequent)
+        except Exception:
+            asserted = set(_conclusion_symbol_ids(consequent))
+        if symbol_id in asserted:
+            return True
+    return False
+
+
+def _deterministic_outcome_presence_check(
+    question_text: str,
+    conclusion_expr: Any,
+    outcome_candidates: list[str] | None,
+    module: Any,
+) -> tuple[bool, str]:
+    """Back-compat alias. The real gate is ``_deterministic_semantic_audit``."""
+    return _deterministic_semantic_audit(
+        question_text, conclusion_expr, outcome_candidates, module,
+    )
 
 
 
