@@ -404,12 +404,15 @@ def test_necessity_components_ignores_single_negation_shapes() -> None:
     assert _arc_bench._necessity_components(exception) is None
 
 
-def test_heuristic_sufficiency_rule_built_for_sole_governing_necessity_rule() -> None:
-    """Regression (dev-40): "The donor must: have paid Income Tax" ->
-    necessity only -- the premise "has_paid_income_tax=True" alone can
-    never prove may_claim_back_donation_refund, only ever fail to
-    disprove it. When this is the ONLY rule governing that outcome
-    symbol, a heuristic sufficiency companion must be built.
+def test_heuristic_sufficiency_rules_permanently_disabled_for_sole_governing_necessity_rule() -> None:
+    """Regression guard for the deliberate retirement (see
+    build_heuristic_sufficiency_rules's docstring: 'never synthesize a
+    rule from missing information'): even the exact shape this mechanism
+    was originally built for (dev-40's sole-governing necessity rule --
+    "The donor must: have paid Income Tax" -- where the premise can only
+    ever fail to disprove the outcome, never prove it) must not produce a
+    heuristic rule. A labeled PASS_HEURISTIC is still an unsupported
+    affirmative answer.
     """
     from app.dsl.ast import PolicyModule
     from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, ref
@@ -423,14 +426,7 @@ def test_heuristic_sufficiency_rule_built_for_sole_governing_necessity_rule() ->
         bool_symbol_decl("may_claim_back_donation_refund", name="claim back donation refund", description="x", span_id="s"),
     ]
     module = PolicyModule(module_id="m1", declarations=decls, rules=[r001])
-
-    heuristics = _arc_bench.build_heuristic_sufficiency_rules(module)
-    assert len(heuristics) == 1
-    h = heuristics[0]
-    assert h.rule_id == "r-001-heuristic"
-    assert h.assertion.op.value == "implies"
-    assert h.assertion.antecedent.symbol_id == "has_paid_income_tax"
-    assert h.assertion.consequent.symbol_id == "may_claim_back_donation_refund"
+    assert _arc_bench.build_heuristic_sufficiency_rules(module) == []
 
 
 def test_heuristic_sufficiency_rule_withheld_when_another_rule_also_governs() -> None:
@@ -458,18 +454,12 @@ def test_heuristic_sufficiency_rule_withheld_when_another_rule_also_governs() ->
     assert _arc_bench.build_heuristic_sufficiency_rules(module) == []
 
 
-def test_heuristic_sufficiency_combines_multiple_necessity_rules_for_same_symbol() -> None:
-    """Regression (dev-40, real run): GOV.UK eligibility criteria routinely
-    get split across several "must:" sentences that Phase 1 composes as
-    SEPARATE necessity rules for the same outcome symbol -- dev-40's
-    actual composed module has exactly two ("The donor must: have paid at
-    least as much..." and "The donor must: have paid the same amount or
-    more..."), both governing may_claim_back_25p. The original "exactly
-    one governing rule" guard treated this ordinary split as a red flag
-    and never fired -- the single most common shape this feature exists
-    for. All governing rules being necessity-shaped (not "exactly one
-    rule total") is the right signal: this must now combine both
-    antecedents via AND into one heuristic sufficiency rule.
+def test_heuristic_sufficiency_rules_permanently_disabled_for_multiple_necessity_rules() -> None:
+    """Regression guard for the deliberate retirement: dev-40's real
+    composed-module shape (two "must:" sentences becoming two separate
+    necessity rules governing the same outcome symbol) must also not
+    produce a heuristic rule, even though this is the ordinary,
+    most-common shape the mechanism used to specifically target.
     """
     from app.dsl.ast import PolicyModule
     from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, ref
@@ -488,26 +478,18 @@ def test_heuristic_sufficiency_combines_multiple_necessity_rules_for_same_symbol
         bool_symbol_decl("may_claim_back_25p", name="claim back 25p", description="x", span_id="s"),
     ]
     module = PolicyModule(module_id="m3", declarations=decls, rules=[r001, r002])
-
-    heuristics = _arc_bench.build_heuristic_sufficiency_rules(module)
-    assert len(heuristics) == 1
-    h = heuristics[0]
-    assert h.rule_id == "r-001+r-002-heuristic"
-    assert h.assertion.op.value == "implies"
-    assert h.assertion.antecedent.op.value == "and"
-    antecedent_symbol_ids = {a.symbol_id for a in h.assertion.antecedent.args}
-    assert antecedent_symbol_ids == {"has_paid_income_tax", "has_made_gift_aid_declaration"}
-    assert h.assertion.consequent.symbol_id == "may_claim_back_25p"
+    assert _arc_bench.build_heuristic_sufficiency_rules(module) == []
 
 
-def test_heuristic_pass_flips_inconclusive_to_valid_but_never_creates_a_false_no() -> None:
+def test_heuristic_pass_never_promotes_an_inconclusive_primary_finding() -> None:
     """End-to-end safety property, run against the real verifier (not just
-    the rule-building functions): the heuristic pass must recover a VALID
-    finding for a scenario that genuinely satisfies the necessary
-    condition (dev-40's exact shape), but must never even be attempted --
-    let alone flip anything -- when the primary pass is already
-    conclusive (here: the necessary condition is explicitly false, so the
-    primary pass correctly returns INVALID and stays INVALID).
+    the rule-building function): with the heuristic mechanism permanently
+    disabled, a primary SATISFIABLE_BUT_NOT_ENTAILED finding must stay
+    exactly that -- adding build_heuristic_sufficiency_rules's (always
+    empty) output to the module's rules is a no-op, so there is no path
+    left by which an inconclusive primary result gets promoted to VALID.
+    An explicitly-false necessary condition must still resolve to
+    INVALID, unaffected by any of this.
     """
     from app.dsl.ast import Claim, PolicyModule
     from app.policy_builder.relation_rules import bool_symbol_decl, necessity_implies, not_ref, ref
@@ -524,7 +506,8 @@ def test_heuristic_pass_flips_inconclusive_to_valid_but_never_creates_a_false_no
     ]
     module = PolicyModule(module_id="m1", declarations=decls, rules=[r001])
 
-    # Positive case: condition satisfied -> primary inconclusive, heuristic recovers VALID.
+    # Positive case: condition satisfied -> primary inconclusive, and stays
+    # inconclusive -- no heuristic rule is ever added to promote it.
     claim_yes = Claim(
         claim_id="c-001", premise=ref("has_paid_income_tax"),
         conclusion=ref("may_claim_back_donation_refund"), source_text="paid tax",
@@ -532,14 +515,13 @@ def test_heuristic_pass_flips_inconclusive_to_valid_but_never_creates_a_false_no
     primary_yes = verify_claim(claim=claim_yes, module=module, timeout_ms=5000)
     assert primary_yes.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED
     heuristics = _arc_bench.build_heuristic_sufficiency_rules(module)
+    assert heuristics == []
     heuristic_module = module.model_copy(update={"rules": [*module.rules, *heuristics]})
     secondary_yes = verify_claim(claim=claim_yes, module=heuristic_module, timeout_ms=5000)
-    assert secondary_yes.finding == Finding.VALID
+    assert secondary_yes.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED
 
     # Negative case: condition explicitly false -> primary already INVALID,
-    # heuristic pass would not even be consulted by main()'s guard
-    # (result.finding == SATISFIABLE_BUT_NOT_ENTAILED), and even if it
-    # were, must not turn this into anything other than INVALID/abstain.
+    # unaffected by any of this either way.
     claim_no = Claim(
         claim_id="c-002", premise=not_ref("has_paid_income_tax"),
         conclusion=ref("may_claim_back_donation_refund"), source_text="did not pay tax",

@@ -166,6 +166,16 @@ EVIDENCE_SOURCE_ORACLE_SPANS = "oracle-spans"
 # input to an end-to-end evaluation.  Keep the legacy name solely to produce a
 # clear configuration error below; do not make it a selectable mode.
 EVIDENCE_SOURCE_CHOICES = (EVIDENCE_SOURCE_DOCUMENT,)
+# Superset of EVIDENCE_SOURCE_CHOICES used only for the "is this even a
+# recognized value" check inside resolve_evidence_source. EVIDENCE_SOURCE_
+# CHOICES stays narrow so argparse's own --evidence-source choices list
+# never offers oracle-spans as a selectable option; this set exists so a
+# caller who passes "oracle-spans" directly (bypassing argparse, e.g. a
+# test or another internal caller) still reaches the specific, clearly
+# labelled BenchConfigError below instead of a generic "unknown value"
+# ValueError -- without this, that branch is unreachable dead code, since
+# "oracle-spans" would already fail the recognized-value check first.
+_EVIDENCE_SOURCE_KNOWN = (EVIDENCE_SOURCE_DOCUMENT, EVIDENCE_SOURCE_ORACLE_SPANS)
 
 # Gold / eval fields that must never appear as keys in an LLM payload.
 _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
@@ -1202,7 +1212,7 @@ def resolve_evidence_source(
     makes it too easy for callers to mix incomparable numbers.
     """
     source = (evidence_source or EVIDENCE_SOURCE_DOCUMENT).strip().lower()
-    if source not in EVIDENCE_SOURCE_CHOICES:
+    if source not in _EVIDENCE_SOURCE_KNOWN:
         raise ValueError(
             f"unknown --evidence-source {evidence_source!r}; "
             f"expected one of {EVIDENCE_SOURCE_CHOICES}"
@@ -1318,9 +1328,10 @@ def assert_no_benchmark_leak(
     # Distinctive (non yes/no) gold strings are checked only on scenario /
     # question hops. Phase 1 payloads *are* the policy text, which often
     # contains a WH_VALUE gold span as a substring — scanning them would
-    # false-positive on honest full-document formalization.
-    # FIX: This early return is intentional for gold string scan, but withheld
-    # fields check above must always run (it does). Keep behavior but document.
+    # false-positive on honest full-document formalization. The withheld-
+    # fields check above still runs unconditionally for every phase,
+    # including Phase 1 -- only this substring scan is scoped to
+    # scenario/question.
     label = (trace_label or "").lower()
     if "scenario" not in label and "question" not in label:
         return
@@ -1644,7 +1655,10 @@ def _raw_call(
     """
     call_counter[0] += 1
     n = call_counter[0]
-    # SECURITY FIX: sanitize trace_label for file system (Prompt 1/4)
+    # trace_label ends up in trace file/directory names (see the trace_dir
+    # writes further down and in main()) -- sanitize it to a safe filename
+    # character set before it's used anywhere, rather than trusting it to
+    # already be filesystem-safe.
     trace_label = re.sub(r"[^A-Za-z0-9._-]+", "_", trace_label)[:120]
     assert_no_benchmark_leak(user_payload, trace_label=trace_label)
     user_json = json.dumps(user_payload, ensure_ascii=False)
@@ -2242,83 +2256,6 @@ def build_premise_atom_prompt() -> str:
         "ambiguities, unsupported_fragments.",
     ])
 
-    return "\n".join([
-        "You are a scenario compiler. You extract FACTS from a natural-language",
-        "scenario against an existing policy vocabulary. A separate, deterministic",
-        "step turns your facts into a formula — you never write logic yourself.",
-        "",
-        "STAGE 1 — SEGMENT THE SCENARIO",
-        "Split into atomic clauses (sentences, semicolon breaks, list items).",
-        "",
-        "STAGE 2 — CLASSIFY EACH CLAUSE",
-        "  • FACT_EXPLICIT   — states a concrete fact about a policy-relevant",
-        "                      condition (consent given/refused, age stated,",
-        "                      status held, amount paid, …)",
-        "  • INTENT          — desire or goal (\"I want to…\", \"I plan to…\")",
-        "  • IDENTITY        — who the speaker is, relationships, origin, history",
-        "  • QUESTION_ECHO   — restates or asks what is allowed (not your job)",
-        "  • OTHER           — colour, narrative, irrelevant detail",
-        "",
-        "STAGE 3 — MATCH FACTS TO VOCABULARY",
-        "Only FACT_EXPLICIT clauses may produce a fact. For each, find the ONE",
-        "symbol in policy_vocabulary.symbols whose meaning the clause actually",
-        "settles. Emit one entry in \"facts\" per matched clause:",
-        '  {"symbol_id": "<exact symbol_id from policy_vocabulary.symbols>",',
-        '   "polarity": "positive"}   — the clause states the fact IS true',
-        '  {"symbol_id": "<exact symbol_id>", "polarity": "negative"}',
-        "                              — the clause states the fact is NOT true",
-        "If no vocabulary symbol fits, the clause is residual, not a fact —",
-        "leave it out of \"facts\" (put it in unsupported_fragments instead).",
-        "",
-        "HARD CONSTRAINTS",
-        "  • Assert only what the scenario EXPLICITLY establishes.",
-        "  • A statement of intent does not establish a condition, outcome, or permission.",
-        "  • Never use outcome / permission sinks (may_*, must_*) as facts in",
-        "    either polarity unless the scenario explicitly states that the",
-        "    permission already holds (positive) or has been denied/does not",
-        "    hold (negative) — don't pre-judge the answer by asserting a",
-        "    negative may_X just because the scenario sounds unfavorable;",
-        "    describe what's stated and let the rules decide.",
-        "  • Informal caregiving/relationship/helping language (\"I care for\",",
-        "    \"I look after\", \"I help her with\") does NOT establish a formal",
-        "    may_*/must_* permission, even when it echoes an action symbol's",
-        "    own wording. Only a clause stating the permission/obligation/",
-        "    status ITSELF as already holding is a fact for that symbol.",
-        "  • Use exact symbol_id values from policy_vocabulary — never invent",
-        "    one, never write the label instead of the id.",
-        "  • A stated age, date, or threshold is a comparison to resolve, not",
-        "    a symbol to reference on autopilot: \"a 17 year old\" does NOT",
-        "    make has_are_over_18 positive — it makes it negative.",
-        "  • Silently normalize / ignore minor grammatical noise in the",
-        "    scenario text (typos, subject-verb agreement slips). Do not",
-        "    refuse or leave facts empty solely because of minor grammar.",
-        "",
-        "STAGE 4 — RESIDUALS",
-        "INTENT, IDENTITY, OTHER, and unmatched FACT text → unsupported_fragments,",
-        "each as {\"text\": \"<quoted span>\", \"reason\": \"<why it's not a fact>\"}.",
-        "Do not invent symbols to absorb them.",
-        "",
-        "Emit exactly this shape (copy translator_id, policy_model_id,",
-        "policy_semantic_hash from INPUT):",
-        "{",
-        '  "schema_version": "0.2",',
-        '  "translator_id":        "<copy>",',
-        '  "policy_model_id":      "<copy>",',
-        '  "policy_semantic_hash": "<copy>",',
-        '  "facts":                 [ {"symbol_id": "...", "polarity": "positive"}, ... ],',
-        '  "ambiguities":           [],',
-        '  "unsupported_fragments": []',
-        "}",
-        "",
-        "NEGATIVE EXAMPLES — do not do these:",
-        "  • Do not echo INPUT fields (scenario, policy_vocabulary, …) back.",
-        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
-        "  • Do not write an \"op\"/Expr tree anywhere — \"facts\" is a flat list.",
-        "  • Return facts / ambiguities / … at the TOP LEVEL, nothing else.",
-        "",
-        "Return ONLY the JSON object — no prose, no stage notes.",
-    ])
-
 
 def build_question_atom_prompt() -> str:
     """Question compiler, CAR-atom path: question -> flat SELECTION from
@@ -2340,84 +2277,6 @@ def build_question_atom_prompt() -> str:
         "Return only the required top-level JSON fields: schema_version,",
         "translator_id, policy_model_id, policy_semantic_hash, question_kind,",
         "matched_outcome_candidates, ambiguities, unsupported_fragments.",
-    ])
-
-    return "\n".join([
-        "You are a question compiler. You decide which outcome_candidates a",
-        "natural-language question is asking about. A separate, deterministic",
-        "step turns your selection into a formula — you never write logic",
-        "yourself, and you are not given the gold answer.",
-        "",
-        "INPUT provides: question text, policy_vocabulary, outcome_candidates",
-        "(Bool sinks already declared by the policy compiler), and",
-        "outcome_candidate_rules — for each candidate, the actual rule(s) that",
-        "assert it, rendered as source name + structured English (WHEN/ASSERT).",
-        "",
-        "Judge fit from outcome_candidate_rules, not just the symbol_id text —",
-        "a name can look like a lexical match while its rule says something",
-        "narrower or different, and the reverse also holds: a real match can",
-        "share no words with the question at all. Read the rule.",
-        "",
-        "STAGE 1 — PARSE THE QUESTION",
-        "Identify the question kind:",
-        "  • YES_NO_PERMISSION  — Can / May / Am I allowed / Is it permitted …?",
-        "  • YES_NO_OBLIGATION  — Must / Do I have to / Am I required …?",
-        "  • YES_NO_FACT        — Is / Does / Has …? (status, eligibility)",
-        "  • WH_VALUE           — How much / How many / What rate …?",
-        "  • OTHER              — not expressible as a single Bool/value target",
-        "",
-        "STAGE 2 — IDENTIFY THE ASKED ACTION OR STATUS",
-        "Name the action or status a YES answer would affirm without adding",
-        "unstated conditions, alternatives, or inferred outcomes.",
-        "",
-        "STAGE 3 — SELECT MATCHING CANDIDATES",
-        "Select every outcome_candidate whose RULE asserts that same underlying",
-        "action/status — zero, one, or several. Rules:",
-        "  • Use exact symbol_id strings from outcome_candidates only — never",
-        "    invent one, never select a policy_vocabulary symbol that isn't",
-        "    also in outcome_candidates.",
-        "  • If several candidates are alternative paths to the same goal the",
-        "    question asks about (direct permission OR court application OR",
-        "    post route), select all of them.",
-        "  • If exactly one candidate fits, select just that one.",
-        "  • If the question is YES_NO_OBLIGATION, prefer must_* / obligation",
-        "    candidates.",
-        "  • SEMANTIC FIT IS REQUIRED, judged by MEANING not WORDING — a",
-        "    candidate whose rule describes the same real-world action/status",
-        "    as the question is a match even with no shared words (e.g. \"get a",
-        "    payment\" answers \"can I claim compensation?\"). Don't select every",
-        "    candidate just because the list is short — unrelated candidates",
-        "    (e.g. equipment-provided for a cost question) stay out.",
-        "  • If nothing in outcome_candidates matches the asked action, select",
-        "    none and put the question in unsupported_fragments with a reason",
-        "    — the harness will ABSTAIN, not force a match. Never select",
-        "    everything as a fallback.",
-        "",
-        "STAGE 4 — DO NOT ENCODE THE SCENARIO",
-        "Your selection must reflect only what the QUESTION asks about, never",
-        "scenario facts (has_consent, ages, …) — those belong to the scenario",
-        "compiler, not here.",
-        "",
-        "Emit exactly this shape (copy translator_id, policy_model_id,",
-        "policy_semantic_hash from INPUT):",
-        "{",
-        '  "schema_version": "0.2",',
-        '  "translator_id":        "<copy>",',
-        '  "policy_model_id":      "<copy>",',
-        '  "policy_semantic_hash": "<copy>",',
-        '  "question_kind":        "YES_NO_PERMISSION",',
-        '  "matched_outcome_candidates": [ "<symbol_id from outcome_candidates>", ... ],',
-        '  "ambiguities":           [],',
-        '  "unsupported_fragments": []',
-        "}",
-        "",
-        "NEGATIVE EXAMPLES — do not do these:",
-        "  • Do not echo INPUT fields (question, outcome_candidates, …) back.",
-        "  • Do not nest your answer under any key (e.g. \"result\", \"output\").",
-        "  • Do not write an \"op\"/Expr tree anywhere.",
-        "  • Return matched_outcome_candidates / … at the TOP LEVEL, nothing else.",
-        "",
-        "Return ONLY the JSON object — no prose, no stage notes.",
     ])
 
 
@@ -2909,8 +2768,14 @@ def _filter_vocabulary_for_text(
     with a corresponding negated symbol. Scenario vocabularies are normally
     small enough that skipping filtering there does not increase prompt size
     materially).
-    Still used for question encoding, where the candidate list is usually
-    much larger and precision matters more than recall on this heuristic.
+    Not currently called for question encoding either -- both phases now
+    use the unfiltered vocabulary/candidate set directly, for the same
+    reason _cap_outcome_candidate_rules stopped pruning candidates: any
+    pre-filtering heuristic can delete the correct symbol before the model
+    sees it, an unobservable false negative. Kept as a standalone,
+    independently testable function (and still directly unit-tested) in
+    case a future caller wants an explicit, opt-in relevance filter --
+    just not wired into the default pipeline.
     """
     if not text or not vocab:
         return vocab
@@ -2969,24 +2834,25 @@ def _cap_outcome_candidate_rules(
 ) -> dict[str, list[str]]:
     """Return the complete candidate context without semantic pruning.
 
-    `infer_outcome_symbols` returns candidates in module declaration order,
-    which has no relationship to relevance for the current question -- for
-    a large module (this is the dev-238 timeout shape: ~48 symbols) a blind
-    positional truncation can just as easily drop the one candidate that
-    actually matters as keep it. When `question_text` is given, prioritize
-    candidates whose symbol_id or rendered rule text shares a token with the
-    question (same lexical-overlap approach as `_filter_vocabulary_for_text`
-    / the Phase-2b matching heuristic), keeping the rest in their original
-    order as filler if there's room left. Falls back to plain positional
-    truncation when no question text is given or nothing overlaps at all --
-    never raise, never drop everything.
+    Always a no-op pass-through of `rules_by_candidate`, unchanged --
+    `max_candidates` and `question_text` are accepted only so existing
+    callers/imports don't break, and are not read.
+
+    History: `infer_outcome_symbols` returns candidates in module
+    declaration order, which has no relationship to relevance for the
+    current question -- for a large module (dev-238: ~48 symbols) a blind
+    positional truncation could just as easily drop the one candidate
+    that actually matters as keep it. A lexical-overlap ranking (prefer
+    candidates whose symbol_id or rendered rule text shares a token with
+    the question, positional order as filler) was tried as a fix, but
+    candidate filtering is itself a question-answering decision: any
+    pre-filtering heuristic -- ranked or purely positional -- can delete
+    the correct candidate before the question compiler ever sees it,
+    which creates unobservable false negatives and benchmark-specific
+    selection bias. Prompt-size pressure is not a justification for
+    changing the candidate set: callers must abstain or use a separately
+    evaluated retrieval component instead.
     """
-    # Candidate filtering is itself a question-answering decision.  A lexical
-    # gate can delete the correct candidate before the question compiler sees
-    # it, so it creates unobservable false negatives and benchmark-specific
-    # selection bias. Prompt-size pressure is not a justification for changing
-    # the candidate set: callers must abstain or use a separately evaluated
-    # retrieval component.
     return rules_by_candidate
 
 
@@ -3420,8 +3286,8 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
     Phase 2b question compiler can judge fit from real rule context instead
     of just a bare symbol_id.
 
-    This is the fix for the class of bug behind V5-removed/dev-65/V5-removed: a
-    candidate's symbol_id can look like a plausible lexical match for the
+    This is the fix for a confirmed bug class: a candidate's symbol_id can
+    look like a plausible lexical match for the
     question ("must_not_hand_over_management_of_the_account" vs. "can I
     pass responsibility to my brother?") while the RULE that actually
     defines it says something narrower or different ("IF authorised by the
@@ -5884,25 +5750,39 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     symbol (i.e. X is NOT itself a `must_not_*` symbol), return X's
     symbol_id; otherwise None.
 
-    Root cause this exists for (confirmed live, V5-removed -- "Is it ok for
-    the company not holding a consultation?", 25 redundancies, no
-    consultation held): a double-negative question like this is a
-    reasonable-looking Phase 2b encoding as the literal negation of the
-    underlying obligation -- `not(ref(must_follow_collective_
-    consultation))` ("is it true they are NOT required to follow
-    consultation"). `verify_claim` then reports Finding.INVALID when that
-    conclusion is refuted -- i.e. when `not(must_follow_X)` cannot hold,
-    which happens exactly when `must_follow_X` itself is forced true (here,
-    by r-005 at >=20 redundancies). The naive INVALID -> "no" mapping
-    treats that refutation as a plain "no" answer to the question, but the
-    conclusion carries one explicit `not` on top of a plain
-    positive-modality symbol -- so this INVALID finding is the mirror
-    image of what `_bare_negative_modality_ref` already catches on the
-    VALID side: a correctly-derived finding (sink_load_bearing is false,
-    the derivation itself is trusted) whose surface polarity, not its
-    soundness, was reported backwards. Gold for V5-removed is "yes"; left
-    unflipped, the script produced a confident, wrong "no" -- an active
-    false negative ("FN incorrect denial"), not a safe abstain.
+    This is an ambiguity detector, not a polarity-flip detector -- it does
+    not try to guess whether the plain yes/no word should be corrected.
+    See the call site (main(), primary_polarity_abstain) for why: two
+    confirmed live items compile to this exact shape and need OPPOSITE
+    yes/no answers.
+
+      - Item A asked, in substance, "is it ok for the company not to hold
+        a consultation?" (a redundancy-consultation scenario). Phase 2b
+        reasonably encoded this double-negative question as the literal
+        negation of the underlying obligation -- `not(ref(must_follow_
+        collective_consultation))` ("is it true they are NOT required to
+        consult"). A rule forced the consultation obligation true for the
+        stated scenario, so this conclusion was refuted -- Finding.INVALID.
+        Gold for this item was "yes"; naively mapping INVALID -> "no"
+        produced a confident, wrong "no" -- an active false negative, not
+        a safe abstain.
+      - Item B asked, in substance, "will I be forced to stay enrolled
+        [in some scheme], with no way to opt out?" Phase 2b encoded this
+        the same way -- `not(ref(may_opt_out_of_...))` -- and a rule
+        unconditionally granted the opt-out permission, so this
+        conclusion was ALSO refuted -- Finding.INVALID. Gold for this
+        item was "no". Flipping INVALID -> PASS/yes for this shape (the
+        fix seeded from item A) turned a correct TRUE NEGATIVE into a
+        confident FALSE POSITIVE -- an unsound approval, strictly worse
+        than the false negative it was meant to fix.
+
+    Both items compile to the identical `not(ref(<positive-modality-
+    symbol>))` + Finding.INVALID shape, and need opposite answers. No
+    discriminator based on the Expr shape, the must_*/may_* prefix, or a
+    question-text negation cue was found that separates them without just
+    curve-fitting to these two examples -- so this function no longer
+    tries to guess a direction. It only flags that the shape occurred;
+    main() abstains rather than picking a side.
 
     Deliberately narrow, matching `_bare_negative_modality_ref`'s scope
     discipline: only a bare `not(ref(X))`, one level deep -- not nested
@@ -5914,15 +5794,10 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     Unlike `_bare_negative_modality_ref`, this is deliberately NOT gated
     on the absence of a question-negation cue: the whole reason Phase 2b
     reaches for this `not(ref(...))` shape in the first place is typically
-    that the question itself is phrased negatively (V5-removed's question
+    that the question itself is phrased negatively (item A's question
     contains " not "), so requiring the opposite would make this check
     dead on arrival -- confirmed live: `_question_text_has_negation_cue`
-    would have blocked this exact flip.
-
-    See the call site (main(), Finding.INVALID branch). Confirmed live that
-    flipping this shape to PASS/yes (V5-removed) produces the opposite unsound
-    result on other items (V5-removed), so the harness abstains rather than
-    guessing a yes/no direction.
+    would have blocked the flip this function used to perform.
     """
     if not isinstance(conclusion, dict) or conclusion.get("op") != "not":
         return None
@@ -5976,10 +5851,36 @@ def _conclusion_symbol_ids(conclusion: Any) -> list[str]:
 
 
 
-def _should_abstain_invalid_narrow_permission(*args, **kwargs) -> bool:
-    """V5: removed - collapsed into single invariant."""
-    return False
-    sid = sids[0].lower()
+def _should_abstain_invalid_narrow_permission(
+    sids: list[str] | set[str] | None,
+    outcome_candidates: list[str] | None,
+) -> bool:
+    """True if the conclusion names exactly one candidate that looks like
+    an overly NARROW variant of a broader sibling permission also present
+    in `outcome_candidates` -- e.g. `may_apply_directly` picked when
+    `may_apply` (or `may_apply_to_court`) is also a declared candidate.
+
+    Symptom this catches: Phase 2b mapping to a "_directly_"-qualified
+    permission symbol when a plainer, broader sibling exists is a
+    plausible sign the model grabbed the more specific-sounding candidate
+    without checking whether the question was actually asking about the
+    narrower path in particular. Rather than guess which of the two was
+    meant, treat the presence of a same-stem sibling as reason enough to
+    abstain -- the whole point of collapsing the old per-shape rescue
+    branches into a single "unsupported semantic mapping => ABSTAIN"
+    invariant (see the call site in main()) is to stop trying to guess a
+    correction and just decline instead.
+
+    Deliberately narrow: only fires when the conclusion names EXACTLY one
+    symbol (a multi-symbol conclusion isn't this shape at all -- `sids[0]`
+    would be arbitrary), that symbol is `may_*` and contains "directly",
+    and at least one OTHER declared `may_*` candidate shares a >=4-letter
+    stem word with it once trivial words (the, a, an, to, may, direct(ly))
+    are stripped. Any other shape returns False rather than guessing.
+    """
+    if not sids or len(sids) != 1:
+        return False
+    sid = next(iter(sids)).lower()
     if not sid.startswith("may_"):
         return False
     if "directly" not in sid:
@@ -7285,7 +7186,11 @@ def _emit_deferred_and_exit(
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
     print(_c(SEPARATOR, "90"))
-    # FIX Prompt 1/4: always print LLM timings even on DEFERRED (was missing in dev-2)
+    # This abstain path used to exit before printing LLM timing/token
+    # stats, which were only ever printed from the main PASS/FAIL/DEFERRED
+    # summary path below (confirmed live, dev-2: a run that abstained here
+    # simply had no timing line in its trace). Printed here too now, so an
+    # abstain gets the same diagnostics as every other verdict.
     try:
         if _LLM_CALL_TIMINGS:
             total = sum(_LLM_CALL_TIMINGS)
@@ -7349,7 +7254,13 @@ def main() -> None:
     parser.add_argument("--split", choices=["dev", "train"], default="dev")
     parser.add_argument("--item", required=True,
                         help="Item ID to run, e.g. dev-2")
-    parser.add_argument("--allow-heuristic", action="store_true", help="Allow heuristic sufficiency second pass (quarantined)")
+    parser.add_argument(
+        "--allow-heuristic", action="store_true",
+        help="Deprecated no-op. The heuristic sufficiency second pass is permanently "
+             "disabled (build_heuristic_sufficiency_rules always returns []) because "
+             "even a labelled PASS_HEURISTIC is an unsupported affirmative guess. "
+             "This flag no longer changes runner behavior; retained for CLI compatibility.",
+    )
     parser.add_argument("--answer-index", type=int, default=0,
                         help="Which answer branch to use for multi-answer items (default: 0)")
     parser.add_argument("--max-chars", type=int, default=MAX_CHARS_DEFAULT,
@@ -7494,6 +7405,12 @@ def main() -> None:
     )
     if vocab_block:
         sys.exit(f"ERROR: {vocab_block}")
+    if args.allow_heuristic:
+        warn(
+            "--allow-heuristic has no effect: the heuristic sufficiency second "
+            "pass is permanently disabled (build_heuristic_sufficiency_rules "
+            "always returns []). Continuing without it."
+        )
     if args.validate_composition and args.formalize_mode != "preprocess":
         warn(
             "--validate-composition only applies to --formalize-mode preprocess "
@@ -8238,49 +8155,100 @@ def main() -> None:
     if answers and not item.get("not_answerable"):
         ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
 
-    # A VALID finding on a bare must_not_* conclusion proves a NEGATIVE
-    # fact -- reported as "yes" by the branches below unless caught here.
-    # See _bare_negative_modality_ref's docstring for why this check is
-    # reliable rather than a guess, and why it's gated on the question
-    # text having no negation cue of its own (a legitimately
-    # negatively-phrased question matching a must_not_* symbol is
-    # correctly answering "yes" and must not be flipped).
+    # Two conclusion shapes make the VALID/INVALID finding's surface
+    # polarity an unreliable guide to the plain yes/no word, and a third
+    # makes the choice of *which* candidate symbol was mapped unreliable.
+    # All three used to have their own dev-specific "detect the shape,
+    # guess the correction" branch; per this file's strict-benchmark
+    # policy (abstain over an unsupported affirmative OR negative), all
+    # three now feed the same single invariant -- primary_polarity_abstain
+    # / narrow_permission_abstain below -- rather than each guessing its
+    # own fix:
     #
-    # Distinct from the sink_load_bearing guard just above: that one
-    # catches a PREMISE hallucinating a fact (Issue 1, both polarities
-    # now). This one catches a CONCLUSION that was soundly derived --
-    # sink_load_bearing is false, the derivation is trusted -- but whose
-    # own negative polarity got reported as the wrong yes/no word. Applied
-    # only to the case that would otherwise become a plain PASS.
+    #   1. Finding.VALID on a bare ref to a must_not_* symbol proves a
+    #      NEGATIVE fact -- reported as "yes" by the branches below unless
+    #      caught here. See _bare_negative_modality_ref's docstring for
+    #      why this match is reliable rather than a guess, and why it's
+    #      gated on the question text having no negation cue of its own
+    #      (a legitimately negatively-phrased question matching a
+    #      must_not_* symbol is already answering "yes" correctly and
+    #      must not be touched). Distinct from the sink_load_bearing guard
+    #      above: that one catches a PREMISE hallucinating a fact; this
+    #      one catches a CONCLUSION that was soundly derived (
+    #      sink_load_bearing is false, the derivation itself is trusted)
+    #      but whose own negative polarity makes the plain yes/no word
+    #      unreliable.
+    #   2. Finding.INVALID on an *explicit* `not(ref(must_X/may_X))` --  a
+    #      literal `not` wrapped around a plain positive-modality symbol,
+    #      as opposed to a bare ref to an inherently-negative symbol name
+    #      -- is the mirror image of (1), and is provably ambiguous: two
+    #      confirmed live items shared this exact shape and needed
+    #      OPPOSITE yes/no answers (one asked "is it ok to skip an
+    #      obligation", the other asked "will I be forced to comply" --
+    #      both compile to `not(ref(<positive-modality-symbol>))`, and no
+    #      discriminator based on the Expr shape, the must_*/may_* prefix,
+    #      or a question-text negation cue was found that separates them
+    #      without curve-fitting to those two examples). See
+    #      _negated_positive_modality_ref's docstring. Not gated on an
+    #      absent negation cue like (1) -- that cue is usually *why*
+    #      Phase 2b reached for this shape in the first place, so
+    #      requiring its absence would make the check dead on arrival.
+    #   3. A conclusion naming exactly one narrowly-qualified `may_*_
+    #      directly_*`-style symbol when a broader same-stem sibling is
+    #      also a declared candidate -- see
+    #      _should_abstain_invalid_narrow_permission's docstring.
     #
-    # There are two distinct "symmetric" cases here, not one, and they
-    # get different treatment:
-    #   - Finding.INVALID on a *bare ref* to a must_not_* symbol still has
-    #     no confirmed real instance to seed a fix from, so it's left
-    #     alone rather than guessed at.
-    #   - Finding.INVALID on an *explicit* `not(ref(must_X/may_X))` is
-    #     ambiguous for yes/no (V5-removed vs V5-removed). The harness ABSTAINS
-    #     rather than flipping FAIL→PASS. Not gated on an absent negation
-    #     cue — that cue is usually why Phase 2b chose this shape.
+    # Bare ref to a must_not_* symbol found INVALID (case (1)'s mirror on
+    # the other finding) still has no confirmed real instance to seed a
+    # check from, so it's deliberately left unhandled rather than guessed
+    # at -- same discipline as everything above.
     #
     # Primary (sound) and heuristic findings are deliberately handled
     # differently here, not just checked once and treated the same way:
-    # a primary VALID/INVALID is a sound proof, so a detected polarity
-    # mismatch can be confidently reclassified. A heuristic VALID is
-    # explicitly NOT a sound proof to begin with (see the heuristic pass
-    # above -- "never merged into a plain PASS, never turns abstain into
-    # a no") -- stacking "heuristic, and also polarity-corrected" would
-    # hand out MORE confidence than either weakness alone justifies.  So a
-    # polarity mismatch on the heuristic path doesn't get promoted to a
-    # confident "no"; it just discards the heuristic result and falls
-    # through to DEFERRED, same as if the heuristic pass hadn't found
-    # anything usable.
-    # V5: All dev-specific rescue branches removed - narrow_permission, polarity flips collapsed
-    # Single invariant: unsupported semantic mapping => ABSTAIN
-    primary_polarity_flip_to_no = None
-    primary_polarity_abstain = None
-    narrow_permission_abstain = False
-    invalid_relevance_abstain = False
+    # a primary VALID/INVALID is a sound proof, so a detected polarity or
+    # narrow-permission mismatch can be confidently reclassified to
+    # abstain. A heuristic VALID is explicitly NOT a sound proof to begin
+    # with (see the heuristic pass above -- "never merged into a plain
+    # PASS, never turns abstain into a no") -- it is already excluded from
+    # force_abstain's PASS/FAIL branches below (those only fire on the
+    # PRIMARY result), so no separate heuristic-side check is needed here.
+    primary_polarity_abstain = False
+    if result.finding == Finding.VALID and not sink_load_bearing:
+        negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
+        if negative_sid and not _question_text_has_negation_cue(question_text):
+            primary_polarity_abstain = True
+            warn(
+                f"Conclusion '{negative_sid}' is a negative-modality fact "
+                "(must_not_*) proven VALID -- that means the negative holds, "
+                "not the affirmative, and the question is not itself phrased "
+                "negatively. Abstaining rather than reporting the naive "
+                "PASS/yes a bare VALID finding would otherwise give."
+            )
+    elif result.finding == Finding.INVALID and not sink_load_bearing:
+        negated_positive_sid = _negated_positive_modality_ref(conclusion_expr.model_dump())
+        if negated_positive_sid:
+            primary_polarity_abstain = True
+            warn(
+                f"Conclusion 'not(ref({negated_positive_sid}))' -- an "
+                "explicit negation of a plain must/may fact, not a bare "
+                "must_not_* symbol -- found INVALID. This Expr shape has "
+                "been confirmed to need OPPOSITE yes/no answers on "
+                "different live items with no reliable way to tell them "
+                "apart, so this abstains rather than guessing a direction."
+            )
+
+    narrow_permission_abstain = _should_abstain_invalid_narrow_permission(
+        sids=_conclusion_symbol_ids(conclusion_expr),
+        outcome_candidates=outcome_candidates,
+    )
+    if narrow_permission_abstain:
+        warn(
+            "Conclusion maps to a narrowly-qualified 'may_..._directly_...' "
+            "permission while a broader same-stem candidate is also "
+            "declared -- see _should_abstain_invalid_narrow_permission's "
+            "docstring. Abstaining rather than guessing which one the "
+            "question meant."
+        )
 
     strict_translation_abstain = (
         formalization_uncertain
@@ -8300,8 +8268,6 @@ def main() -> None:
             "; abstaining rather than treating an incomplete translation as proof."
         )
 
-    # V5 single invariant: unsupported semantic mapping => ABSTAIN
-    question_unsupported = bool(question_envelope.unsupported_fragments)
     has_ambiguity = bool(getattr(question_envelope, "ambiguities", ())) or bool(getattr(premise_envelope, "ambiguities", ()))
     force_abstain = (
         strict_translation_abstain
@@ -8311,6 +8277,8 @@ def main() -> None:
         or is_bool_true
         or question_unsupported
         or has_ambiguity
+        or primary_polarity_abstain
+        or narrow_permission_abstain
     )
 
     if force_abstain:
@@ -8690,7 +8658,17 @@ def _strict_gold_label(item: dict[str, Any]) -> str | None:
 
 
 def strict_main() -> None:
-    """Default benchmark entry point: sealed inference, then separate score."""
+    """Sealed-adapter entry point: build a gold-free public task, optionally
+    run an external participant command against it in isolation, and score
+    the result -- abstaining on any protocol failure rather than guessing.
+
+    NOT the default/maintained entry point -- that's main() above, invoked
+    from this file's own __main__ guard. This is a separate, optional path
+    for external adapter experiments (a participant process that never
+    sees item IDs, gold fields, or this file's own LLM-based pipeline);
+    call it directly (`from bench.arc_bench import strict_main`) rather
+    than through this file's CLI.
+    """
     parser = argparse.ArgumentParser(
         description="ConditionalQA sealed evaluator (abstain over unsupported answers)",
     )

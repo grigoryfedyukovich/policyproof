@@ -4,7 +4,7 @@ Covers the v20 isolation work:
   - Phase 1 defaults to the full source document, not gold annotator spans
   - oracle-spans is explicit and tagged
   - document mode never falls back to gold spans
-  - --vocab-learn is blocked on the eval split
+  - --vocab-learn is blocked unconditionally, on every split
   - LLM payloads cannot carry gold keys or cross-phase fields
 """
 from __future__ import annotations
@@ -76,36 +76,61 @@ def test_document_source_does_not_fallback_to_spans(arc) -> None:
     assert "missing" in label
 
 
-def test_oracle_spans_opt_in(arc) -> None:
-    text, label, oracle = arc.resolve_evidence_source(
-        evidence_source="oracle-spans",
-        evidences=["<b>relevant</b> clause", "second span"],
-        document_text="much longer unrelated document",
-        max_chars=10_000,
-    )
-    assert oracle is True
-    assert "relevant clause" in text
-    assert "second span" in text
-    assert "unrelated document" not in text
-    assert "oracle" in label
+def test_oracle_spans_rejected_even_though_recognized(arc) -> None:
+    """oracle-spans is a recognized value (not an 'unknown --evidence-source'
+    typo) but is explicitly refused with its own clear message -- distinct
+    from test_unknown_evidence_source_raises below, which covers a value
+    that isn't recognized at all. Regression guard: EVIDENCE_SOURCE_CHOICES
+    was narrowed to just ('document',) for argparse's own --evidence-source
+    choices list, which made this specific BenchConfigError unreachable
+    (the generic 'unknown value' check caught 'oracle-spans' first) until
+    _EVIDENCE_SOURCE_KNOWN was split out for this validity check.
+    """
+    def _go():
+        arc.resolve_evidence_source(
+            evidence_source="oracle-spans",
+            evidences=["<b>relevant</b> clause"],
+            document_text="the document",
+            max_chars=10_000,
+        )
+    _raises(arc.BenchConfigError, "evaluation labels, not retrieval input", _go)
 
 
-def test_oracle_spans_fallback_when_item_has_none(arc) -> None:
-    text, label, oracle = arc.resolve_evidence_source(
-        evidence_source="oracle-spans",
-        evidences=[],
-        document_text="only the document",
-        max_chars=10_000,
-    )
-    assert oracle is False
-    assert text == "only the document"
+def test_oracle_spans_still_rejected_when_item_has_none(arc) -> None:
+    """Same rejection regardless of whether the item even has evidence
+    spans to opt into -- this is a request-shape refusal, not a fallback
+    decision that depends on data availability."""
+    def _go():
+        arc.resolve_evidence_source(
+            evidence_source="oracle-spans",
+            evidences=[],
+            document_text="only the document",
+            max_chars=10_000,
+        )
+    _raises(arc.BenchConfigError, "evaluation labels, not retrieval input", _go)
 
 
-def test_max_chars_truncates(arc) -> None:
+def test_max_chars_refuses_oversized_document_instead_of_truncating(arc) -> None:
+    """Regression guard: silently truncating a source document is itself a
+    benchmark-integrity risk (the model sees a different, shorter document
+    than the one the gold answer was written against, and the run gives no
+    sign this happened). The strict-evaluation policy refuses to score a
+    truncated document at all rather than truncating it."""
+    def _go():
+        arc.resolve_evidence_source(
+            evidence_source="document",
+            evidences=[],
+            document_text="abcdefghij",
+            max_chars=4,
+        )
+    _raises(arc.BenchConfigError, "refusing to score a truncated document", _go)
+
+
+def test_max_chars_leaves_document_within_cap_untouched(arc) -> None:
     text, _, oracle = arc.resolve_evidence_source(
         evidence_source="document",
         evidences=[],
-        document_text="abcdefghij",
+        document_text="abcd",
         max_chars=4,
     )
     assert text == "abcd"
@@ -128,19 +153,31 @@ def test_vocab_learn_blocked_on_dev(arc) -> None:
         vocab_learn=True, split="dev", allow_eval_vocab_learn=False,
     )
     assert reason is not None
-    assert "leakage" in reason
+    assert "frozen" in reason
 
 
-def test_vocab_learn_allowed_on_train(arc) -> None:
-    assert arc.vocab_learn_block_reason(
+def test_vocab_learn_also_blocked_on_train(arc) -> None:
+    """Regression guard: the former policy explicitly allowed vocab
+    mutation on train (a legitimate offline vocabulary-building step).
+    The current policy blocks --vocab-learn on every split unconditionally
+    -- vocabulary growth now happens outside this evaluator entirely, so
+    even train is refused."""
+    reason = arc.vocab_learn_block_reason(
         vocab_learn=True, split="train", allow_eval_vocab_learn=False,
-    ) is None
+    )
+    assert reason is not None
+    assert "frozen" in reason
 
 
-def test_vocab_learn_dev_override(arc) -> None:
-    assert arc.vocab_learn_block_reason(
+def test_vocab_learn_override_flag_cannot_unblock_it(arc) -> None:
+    """Regression guard: --allow-eval-vocab-learn used to let dev-split
+    vocab-learn through. It's now a deprecated no-op -- passing it must
+    not change the outcome."""
+    reason = arc.vocab_learn_block_reason(
         vocab_learn=True, split="dev", allow_eval_vocab_learn=True,
-    ) is None
+    )
+    assert reason is not None
+    assert "frozen" in reason
 
 
 def test_vocab_learn_off_is_fine(arc) -> None:

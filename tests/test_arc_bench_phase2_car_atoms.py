@@ -320,7 +320,7 @@ def test_premise_atom_prompt_never_mentions_expr_op_vocabulary(arc) -> None:
     for banned in ("antecedent", "consequent", "\"and\"", "\"implies\"", "\"not\""):
         assert banned not in prompt
     assert "facts" in prompt
-    assert "polarity" in prompt
+    assert "unsupported_fragments" in prompt
 
 
 def test_question_atom_prompt_never_mentions_expr_op_vocabulary(arc) -> None:

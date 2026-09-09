@@ -154,15 +154,17 @@ def test_main_entrypoint_catches_bench_config_error_cleanly(arc) -> None:
     """Regression guard for the confirmed bug: BenchConfigError was raised
     at 8 call sites but never caught anywhere, so an ordinary usage error
     (missing file, bad --item, ...) produced a raw traceback instead of a
-    clean message + exit(1). This asserts the source-level shape of the
-    fix (a try/except around main() at the __main__ guard) rather than
-    invoking main() itself, since main() has substantial side effects
-    (argument parsing, network calls) out of scope here.
+    clean message + exit. Exit code is 2 (usage/configuration error), not
+    the generic 1, matching the __main__ guard's current convention. This
+    asserts the source-level shape of the fix (a try/except around main()
+    at the __main__ guard) rather than invoking main() itself, since
+    main() has substantial side effects (argument parsing, network calls)
+    out of scope here.
     """
     src = Path(arc.__file__).read_text(encoding="utf-8")
     tail = src[src.rindex('if __name__ == "__main__":'):]
     assert "except BenchConfigError" in tail
-    assert "sys.exit(1)" in tail
+    assert "sys.exit(2)" in tail
 
 
 # ── 4. _filter_vocabulary_for_text ───────────────────────────────────────────
