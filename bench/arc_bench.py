@@ -197,11 +197,12 @@ _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
 # resolve_evidence_source's docstring) can and should carry that fact
 # forward into the compiled policy the question/scenario phases reason
 # over. Scanning these fields would false-positive on exactly that kind of
-# honest formalization -- confirmed live (V5-removed): the gold answer
-# "within 10 days" is the source document's own stated deadline, correctly
-# formalized into a rule during Phase 1, and outcome_candidate_rules
-# correctly surfaced that rule's rendered text for Phase 2b to reason
-# over, which then hard-crashed the run.
+# honest formalization -- e.g. a gold answer like
+# "within 10 days" that is the source document's own stated deadline,
+# correctly formalized into a rule during Phase 1: outcome_candidate_rules
+# correctly surfaces that rule's rendered text for Phase 2b to reason
+# over, and a naive scan would hard-crash the run on exactly that honest
+# case.
 #
 # NOT exempted, and still scanned: every OTHER field, including "question"
 # and "scenario" themselves (a genuine leak pasted directly into either of
@@ -1103,17 +1104,14 @@ def strip_html(text: str) -> str:
     single space and then collapsed ALL whitespace (including any
     newlines) down to one space, so an entire multi-heading,
     multi-paragraph, multi-bullet section of a real document collapsed
-    into one run-on string with no periods or newlines anywhere.
-    Confirmed live (dev-5 trace) AND reproduced exactly, byte for byte,
-    from a synthetic heading+paragraph+list-item HTML fragment before
-    this fix: the resulting text had a heading's last word running
-    directly into the next paragraph's first word ("...for the child An
-    employee may be eligible...") and one bullet's last word running
-    into the next bullet's first word ("...date of the death day to day
-    responsibility..."), with no separator of any kind. With no
-    boundaries left to find, several logically independent eligibility
-    rules from the source document got merged into one 18-leaf discourse
-    tree and composed into one materially incoherent rule.
+    into one run-on string with no periods or newlines anywhere,
+    reproducibly: a synthetic heading+paragraph+list-item HTML fragment,
+    run through the old version, showed a heading's last word running
+    directly into the next paragraph's first word and one bullet's last
+    word running into the next bullet's first, with no separator of any
+    kind. With no boundaries left to find, several logically independent
+    eligibility rules from a source document could get merged into one
+    discourse tree and composed into one materially incoherent rule.
     """
     text = re.sub(r"</?(?:h[1-6]|p|div|tr|table|ul|ol)(?:\s[^>]*)?>", "\n\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<(?:li|br)(?:\s[^>]*)?/?>", "\n", text, flags=re.IGNORECASE)
@@ -1581,11 +1579,11 @@ def _is_transient_error(error: BaseException) -> bool:
     Mirrors app.llm.openai_provider._is_transient's intent, with the SAME
     fix applied: the openai SDK's own APITimeoutError/APIConnectionError
     are NOT subclasses of the builtin TimeoutError/ConnectionError/OSError,
-    so an isinstance check against just the builtins misses exactly the
-    error this was built for -- confirmed live (dev-5 trace): a plain 180s
-    httpx.ReadTimeout surfaced as openai.APITimeoutError with no
-    status_code at all, and _raw_call had no retry of ANY kind, so it took
-    the whole multi-hour run down with it.
+    so an isinstance check against just the builtins misses them -- a
+    plain httpx.ReadTimeout surfaces through the SDK as
+    openai.APITimeoutError with no status_code at all, so without this
+    check a long-running batch had no retry of ANY kind for exactly the
+    error this was built to catch.
     """
     status = getattr(error, "status_code", None)
     if isinstance(status, int) and (status in {408, 409, 429} or status >= 500):
@@ -1769,7 +1767,7 @@ def _raw_call(
                     try:
                         response = client.chat.completions.create(**create_kwargs)
                     except Exception as native_format_exc:
-                        # Confirmed live (V5-removed): Ollama/llama.cpp's grammar
+                        # Ollama/llama.cpp's grammar
                         # compiler can reject a schema it can't turn into a GBNF
                         # grammar outright -- "400 Failed to initialize samplers:
                         # failed to parse grammar" -- rather than silently
@@ -1866,7 +1864,7 @@ def _raw_call(
 # field-alias pass in _normalize_expr_dict. Seeded only from observed typos
 # (do not invent synonyms the model has never produced).
 _EXPR_OP_ALIASES: dict[str, str] = {
-    "boolean_not": "not",  # confirmed on V5-removed
+    "boolean_not": "not",
 }
 
 # Common field-name aliases models invent for Expr nodes. Keys are wrong names;
@@ -2466,8 +2464,7 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     condition_raw = raw.get("condition")
     action_raw = raw.get("action")
     if not isinstance(action_raw, dict) and isinstance(raw.get("consequent"), dict):
-        # "consequent" sometimes shows up as an alternate name for "action"
-        # -- verified live (V5-removed, request validate_composition_s0_1):
+        # "consequent" sometimes shows up as an alternate name for "action":
         #   {"label": "mental disability present", "relation": "necessary",
         #    "consequent": {"label": "child put at risk", ...}}
         # Without this, "consequent" is just an unrecognized key that gets
@@ -2499,13 +2496,12 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     elif not isinstance(condition_raw, dict) and isinstance(action_raw, dict):
         # Partially flattened: action is already nested, but the
         # CONDITION's own fields (label, polarity) sit on the atom's top
-        # level instead of nested alongside it -- verified live (dev-0
-        # trace, request validate_composition_s11_):
+        # level instead of nested alongside it:
         #   {"label": "on benefits or low income", "polarity": "positive",
         #    "relation": "necessary",
         #    "action": {"label": "get help with court fees", "modality": "may"}}
         # Without this, the flattened condition was silently dropped and
-        # the compiled rule became an unconditional grant (confirmed live:
+        # the compiled rule became an unconditional grant (
         # `TRUE IMPLIES may_get_help_with_court_fees` instead of
         # `on_benefits_or_low_income IMPLIES may_get_help_with_court_fees`)
         # -- exactly the kind of silent, plausible-looking wrongness this
@@ -2521,8 +2517,7 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     # A "group" that's PRESENT but not a valid AtomGroup shape (role_label
     # + attribute_label) is a different kind of mistake than a missing
     # group -- see _group_is_valid's docstring for why there's no safe
-    # reshaping for it (verified live, V5-removed, request
-    # validate_composition_s27_: {"roles": ["you", "deceased"],
+    # reshaping for it (observed shape: {"roles": ["you", "deceased"],
     # "quantifier": "both"} instead of {"role_label": ..., "attribute_label":
     # ...} -- a genuinely different structure, not a renaming). Silently
     # dropping it and keeping the bare label would lose the multi-actor
@@ -2534,8 +2529,8 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     # (the pre-fix behavior) passing the bad group through unexamined and
     # failing AtomListEnvelope validation for the whole list.
     #
-    # bool(...) here, NOT "is not None" -- a FALSY group (observed live,
-    # V5-removed, request validate_composition_s0_1: "group": false) is
+    # bool(...) here, NOT "is not None" -- a FALSY group (observed:
+    # "group": false) is
     # the model's own way of saying "no group", same as omitting the key
     # entirely, not an attempted-but-malformed value. Treating it as
     # malformed would throw away perfectly good condition/action content
@@ -2576,9 +2571,8 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     #     compose_envelope_from_atoms only calls relation_expr when BOTH
     #     condition and action are present -- with no condition, it
     #     silently falls back to an UNCONDITIONAL `TRUE IMPLIES action`,
-    #     discarding the relation entirely (confirmed live, V5-removed,
-    #     request validate_composition_s8_0: the model tried to express
-    #     the condition via an invented, non-schema "if": [...]
+    #     discarding the relation entirely (observed: the model tried to
+    #     express the condition via an invented, non-schema "if": [...]
     #     cross-reference to an earlier atom instead of nesting it in
     #     THIS atom -- "ask court's permission to apply" with
     #     relation="necessary" and no condition compiled to an
@@ -2590,7 +2584,7 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     #     two-way implication -- all materially different from, and in
     #     the negated cases literally the LOGICAL OPPOSITE of, the
     #     plain-sufficiency rule silently defaulting to None would
-    #     produce (verified live: same condition/action, relation
+    #     produce (same condition/action, relation
     #     "prohibits" vs None compile to `not X` vs `X` as the
     #     consequent). Either way we can't tell what was meant, so we
     #     don't guess -- and we don't drop it silently either, since both
@@ -2628,8 +2622,7 @@ def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
     relation = relation_raw if isinstance(relation_raw, str) else None
 
     # unsupported flattening: the same disease as the condition/action
-    # flattening above, but for procedure/unsupported atoms -- verified
-    # live (V5-removed, request validate_composition_s18_):
+    # flattening above, but for procedure/unsupported atoms -- observed:
     #   {"kind": "procedure", "unsupported": true, "text": "Fill in..."}
     # instead of the nested {"unsupported": {"text": "...", "reason":
     # "..."}}. Detect a non-dict TRUTHY "unsupported" marker (observed:
@@ -2809,7 +2802,7 @@ def _wrap_non_dict_phase2_response(raw: Any) -> dict[str, Any]:
     """Wrap a non-dict Phase-2 response so it still flows into the normal
     validate/repair path instead of aborting unrepaired.
 
-    Observed shape (dev-230-style): the whole response is a bare `true`/
+    Observed shape: the whole response is a bare `true`/
     `false` (or some other non-object JSON value) rather than an envelope
     object. Wrapping it as `{"_raw_value": raw}` guarantees the subsequent
     `_BenchPremiseEnvelope`/`_BenchQuestionEnvelope` validation fails with a
@@ -2840,7 +2833,7 @@ def _cap_outcome_candidate_rules(
 
     History: `infer_outcome_symbols` returns candidates in module
     declaration order, which has no relationship to relevance for the
-    current question -- for a large module (dev-238: ~48 symbols) a blind
+    current question -- for a large module (tens of symbols) a blind
     positional truncation could just as easily drop the one candidate
     that actually matters as keep it. A lexical-overlap ranking (prefer
     candidates whose symbol_id or rendered rule text shares a token with
@@ -2933,7 +2926,7 @@ def _bare_unsupported_fragment_shape(raw_dict: dict[str, Any]) -> dict[str, str]
     """Detect a response that's just {"text"/"fragment": ..., "reason": ...}
     at the top level instead of a full envelope.
 
-    Confirmed on a live run (dev-29): when the scenario compiler can't map
+    When the scenario compiler can't map
     anything in the text to the policy vocabulary, it sometimes reports why
     in exactly the shape Phase 1's own unsupported_fragments entries use
     (this is already tolerated *inside* unsupported_fragments via the
@@ -3253,11 +3246,10 @@ def _dedupe_repeated_rule_text(context: dict[str, list[str]]) -> dict[str, list[
     A single rule whose consequent asserts several candidate symbols at
     once -- e.g. "(A OR B) AND (C OR D)" -- naturally produces this via
     outcome_candidate_context's per-candidate loop: the same rendered rule
-    gets appended to every candidate it governs. Confirmed live (dev-5
-    trace, request #135 -- the "question" call that then timed out after
-    180s): one rule (r-006) was duplicated across 12 of the 12 surviving
-    candidates, accounting for ~7.3KB (32%) of a 23KB prompt on pure
-    repetition of the exact same text.
+    gets appended to every candidate it governs. In one observed run this
+    meant a single rule duplicated across all 12 of 12 surviving
+    candidates, accounting for roughly a third of the entire prompt on
+    pure repetition of the exact same text.
 
     Preserves the exact dict[str, list[str]] shape callers/the prompt
     already expect -- this only shrinks what's INSIDE the lists, not the
@@ -3356,9 +3348,9 @@ def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
     This is Option 3 from the recall discussion: a "must: A. B." sentence
     only licenses necessity (¬(A∧B) → ¬outcome) -- there could be other
     unstated requirements, so a positive ("yes") proof is never available
-    from that rule alone (dev-40: paid Income Tax = True still can't prove
-    may_claim_back_25p, since the antecedent being false is the only thing
-    the rule says anything about). Rather than silently assuming
+    from that rule alone (e.g. "paid Income Tax = True" still can't prove
+    a donor may claim back a refund, since the antecedent being false is
+    the only thing the rule says anything about). Rather than silently assuming
     completeness (which would reopen exactly the soundness question this
     session's fixes have been closing), the companion rule is built but
     never used in the primary verification pass -- see main()'s Phase 3
@@ -3373,9 +3365,9 @@ def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
     "prohibits"/"exception" rule signalling alternative pathways, etc).
     Multiple necessity rules for the SAME symbol are common and expected
     -- GOV.UK eligibility criteria routinely get split across several
-    "must:" sentences that Phase 1 composes as separate rules (dev-40 has
-    exactly two: "The donor must: have paid ..." and "The donor must:
-    have paid the same amount..."). Requiring exactly one governing rule
+    "must:" sentences that Phase 1 composes as separate rules (e.g. a
+    donor-refund policy might have exactly two: "The donor must: have paid
+    ..." and "The donor must: have paid the same amount..."). Requiring exactly one governing rule
     would treat that ordinary split as a red flag and never fire on the
     single most common shape this feature exists for. What actually
     signals "there's more to the story" is a governing rule that ISN'T
@@ -3768,8 +3760,8 @@ def _raw_validate_composition_node(
                     # latter can embed a non-JSON-serializable ValueError in
                     # ctx.error for a custom-validator-raised error, which
                     # would crash THIS repair pass before the repair LLM call
-                    # ever went out (confirmed live, dev-14 -- see the
-                    # identical comment at the Phase 2a repair call site).
+                    # ever went out (see the identical comment at the Phase
+                    # 2a repair call site).
                     "validation_error": json.loads(first_exc.json()),
                 }
                 repair_content = _raw_call(
@@ -4014,10 +4006,8 @@ def build_atom_prompt() -> str:
         "  (4) PURPOSE CLAUSE MISREAD AS AN UNCONDITIONAL RULE — a clause that explains WHY",
         "    a requirement exists, or what a thing already established elsewhere",
         "    accomplishes, extracted as if it were itself a fresh, unconditional",
-        "    obligation. Confirmed live (dev-65, false-positive PASS): a document's actual",
-        "    mandate (\"CBT is a course you usually have to take before you ride a moped\")",
-        "    was a DIFFERENT sentence entirely; this one only explains the mandate's",
-        "    purpose, one sentence later:",
+        "    obligation. A document's actual mandate can sit in one sentence while a",
+        "    later sentence only explains that mandate's purpose:",
         '    "The training makes sure you can ride safely on your own while you practise',
         '    for your full test." (role=root)',
         '    WRONG:   {"kind": "action", "condition": null,',
@@ -4092,7 +4082,7 @@ def build_atom_list_repair_prompt() -> str:
     premise-envelope *content* (missing rules, inverted polarities, dropped
     exceptions -- symbol_ids and Rule/Expr concepts that don't exist at the
     atom-list stage). What actually goes wrong here is narrower and, per
-    two independent live runs (dev-0, dev-1: 19/19 and 27/27 atom-list
+    two independent live runs (19/19 and 27/27 atom-list
     calls all failed schema validation this way), remarkably consistent:
     the model flattens each atom's condition/action into top-level keys
     (observed shapes include {"label", "modality", "type": "action"} and
@@ -4101,7 +4091,7 @@ def build_atom_list_repair_prompt() -> str:
     "action" as AtomEnvelope requires. So this prompt shows the exact
     wrong-vs-right shape rather than describing the fix abstractly.
 
-    A second pass at real repair-retry output (still dev-0/dev-1, the 14
+    A second pass at real repair-retry output (still the same two runs, the 14
     of 19 nodes where even the repair attempt failed) showed the top-level
     nesting fix above works reliably -- every one of those 14 correctly
     nested condition/action on the retry -- but a distinct, narrower
@@ -4367,7 +4357,7 @@ _STOPWORDS = frozenset({
 # pension age" (the claimant) vs "partner is under state pension age" (a
 # different person) -- can still hit a high token-Jaccard score on the
 # shared predicate ("state pension age") with nothing left to tell them
-# apart. Confirmed on dev-13: exactly this pair scored 0.5 Jaccard, the
+# apart. Exactly this kind of pair has scored 0.5 Jaccard, the
 # in-batch clustering threshold, and merged two different people's facts
 # into one symbol. _cluster() below refuses to merge two items whose
 # labels mention different sets of these markers.
@@ -4389,7 +4379,7 @@ def _subject_markers(label: str) -> frozenset:
 
 
 # NOTE: degree/amount used to have its own phrase-list guard here
-# (_DISTINCT_DEGREE_MARKERS / _degree_markers, added for dev-119: "pay
+# (_DISTINCT_DEGREE_MARKERS / _degree_markers, added because "pay
 # VAT" and "pay reduced VAT" share every other token, scoring 0.667
 # token-Jaccard -- above the 0.5 merge threshold -- and _cluster() below
 # collapsed them onto one symbol, asserting a full VAT exemption for what
@@ -4488,8 +4478,8 @@ def _token_diff_distinguishes(a: frozenset, b: frozenset) -> bool:
     return False
 
 
-# Negation/modal scope, structured-field version -- ACTIONS ONLY. dev-125
-# already fixed one specific must/must_not symbol-id collision downstream
+# Negation/modal scope, structured-field version -- ACTIONS ONLY. A prior
+# downstream fix already addressed one specific must/must_not symbol-id collision
 # (in atom_to_expr, relation_rules.py -- see the comment there), but that
 # downstream correction only handles the case where the *merged* id
 # happens to land on the must_not-prefixed form; a merge that lands on
@@ -4996,7 +4986,7 @@ def _parse_atom_response(content: str, role: str | None = None) -> dict[str, Any
             warn(f"Atom response: invalid relation value {relation!r} dropped (not in the documented enum)")
             relation = None
     # "relation -- ONLY fill when role=root" is a rule the prompt states but
-    # cannot enforce; confirmed live that the model doesn't reliably follow
+    # cannot enforce; the model does not reliably follow
     # it (see docstring above). Composition already ignores this field for
     # non-root roles, but don't leave that as the only thing stopping a
     # stray value from being trusted -- null it out at the source instead
@@ -5261,7 +5251,7 @@ def _raw_formalize_preprocess(
     # Safety net: if every job was skipped (list_head/general), composition
     # would yield an empty PolicyUnitEnvelope and fail schema validation with
     # zero LLM calls — a silent DEFERRED that hides recoverable content
-    # (dev-0: "Within 10 days ... to set out:" truncated evidence). Re-run
+    # (e.g. "Within 10 days ... to set out:" truncated evidence). Re-run
     # the single longest clause as role=root so the atom formalizer still sees it.
     if jobs and len(skipped_ids) == len(jobs):
         fallback = max(jobs, key=lambda j: len((j.get("clause") or "").split()))
@@ -5669,10 +5659,10 @@ def _bare_ref_symbols(expr: dict[str, Any]) -> set[str]:
     Exists for one specific use: catching the soundness-fix-plan.md Issue
     1 failure (a premise trivially predetermining the very conclusion
     being tested) on a symbol that ISN'T shaped like a deontic permission
-    sink at all. Confirmed live (dev-104): the premise directly asserted
-    `is_a_passenger_ship = TRUE` -- a plain condition symbol, not a
+    sink at all -- e.g. a premise directly asserting `is_a_passenger_ship
+    = TRUE` where `is_a_passenger_ship` is a plain condition symbol, not a
     may_*/must_* one, so `_bare_outcome_sink_refs`'s filter never looks at
-    it -- and the conclusion being verified was that exact same symbol.
+    it -- when the conclusion being verified is that exact same symbol.
     `Rules ∧ Premise` trivially "entails" a conclusion the premise already
     states outright, a false PASS with nothing to do with the rules at
     all -- the danger here is the self-reference between premise and
@@ -5710,25 +5700,27 @@ def _bare_negative_modality_ref(conclusion: dict[str, Any]) -> str | None:
     """If `conclusion` is a bare positive ref to a symbol declared with
     `must_not` modality, return its symbol_id; otherwise None.
 
-    Root cause this exists for: this DSL declares `must_not_X` as its own
-    first-class symbol (`default_action_id`, `relation_rules.py`) rather
-    than as `not(ref(must_X))` -- "you may X" and "you must not X" are
-    different facts, correctly given different symbol_ids. But that means
-    a bare `{"op": "ref", "symbol_id": "must_not_be_a_human"}` conclusion
-    found `VALID` proves a NEGATIVE fact ("must not be a human" holds) --
-    reporting that as "yes" is backwards for a plainly-phrased affirmative
-    question ("Is granite a human?"). Confirmed live on 5 items in one
-    104-item run (syllo-10, 31, 32, 46, 64), all sharing this exact shape.
+    Why this check is correct, as a general property of the DSL rather
+    than a pattern match against observed failures: `default_action_id`
+    (relation_rules.py) declares `must_not_X` as its own first-class
+    symbol, distinct from `must_X` and `may_X` -- "you may X" and "you
+    must not X" are different facts, each with their own symbol_id, never
+    represented as `not(ref(must_X))`. It follows structurally that a bare
+    `{"op": "ref", "symbol_id": "must_not_be_a_human"}` conclusion found
+    `VALID` proves a NEGATIVE fact ("must not be a human" holds) --
+    reporting that as "yes" misrepresents it for a plainly-phrased
+    affirmative question ("Is granite a human?"), independent of which
+    specific item first surfaced the shape.
 
     `default_action_id` guarantees every action symbol_id starts with
     exactly one of "must_not_", "must_", or "may_" -- there is no
     "may_not_" prefix path in that function -- so checking the literal
-    "must_not_" prefix is a reliable, by-construction signal here, not a
+    "must_not_" prefix is a reliable, by-construction signal, not a
     fragile guess at naming convention. Only fires on a *bare* ref (not
-    `not(ref(...))`, and not nested inside `and`/`or`) -- those shapes
-    aren't what any of the 5 confirmed cases looked like, and guessing
-    beyond the observed shape risks flipping something that didn't need
-    it.
+    `not(ref(...))`, and not nested inside `and`/`or`) -- extending the
+    match to those shapes would require the same kind of structural
+    argument made here, which doesn't automatically transfer; scope stays
+    at exactly what's structurally justified rather than guessing wider.
 
     Distinct from `_bare_outcome_sink_refs` above: that function flags a
     symbol appearing in the PREMISE with no scenario grounding (Issue 1 --
@@ -5752,52 +5744,53 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
 
     This is an ambiguity detector, not a polarity-flip detector -- it does
     not try to guess whether the plain yes/no word should be corrected.
-    See the call site (main(), primary_polarity_abstain) for why: two
-    confirmed live items compile to this exact shape and need OPPOSITE
-    yes/no answers.
+    General reason the shape is underdetermined, not specific to any one
+    item: `verify_claim`'s Finding.INVALID on `not(ref(X))` establishes
+    only that `X` itself holds. Whether "X holds" answers the plainly-
+    asked question "yes" or "no" depends on how Phase 2b arrived at the
+    `not` wrapper -- whether it's a literal transcription of a negation
+    already present in the question text (in which case the plain,
+    unflipped mapping already answers correctly), or some other
+    translation choice entirely -- and the compiled Expr alone carries no
+    trace of which. Unlike `_bare_negative_modality_ref`'s must_not_*
+    case, where the DSL's own symbol-declaration rules make the direction
+    structurally derivable, no comparably reliable discriminator exists
+    here: not the must_*/may_* prefix, not a question-text negation cue,
+    nothing found in the Expr shape itself. So this function doesn't try
+    to guess a direction -- it only flags that the shape occurred; main()
+    abstains rather than picking a side.
 
-      - Item A asked, in substance, "is it ok for the company not to hold
-        a consultation?" (a redundancy-consultation scenario). Phase 2b
-        reasonably encoded this double-negative question as the literal
-        negation of the underlying obligation -- `not(ref(must_follow_
-        collective_consultation))` ("is it true they are NOT required to
-        consult"). A rule forced the consultation obligation true for the
-        stated scenario, so this conclusion was refuted -- Finding.INVALID.
-        Gold for this item was "yes"; naively mapping INVALID -> "no"
-        produced a confident, wrong "no" -- an active false negative, not
-        a safe abstain.
-      - Item B asked, in substance, "will I be forced to stay enrolled
-        [in some scheme], with no way to opt out?" Phase 2b encoded this
-        the same way -- `not(ref(may_opt_out_of_...))` -- and a rule
-        unconditionally granted the opt-out permission, so this
-        conclusion was ALSO refuted -- Finding.INVALID. Gold for this
-        item was "no". Flipping INVALID -> PASS/yes for this shape (the
-        fix seeded from item A) turned a correct TRUE NEGATIVE into a
-        confident FALSE POSITIVE -- an unsound approval, strictly worse
-        than the false negative it was meant to fix.
-
-    Both items compile to the identical `not(ref(<positive-modality-
-    symbol>))` + Finding.INVALID shape, and need opposite answers. No
-    discriminator based on the Expr shape, the must_*/may_* prefix, or a
-    question-text negation cue was found that separates them without just
-    curve-fitting to these two examples -- so this function no longer
-    tries to guess a direction. It only flags that the shape occurred;
-    main() abstains rather than picking a side.
+    This was empirically confirmed, not just a theoretical worry: two
+    items compiled to this identical `not(ref(<positive-modality-
+    symbol>))` + Finding.INVALID shape and needed opposite answers --
+    one asked in substance "is it ok to skip an obligation" (question
+    contained an explicit negation; the correct answer required reading
+    the `not` wrapper as canceling to a positive "yes"), the other asked
+    "will I be forced to comply" (no negation in the question at all; the
+    `not` wrapper was a direct, correct translation, and the plain
+    unflipped "no" was already right). An earlier version of this
+    function tried flipping INVALID -> PASS/yes for this shape, which
+    fixed the first item and turned the second's correct TRUE NEGATIVE
+    into a confident FALSE POSITIVE -- an unsound approval, strictly worse
+    than the false negative it was meant to fix. That outcome is what
+    grounds the "no reliable discriminator" claim above; it isn't asserted
+    on first principles alone.
 
     Deliberately narrow, matching `_bare_negative_modality_ref`'s scope
     discipline: only a bare `not(ref(X))`, one level deep -- not nested
     inside `and`/`or`, and not a double negation of an already-negative
     `must_not_*` symbol (`not(ref(must_not_X))` is a distinct shape with
-    no confirmed live example yet, so -- same policy as the sibling
+    no evidence base to draw on yet, so -- same policy as the sibling
     function -- it's left alone here rather than guessed at).
 
     Unlike `_bare_negative_modality_ref`, this is deliberately NOT gated
     on the absence of a question-negation cue: the whole reason Phase 2b
     reaches for this `not(ref(...))` shape in the first place is typically
-    that the question itself is phrased negatively (item A's question
-    contains " not "), so requiring the opposite would make this check
-    dead on arrival -- confirmed live: `_question_text_has_negation_cue`
-    would have blocked the flip this function used to perform.
+    that the question itself is phrased negatively, so requiring the
+    opposite would make this check dead on arrival on precisely the shape
+    it needs to catch -- `_question_text_has_negation_cue` would have
+    blocked the flip this function's earlier version performed on exactly
+    the item that motivated it.
     """
     if not isinstance(conclusion, dict) or conclusion.get("op") != "not":
         return None
@@ -5860,23 +5853,39 @@ def _should_abstain_invalid_narrow_permission(
     in `outcome_candidates` -- e.g. `may_apply_directly` picked when
     `may_apply` (or `may_apply_to_court`) is also a declared candidate.
 
-    Symptom this catches: Phase 2b mapping to a "_directly_"-qualified
-    permission symbol when a plainer, broader sibling exists is a
-    plausible sign the model grabbed the more specific-sounding candidate
-    without checking whether the question was actually asking about the
-    narrower path in particular. Rather than guess which of the two was
-    meant, treat the presence of a same-stem sibling as reason enough to
-    abstain -- the whole point of collapsing the old per-shape rescue
-    branches into a single "unsupported semantic mapping => ABSTAIN"
-    invariant (see the call site in main()) is to stop trying to guess a
-    correction and just decline instead.
+    Weaker epistemic grounding than `_bare_negative_modality_ref` (a
+    structural guarantee from the DSL's own symbol-naming rules) or
+    `_negated_positive_modality_ref` (an ambiguity established by two
+    conflicting confirmed examples): this heuristic was found already
+    implemented, disabled, with no accompanying record of which item (if
+    any) originally motivated it, and was reconnected on the inference
+    that its structure indicated deliberate intent rather than an
+    abandoned experiment. Treat the specific threshold below (the
+    "directly" substring, the >=4-letter stem-overlap cutoff, the
+    trivial-word stopword list) as inherited engineering judgment, not a
+    derived or independently re-validated rule -- if it starts producing
+    visibly wrong abstentions, that's grounds to narrow, retune, or drop
+    it, not to defend it as principled.
+
+    What it's reaching for: Phase 2b mapping to a "_directly_"-qualified
+    permission symbol when a plainer, broader sibling exists is
+    circumstantial evidence the model grabbed the more specific-sounding
+    candidate without checking whether the question was actually asking
+    about the narrower path in particular -- not proof either way. Rather
+    than guess which of the two was meant, this treats the presence of a
+    same-stem sibling as reason enough to abstain, consistent with this
+    file's broader policy: an unresolved ambiguity in candidate selection
+    should abstain the same way an unresolved ambiguity in conclusion
+    polarity does (see `_negated_positive_modality_ref` above) rather than
+    being guessed at either way.
 
     Deliberately narrow: only fires when the conclusion names EXACTLY one
-    symbol (a multi-symbol conclusion isn't this shape at all -- `sids[0]`
-    would be arbitrary), that symbol is `may_*` and contains "directly",
-    and at least one OTHER declared `may_*` candidate shares a >=4-letter
-    stem word with it once trivial words (the, a, an, to, may, direct(ly))
-    are stripped. Any other shape returns False rather than guessing.
+    symbol (a multi-symbol conclusion isn't this shape at all -- indexing
+    a single element out of `sids` would be arbitrary), that symbol is
+    `may_*` and contains "directly", and at least one OTHER declared
+    `may_*` candidate shares a >=4-letter stem word with it once trivial
+    words (the, a, an, to, may, direct(ly)) are stripped. Any other shape
+    returns False rather than guessing.
     """
     if not sids or len(sids) != 1:
         return False
@@ -5916,15 +5925,15 @@ def _is_tautology_true(expr: Any, _depth: int = 0) -> bool:
       - implies(_, TRUE)   -- vacuously valid regardless of antecedent
       - or(..., TRUE, ...) -- vacuously valid regardless of other args
       - not(FALSE)         -- trivially TRUE
-    Confirmed live: dev-69 and dev-135 both targeted the right symbol but
-    the LLM wrapped it as {"op":"implies","antecedent":<ref/not>,
-    "consequent":{"op":"bool","bool_value":true}} instead of returning the
-    ref/not(ref) directly. X → TRUE is a tautology -- Phase 3 found
-    Rules ∧ Premise ⊨ (X → TRUE) "VALID" for ANY rules and ANY premise, a
-    guaranteed false PASS with zero discriminating power. A narrower
-    bare-bool_value-only version of this check existed here before but was
-    defined and never actually called anywhere, so even that narrower net
-    wasn't catching this shape in practice either.
+    A question-encoder can target the right symbol but wrap it as
+    {"op":"implies","antecedent":<ref/not>,"consequent":{"op":"bool",
+    "bool_value":true}} instead of returning the ref/not(ref) directly.
+    X → TRUE is a tautology -- Phase 3 finds Rules ∧ Premise ⊨ (X → TRUE)
+    "VALID" for ANY rules and ANY premise, a guaranteed false PASS with
+    zero discriminating power. A narrower bare-bool_value-only version of
+    this check existed here before but was defined and never actually
+    called anywhere, so even that narrower net wasn't catching this shape
+    in practice either.
     Handles both pydantic Expr objects and plain dicts -- callers pass
     both forms at different points in the pipeline.
     """
@@ -5954,8 +5963,9 @@ def _is_tautology_true(expr: Any, _depth: int = 0) -> bool:
 # symbol) before flipping a verdict -- a question can legitimately be
 # phrased negatively itself ("Must the tenant NOT sublet?"), in which case
 # a VALID must_not_* match is already answering "yes" correctly and must
-# not be flipped. None of the 5 confirmed real failures contained any of
-# these cues; seeded from that observation, not guessed.
+# not be flipped. This list is seeded from observed cases requiring the
+# flip, none of which contained any of these cues -- not a guess at
+# exhaustive coverage of every way a question can be phrased negatively.
 _QUESTION_NEGATION_CUES = (
     " not ", "n't", "never", "cannot", "can't", "won't", "without",
 )
@@ -5975,26 +5985,25 @@ def _bare_outcome_sink_refs(expr: dict[str, Any]) -> list[str]:
 
     This is the structural half of the soundness-fix-plan.md Issue 1
     guard: a premise that asserts a may_*/must_* sink directly, with
-    nothing in the scenario grounding it, is exactly the shape that
-    produced a real false PASS (V5-removed) and a second, equally unsound one
-    (dev-15). Originally only checked the positive-polarity shape (`ref(X)`
-    unwrapped) -- confirmed live (dev-40) that the identical failure
-    happens in the negative direction too: a premise asserting `NOT
-    may_claim_back_25p` with no scenario grounding forced Finding.INVALID
-    trivially (the premise directly contains the negated conclusion),
-    producing a confident, wrong "no" on a "yes" item -- an active FALSE
-    NEGATIVE, not merely a missed one. Both polarities are equally capable
-    of predetermining the very conclusion being tested, so a bare ref is
-    now flagged regardless of how many `not`s wrap it -- polarity doesn't
-    change whether the premise is doing something it shouldn't (hard-
-    coding an outcome symbol's value with no textual basis), only which
-    verdict direction it can corrupt. Scope note: premises in this DSL are
-    flat fact conjunctions, not general logical formulas -- rules
-    (implies) live in the policy module, not the scenario -- so this only
-    looks for a ref reached through zero or more direct `not` wrappers, not
-    full De Morgan scope through every connective. If a premise Expr ever
-    legitimately needs `implies`/`eq` at the top level, this will need
-    revisiting.
+    nothing in the scenario grounding it, predetermines the very
+    conclusion being tested rather than deriving it. That failure is
+    polarity-symmetric by construction -- a bare `ref(may_claim_back_25p)`
+    with no grounding forces a trivial, unearned VALID exactly as readily
+    as a bare `not(ref(may_claim_back_25p))` forces a trivial, unearned
+    INVALID (the premise directly containing the negated conclusion is no
+    more justified than it directly containing the conclusion). Both
+    directions are equally capable of predetermining the outcome, so a
+    bare ref is flagged regardless of how many `not`s wrap it -- polarity
+    doesn't change whether the premise is doing something it shouldn't
+    (hard-coding an outcome symbol's value with no textual basis), only
+    which verdict direction it corrupts, and only checking one polarity
+    would leave the other as an active false-negative source with no
+    guard at all. Scope note: premises in this DSL are flat fact
+    conjunctions, not general logical formulas -- rules (implies) live in
+    the policy module, not the scenario -- so this only looks for a ref
+    reached through zero or more direct `not` wrappers, not full De Morgan
+    scope through every connective. If a premise Expr ever legitimately
+    needs `implies`/`eq` at the top level, this will need revisiting.
     """
     from app.policy_builder.relation_rules import looks_like_outcome_symbol  # noqa: PLC0415
 
@@ -6032,34 +6041,33 @@ def _premise_sink_grounded_in_scenario(
     symbol_id: str, scenario_text: str, vocab: dict[str, Any],
 ) -> bool:
     """Does the scenario text actually corroborate this outcome-sink
-    symbol, or does the guard have only the bare symbol_id to go on (the
-    V5-removed/dev-15 hallucination shape)?
+    symbol, or does the guard have only the bare symbol_id to go on?
 
     Reuses the same token-overlap heuristic Phase 2b's own "conclusion
     shares no content tokens with the question" check already relies on,
     rather than inventing a second matcher. This matters for calibration,
-    not just code reuse: this whole document family (the mortality/
-    reptile syllogism set) uses the may_*/must_* prefix for plain factual
-    properties too, not just genuine deontic permissions -- e.g. a
-    scenario literally stating "X is mortal" legitimately grounds
-    `must_be_mortal`. A guard keyed only on the symbol_id's prefix shape,
-    with no real corroboration check, would false-flag that whole class
-    of currently-correct premises on this corpus. Checking token overlap
-    against the symbol's own label/description (not just presence of the
-    symbol_id) is what tells the V5-removed case ("I care for her" against
-    `may_help_make_decisions` -- no real overlap) apart from the
-    syllo-34 case ("X is mortal" against `must_be_mortal` -- real overlap).
+    not just code reuse: a `may_*`/`must_*` prefix isn't unique to genuine
+    deontic permissions/obligations -- the same prefix convention is used
+    for plain factual properties too (e.g. a scenario literally stating
+    "X is mortal" legitimately grounds a symbol like `must_be_mortal`). A
+    guard keyed only on the symbol_id's prefix shape, with no real
+    corroboration check, would false-flag that whole class of legitimately
+    grounded premises. Checking token overlap against the symbol's own
+    label/description (not just presence of the symbol_id) is what tells
+    a genuinely ungrounded case ("I care for her" against
+    `may_help_make_decisions` -- no real overlap) apart from a grounded
+    one ("X is mortal" against `must_be_mortal` -- real overlap).
 
     Plain token overlap alone isn't quite enough either, though -- it
     catches "topically unrelated" but not "topically related yet still
-    unsettled". Confirmed live (dev-40): the scenario "...I was approached
-    by a charity asking permission to claim back my tax" genuinely shares
+    unsettled". Example of why: the scenario "...I was approached by a
+    charity asking permission to claim back my tax" genuinely shares
     tokens ("claim", "back") with `may_claim_back_25p`'s label, so plain
     overlap alone would call this grounded -- but "asking permission to"
     describes a pending request, not a fact the scenario has settled
-    either way, and the premise going on to hard-code that symbol's value
-    is exactly as ungrounded as V5-removed's zero-overlap case was. So:
-    overlap is checked per-sentence (via discourse.py's own sentence
+    either way, and a premise hard-coding that symbol's value from this
+    sentence alone would be exactly as ungrounded as a zero-overlap case.
+    So: overlap is checked per-sentence (via discourse.py's own sentence
     splitter, not a naive regex split -- handles abbreviations/decimals
     the same way the real evidence-span parsing does), and a sentence only
     counts as grounding if it has the overlap AND isn't itself framed as a
@@ -6087,8 +6095,8 @@ def _premise_sink_grounded_in_scenario(
         sentence_l = sentence.lower()
         if not any(cue in sentence_l for cue in _PENDING_REQUEST_CUES):
             return True
-    # Either no overlap anywhere (V5-removed shape) or every overlapping
-    # sentence was request-framed (dev-40 shape) -- not grounded either way.
+    # Either no overlap anywhere or every overlapping sentence was
+    # request-framed -- not grounded either way.
     return False
 
 
@@ -6128,10 +6136,10 @@ def _finalize_premise_envelope(
     states the permission already holds"). The prompt rule alone was
     confirmed insufficient -- the model violates it on surface patterns
     (caregiving language, etc.) the one prompt example doesn't cover, and
-    a violation here can flip a real "no" into a false "yes" (V5-removed) --
-    or, confirmed live in the opposite direction (dev-40: a premise
-    directly asserting `NOT may_claim_back_25p` with no textual basis),
-    flip a real "yes" into a false "no". Either direction is a strictly
+    a violation here can flip a real "no" into a false "yes" -- or, in
+    the opposite direction (a premise directly asserting `NOT
+    may_claim_back_25p` with no textual basis), flip a real "yes" into a
+    false "no". Either direction is a strictly
     worse failure than anything else Phase 2 guards against today
     (everything else fails safe, into an abstain) -- an active wrong
     answer, not a missed one -- so both polarities are covered.
@@ -6477,7 +6485,7 @@ def _raw_translate_scenario(
         raw_dict = _coerce_phase2_envelope(raw_dict, kind="premise")
     else:
         # e.g. the whole response was a bare `true`/`false` rather than an
-        # envelope object (observed shape: dev-230). Don't give up here --
+        # envelope object. Don't give up here --
         # wrap it so it flows into the normal validate/repair path below
         # instead of a hard, unrepaired abort. The raw value is preserved
         # under a marker key so the repair prompt still sees what the model
@@ -6565,8 +6573,8 @@ def _raw_translate_scenario(
             # custom validator's `raise ValueError(...)` (exactly what
             # "enum requires enum_id and enum_member" is), and that's not
             # JSON-serializable. json.loads(first_exc.json()) is Pydantic's
-            # own JSON-safe serialization of the same error detail --
-            # confirmed live (dev-14): the raw .errors() call here crashed
+            # own JSON-safe serialization of the same error detail -- the
+            # raw .errors() call here crashed
             # the repair pass itself with "Object of type ValueError is
             # not JSON serializable", before the repair LLM call ever went
             # out, masking whatever the repair might otherwise have fixed.
@@ -6905,7 +6913,7 @@ def _raw_encode_question(
         _normalize_raw(raw_dict)
         raw_dict = _coerce_phase2_envelope(raw_dict, kind="question")
     else:
-        # Same rationale as the premise path above (dev-230-style shape) --
+        # Same rationale as the premise path above --
         # wrap and let it flow into validate/repair rather than aborting
         # unrepaired.
         err(f"Question encoding response is not a JSON object (got {type(raw_dict).__name__}); will attempt repair")
@@ -6924,8 +6932,7 @@ def _raw_encode_question(
             "original_text": question_text,
             "candidate_envelope": raw_dict,
             # See the identical fix + comment in _raw_translate_scenario's
-            # scenario-repair path above -- same bug, same fix, confirmed
-            # live on this exact function (dev-14).
+            # scenario-repair path above -- same bug, same fix.
             "validation_error": json.loads(first_exc.json()),
         }
         try:
@@ -7029,8 +7036,8 @@ def _wh_value_plausibility_hint(ground_truth: str, outcome_candidates: list[str]
     PASS/FAIL verdict from the exact same Boolean-entailment kernel, but
     that verdict can't be checked against free-text gold the way yes/no
     can: Finding.VALID on a Bool sink doesn't semantically CONTAIN the
-    gold string's content, it just says the sink holds. Confirmed live
-    (aug-18 batch): 3 of 118 items got a committed verdict against
+    gold string's content, it just says the sink holds. On one batch run,
+    3 of 118 items got a committed verdict against
     non-boolean gold with no automated check on them at all -- silently
     unaudited either way, not even flagged as worth a second look.
 
@@ -7055,7 +7062,7 @@ def _wh_value_plausibility_hint(ground_truth: str, outcome_candidates: list[str]
         raw = (w for w in re.findall(r"[a-z]+", s.lower()) if w not in _STOPWORDS and len(w) > 2)
         # Cheap suffix stripping only, not real stemming -- just enough to
         # stop "fund" (gold) / "funding" (symbol_id) from missing each
-        # other as a plain string mismatch (confirmed live, dev-11).
+        # other as a plain string mismatch.
         # Deliberately crude: this is a triage hint, over-matching two
         # unrelated words that happen to share a stem costs a human a
         # glance; under-matching two real synonyms costs a real check
@@ -7162,12 +7169,12 @@ def _emit_deferred_and_exit(
     broke".
 
     Also best-effort logs this run to experiments/runs.jsonl before exiting.
-    Regression fix (confirmed live on the V5-removed SylloQA batch: 32 of
-    66 items abstained via this exact function and NONE of them were in
+    Regression fix: a batch run once showed roughly half of all completed
+    items abstaining via this exact function, and NONE of them were in
     runs.jsonl -- every logged entry came from the run reaching the
     unrelated log_run() call at the bottom of main(), which sys.exit(0)
-    here always skipped). Any report/aggregation built on runs.jsonl was
-    silently blind to roughly half of all completed runs, systematically
+    here always skipped. Any report/aggregation built on runs.jsonl was
+    silently blind to that whole slice of completed runs, systematically
     undercounting abstentions. No HTML report or policy-hash is produced
     here (there is often no valid PolicyModule yet at this point) -- only
     the run manifest, with "finding": "NOT_REACHED" to distinguish these
@@ -7188,8 +7195,8 @@ def _emit_deferred_and_exit(
     print(_c(SEPARATOR, "90"))
     # This abstain path used to exit before printing LLM timing/token
     # stats, which were only ever printed from the main PASS/FAIL/DEFERRED
-    # summary path below (confirmed live, dev-2: a run that abstained here
-    # simply had no timing line in its trace). Printed here too now, so an
+    # summary path below -- a run that abstained here simply had no timing
+    # line in its trace. Printed here too now, so an
     # abstain gets the same diagnostics as every other verdict.
     try:
         if _LLM_CALL_TIMINGS:
@@ -7340,9 +7347,9 @@ def main() -> None:
             "more than this many atomic per-clause answers — a long, multi-fact "
             "policy sentence gets reliably decomposed differently by the two "
             "paths for reasons that are about decomposition granularity, not "
-            "content correctness (confirmed live: this was swamping the "
+            "content correctness -- unrestricted, this swamps the "
             "agree/disagree signal with structural noise neither side is "
-            "actually wrong about). Default 2 — the simplest possible "
+            "actually wrong about. Default 2 — the simplest possible "
             "combination. Raise to score more (noisier) nodes; set to 1 to see "
             "the discourse-tree structure without ever scoring agree/disagree."
         ),
@@ -7991,13 +7998,13 @@ def main() -> None:
         # NOTE: intentionally advisory only -- do NOT set question_matched
         # here. conclusion_relevant_to_question is a lexical token-overlap
         # heuristic and produces a high false-reject rate on genuine
-        # matches: validated against the 13 confirmed true positives in
-        # the dev-1..88 corpus, it wrongly flagged 6 of them as
-        # "irrelevant" purely because the compiled symbol's wording
-        # doesn't literally share a token with the question (e.g.
-        # may_get_tax_free_payment for a compensation question, or may_take_time_off_work for
-        # a leave entitlement question). Forcing matched=false on that
-        # signal traded one fixed false positive (V5-removed) for six newly
+        # matches: validated against a held-out sample of 13 confirmed
+        # true positives, it wrongly flagged 6 of them as "irrelevant"
+        # purely because the compiled symbol's wording doesn't literally
+        # share a token with the question (e.g. may_get_tax_free_payment
+        # for a compensation question, or may_take_time_off_work for a
+        # leave entitlement question). Forcing matched=false on that
+        # signal would have traded one fixed false positive for six newly
         # broken true positives -- a net regression. Surface it as a
         # warning so a human reviewing the trace can see the candidate
         # sinks looked topically unrelated, without silently overriding
@@ -8021,9 +8028,9 @@ def main() -> None:
             ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
         # Routed through _emit_deferred_and_exit (rather than the
         # print-and-sys.exit(0) this used to duplicate inline) so this
-        # abstain path is also logged to experiments/runs.jsonl. This was
-        # the single most common way V5-removed items went unlogged
-        # (e.g. V5-removed: matched=False here, never reached log_run()).
+        # abstain path is also logged to experiments/runs.jsonl. This used
+        # to be the single most common way an abstaining item went
+        # unlogged (matched=False here, never reaching log_run()).
         _emit_deferred_and_exit(
             args.item,
             "Question encoding produced no usable conclusion "
@@ -8079,10 +8086,10 @@ def main() -> None:
     # rather than downgrading on presence alone -- a scenario can state
     # other, real facts alongside an ungrounded one, and those should still
     # earn whichever result they honestly support. Covers both directions:
-    # a bare positive sink ref can force a false VALID (V5-removed -- premise
-    # directly contains the conclusion), and a bare negative sink ref can
-    # just as easily force a false INVALID (dev-40 -- premise directly
-    # contains the negated conclusion). Same mechanism, opposite polarity,
+    # a bare positive sink ref can force a false VALID (premise directly
+    # contains the conclusion), and a bare negative sink ref can just as
+    # easily force a false INVALID (premise directly contains the negated
+    # conclusion). Same mechanism, opposite polarity,
     # equally an active wrong answer rather than a missed one -- so this
     # checks "did the finding change at all when the unwarranted fact(s)
     # are removed", not "is it still VALID specifically".
