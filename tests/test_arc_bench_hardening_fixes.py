@@ -27,6 +27,13 @@ cross-checked against live dev-2/dev-19 Gemini traces:
 6. _blob_for_leak_scan silently lost its case-insensitive key match with a
    comment claiming a "top level only" behavior the code doesn't actually
    have (it still recurses and filters by key name at every depth).
+7. _is_transient_error didn't recognize app.llm.provider.ProviderCallError
+   at all -- gemini_provider.py wraps an exhausted-retry-budget failure as
+   ProviderCallError(reason=..., retryable=bool), but ProviderCallError
+   carries no status_code and isn't a TimeoutError/ConnectionError/OSError
+   subclass, so a sustained rate limit (retryable=True) was never
+   recognized as transient and crashed the run on the first occurrence
+   instead of getting _raw_call's own retry budget.
 """
 from __future__ import annotations
 
@@ -132,6 +139,42 @@ def test_is_transient_error_false_for_not_found_404(arc) -> None:
 
 def test_is_transient_error_false_for_plain_value_error(arc) -> None:
     assert arc._is_transient_error(ValueError("not a network error")) is False
+
+
+def test_is_transient_error_true_for_provider_call_error_retryable(arc) -> None:
+    """Regression (dev-261): a sustained Gemini rate limit exhausted
+    gemini_provider.py's own internal retry budget and surfaced as
+    ProviderCallError(reason="rate_limit", retryable=True) -- exactly the
+    crash trace's app.llm.provider.ProviderCallError: structured-output
+    provider failed: rate_limit. ProviderCallError has no status_code and
+    isn't a builtin TimeoutError/ConnectionError/OSError, so without this
+    fix it matched none of the other checks and _raw_call's retry loop
+    treated an explicitly-flagged-retryable failure as an immediate,
+    unretried crash."""
+    from app.llm.provider import ProviderCallError
+
+    error = ProviderCallError(
+        "structured-output provider failed: rate_limit",
+        reason="rate_limit",
+        retryable=True,
+    )
+    assert arc._is_transient_error(error) is True
+
+
+def test_is_transient_error_false_for_provider_call_error_non_retryable(arc) -> None:
+    """The flip side: ProviderCallError's own retryable=False (e.g. a bad
+    API key, or a schema the provider will never accept) must still fail
+    fast, not get retried max_attempts times uselessly -- same reasoning
+    as the openai BadRequestError/AuthenticationError cases above, now
+    also covered for the provider-neutral exception type."""
+    from app.llm.provider import ProviderCallError
+
+    error = ProviderCallError(
+        "structured-output provider failed: authentication",
+        reason="authentication",
+        retryable=False,
+    )
+    assert arc._is_transient_error(error) is False
 
 
 # ── 3. BenchConfigError is caught at the top level ───────────────────────────

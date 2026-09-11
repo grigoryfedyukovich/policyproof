@@ -1576,6 +1576,30 @@ def _is_transient_error(error: BaseException) -> bool:
     malformed prompt won't fix a shape mistake, that's what coercion/repair
     are for) or programming errors.
 
+    Checked first, ahead of every provider-SDK-specific check below:
+    app.llm.provider.ProviderCallError's own `retryable` flag. Confirmed
+    live: gemini_provider.py's generate_structured() runs its own internal
+    retry loop against the raw google-genai SDK exception, and only wraps
+    the failure as ProviderCallError(reason=..., retryable=_is_transient(
+    last_error)) once THAT budget is exhausted -- retryable=True there
+    means the underlying failure (e.g. a sustained 429 RESOURCE_EXHAUSTED)
+    still looked transient even after the provider's own attempts, not
+    that it looked transient on the first try. ProviderCallError carries
+    no status_code and isn't a TimeoutError/ConnectionError/OSError
+    subclass, so without this check it matched none of the checks below
+    and _raw_call's retry loop treated a flagged-retryable rate limit as
+    an immediate, unretried crash -- worse than a bare timeout, which at
+    least the openai-specific check further down did catch. Retrying here
+    on top of the provider's own already-exhausted retry loop is
+    deliberate, not redundant: this is a second, independent attempt
+    budget at the orchestration layer for a failure that outlasted the
+    provider's, which is exactly the situation (a sustained rate limit)
+    where a longer overall backoff has the best chance of succeeding.
+    Duck-typed on the `retryable` attribute rather than an isinstance
+    check against an imported ProviderCallError, consistent with this
+    function's existing status_code duck-typing below and so this file
+    doesn't need a hard import of app.llm.provider just to check it.
+
     Mirrors app.llm.openai_provider._is_transient's intent, with the SAME
     fix applied: the openai SDK's own APITimeoutError/APIConnectionError
     are NOT subclasses of the builtin TimeoutError/ConnectionError/OSError,
@@ -1585,6 +1609,9 @@ def _is_transient_error(error: BaseException) -> bool:
     check a long-running batch had no retry of ANY kind for exactly the
     error this was built to catch.
     """
+    retryable = getattr(error, "retryable", None)
+    if isinstance(retryable, bool):
+        return retryable
     status = getattr(error, "status_code", None)
     if isinstance(status, int) and (status in {408, 409, 429} or status >= 500):
         return True
