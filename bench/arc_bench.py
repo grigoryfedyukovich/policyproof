@@ -1635,6 +1635,16 @@ def _is_transient_error(error: BaseException) -> bool:
     return isinstance(error, (openai.APIConnectionError, openai.APITimeoutError))
 
 
+# Extended attempt budget used ONLY for a reason="rate_limit" failure inside
+# _raw_call's retry loop, not the default max_attempts (3) every other
+# transient error still gets. Paired with that loop's 5.0*2^(attempt-1),
+# capped-at-60s backoff: 5+10+20+40+60 = 135s of total wait across the 6
+# attempts, enough to span a typical ~60s per-minute quota reset with room
+# to spare, rather than the ~6s (2s+4s) the default budget gives before
+# giving up. See _raw_call's except block for why only this reason gets it.
+_RATE_LIMIT_MAX_ATTEMPTS = 6
+
+
 def _raw_call(
     client: Any,
     *,
@@ -1671,12 +1681,16 @@ def _raw_call(
 
     A network-level failure (timeout, dropped connection -- see
     _is_transient_error) gets up to ``max_attempts`` tries with a short
-    backoff between them before propagating; a schema/validation error
-    from the response itself is never retried here (retrying the exact
-    same prompt against the exact same model wouldn't fix a shape mistake
-    -- that's what the coercion/repair layers built on top of this
-    function are for). replay mode never retries, since there's no
-    network call to fail.
+    backoff between them before propagating -- except a failure flagged
+    reason="rate_limit" (see app.llm.provider.ProviderCallError), which
+    gets a longer, separately-extended budget (_RATE_LIMIT_MAX_ATTEMPTS)
+    and backoff ceiling instead, since that failure mode reliably clears
+    if you wait long enough rather than possibly reflecting a genuinely
+    broken environment. A schema/validation error from the response
+    itself is never retried here (retrying the exact same prompt against
+    the exact same model wouldn't fix a shape mistake -- that's what the
+    coercion/repair layers built on top of this function are for). replay
+    mode never retries, since there's no network call to fail.
     """
     call_counter[0] += 1
     n = call_counter[0]
@@ -1745,7 +1759,12 @@ def _raw_call(
         content = _load_replay_response(replay_dir, trace_label)
     else:
         content = None
-        for attempt in range(1, max_attempts + 1):
+        attempt = 1
+        # Extended dynamically, not a fixed loop bound, so a rate-limited
+        # call gets more room than a call failing for some other transient
+        # reason -- see the except block below for why.
+        effective_max_attempts = max_attempts
+        while attempt <= effective_max_attempts:
             try:
                 if hasattr(client, "generate_structured"):
                     # Gemini (and any future native structured client): schema at the API.
@@ -1825,14 +1844,34 @@ def _raw_call(
             except (MemoryError, RecursionError):
                 raise
             except Exception as error:
-                if attempt >= max_attempts or not _is_transient_error(error):
+                if not _is_transient_error(error):
                     raise
-                wait_s = min(2.0 * (2 ** (attempt - 1)), 30.0)
+                # Confirmed live twice (dev-261, dev-117): a sustained
+                # Gemini rate limit outlived the plain 3-attempt/30s-ceiling
+                # budget below even after _is_transient_error started
+                # recognizing ProviderCallError.retryable and retrying at
+                # all -- the retries were real, just too few and too short
+                # to span a rate-limit window (often ~60s for a per-minute
+                # quota). A rate limit is qualitatively different from a
+                # generic dropped connection: it reliably clears if you
+                # wait long enough, rather than possibly reflecting a
+                # genuinely broken environment where more attempts just
+                # delay an inevitable failure -- so only this reason gets
+                # a larger budget, not every transient error indiscriminately.
+                reason = getattr(error, "reason", None)
+                if reason == "rate_limit":
+                    effective_max_attempts = max(effective_max_attempts, _RATE_LIMIT_MAX_ATTEMPTS)
+                    wait_s = min(5.0 * (2 ** (attempt - 1)), 60.0)
+                else:
+                    wait_s = min(2.0 * (2 ** (attempt - 1)), 30.0)
+                if attempt >= effective_max_attempts:
+                    raise
                 print(
-                    f"  ⚠ transient error on attempt {attempt}/{max_attempts} "
+                    f"  ⚠ transient error on attempt {attempt}/{effective_max_attempts} "
                     f"({type(error).__name__}: {error}) -- retrying in {wait_s:.0f}s"
                 )
                 sleep(wait_s)
+                attempt += 1
     content = _strip_markdown_fence(content)
     elapsed = time.monotonic() - call_start
     _LLM_CALL_TIMINGS.append(elapsed)

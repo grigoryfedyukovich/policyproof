@@ -414,6 +414,116 @@ def test_raw_call_does_not_retry_a_non_transient_error(arc) -> None:
     assert calls["n"] == 1
 
 
+def test_raw_call_gives_a_sustained_rate_limit_more_room_than_max_attempts(arc) -> None:
+    """Regression (dev-117, following the dev-261 fix that first made
+    _is_transient_error recognize ProviderCallError.retryable): once
+    retries started happening at all, a sustained Gemini rate limit STILL
+    outlived the plain max_attempts=3 / 30s-ceiling budget -- the crash
+    trace showed 45s elapsed, more than the ~6s that budget allows, so the
+    retries were real but too few. A reason="rate_limit" failure must get
+    _RATE_LIMIT_MAX_ATTEMPTS tries (more than a plain max_attempts=3 would
+    give it) with a longer backoff ceiling, all within this ONE _raw_call
+    invocation -- exercised here via the Gemini generate_structured path
+    (hasattr(client, "generate_structured")), which is what the crash
+    trace actually went through, not the OpenAI-compatible path the other
+    retry tests above use."""
+    from app.llm.provider import ProviderCallError
+
+    calls = {"n": 0}
+
+    class _RateLimitedThenOk:
+        def generate_structured(self, **kwargs):
+            calls["n"] += 1
+            if calls["n"] < 5:
+                raise ProviderCallError(
+                    "structured-output provider failed: rate_limit",
+                    reason="rate_limit", retryable=True,
+                )
+            from types import SimpleNamespace
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))],
+            )
+
+    sleeps: list[float] = []
+    content = arc._raw_call(
+        _RateLimitedThenOk(),
+        model="gemini-fake",
+        system_prompt="do the thing",
+        user_payload={"x": 1},
+        timeout=30.0,
+        trace_label="test",
+        run_dir=None,
+        call_counter=[0],
+        max_attempts=3,  # deliberately the plain default -- rate_limit must still get more
+        sleep=sleeps.append,
+    )
+    assert content == '{"ok": true}'
+    assert calls["n"] == 5
+    assert len(sleeps) == 4
+    assert sleeps == sorted(sleeps)  # strictly increasing backoff
+
+
+def test_raw_call_gives_up_on_rate_limit_after_its_extended_budget(arc) -> None:
+    from app.llm.provider import ProviderCallError
+
+    calls = {"n": 0}
+
+    class _AlwaysRateLimited:
+        def generate_structured(self, **kwargs):
+            calls["n"] += 1
+            raise ProviderCallError(
+                "structured-output provider failed: rate_limit",
+                reason="rate_limit", retryable=True,
+            )
+
+    with pytest.raises(ProviderCallError):
+        arc._raw_call(
+            _AlwaysRateLimited(),
+            model="gemini-fake",
+            system_prompt="do the thing",
+            user_payload={"x": 1},
+            timeout=30.0,
+            trace_label="test",
+            run_dir=None,
+            call_counter=[0],
+            max_attempts=3,
+            sleep=lambda _: None,
+        )
+    assert calls["n"] == arc._RATE_LIMIT_MAX_ATTEMPTS
+
+
+def test_raw_call_non_rate_limit_provider_error_keeps_the_plain_budget(arc) -> None:
+    """The extension is specific to reason="rate_limit" -- a different
+    retryable ProviderCallError reason (e.g. a genuine outage) must still
+    use the plain, tighter max_attempts budget, not the extended one."""
+    from app.llm.provider import ProviderCallError
+
+    calls = {"n": 0}
+
+    class _AlwaysUnavailable:
+        def generate_structured(self, **kwargs):
+            calls["n"] += 1
+            raise ProviderCallError(
+                "structured-output provider failed: model_unavailable",
+                reason="model_unavailable", retryable=True,
+            )
+
+    with pytest.raises(ProviderCallError):
+        arc._raw_call(
+            _AlwaysUnavailable(),
+            model="gemini-fake",
+            system_prompt="do the thing",
+            user_payload={"x": 1},
+            timeout=30.0,
+            trace_label="test",
+            run_dir=None,
+            call_counter=[0],
+            max_attempts=3,
+            sleep=lambda _: None,
+        )
+    assert calls["n"] == 3
+
+
 def test_raw_call_ollama_falls_back_to_json_object_on_grammar_compile_400(
     arc, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
