@@ -1017,6 +1017,32 @@ def test_question_prompt_still_requires_rule_backed_matches(arc) -> None:
     assert "do not guess" in prompt.lower() or "never invent" in prompt.lower()
 
 
+def test_question_prompt_has_synthetic_match_calibration_examples(arc) -> None:
+    """Regression guard: a fully example-free version of this prompt (the
+    version between the leakage cleanup and this fix) was confirmed live
+    on a 285-item run to collapse the match rate catastrophically --
+    matched=false on 217/285 items, most with a plausible candidate
+    present. With zero calibration for what counts as a genuine match,
+    the model defaulted to matching almost nothing. These two synthetic
+    examples must stay present."""
+    prompt = arc.build_question_prompt()
+    assert "may_claim_activity_subsidy" in prompt
+    assert "may_renew_permit_without_inspection" in prompt
+    assert "synthetic" in prompt.lower()
+
+
+def test_question_prompt_calibration_examples_are_not_real_document_content(arc) -> None:
+    """The calibration examples must not reintroduce the leakage problem
+    they're standing in for -- confirm none of the real, previously-
+    removed ConditionalQA-derived symbol/domain terms are present."""
+    prompt = arc.build_question_prompt()
+    for leaked_term in (
+        "annual_investment_allowance", "vaccine_damage_payment",
+        "may_claim_back_25p", "may_apply_directly", "collective_consultation",
+    ):
+        assert leaked_term not in prompt.lower()
+
+
 def test_phase2_repair_prompt_shapes(arc) -> None:
     p = arc.build_phase2_repair_prompt(kind="premise")
     assert "premise" in p.lower()
@@ -1106,3 +1132,176 @@ def test_bare_negative_modality_ref_does_not_match_negated_positive_symbols(arc)
     }
     assert arc._bare_negative_modality_ref(dev_111) is None
     assert arc._bare_negative_modality_ref(dev_156) is None
+
+
+# ── _compute_force_abstain: the sep10 100%-abstain-rate regression ──────────
+#
+# A 285-item batch run against a live codebase showed 0 committed verdicts
+# at all -- 217 items never reached Phase 3 (a separate Phase 2b matching-
+# calibration regression, fixed in build_question_prompt), and the OTHER
+# 46 that DID reach Phase 3 -- including 4 with a sound Finding.VALID and
+# 4 with a sound Finding.INVALID proof -- were ALL discarded by this gate,
+# because scenario_unsupported/question_unsupported ("the compiler flagged
+# some leftover text it couldn't map") fired unconditionally, even though
+# a VALID/INVALID finding already proves that leftover text couldn't have
+# been decision-relevant (Z3 checked every possible value of whatever
+# wasn't captured). Fixed by scoping those two to only count when the
+# Finding is not already conclusive. A second, independent bug compounded
+# it: question_unsupported ALSO appeared a second time, unscoped, further
+# down the old inline force_abstain expression, silently defeating the
+# scoping fix whenever it mattered -- gone now that the whole decision is
+# one function with each input used exactly once.
+
+def test_compute_force_abstain_all_clear_commits(arc) -> None:
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is False
+    assert reasons == []
+
+
+def test_compute_force_abstain_scenario_unsupported_does_not_override_a_conclusive_finding(arc) -> None:
+    """Regression: dev-71's exact shape -- Finding.VALID, but the premise
+    compiler flagged some leftover scenario text as unsupported. Must now
+    commit (this was the confirmed live bug: it used to abstain here)."""
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=True,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is False
+    assert reasons == []
+
+
+def test_compute_force_abstain_question_unsupported_does_not_override_a_conclusive_finding(arc) -> None:
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=True,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is False
+    assert reasons == []
+
+
+def test_compute_force_abstain_scenario_unsupported_still_abstains_when_inconclusive(arc) -> None:
+    """dev-84's exact shape -- Finding.SATISFIABLE_BUT_NOT_ENTAILED (not
+    conclusive) with scenario_unsupported=True. Must still abstain -- this
+    costs nothing since it was going to abstain anyway (the else-branch
+    catch-all), unlike the conclusive-finding case above."""
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=False,
+        formalization_uncertain=False,
+        scenario_unsupported=True,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is True
+    assert reasons == ["unsupported scenario fragment"]
+
+
+def test_compute_force_abstain_formalization_uncertain_is_never_overridden(arc) -> None:
+    """Unlike scenario_unsupported/question_unsupported, formalization_
+    uncertain (Phase 1 module-level errors/warnings) must abstain even
+    against a conclusive Finding -- a malformed rule can silently corrupt
+    a verification regardless of which Finding it happens to produce."""
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=True,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is True
+    assert reasons == ["formalization diagnostics"]
+
+
+def test_compute_force_abstain_reasons_combine_and_order_is_stable(arc) -> None:
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=False,
+        formalization_uncertain=True,
+        scenario_unsupported=True,
+        question_unsupported=True,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is True
+    assert reasons == [
+        "formalization diagnostics",
+        "unsupported scenario fragment",
+        "unsupported question fragment",
+    ]
+
+
+@pytest.mark.parametrize("flag", [
+    "sink_load_bearing", "question_matched", "is_bool_true", "has_ambiguity",
+    "primary_polarity_abstain", "narrow_permission_abstain", "audit_ok",
+])
+def test_compute_force_abstain_every_other_signal_still_forces_abstain(arc, flag) -> None:
+    """Every OTHER force_abstain input (none of which the sep10 fix
+    touched) must still unconditionally force an abstain, even against a
+    conclusive Finding -- this fix narrowed exactly two signals
+    (scenario_unsupported, question_unsupported), nothing else."""
+    kwargs = dict(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    if flag == "question_matched":
+        kwargs["question_matched"] = False
+    elif flag == "audit_ok":
+        kwargs["audit_ok"] = False
+    else:
+        kwargs[flag] = True
+    force_abstain, _ = arc._compute_force_abstain(**kwargs)
+    assert force_abstain is True
