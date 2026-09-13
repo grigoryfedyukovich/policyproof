@@ -10,12 +10,13 @@ PolicyProof formalization → scenario → question → solver flow, but uses on
 the complete source document; annotator spans and mutable evaluation vocabulary
 are refused. Prompt templates use two invented (non-corpus) match-calibration
 examples. Question mapping matches a declared outcome sink by the proposition
-it asserts, not shared wording. Unmatched / no-symbol conclusions still
-abstain. Leftover unmodeled narrative and compiler ambiguities do not override
-a completed VALID/INVALID proof; Phase-1 ERROR diagnostics and load-bearing
-ungrounded facts still do. LLM semantic-link audit is advisory. The optional
-sealed-adapter helper near the end is available for external isolation
-experiments.
+it asserts, not shared wording, backed by a provenance-backed deterministic
+audit (hard gate) plus an LLM semantic-link judgment (also a hard gate on a
+genuine negative result, but not on the audit call itself merely failing to
+run). Leftover unmodeled narrative does not override a completed VALID/INVALID
+proof; Phase-1 ERROR diagnostics and load-bearing ungrounded facts still do.
+The optional sealed-adapter helper near the end is available for external
+isolation experiments.
 
 Gold labels remain for post-run reporting only.  An abstention is reported as
 an abstention for either gold label; it is never counted as a true negative.
@@ -6060,9 +6061,12 @@ def _compute_force_abstain(
     abstaining on it costs a sound result for no soundness benefit. So
     these two only count when `finding_already_conclusive` is False,
     where abstaining costs nothing since the result was inconclusive
-    anyway. `formalization_uncertain` (Phase 1 module-level errors/
-    warnings, not leftover scenario/question text) is NOT given this
-    carve-out -- a malformed rule can silently corrupt a verification
+    anyway. `formalization_uncertain` (Phase 1 module-level ERROR
+    diagnostics -- WARNING-severity ones, e.g. a redundant duplicate
+    rule, are visible in the trace but deliberately excluded from this
+    flag by the caller, matching how backend/app/policy_builder/intake.py
+    already treats that same severity split) is NOT given this carve-out
+    either way -- a malformed rule can silently corrupt a verification
     regardless of which Finding it happens to produce, unlike unmapped
     narrative.
 
@@ -6075,14 +6079,21 @@ def _compute_force_abstain(
     parameter per input signal used exactly once, makes that specific
     class of bug structurally harder to reintroduce.
 
-    `has_ambiguity` is the same class of leftover as unsupported fragments
-    (encoder parking an unresolved note). It must not override a completed
-    VALID/INVALID proof; confirmatory re-verify already drops load-bearing
-    ungrounded facts.
-
-    Callers must pass `formalization_uncertain` as Phase-1 ERROR
-    diagnostics only, not warnings. Warnings vetoing VALID/INVALID
-    discarded sound proofs (e.g. live TP on must-file-two-returns).
+    `has_ambiguity` gets the same finding_already_conclusive carve-out as
+    scenario_unsupported/question_unsupported, on the same reasoning (an
+    ambiguity note is the encoder parking an unresolved observation, not
+    asserting a specific guessed value -- if that's right, it's the same
+    "couldn't have been decision-relevant to an already-conclusive proof"
+    argument). Weaker evidence base than the other two, flagged
+    honestly: neither build_premise_prompt nor build_question_prompt
+    currently instructs the model to populate `ambiguities` at all (unlike
+    `unsupported_fragments`, which both prompts explicitly define), so
+    this field was never observed non-empty in the batch data this fix
+    was validated against -- there's no confirmed live case pinning
+    "ambiguity" to "left unconstrained" the way there is for the other
+    two. Low risk either way while that's true (an unexercised carve-out
+    can't cause harm), but worth re-examining if a future prompt revision
+    starts asking the model to populate this field.
     """
     reasons: list[str] = []
     if formalization_uncertain:
@@ -7025,17 +7036,51 @@ def _raw_encode_question(
         reason: str
 
     def _require_semantic_link(envelope: Any) -> Any:
-        """Deterministic audit is fail-closed; LLM link judgment is advisory.
+        """Hard gate: deterministic audit first, then LLM link judgment.
 
-        * ``_deterministic_semantic_audit`` — no LLM; every conclusion
-          symbol must be a declared Phase-1 sink with a governing rule.
-          Failure still forces matched=False (bool-false / undeclared sink
-          must not reach Z3 as a real claim).
-        * ``_QuestionSemanticAudit`` — LLM judgment of whether that
-          conclusion answers the asked question. Warn only: flipping
-          matched=False here discarded encodings that already passed the
-          deterministic check (live: VALID may_apply_to_reduce_payments
-          on a reduce-payments question, gold yes, vetoed as "narrower").
+        The two checks are deliberately distinct, and NOT symmetric in how
+        fail-closed they are:
+          * ``_deterministic_semantic_audit`` -- no LLM; every conclusion
+            symbol must be a declared Phase-1 sink with a governing rule.
+            Structural, and reliable in the same way a type check is
+            reliable -- stays a hard gate.
+          * ``_QuestionSemanticAudit`` (trace_label
+            ``question_semantic_audit``) -- LLM judgment of whether that
+            conclusion actually answers the asked question. Genuinely
+            necessary: the deterministic check above verifies the
+            conclusion is SOME real, governed symbol, not that it's the
+            RIGHT one -- a wrong-but-declared candidate (e.g. matching a
+            childcare-cost question to a general business-expenses sink)
+            passes the deterministic check and needs this second,
+            semantic check to catch. Still a hard gate on a genuine
+            negative judgment (`supported=False`), for that reason.
+
+        Two things this function does NOT do, both confirmed live as real
+        bugs in the prior version:
+          1. Treat an audit-call INFRASTRUCTURE failure (a timeout, a
+             malformed response, any exception from the `_raw_call` below)
+             as if it were a genuine negative judgment. Those are
+             different situations -- one is the auditor saying "no", the
+             other is the auditor not answering at all -- and conflating
+             them let a transient failure of the *audit itself* discard an
+             already-validated deterministic match. An infrastructure
+             failure here now just warns and keeps the deterministic
+             result, the same as if the audit had said "supported".
+          2. Auto-reject a match for being "narrow", "broad", or
+             "ambiguous" via the audit prompt's own instruction to do so.
+             Confirmed live: a conclusion correctly matching a reduce-payments
+             question to `may_apply_to_reduce_payments` -- already passing
+             the deterministic check, gold "yes" -- was vetoed by the LLM
+             auditor as merely "narrower" than the question, not because
+             it expressed a different claim. Being more specific than the
+             question's own wording is not the same failure mode as
+             expressing a different claim, and conflating them in the
+             audit's own instructions was rejecting correct matches for
+             the wrong reason. The audit prompt below still asks whether
+             the conclusion expresses the SAME asserted claim -- that
+             instruction, and the "don't infer equivalence from lexical
+             overlap alone" guard against the opposite mistake, are
+             unchanged; only the auto-reject-on-breadth clause is gone.
         """
         det_ok, det_reason = _deterministic_semantic_audit(
             question_text, envelope.conclusion, outcome_candidates, module,
@@ -7058,9 +7103,15 @@ def _raw_encode_question(
         }
         audit_prompt = "\n".join([
             "You are a semantic-link auditor.",
-            "Decide whether candidate_conclusion expresses the claim asked in",
-            "question (same asserted action/status, not merely shared wording).",
-            "Return only {\"supported\": true|false, \"reason\": \"...\"}.",
+            "Decide whether candidate_conclusion expresses exactly the claim",
+            "asked in question, and whether every referenced outcome candidate",
+            "has governing source rules in outcome_candidate_rules.",
+            "Do not infer equivalence from topical similarity, token overlap,",
+            "or a plausible policy result. Being more specific than the",
+            "question's own wording is not by itself a mismatch -- judge",
+            "whether it's the SAME asserted claim, not how broadly the",
+            "question happened to phrase it.",
+            'Return only {"supported": true|false, "reason": "..."}.',
         ])
         try:
             content = _raw_call(
@@ -7073,16 +7124,20 @@ def _raw_encode_question(
             audit = _QuestionSemanticAudit.model_validate_json(content)
         except Exception as exc:
             warn(
-                f"question semantic audit unavailable ({type(exc).__name__}); "
-                "leaving encoder matched-flag unchanged"
+                f"question semantic audit unavailable ({type(exc).__name__}: {exc}) -- "
+                "an infrastructure failure of the audit call itself is not a negative "
+                "judgment; keeping the deterministically-validated match."
             )
             return envelope
-        if not audit.supported:
-            warn(
-                f"question semantic audit (advisory): {audit.reason} "
-                "— not overriding matched; deterministic audit already passed."
-            )
-        return envelope
+        if audit.supported:
+            return envelope
+        return envelope.model_copy(update={
+            "matched": False,
+            "unsupported_fragments": [*envelope.unsupported_fragments, {
+                "text": question_text,
+                "reason": f"semantic-link audit abstained: {audit.reason}",
+            }],
+        })
 
     try:
         content = _once()
@@ -7873,9 +7928,15 @@ def main() -> None:
     errors   = [d for d in diagnostics if d.severity == DiagnosticSeverity.ERROR]
     warnings = [d for d in diagnostics if d.severity == DiagnosticSeverity.WARNING]
     # ERROR diagnostics mean the compiled policy is not a sound basis for a
-    # committed answer. Warnings stay visible but must not veto a later
-    # VALID/INVALID finding (live: they discarded a sound TP on a two-returns
-    # obligation while ERROR-only kept it).
+    # committed answer. Warnings stay visible in the trace but must not veto
+    # a later VALID/INVALID finding -- this matches how backend/app/
+    # policy_builder/intake.py's own parse_policy_unit_output already treats
+    # this exact distinction (`if envelope is None or provisional is None or
+    # errors: raise ...` -- warnings alone never raise there either). The one
+    # concrete WARNING code in that module, SEMANTIC_DUPLICATE_RULE, is
+    # redundancy noise, not a correctness problem -- treating it as equally
+    # disqualifying as an ERROR was inconsistent with how the rest of the
+    # codebase already defines the severity split.
     formalization_uncertain = bool(errors)
 
     for d in errors:

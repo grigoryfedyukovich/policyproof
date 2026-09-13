@@ -1013,8 +1013,28 @@ def test_question_prompt_still_requires_rule_backed_matches(arc) -> None:
     rather than guess -- still needs to survive."""
     prompt = arc.build_question_prompt()
     assert "matched=false" in prompt.lower() or "matched false" in prompt.lower()
-    assert "cited rule asserts" in prompt or "rule" in prompt.lower()
-    assert "do not guess" in prompt.lower() or "never invent" in prompt.lower()
+    assert "the proposition its rule asserts" in prompt.lower()
+    assert "never invent a symbol" in prompt.lower()
+
+
+def test_question_prompt_drops_conservative_framing_and_uses_yes_answer_criterion(arc) -> None:
+    """Regression (sep12, dev-120/dev-136): 'conservative question
+    compiler' plus 'select a candidate only when its cited rule asserts
+    the SAME ACTION OR STATUS ASKED BY THE QUESTION' measurably
+    under-matched in practice (confirmed live on a 285-item run: 80/143
+    yes/no-gold items hit no_symbol_in_conclusion, many with a plausible
+    candidate present). Reframed around the Answer(Question) contract
+    already established elsewhere in this file -- match when a candidate's
+    rule asserts the proposition a YES answer would affirm -- which is a
+    more actionable criterion than the vaguer 'same action or status'.
+    Both build_question_prompt and build_question_atom_prompt (the
+    CAR-atom path's parallel prompt) must carry this fix; both use the
+    same wording so they can't silently drift apart."""
+    q_prompt = arc.build_question_prompt()
+    atom_prompt = arc.build_question_atom_prompt()
+    for prompt in (q_prompt, atom_prompt):
+        assert "conservative" not in prompt.lower()
+        assert "yes answer would affirm" in prompt.lower()
 
 
 def test_question_prompt_has_synthetic_match_calibration_examples(arc) -> None:
@@ -1276,14 +1296,15 @@ def test_compute_force_abstain_reasons_combine_and_order_is_stable(arc) -> None:
 
 
 @pytest.mark.parametrize("flag", [
-    "sink_load_bearing", "question_matched", "is_bool_true", "has_ambiguity",
+    "sink_load_bearing", "question_matched", "is_bool_true",
     "primary_polarity_abstain", "narrow_permission_abstain", "audit_ok",
 ])
 def test_compute_force_abstain_every_other_signal_still_forces_abstain(arc, flag) -> None:
-    """Every OTHER force_abstain input (none of which the sep10 fix
+    """Every OTHER force_abstain input (none of which the sep10/sep12 fixes
     touched) must still unconditionally force an abstain, even against a
-    conclusive Finding -- this fix narrowed exactly two signals
-    (scenario_unsupported, question_unsupported), nothing else."""
+    conclusive Finding -- these fixes narrowed exactly three signals
+    (scenario_unsupported, question_unsupported, has_ambiguity -- see the
+    dedicated has_ambiguity tests below), nothing else."""
     kwargs = dict(
         finding_already_conclusive=True,
         formalization_uncertain=False,
@@ -1305,3 +1326,129 @@ def test_compute_force_abstain_every_other_signal_still_forces_abstain(arc, flag
         kwargs[flag] = True
     force_abstain, _ = arc._compute_force_abstain(**kwargs)
     assert force_abstain is True
+
+
+def test_compute_force_abstain_has_ambiguity_does_not_override_a_conclusive_finding(arc) -> None:
+    """Regression (sep12): has_ambiguity gets the same finding_already_
+    conclusive carve-out as scenario_unsupported/question_unsupported, on
+    the same reasoning -- an ambiguity note is the encoder parking an
+    unresolved observation, not asserting a specific guessed value, so it
+    can't have been decision-relevant to an already-conclusive proof."""
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=True,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is False
+    assert reasons == []
+
+
+def test_compute_force_abstain_has_ambiguity_still_abstains_when_inconclusive(arc) -> None:
+    force_abstain, _ = arc._compute_force_abstain(
+        finding_already_conclusive=False,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=True,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is True
+
+
+def test_formalization_uncertain_only_reflects_errors_not_warnings(arc) -> None:
+    """Regression (sep12): formalization_uncertain used to be bool(errors
+    or warnings) inside main(), treating a WARNING-severity diagnostic
+    (e.g. SEMANTIC_DUPLICATE_RULE -- redundancy noise, not a correctness
+    problem) as equally disqualifying as an ERROR. Confirmed live: this
+    discarded a sound VALID/INVALID proof over a warning alone. Fixed to
+    bool(errors) only, matching how backend/app/policy_builder/intake.py's
+    own parse_policy_unit_output already treats this exact severity split
+    (`if envelope is None or provisional is None or errors: raise ...` --
+    warnings alone never raise there either).
+
+    main() isn't independently unit-testable here (see this file's header
+    on why), so this pins the source-level shape of the fix directly
+    rather than exercising it through the full pipeline.
+    """
+    src = Path(arc.__file__).read_text(encoding="utf-8")
+    assert "formalization_uncertain = bool(errors)" in src
+    assert "formalization_uncertain = bool(errors or warnings)" not in src
+
+
+# ── _require_semantic_link: sep12 validation of an uploaded fix attempt ─────
+#
+# _require_semantic_link is a closure inside _raw_encode_question and isn't
+# independently callable without a full envelope/module/outcome_candidates
+# setup and a mocked _raw_call -- consistent with this file's established
+# limits on unit-testing main()-internal logic, these pin the source-level
+# shape of the fix rather than exercising it end-to-end.
+
+def test_semantic_link_audit_failure_no_longer_forces_a_negative_judgment(arc) -> None:
+    """Regression (sep12): an audit-call INFRASTRUCTURE failure (timeout,
+    malformed response, any exception from the _raw_call inside
+    _require_semantic_link) used to be treated identically to a genuine
+    negative LLM judgment (`_QuestionSemanticAudit(supported=False, ...)`
+    constructed straight in the except block), discarding an
+    already-validated deterministic match for a reason that had nothing
+    to do with whether the match was actually correct. Fixed: the except
+    block now warns and returns the envelope unchanged."""
+    src = Path(arc.__file__).read_text(encoding="utf-8")
+    start = src.index("def _require_semantic_link")
+    end = src.index("\n    try:\n        content = _once()", start)
+    body = src[start:end]
+    assert "_QuestionSemanticAudit(\n                supported=False" not in body
+    assert "keeping the deterministically-validated match" in body
+
+
+def test_semantic_link_audit_still_hard_gates_a_genuine_negative_judgment(arc) -> None:
+    """The fix above narrows WHEN the audit's negative judgment fires
+    (not on infrastructure failure), not WHETHER a genuine negative
+    judgment (audit.supported is False, the call itself succeeded) still
+    blocks the match -- that stays a hard gate. An uploaded fix attempt
+    for the same underlying issue (dev-120/dev-136) went further and made
+    a genuine negative judgment advisory-only; not adopted here, since
+    _deterministic_semantic_audit only checks that the conclusion is SOME
+    real, governed symbol, not that it's the RIGHT one for the question --
+    the LLM judgment is the only remaining check for a structurally-valid
+    but semantically-wrong match, and only one anecdotal case supported
+    fully disabling it (compare the quantified 13-true-positive/6-false-
+    reject evidence behind demoting conclusion_relevant_to_question to
+    advisory elsewhere in this file)."""
+    src = Path(arc.__file__).read_text(encoding="utf-8")
+    start = src.index("def _require_semantic_link")
+    end = src.index("\n    try:\n        content = _once()", start)
+    body = src[start:end]
+    assert '"matched": False' in body
+    assert "if audit.supported:" in body
+
+
+def test_semantic_link_audit_prompt_no_longer_auto_rejects_narrow_matches(arc) -> None:
+    """Regression (dev-120/dev-136): the audit prompt's own instruction to
+    set supported=false for a mapping that is merely 'narrow' or 'broad'
+    (as opposed to actually expressing a different claim) caused it to
+    veto a correct, deterministically-valid match -- confirmed live:
+    VALID may_apply_to_reduce_payments on a reduce-payments question,
+    gold yes, rejected by the auditor as merely narrower than the
+    question's own wording. The instruction to judge same-claim-vs-
+    different-claim, and the guard against inferring equivalence from
+    lexical overlap alone, are both still present -- only the auto-reject-
+    on-breadth clause is gone."""
+    src = Path(arc.__file__).read_text(encoding="utf-8")
+    start = src.index("def _require_semantic_link")
+    end = src.index("\n    try:\n        content = _once()", start)
+    body = src[start:end]
+    assert "broad,\",\n            \"narrow, ambiguous" not in body
+    assert "topical similarity" in body
