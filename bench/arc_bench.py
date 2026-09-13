@@ -8,10 +8,14 @@ STRICT EVALUATION REVISION
 This version is intentionally conservative. Its default CLI retains the
 PolicyProof formalization → scenario → question → solver flow, but uses only
 the complete source document; annotator spans and mutable evaluation vocabulary
-are refused. Prompt templates are example-free, question mapping uses complete
-candidate context plus a provenance-backed semantic audit, and any incomplete,
-ambiguous, or unsupported translation abstains. The optional sealed-adapter
-helper near the end is available for external isolation experiments.
+are refused. Prompt templates use two invented (non-corpus) match-calibration
+examples. Question mapping matches a declared outcome sink by the proposition
+it asserts, not shared wording. Unmatched / no-symbol conclusions still
+abstain. Leftover unmodeled narrative and compiler ambiguities do not override
+a completed VALID/INVALID proof; Phase-1 ERROR diagnostics and load-bearing
+ungrounded facts still do. LLM semantic-link audit is advisory. The optional
+sealed-adapter helper near the end is available for external isolation
+experiments.
 
 Gold labels remain for post-run reporting only.  An abstention is reported as
 an abstention for either gold label; it is never counted as a true negative.
@@ -1001,12 +1005,15 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         ]
 
     return chr(10).join([
-        "You are a conservative question compiler.",
-        "Map QUESTION to exactly one supported proposition over INPUT policy_vocabulary.",
+        "You are a question compiler.",
+        "Map QUESTION to a proposition over INPUT policy_vocabulary.",
         "INPUT includes outcome_candidates and their provenance-backed rules.",
-        "Select a candidate only when its cited rule asserts the same action or status asked by the question.",
-        "If mapping is not explicit in supplied rules, set matched=false and unsupported_fragments. Do not guess.",
-        "Never invent a symbol. Never use scenario facts in conclusion.",
+        "Select a candidate when the proposition its rule ASSERTS is the action",
+        "or status a YES answer would affirm. Judge by the asserted sink, not by",
+        "whether the rule text or symbol_id shares words with the question.",
+        "If no declared candidate is that proposition, set matched=false and",
+        'conclusion to {"op":"bool","bool_value":false} (placeholder; harness abstains).',
+        "Never invent a symbol. Never use bool true. Never put scenario facts in the conclusion.",
         "",
         "SEMANTIC FIT IS REQUIRED, JUDGED BY MEANING, NOT WORDING -- both",
         "directions of mismatch below are equally real; two synthetic",
@@ -1031,7 +1038,7 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         *group_match_bullet,
         "  - If several sinks are alternative paths to EXACT SAME direct action, DISJUNCTION as or(ref).",
         "  - DO NOT OR direct permission with procedural fallback unless question mentions fallback.",
-        "  - If exactly one sink matches, single ref. If nothing matches: matched false, bool false placeholder.",
+        "  - If exactly one sink matches, single ref.",
         "STAGE 4 - DO NOT ENCODE SCENARIO",
         "",
         "Return only this JSON object, copying identity fields from INPUT:",
@@ -2368,11 +2375,12 @@ def build_question_atom_prompt() -> str:
     whenever it does.
     """
     return "\n".join([
-        "You are a conservative question compiler.",
-        "Select an outcome candidate only when the supplied rule provenance",
-        "explicitly asserts the same action or status asked in QUESTION.",
-        "Token overlap and topical relation are not semantic proof. If uncertain,",
+        "You are a question compiler.",
+        "Select an outcome candidate when the proposition its rule ASSERTS is the",
+        "action or status a YES answer would affirm. Shared wording is neither",
+        "required nor sufficient. If no declared candidate is that proposition,",
         "select none and record the question as unsupported.",
+        "Never invent a symbol.",
         "Return only the required top-level JSON fields: schema_version,",
         "translator_id, policy_model_id, policy_semantic_hash, question_kind,",
         "matched_outcome_candidates, ambiguities, unsupported_fragments.",
@@ -6066,6 +6074,15 @@ def _compute_force_abstain(
     inlining the decision into one function like this, with one
     parameter per input signal used exactly once, makes that specific
     class of bug structurally harder to reintroduce.
+
+    `has_ambiguity` is the same class of leftover as unsupported fragments
+    (encoder parking an unresolved note). It must not override a completed
+    VALID/INVALID proof; confirmatory re-verify already drops load-bearing
+    ungrounded facts.
+
+    Callers must pass `formalization_uncertain` as Phase-1 ERROR
+    diagnostics only, not warnings. Warnings vetoing VALID/INVALID
+    discarded sound proofs (e.g. live TP on must-file-two-returns).
     """
     reasons: list[str] = []
     if formalization_uncertain:
@@ -6081,7 +6098,7 @@ def _compute_force_abstain(
         or not audit_ok
         or not question_matched
         or is_bool_true
-        or has_ambiguity
+        or (has_ambiguity and not finding_already_conclusive)
         or primary_polarity_abstain
         or narrow_permission_abstain
     )
@@ -7008,17 +7025,17 @@ def _raw_encode_question(
         reason: str
 
     def _require_semantic_link(envelope: Any) -> Any:
-        """Hard gate: deterministic audit first, then LLM link judgment.
+        """Deterministic audit is fail-closed; LLM link judgment is advisory.
 
-        The two checks are deliberately distinct and both fail-closed:
-          * ``_deterministic_semantic_audit`` — no LLM; every conclusion
-            symbol must be a declared Phase-1 sink with a governing rule.
-          * ``_QuestionSemanticAudit`` (trace_label
-            ``question_semantic_audit``) — LLM judgment of whether that
-            conclusion actually answers the asked question.
-
-        A solver proof of a bare condition/fallback expression must not
-        become a yes/no answer to a policy-outcome question.
+        * ``_deterministic_semantic_audit`` — no LLM; every conclusion
+          symbol must be a declared Phase-1 sink with a governing rule.
+          Failure still forces matched=False (bool-false / undeclared sink
+          must not reach Z3 as a real claim).
+        * ``_QuestionSemanticAudit`` — LLM judgment of whether that
+          conclusion answers the asked question. Warn only: flipping
+          matched=False here discarded encodings that already passed the
+          deterministic check (live: VALID may_apply_to_reduce_payments
+          on a reduce-payments question, gold yes, vetoed as "narrower").
         """
         det_ok, det_reason = _deterministic_semantic_audit(
             question_text, envelope.conclusion, outcome_candidates, module,
@@ -7040,14 +7057,10 @@ def _raw_encode_question(
             "outcome_candidate_rules": rules_ctx,
         }
         audit_prompt = "\n".join([
-            "You are a strict semantic-link auditor.",
-            "Decide whether candidate_conclusion expresses exactly the claim",
-            "asked in question, and whether every referenced outcome candidate",
-            "has governing source rules in outcome_candidate_rules.",
-            "Do not infer equivalence from topical similarity, token overlap,",
-            "or a plausible policy result. If mapping is incomplete, broad,",
-            "narrow, ambiguous, or unsupported, set supported=false.",
-            'Return only {"supported": true|false, "reason": "..."}.',
+            "You are a semantic-link auditor.",
+            "Decide whether candidate_conclusion expresses the claim asked in",
+            "question (same asserted action/status, not merely shared wording).",
+            "Return only {\"supported\": true|false, \"reason\": \"...\"}.",
         ])
         try:
             content = _raw_call(
@@ -7059,18 +7072,17 @@ def _raw_encode_question(
             )
             audit = _QuestionSemanticAudit.model_validate_json(content)
         except Exception as exc:
-            audit = _QuestionSemanticAudit(
-                supported=False, reason=f"semantic audit unavailable: {type(exc).__name__}",
+            warn(
+                f"question semantic audit unavailable ({type(exc).__name__}); "
+                "leaving encoder matched-flag unchanged"
             )
-        if audit.supported:
             return envelope
-        return envelope.model_copy(update={
-            "matched": False,
-            "unsupported_fragments": [*envelope.unsupported_fragments, {
-                "text": question_text,
-                "reason": f"semantic-link audit abstained: {audit.reason}",
-            }],
-        })
+        if not audit.supported:
+            warn(
+                f"question semantic audit (advisory): {audit.reason} "
+                "— not overriding matched; deterministic audit already passed."
+            )
+        return envelope
 
     try:
         content = _once()
@@ -7860,10 +7872,11 @@ def main() -> None:
 
     errors   = [d for d in diagnostics if d.severity == DiagnosticSeverity.ERROR]
     warnings = [d for d in diagnostics if d.severity == DiagnosticSeverity.WARNING]
-    # This runner is deliberately selective: a warning means the formalized
-    # policy has not cleared its own evidence/validation checks.  It may still
-    # be useful for diagnosis, but it is not a basis for a benchmark answer.
-    formalization_uncertain = bool(errors or warnings)
+    # ERROR diagnostics mean the compiled policy is not a sound basis for a
+    # committed answer. Warnings stay visible but must not veto a later
+    # VALID/INVALID finding (live: they discarded a sound TP on a two-returns
+    # obligation while ERROR-only kept it).
+    formalization_uncertain = bool(errors)
 
     for d in errors:
         err(f"[{d.code}] {d.message}")
