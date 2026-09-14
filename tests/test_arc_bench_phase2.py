@@ -1058,6 +1058,25 @@ def test_question_prompt_treats_qualifying_phrases_as_scenario_conditions(arc) -
         assert "not itself a reason" in prompt.lower() or "not a reason by itself" in prompt.lower()
 
 
+def test_question_prompt_qualifying_phrase_examples_are_synthetic_not_leaked(arc) -> None:
+    """Regression (caught immediately after the sep13 fix landed): the
+    first version of this fix illustrated the qualifying-phrase principle
+    with the ACTUAL phrases pulled from the real items that motivated it
+    ("for the period we were dormant" / dev-134, "for five years" /
+    dev-166, "if I apply online" / dev-219) -- real question text embedded
+    directly in the live prompt, not just a source comment, and for items
+    IN the evaluated set, not just a hypothetical future risk. Replaced
+    with fully synthetic examples in an unrelated invented domain, same
+    treatment as the earlier match-calibration examples."""
+    prompt = arc.build_question_prompt()
+    for leaked_phrase in (
+        "for the period we were dormant", "for five years", "if i apply online",
+    ):
+        assert leaked_phrase not in prompt.lower()
+    assert "synthetic" in prompt.lower()
+    assert "while the shelter was closed" in prompt.lower()
+
+
 def test_question_prompt_has_synthetic_match_calibration_examples(arc) -> None:
     """Regression guard: a fully example-free version of this prompt (the
     version between the leakage cleanup and this fix) was confirmed live
