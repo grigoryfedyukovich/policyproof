@@ -1037,6 +1037,27 @@ def test_question_prompt_drops_conservative_framing_and_uses_yes_answer_criterio
         assert "yes answer would affirm" in prompt.lower()
 
 
+def test_question_prompt_treats_qualifying_phrases_as_scenario_conditions(arc) -> None:
+    """Regression (sep13): confirmed live across multiple items (a tax-
+    return question qualified by "for the period we were dormant", an
+    accommodation-funding question qualified by "for five years", a loan-
+    eligibility question qualified by "online") that a conditional phrase
+    attached to the question's core claim was being read as a mismatch
+    signal, causing a decline to match a single, otherwise clearly-
+    topical candidate -- there was nothing else in outcome_candidates to
+    confuse it with, so this wasn't genuine ambiguity. This principle is
+    deliberately narrow: it says a qualifying phrase isn't BY ITSELF
+    disqualifying, not that a single candidate must always match (a
+    single candidate whose asserted claim is genuinely different from
+    the question's -- e.g. a cost question offered only an eligibility
+    candidate -- should still correctly decline)."""
+    q_prompt = arc.build_question_prompt()
+    atom_prompt = arc.build_question_atom_prompt()
+    for prompt in (q_prompt, atom_prompt):
+        assert "scenario condition" in prompt.lower()
+        assert "not itself a reason" in prompt.lower() or "not a reason by itself" in prompt.lower()
+
+
 def test_question_prompt_has_synthetic_match_calibration_examples(arc) -> None:
     """Regression guard: a fully example-free version of this prompt (the
     version between the leakage cleanup and this fix) was confirmed live
