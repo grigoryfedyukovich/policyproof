@@ -458,7 +458,7 @@ def render_expr_nodes_card(
                 "  is compiled once and reused across many claims, but a group's",
                 "  membership is only known per-claim.",
                 "  For a role with an unfixed number of people ('everyone who has",
-                "  parental responsibility', 'all directors', 'any joint tenant'):",
+                "  expedition permit', 'all crew leads', 'any co-signer'):",
                 "    1. Declare a GroupDecl for the role (group_id + a Bool attribute).",
                 "    2. ALSO declare an ordinary Bool SymbolDecl for the aggregate fact",
                 '       itself (e.g. "all_have_consented") — THIS is what the rule uses.',
@@ -474,8 +474,8 @@ def render_expr_nodes_card(
         if key == "quantifiers" and groups[key]:
             lines.append("  Use these — do NOT flatten a quantified clause into a single Bool —")
             lines.append("  whenever the text quantifies over a role with an unfixed number of")
-            lines.append("  people ('everyone who has parental responsibility', 'all directors',")
-            lines.append("  'any joint tenant'), not a single fixed party.")
+            lines.append("  people ('everyone named on the expedition permit', 'all crew leads',")
+            lines.append("  'any co-signer'), not a single fixed party.")
             lines.append("  group_id must name a GroupDecl you also emit in \"declarations\";")
             lines.append("  attribute must be one of that GroupDecl's declared \"attributes\".")
         for op in groups[key]:
@@ -585,7 +585,7 @@ def render_declarations_card() -> str:
         '    "symbol_id":   "has_consent",',
         '    "name":        "Has consent",',
         '    "sort":        {"kind": "Bool"},',
-        '    "description": "Whether all parties with parental responsibility have consented.",',
+        '    "description": "Whether all named permit holders have signed the waiver.",',
         '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 45}]',
         "  }",
         "",
@@ -611,8 +611,8 @@ def render_declarations_card() -> str:
         'A scenario-bounded set of people who share Bool attributes. "kind" is',
         'always "group". Use this — instead of one hand-rolled symbol per',
         "person — whenever the text quantifies over a role with an unfixed",
-        "number of members: \"everyone who has parental responsibility\",",
-        '"all directors", "any joint tenant". Do NOT use it for a single fixed',
+        "number of members: \"everyone named on the expedition permit\",",
+        '"all crew leads", "any co-signer". Do NOT use it for a single fixed',
         'party ("the applicant", "the landlord") — that stays an ordinary',
         "SymbolDecl. How many members exist, and each member's attribute",
         "values, are NOT decided here — they are supplied later per-scenario;",
@@ -621,10 +621,10 @@ def render_declarations_card() -> str:
         f"Fields ({_field_inventory(GroupDecl, skip=frozenset({'kind', 'status'}))}):",
         "  {",
         '    "kind":        "group",',
-        '    "group_id":    "parental_responsibility_holders",',
-        '    "name":        "Holders of parental responsibility",',
+        '    "group_id":    "expedition_permit_holders",',
+        '    "name":        "Named permit holders",',
         '    "attributes":  ["has_consented"],',
-        '    "description": "Everyone who has parental responsibility for the child.",',
+        '    "description": "Everyone named on the expedition permit.",',
         '    "provenance":  [{"span_id": "<span_id>", "start": 0, "end": 60}]',
         "  }",
         "",
@@ -699,7 +699,7 @@ def render_unsupported_fragment_card(*, include_quantifiers: bool = True) -> str
     quantifier_caveat = (
         [
             "inventing operators. Quantified clauses ('everyone who…', 'all",
-            "directors') ARE expressible — use a GroupDecl with forall/exists",
+            "crew leads') ARE expressible — use a GroupDecl with forall/exists",
             "(see DECLARATIONS and EXPR NODES → Quantifiers) instead of putting",
             "them here.",
         ]
@@ -784,8 +784,8 @@ def build_policy_unit_prompt() -> str:
         "These symbols are INPUTS — they will appear in antecedents, guards, or",
         "exceptions, not as the final governed action.",
         "  • Exception: if the condition is quantified over a role with an",
-        "    unfixed number of people ('everyone who has parental",
-        "    responsibility', 'all directors', 'any joint tenant') rather than",
+        "    unfixed number of people ('everyone named on the expedition",
+        "    permit', 'all crew leads', 'any co-signer') rather than",
         "    a single fixed party, do NOT invent one flattened Bool that stands",
         "    for a single person — declare a GroupDecl for the role AND a plain",
         "    aggregate Bool symbol for the rule to use (forall/exists never",
@@ -804,7 +804,7 @@ def build_policy_unit_prompt() -> str:
         "online vs post), you may introduce one symbol per path, and optionally a",
         "shared umbrella symbol (e.g. may_proceed) that each path implies.",
         "  • Exception: if the obligation is quantified over a role with an",
-        "    unfixed number of people ('all directors have to agree'), see",
+        "    unfixed number of people ('all crew leads have to agree'), see",
         "    STAGE 6.F — declare a GroupDecl plus a plain aggregate Bool symbol,",
         "    and use that symbol as the assertion (forall/exists never appear",
         "    in a rule itself).",
@@ -847,8 +847,8 @@ def build_policy_unit_prompt() -> str:
         "          IF true THEN may_Y",
         "",
         "  F. Quantified condition or action over a role",
-        "       'Everyone who has parental responsibility must consent' /",
-        "       'All directors have to agree' / 'Any joint tenant may object'",
+        "       'Everyone named on the permit must sign' /",
+        "       'All crew leads have to agree' / 'Any co-signer may object'",
         "       → forall/exists can NEVER appear in a rule — a rule is compiled",
         "         once and reused across many scenarios, but a group's",
         "         membership is only known per-scenario (see EXPR NODES →",
@@ -1028,7 +1028,7 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "  claim even though the wording differs -- matched=true,",
         "  conclusion=ref(may_claim_activity_subsidy).",
         "",
-        '  QUESTION: "How much does the annual permit cost?"',
+        '  QUESTION: "What is the annual permit fee?"',
         "  outcome_candidates includes may_renew_permit_without_inspection, governed by:",
         "    WHEN has_valid_prior_permit ASSERT may_renew_permit_without_inspection",
         '  NO MATCH: shares the word "permit" but answers a different claim (a',
@@ -4052,7 +4052,7 @@ def build_atom_prompt() -> str:
         '    "label": "<short English fact, positive form>",',
         '    "polarity": "positive" | "negative",',
         '    "group": null | {',
-        '      "role_label": "<e.g. \'people with parental responsibility\', \'directors\'>",',
+        '      "role_label": "<e.g. \'people named on the expedition permit\', \'crew leads\'>",',
         '      "attribute_label": "<short Bool fact per member, e.g. \'has consented\'>"',
         "    }",
         "  },",
@@ -4069,16 +4069,16 @@ def build_atom_prompt() -> str:
         "Definitions:",
         "  condition — a yes/no fact the policy tests (consent obtained, age ≥ 18, …).",
         "    Always positive label, negation goes in polarity.",
-        '    "you cannot get consent" → {"label": "consent obtained", "polarity": "negative"}',
+        '    "you cannot obtain a sponsor" → {"label": "sponsor obtained", "polarity": "negative"}',
         "  action — the governed permission/obligation/decision/status outcome.",
         "    Label is always positive; put prohibition in modality=must_not, never in the label.",
-        '    "you can claim expenses" → {"label": "claim expenses", "modality": "may"}',
-        '    "you will not be paid" → {"label": "be paid", "modality": "must_not"}',
-        '    "you will be given equipment" → {"label": "receive equipment", "modality": "must"}',
-        "  group — ONLY for an UNFIXED NUMBER of people by role (\"everyone with parental",
-        "    responsibility\", \"any joint tenant\"), not a single fixed party (\"the applicant\"",
+        '    "you can reclaim travel costs" → {"label": "reclaim travel costs", "modality": "may"}',
+        '    "no stipend is payable to you" → {"label": "receive a stipend", "modality": "must_not"}',
+        '    "you will be issued a kit" → {"label": "receive a kit", "modality": "must"}',
+        "  group — ONLY for an UNFIXED NUMBER of people by role (\"everyone named on",
+        "    the permit\", \"any co-signer\"), not a single fixed party (\"the applicant\"",
         "    stays plain). label/polarity/modality still describe the AGGREGATE fact",
-        "    (\"everyone with parental responsibility has consented\"); group is attached",
+        "    (\"everyone named on the permit has signed\"); group is attached",
         "    structure, not a replacement. Set on whichever side the quantified role appears.",
         "  relation — ONLY when role=root AND the clause states a full conditional (if X",
         "    then Y) or a bare universal categorical (All X are Y, Every X is Y, All",
@@ -4103,7 +4103,7 @@ def build_atom_prompt() -> str:
         "",
         "  (2) WRONG ROLE — filling relation on a non-root atom because the clause still",
         "    sounds conditional, ignoring what INPUT.role says:",
-        '    "you meet the conditions for registering" (role=antecedent)',
+        '    "you satisfy the entry requirements" (role=antecedent)',
         '    WRONG:   relation: "necessary"   ← role is antecedent, not root; not yours',
         "             to fill here no matter how the clause reads.",
         "    CORRECT: relation: null           ← the parent already carries the",
@@ -4127,25 +4127,27 @@ def build_atom_prompt() -> str:
         "    a requirement exists, or what a thing already established elsewhere",
         "    accomplishes, extracted as if it were itself a fresh, unconditional",
         "    obligation. A document's actual mandate can sit in one sentence while a",
-        "    later sentence only explains that mandate's purpose:",
-        '    "The training makes sure you can ride safely on your own while you practise',
-        '    for your full test." (role=root)',
+        "    later sentence only explains that mandate's purpose (synthetic example,",
+        "    not from any real policy):",
+        '    "The induction session helps new keepers settle an animal safely during',
+        '    the first fortnight." (role=root)',
         '    WRONG:   {"kind": "action", "condition": null,',
-        '              "action": {"label": "receive training", "modality": "must"},',
+        '              "action": {"label": "attend induction session", "modality": "must"},',
         '              "relation": "enables"}',
-        '             ← composes to "TRUE IMPLIES must receive training": an obligation',
-        "             true for EVERY reader regardless of any exemption stated elsewhere",
-        "             in the same document, because nothing about THIS sentence was ever",
-        "             conditional to begin with — the antecedent was invented, not read.",
+        '             ← composes to "TRUE IMPLIES must attend induction session": an',
+        "             obligation true for EVERY reader regardless of any exemption stated",
+        "             elsewhere in the same document, because nothing about THIS sentence",
+        "             was ever conditional to begin with — the antecedent was invented,",
+        "             not read.",
         '    CORRECT: {"kind": "procedure", "condition": null, "action": null,',
         '              "relation": null,',
-        '              "unsupported": {"text": "The training makes sure you can ride',
-        '             safely on your own while you practise for your full test.",',
-        '              "reason": "explains what the training accomplishes; states no',
+        '              "unsupported": {"text": "The induction session helps new keepers',
+        '             settle an animal safely during the first fortnight.",',
+        '              "reason": "explains what the session accomplishes; states no',
         '             obligation of its own"}}',
-        '             ← the real "you usually have to take CBT" mandate, if it appears',
-        "             as its own clause elsewhere in the document, still gets its own",
-        "             atom from that clause — this fix is about not ALSO minting a",
+        '             ← the real "you must attend an induction session" mandate, if it',
+        "             appears as its own clause elsewhere in the document, still gets its",
+        "             own atom from that clause — this fix is about not ALSO minting a",
         "             second, spurious, unconditional copy of it from a sentence that",
         "             was only ever describing the first one.",
         "    Cue: does the clause itself tell the reader what they must/may/must not do,",
@@ -4176,9 +4178,9 @@ def build_atom_prompt() -> str:
         "    side — confirmed: half these clauses compose to zero rules today from",
         "    single-side extraction.",
         "    (b) GROUP-QUANTIFIED FACT — quantified target is a per-scenario role, not a",
-        "    category (\"everyone with parental responsibility\", \"any joint tenant\"), and",
+        "    category (\"everyone named on the expedition permit\", \"any co-signer\"), and",
         "    the clause states something members DO or HOLD, not what membership entails",
-        "    (\"everyone with parental responsibility has consented\") — single",
+        "    (\"everyone named on the permit has signed\") — single",
         "    condition/action WITH group set (see Definitions → group), same as before.",
         "    If unsure which shape applies, prefer (a) — an omitted rule is worse than an",
         "    unnecessary group attribute.",
@@ -4427,8 +4429,8 @@ def _match_label_to_concept(
 
 
 def _canonical_group_id(label: str) -> str:
-    """Deterministic group_id from a role phrase (e.g. 'people with parental
-    responsibility' -> 'people_with_parental_responsibility'). No domain table."""
+    """Deterministic group_id from a role phrase (e.g. 'people named on the
+    permit' -> 'people_named_on_the_permit'). No domain table."""
     slug = _slug_label(label)
     return (slug or "group")[:64]
 
@@ -5865,36 +5867,49 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
     This is an ambiguity detector, not a polarity-flip detector -- it does
     not try to guess whether the plain yes/no word should be corrected.
     General reason the shape is underdetermined, not specific to any one
-    item: `verify_claim`'s Finding.INVALID on `not(ref(X))` establishes
-    only that `X` itself holds. Whether "X holds" answers the plainly-
-    asked question "yes" or "no" depends on how Phase 2b arrived at the
-    `not` wrapper -- whether it's a literal transcription of a negation
-    already present in the question text (in which case the plain,
-    unflipped mapping already answers correctly), or some other
-    translation choice entirely -- and the compiled Expr alone carries no
-    trace of which. Unlike `_bare_negative_modality_ref`'s must_not_*
-    case, where the DSL's own symbol-declaration rules make the direction
-    structurally derivable, no comparably reliable discriminator exists
-    here: not the must_*/may_* prefix, not a question-text negation cue,
-    nothing found in the Expr shape itself. So this function doesn't try
-    to guess a direction -- it only flags that the shape occurred; main()
-    abstains rather than picking a side.
+    item: a conclusive finding on `not(ref(X))` establishes only whether
+    `X` itself holds (INVALID => X holds; VALID => X does not). Whether
+    that fact answers the plainly-asked question "yes" or "no" depends on
+    how Phase 2b arrived at the `not` wrapper -- whether it's a literal
+    transcription of a negation already present in the question text (in
+    which case the plain, unflipped mapping already answers correctly),
+    or some other translation choice entirely -- and the compiled Expr
+    alone carries no trace of which. That reasoning is symmetric in the
+    finding, so the caller abstains on BOTH Finding.VALID and
+    Finding.INVALID for this shape. Unlike `_bare_negative_modality_ref`'s
+    must_not_* case, where the DSL's own symbol-declaration rules make the
+    direction structurally derivable, no comparably reliable discriminator
+    exists here: not the must_*/may_* prefix, not a question-text negation
+    cue, nothing found in the Expr shape itself. So this function doesn't
+    try to guess a direction -- it only flags that the shape occurred;
+    main() abstains rather than picking a side.
 
-    This was empirically confirmed, not just a theoretical worry: two
-    items compiled to this identical `not(ref(<positive-modality-
-    symbol>))` + Finding.INVALID shape and needed opposite answers --
-    one asked in substance "is it ok to skip an obligation" (question
-    contained an explicit negation; the correct answer required reading
-    the `not` wrapper as canceling to a positive "yes"), the other asked
-    "will I be forced to comply" (no negation in the question at all; the
-    `not` wrapper was a direct, correct translation, and the plain
-    unflipped "no" was already right). An earlier version of this
-    function tried flipping INVALID -> PASS/yes for this shape, which
-    fixed the first item and turned the second's correct TRUE NEGATIVE
-    into a confident FALSE POSITIVE -- an unsound approval, strictly worse
-    than the false negative it was meant to fix. That outcome is what
-    grounds the "no reliable discriminator" claim above; it isn't asserted
-    on first principles alone.
+    Empirically confirmed in both finding directions, not just argued
+    from first principles:
+
+      * INVALID side: two items compiled to this identical shape and
+        needed opposite answers -- one asked in substance "is it ok to
+        skip an obligation" (question contained an explicit negation; the
+        correct answer required reading the `not` wrapper as canceling to
+        a positive "yes"), the other asked "will I be forced to comply"
+        (no negation in the question at all; the `not` wrapper was a
+        direct, correct translation, and the plain unflipped "no" was
+        already right). An earlier version of this function tried flipping
+        INVALID -> PASS/yes for this shape, which fixed the first item and
+        turned the second's correct TRUE NEGATIVE into a confident FALSE
+        POSITIVE -- strictly worse than the false negative it was meant to
+        fix.
+      * VALID side: an item asking whether an employer had acted fairly
+        compiled to `not(ref(may_treat_unfairly_or_dismiss))` and was
+        found VALID (the policy does prohibit unfair treatment). The naive
+        VALID -> PASS/yes mapping reported "yes, the employer acted
+        fairly" against gold "no" -- a FALSE POSITIVE, and the first
+        unsound commit observed after the abstain-over-guess work landed.
+        Note the deeper problem it exposes, which abstaining here
+        contains but does not solve: "the policy forbids X" is a claim
+        about the RULES, while "did this person do X" is a claim about the
+        SCENARIO, and nothing downstream of Phase 2b re-checks that the
+        matched conclusion is answering the question actually asked.
 
     Deliberately narrow, matching `_bare_negative_modality_ref`'s scope
     discipline: only a bare `not(ref(X))`, one level deep -- not nested
@@ -8479,7 +8494,24 @@ def main() -> None:
     # force_abstain's PASS/FAIL branches below (those only fire on the
     # PRIMARY result), so no separate heuristic-side check is needed here.
     primary_polarity_abstain = False
-    if result.finding == Finding.VALID and not sink_load_bearing:
+    if result.finding in (Finding.VALID, Finding.INVALID) and not sink_load_bearing:
+        negated_positive_sid = _negated_positive_modality_ref(conclusion_expr.model_dump())
+        if negated_positive_sid:
+            primary_polarity_abstain = True
+            warn(
+                f"Conclusion 'not(ref({negated_positive_sid}))' -- an "
+                "explicit negation of a plain must/may fact, not a bare "
+                f"must_not_* symbol -- found {result.finding.value}. This "
+                "Expr shape has been confirmed to need OPPOSITE yes/no "
+                "answers on different live items, in BOTH finding "
+                "directions, with no reliable way to tell them apart, so "
+                "this abstains rather than guessing a direction."
+            )
+    if (
+        not primary_polarity_abstain
+        and result.finding == Finding.VALID
+        and not sink_load_bearing
+    ):
         negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
         if negative_sid and not _question_text_has_negation_cue(question_text):
             primary_polarity_abstain = True
@@ -8489,18 +8521,6 @@ def main() -> None:
                 "not the affirmative, and the question is not itself phrased "
                 "negatively. Abstaining rather than reporting the naive "
                 "PASS/yes a bare VALID finding would otherwise give."
-            )
-    elif result.finding == Finding.INVALID and not sink_load_bearing:
-        negated_positive_sid = _negated_positive_modality_ref(conclusion_expr.model_dump())
-        if negated_positive_sid:
-            primary_polarity_abstain = True
-            warn(
-                f"Conclusion 'not(ref({negated_positive_sid}))' -- an "
-                "explicit negation of a plain must/may fact, not a bare "
-                "must_not_* symbol -- found INVALID. This Expr shape has "
-                "been confirmed to need OPPOSITE yes/no answers on "
-                "different live items with no reliable way to tell them "
-                "apart, so this abstains rather than guessing a direction."
             )
 
     narrow_permission_abstain = _should_abstain_invalid_narrow_permission(

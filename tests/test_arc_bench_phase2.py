@@ -1492,3 +1492,57 @@ def test_semantic_link_audit_prompt_no_longer_auto_rejects_narrow_matches(arc) -
     body = src[start:end]
     assert "broad,\",\n            \"narrow, ambiguous" not in body
     assert "topical similarity" in body
+
+
+# ── dev-85: the VALID side of the not(ref(positive-modality)) trap ──────────
+#
+# First false positive observed after the abstain-over-guess work landed.
+# "Has my boss acted fairly?" compiled to
+# not(ref(may_treat_unfairly_or_dismiss)) and Phase 3 returned VALID (the
+# policy does prohibit unfair treatment), which the naive VALID -> yes
+# mapping reported as "yes, the boss acted fairly" against gold "no".
+# _negated_positive_modality_ref already detected this exact shape, but
+# main() only consulted it on Finding.INVALID -- the VALID side fell
+# through and committed. The underdetermination argument is symmetric in
+# the finding (an explicit `not` on a positive-modality symbol carries no
+# record of how the question was framed either way), so both now abstain.
+#
+# Verified against the same run's 10 correct commits before landing: all
+# ten are bare ref(X) conclusions with no outer `not`, so extending the
+# guard to VALID cost zero true positives.
+
+def test_negated_positive_modality_ref_detects_dev_85_valid_side_shape(arc) -> None:
+    dev_85 = {
+        "op": "not",
+        "arg": {"op": "ref", "symbol_id": "may_treat_unfairly_or_dismiss"},
+    }
+    assert arc._negated_positive_modality_ref(dev_85) == "may_treat_unfairly_or_dismiss"
+
+
+def test_negated_positive_modality_guard_consulted_on_both_findings(arc) -> None:
+    """Regression guard for the actual dev-85 bug, which was NOT in the
+    detector (it already matched) but in main() only calling it on
+    Finding.INVALID. Pins the source-level shape of the fix: the guard's
+    condition must cover VALID and INVALID together, not one branch each.
+    """
+    src = Path(arc.__file__).read_text(encoding="utf-8")
+    i = src.index("primary_polarity_abstain = False")
+    window = src[i:i + 1200]
+    assert "result.finding in (Finding.VALID, Finding.INVALID)" in window
+    assert "_negated_positive_modality_ref" in window
+
+
+def test_correct_commit_conclusion_shapes_are_unaffected_by_the_dev_85_guard(arc) -> None:
+    """The ten correct commits from the run that surfaced dev-85 were all
+    bare ref(X) conclusions. None may be caught by either polarity guard,
+    or the fix would have cost real true positives to buy the one
+    false-positive removal."""
+    for sid in (
+        "may_pay_by_personal_credit_card", "must_file_two_tax_returns",
+        "may_claim_compensation", "can_make_formal_grievance",
+        "is_agency_worker", "employer_obligated_to_pay",
+        "eligible_for_statutory_redundancy_pay", "cbt_is_required",
+    ):
+        bare = {"op": "ref", "symbol_id": sid}
+        assert arc._negated_positive_modality_ref(bare) is None
+        assert arc._bare_negative_modality_ref(bare) is None

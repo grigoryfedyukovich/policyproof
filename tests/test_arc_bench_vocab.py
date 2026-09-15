@@ -615,9 +615,16 @@ def test_atom_prompt_contains_relation_role_example() -> None:
     when the clause itself reads as conditional -- confirmed live (6
     syllo-corpus atoms, role="scope", relation="necessary" despite the
     prompt already saying not to).
+
+    The illustrative clause is synthetic. It previously used verbatim
+    electoral-registration text from the evaluated corpus ("you meet the
+    conditions for registering", present in several items' own source
+    documents) -- real document text sitting in a live prompt, i.e.
+    in-sample leakage, not just a future risk.
     """
     prompt = _arc_bench.build_atom_prompt()
-    assert "meet the conditions for registering" in prompt
+    assert "satisfy the entry requirements" in prompt
+    assert "meet the conditions for registering" not in prompt
     assert "role=antecedent" in prompt
     assert "relation: null" in prompt
 
@@ -625,24 +632,27 @@ def test_atom_prompt_contains_relation_role_example() -> None:
 def test_atom_prompt_contains_purpose_clause_example() -> None:
     """WRONG-KIND example: a clause that only explains why a requirement
     exists / what it accomplishes must not be extracted as if it were
-    itself a fresh, unconditional obligation. Confirmed live (dev-65,
-    false-positive PASS): "The training makes sure you can ride safely on
-    your own while you practise for your full test." -- purely descriptive
-    of what CBT training accomplishes -- was extracted as an unconditional
-    "TRUE IMPLIES must receive training" rule, true for every reader
-    regardless of the exemption stated two bullets later in the same
-    source document (having passed a car driving test before 1 February
-    2001). The document's actual mandate sentence ("CBT is a course you
-    usually have to take before you ride a moped") is a different
-    sentence entirely -- this fix is about not ALSO minting a second,
-    spurious, unconditional copy of it from a sentence that was only ever
+    itself a fresh, unconditional obligation. Confirmed live: a purely
+    descriptive sentence was extracted as an unconditional "TRUE IMPLIES
+    must <do thing>" rule, true for every reader regardless of an
+    exemption stated elsewhere in the same source document. The
+    document's actual mandate sentence was a different sentence entirely
+    -- this fix is about not ALSO minting a second, spurious,
+    unconditional copy of it from a sentence that was only ever
     explaining the first one.
+
+    The illustrative clause is synthetic. It previously quoted the real
+    GOV.UK CBT/moped source text verbatim, twice, in a prompt sent on
+    every Phase 1 call -- that text appears in several evaluated items'
+    own documents, so this was live in-sample leakage.
     """
     prompt = _arc_bench.build_atom_prompt()
-    assert "makes sure you can ride safely" in prompt
+    assert "induction session helps new keepers" in prompt
     assert "PURPOSE CLAUSE MISREAD" in prompt
+    for leaked in ("ride safely", "practise for your full test", "moped", "CBT"):
+        assert leaked not in prompt
     assert '"kind": "procedure"' in prompt
-    assert "explains what the training accomplishes" in prompt
+    assert "explains what the session accomplishes" in prompt
 
 
 # ---------------------------------------------------------------------------
