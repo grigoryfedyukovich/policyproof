@@ -16,8 +16,10 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 _ARC_CANDIDATES = [
     _HERE / "arc_bench.py",
+    _HERE.parent / "bench" / "arc_bench.py",
     Path("/workspace/artifacts/arc_bench.py"),
     Path("/workspace/attachments/arc_bench.py"),
+    Path("/home/workdir/artifacts/policyproof-main/bench/arc_bench.py"),
 ]
 
 
@@ -25,7 +27,9 @@ def _arc_bench_path() -> Path:
     for p in _ARC_CANDIDATES:
         if p.is_file():
             return p
-    raise FileNotFoundError("arc_bench.py not found next to this test or in artifacts/")
+    raise FileNotFoundError(
+        "arc_bench.py not found next to this test, in ../bench/, or in artifacts/"
+    )
 
 
 def _load_fns(*names: str) -> dict[str, object]:
