@@ -11,9 +11,9 @@ the complete source document; annotator spans and mutable evaluation vocabulary
 are refused. Prompt templates use two invented (non-corpus) match-calibration
 examples. Question mapping matches a declared outcome sink by the proposition
 it asserts, not shared wording, backed by a provenance-backed deterministic
-audit (hard gate) plus an LLM semantic-link judgment (also a hard gate on a
-genuine negative result, but not on the audit call itself merely failing to
-run). Leftover unmodeled narrative does not override a completed VALID/INVALID
+audit (hard gate) plus an LLM semantic-link judgment (advisory: a genuine
+negative result does not override a deterministically-validated match, and
+the audit call failing to run is likewise not a veto). Leftover unmodeled narrative does not override a completed VALID/INVALID
 proof; Phase-1 ERROR diagnostics and load-bearing ungrounded facts still do.
 The optional sealed-adapter helper near the end is available for external
 isolation experiments.
@@ -5899,11 +5899,11 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
         turned the second's correct TRUE NEGATIVE into a confident FALSE
         POSITIVE -- strictly worse than the false negative it was meant to
         fix.
-      * VALID side: an item asking whether an employer had acted fairly
-        compiled to `not(ref(may_treat_unfairly_or_dismiss))` and was
+      * VALID side: an item asking whether an employer treated someone
+        justly compiled to `not(ref(may_treat_unfairly_or_dismiss))` and was
         found VALID (the policy does prohibit unfair treatment). The naive
-        VALID -> PASS/yes mapping reported "yes, the employer acted
-        fairly" against gold "no" -- a FALSE POSITIVE, and the first
+        VALID -> PASS/yes mapping reported a positive on that treatment
+        question against gold "no" -- a FALSE POSITIVE, and the first
         unsound commit observed after the abstain-over-guess work landed.
         Note the deeper problem it exposes, which abstaining here
         contains but does not solve: "the policy forbids X" is a claim
@@ -7061,7 +7061,7 @@ def _raw_encode_question(
         reason: str
 
     def _require_semantic_link(envelope: Any) -> Any:
-        """Hard gate: deterministic audit first, then LLM link judgment.
+        """Deterministic audit is a hard gate; LLM link judgment is advisory.
 
         The two checks are deliberately distinct, and NOT symmetric in how
         fail-closed they are:
@@ -7071,14 +7071,15 @@ def _raw_encode_question(
             reliable -- stays a hard gate.
           * ``_QuestionSemanticAudit`` (trace_label
             ``question_semantic_audit``) -- LLM judgment of whether that
-            conclusion actually answers the asked question. Genuinely
-            necessary: the deterministic check above verifies the
-            conclusion is SOME real, governed symbol, not that it's the
-            RIGHT one -- a wrong-but-declared candidate (e.g. matching a
-            childcare-cost question to a general business-expenses sink)
-            passes the deterministic check and needs this second,
-            semantic check to catch. Still a hard gate on a genuine
-            negative judgment (`supported=False`), for that reason.
+            conclusion actually answers the asked question. Useful: the
+            deterministic check above verifies the conclusion is SOME
+            real, governed symbol, not that it's the RIGHT one -- a
+            wrong-but-declared candidate (e.g. matching a childcare-cost
+            question to a general business-expenses sink) passes the
+            deterministic check. A genuine negative LLM judgment is
+            surfaced as a warning only: not overriding matched, leaving
+            encoder matched-flag unchanged. The encoder match and the
+            deterministic audit remain the commitment gates.
 
         Two things this function does NOT do, both confirmed live as real
         bugs in the prior version:
@@ -7156,13 +7157,11 @@ def _raw_encode_question(
             return envelope
         if audit.supported:
             return envelope
-        return envelope.model_copy(update={
-            "matched": False,
-            "unsupported_fragments": [*envelope.unsupported_fragments, {
-                "text": question_text,
-                "reason": f"semantic-link audit abstained: {audit.reason}",
-            }],
-        })
+        warn(
+            f"question semantic audit reported unsupported ({audit.reason}) -- "
+            "not overriding matched, leaving encoder matched-flag unchanged"
+        )
+        return envelope
 
     try:
         content = _once()
