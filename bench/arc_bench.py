@@ -11,9 +11,9 @@ the complete source document; annotator spans and mutable evaluation vocabulary
 are refused. Prompt templates use two invented (non-corpus) match-calibration
 examples. Question mapping matches a declared outcome sink by the proposition
 it asserts, not shared wording, backed by a provenance-backed deterministic
-audit (hard gate) plus an LLM semantic-link judgment (advisory: a genuine
-negative result does not override a deterministically-validated match, and
-the audit call failing to run is likewise not a veto). Leftover unmodeled narrative does not override a completed VALID/INVALID
+audit (hard gate) plus an LLM semantic-link judgment (also a hard gate on a
+genuine negative result, but not on the audit call itself merely failing to
+run). Leftover unmodeled narrative does not override a completed VALID/INVALID
 proof; Phase-1 ERROR diagnostics and load-bearing ungrounded facts still do.
 The optional sealed-adapter helper near the end is available for external
 isolation experiments.
@@ -1620,6 +1620,186 @@ def _strip_markdown_fence(content: str) -> str:
     return match.group(1).strip() if match else content
 
 
+def _is_gemma_model(model: str) -> bool:
+    """True for Gemma 4 / Gemma 12B-class Ollama tags (gemma4:12b, gemma4:e4b, …).
+
+    Confirmed live on a 285-item car_monolithic run (gemma4:12b via Ollama):
+    every Phase-1 AtomListEnvelope call failed schema validation, most with
+    empty message.content while still burning ~4096 completion tokens. Gemma 4
+    is a thinking model on recent Ollama builds; thinking consumes num_predict
+    and the OpenAI-compat client only surfaces message.content. Pairing that
+    with native json_schema constrained decoding made it worse (empty JSON,
+    or think=false causing format to be ignored -- ollama/ollama#15260).
+    """
+    return "gemma" in (model or "").casefold()
+
+
+def _ollama_num_predict(model: str) -> int:
+    """Output-token cap for one Ollama call.
+
+    Honors OLLAMA_NUM_PREDICT when set. Gemma 4 thinking + CAR atom lists
+    routinely exhaust the 4096 default before any JSON lands in content, so
+    Gemma gets a higher floor unless the env already asked for more.
+    """
+    from app.llm.config import DEFAULT_OLLAMA_NUM_PREDICT  # noqa: PLC0415
+
+    raw = os.getenv("OLLAMA_NUM_PREDICT")
+    if raw and raw.strip():
+        try:
+            cap = int(raw.strip())
+        except ValueError:
+            cap = DEFAULT_OLLAMA_NUM_PREDICT
+    else:
+        cap = DEFAULT_OLLAMA_NUM_PREDICT
+    if _is_gemma_model(model):
+        return max(cap, 16384)
+    return cap
+
+
+def _ollama_think_flag(model: str) -> bool | None:
+    """Value for Ollama's native ``think`` field, or None to omit it.
+
+    Gemma 4 defaults to thinking ON. Leaving it on emptied content in the
+    Sep22 local run. Sending think=false *together with* json_schema/format
+    is a known Gemma 4 bug (format silently ignored). Callers that need
+    JSON should therefore send think=false AND json_object, not json_schema.
+    """
+    if _is_gemma_model(model):
+        return False
+    return None
+
+
+_GEMMA_JSON_ONLY_SUFFIX = """
+LOCAL MODEL CONTRACT (Gemma / Ollama):
+Reply with ONE JSON object and nothing else. First character must be '{'.
+No markdown, no headings, no 'Based on the text', no thinking preamble.
+For CAR extraction the object MUST be {"atoms":[...]} where each atom is
+{"kind":"mixed"|"condition"|"action"|"procedure",
+ "condition": null or {"label":"<2-8 words>","polarity":"positive"|"negative"},
+ "action": null or {"label":"<2-8 words>","modality":"may"|"must"|"must_not"},
+ "relation": null or "enables"|"necessary"|"prohibits"|"obligation"|"exception"|"alternative",
+ "unsupported": null}.
+""".strip()
+
+
+def _chat_message_text(response: Any) -> str:
+    """Final assistant text from an OpenAI-compat chat completion.
+
+    Prefers message.content. When that is empty (Gemma 4 thinking models on
+    Ollama: tokens land in message.thinking / model_extra instead), fall
+    back to the thinking/reasoning field so the rest of the pipeline still
+    sees *something* to coerce or repair instead of EOF-on-empty-string.
+    """
+    if response is None:
+        return ""
+    try:
+        msg = response.choices[0].message
+    except (AttributeError, IndexError, TypeError):
+        return ""
+    content = getattr(msg, "content", None)
+    if isinstance(content, str) and content.strip():
+        return content
+    for attr in ("thinking", "reasoning"):
+        extra = getattr(msg, attr, None)
+        if isinstance(extra, str) and extra.strip():
+            return extra
+    extra_map = getattr(msg, "model_extra", None)
+    if isinstance(extra_map, dict):
+        for key in ("thinking", "reasoning", "reasoning_content"):
+            val = extra_map.get(key)
+            if isinstance(val, str) and val.strip():
+                return val
+    return content if isinstance(content, str) else ""
+
+
+def _extract_json_value(content: str) -> Any | None:
+    """Best-effort JSON value from a local-model completion.
+
+    Gemma 12B often wraps a JSON object in markdown, a '{thought}{...}'
+    preamble, or trailing prose. Strict json.loads of the whole string
+    then fails even when a usable object is sitting in the middle.
+    Returns None when nothing parseable is found -- callers still fail
+    schema validation rather than inventing an empty envelope.
+    """
+    if not isinstance(content, str) or not content.strip():
+        return None
+    text = _strip_markdown_fence(content).strip()
+    text = re.sub(r"^\{thought\}[^{}\[\]]*", "", text, count=1, flags=re.IGNORECASE)
+    text = re.sub(r"</?think>", "", text, flags=re.IGNORECASE)
+    text = text.strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    for idx, char in enumerate(text):
+        if char not in "{[":
+            continue
+        try:
+            value, _end = decoder.raw_decode(text[idx:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, (dict, list)):
+            return value
+    return None
+
+
+def _atom_from_loose_phrase(text: Any) -> dict[str, Any] | None:
+    """One Gemma-style English phrase → a minimal AtomEnvelope-shaped dict."""
+    if not isinstance(text, str):
+        return None
+    label = " ".join(text.split())
+    if not label:
+        return None
+    label = label[:200]
+    low = label.casefold()
+    if low.startswith(("if ", "when ", "unless ", "provided ", "except ")):
+        return {
+            "kind": "condition",
+            "condition": {"label": label, "polarity": "negative" if low.startswith("unless ") else "positive"},
+            "action": None,
+            "relation": None,
+            "unsupported": None,
+        }
+    if re.search(r"\b(must not|may not|cannot|can't)\b", low) or low.startswith("do not "):
+        modality = "must_not"
+    elif re.search(r"\bmust\b", low):
+        modality = "must"
+    else:
+        modality = "may"
+    return {
+        "kind": "action",
+        "condition": None,
+        "action": {"label": label, "modality": modality},
+        "relation": None,
+        "unsupported": None,
+    }
+
+
+def _coerce_gemma_condition_action_lists(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """Gemma 12B's observed CAR failure shape: a JSON object with parallel
+    English lists ``conditions`` / ``actions`` instead of ``{"atoms": [...]}``.
+
+    Confirmed live (sep22 gemma4:12b car_monolithic): pydantic extra_forbid
+    rejected the whole envelope. Each phrase becomes its own atom -- lists
+    are NOT zip-paired, because an off-by-one pairing would compile
+    unconditional or crossed implications.
+    """
+    if not isinstance(raw, dict) or "atoms" in raw:
+        return None
+    phrases: list[Any] = []
+    for key in ("conditions", "actions", "clauses", "rules"):
+        val = raw.get(key)
+        if isinstance(val, list):
+            phrases.extend(val)
+    if not phrases:
+        return None
+    atoms = [atom for atom in (_atom_from_loose_phrase(p) for p in phrases) if atom]
+    return {"atoms": atoms} if atoms else None
+
+
 def _is_transient_error(error: BaseException) -> bool:
     """True for network-level failures worth retrying with a fresh
     attempt -- timeouts, dropped connections, DNS hiccups -- as opposed to
@@ -1843,7 +2023,6 @@ def _raw_call(
                         # openai.OpenAI client directly and never goes through
                         # OllamaStructuredProvider itself.
                         from app.llm.config import (  # noqa: PLC0415
-                            DEFAULT_OLLAMA_NUM_PREDICT,
                             DEFAULT_OLLAMA_TEMPERATURE,
                             DEFAULT_OLLAMA_TOP_P,
                         )
@@ -1852,14 +2031,31 @@ def _raw_call(
                             _is_gateway_request_error,
                         )
 
-                        if response_schema is not None:
+                        num_predict = _ollama_num_predict(model)
+                        # Gemma 4: native json_schema + default thinking emptied
+                        # content for a full 285-item run. Use json_object and
+                        # think=false instead; schema is still enforced post-hoc.
+                        use_native_schema = (
+                            response_schema is not None
+                            and not _is_gemma_model(model)
+                        )
+                        if use_native_schema:
                             response_format = ollama_response_format(response_schema)
                         create_kwargs["temperature"] = DEFAULT_OLLAMA_TEMPERATURE
                         create_kwargs["top_p"] = DEFAULT_OLLAMA_TOP_P
-                        create_kwargs["max_tokens"] = DEFAULT_OLLAMA_NUM_PREDICT
-                        create_kwargs["extra_body"] = {
-                            "options": {"num_predict": DEFAULT_OLLAMA_NUM_PREDICT}
+                        create_kwargs["max_tokens"] = num_predict
+                        extra_body: dict[str, Any] = {
+                            "options": {"num_predict": num_predict}
                         }
+                        think_flag = _ollama_think_flag(model)
+                        if think_flag is not None:
+                            extra_body["think"] = think_flag
+                        create_kwargs["extra_body"] = extra_body
+                        if _is_gemma_model(model) and _GEMMA_JSON_ONLY_SUFFIX not in combined:
+                            combined_local = combined + "\n\n" + _GEMMA_JSON_ONLY_SUFFIX
+                            create_kwargs["messages"] = [
+                                {"role": "user", "content": combined_local}
+                            ]
                     create_kwargs["response_format"] = response_format
                     try:
                         response = client.chat.completions.create(**create_kwargs)
@@ -1890,7 +2086,24 @@ def _raw_call(
                         )
                         create_kwargs["response_format"] = {"type": "json_object"}
                         response = client.chat.completions.create(**create_kwargs)
-                    content = response.choices[0].message.content or ""
+                    content = _chat_message_text(response)
+                    if (
+                        is_ollama
+                        and not content.strip()
+                        and create_kwargs.get("response_format", {}).get("type") == "json_schema"
+                    ):
+                        # Grammar compiled, HTTP 200, but Gemma 4 spent the
+                        # token budget in thinking and left content empty.
+                        err(
+                            "Ollama returned empty content under json_schema; "
+                            "retrying as json_object with think=false …"
+                        )
+                        create_kwargs["response_format"] = {"type": "json_object"}
+                        extra_retry = dict(create_kwargs.get("extra_body") or {})
+                        extra_retry["think"] = False
+                        create_kwargs["extra_body"] = extra_retry
+                        response = client.chat.completions.create(**create_kwargs)
+                        content = _chat_message_text(response)
                 break
             except (MemoryError, RecursionError):
                 raise
@@ -1924,6 +2137,9 @@ def _raw_call(
                 sleep(wait_s)
                 attempt += 1
     content = _strip_markdown_fence(content)
+    extracted = _extract_json_value(content)
+    if extracted is not None:
+        content = json.dumps(extracted, ensure_ascii=False)
     elapsed = time.monotonic() - call_start
     _LLM_CALL_TIMINGS.append(elapsed)
 
@@ -2807,6 +3023,10 @@ def _coerce_atom_list_envelope(raw: Any) -> Any:
     if not isinstance(raw, dict):
         return raw
 
+    gemma_lists = _coerce_gemma_condition_action_lists(raw)
+    if gemma_lists is not None:
+        raw = gemma_lists
+
     atoms = raw.get("atoms")
     if atoms is None and _ATOM_SHAPE_HINT_FIELDS.intersection(raw):
         atoms = [raw]  # whole response is one atom, not a list of them
@@ -3662,18 +3882,19 @@ def _raw_formalize_car_monolithic(
 
     try:
         atom_list = AtomListEnvelope.model_validate_json(content)
-    except ValidationError as first_exc:
-        # Deterministic coerce before giving up -- see
-        # _coerce_atom_list_envelope's docstring (mirrors
-        # _coerce_phase2_envelope for Phase 2; CAR atoms didn't get the
-        # same treatment until now). Free, and this mode has no LLM
-        # repair fallback of its own (that's the whole point of
-        # car_monolithic being one call per span), so a coerce win here is
-        # the difference between succeeding and aborting the item.
-        try:
-            candidate = json.loads(content)
-        except json.JSONDecodeError:
-            candidate = None
+    except (ValidationError, json.JSONDecodeError) as first_exc:
+        # Deterministic coerce before giving up. Gemma 12B often emits empty
+        # content, markdown, or {conditions, actions} lists instead of
+        # {"atoms": [...]}; coerce + JSON salvage recover those without a
+        # second call. An LLM repair pass is the fallback for local models
+        # when coerce still can't make an envelope -- car_monolithic used to
+        # abort the item instead, which zeroed a 285-item Gemma run.
+        candidate = _extract_json_value(content)
+        if candidate is None:
+            try:
+                candidate = json.loads(content) if content else None
+            except json.JSONDecodeError:
+                candidate = content
         atom_list = None
         dropped = 0
         if isinstance(candidate, (dict, list)):
@@ -3681,19 +3902,54 @@ def _raw_formalize_car_monolithic(
             try:
                 atom_list = AtomListEnvelope.model_validate(coerced)
             except ValidationError:
-                # Coercion reshaped every atom it could, but the WHOLE
-                # list still doesn't validate -- see
-                # _partial_validate_atoms's docstring for why pydantic's
-                # own per-atom error, not another whole-list attempt, is
-                # what should decide each atom's fate from here.
                 kept, dropped = _partial_validate_atoms(coerced, AtomEnvelope, ValidationError)
                 if kept:
                     atom_list = AtomListEnvelope(atoms=kept)
+        if atom_list is None and _LLM_PROVIDER_NAME == "ollama":
+            err(
+                "CAR atom-list failed schema validation; "
+                "trying one local-model repair call …"
+            )
+            try:
+                repair_content = _raw_call(
+                    raw_client,
+                    model=model,
+                    system_prompt=build_atom_list_repair_prompt(),
+                    user_payload={
+                        "original_text": evidence_text,
+                        "candidate_atoms": candidate if candidate is not None else content,
+                        "validation_error": str(first_exc)[:1500],
+                    },
+                    timeout=timeout,
+                    trace_label="formalize_car_repair",
+                    run_dir=run_dir,
+                    call_counter=call_counter,
+                    replay_dir=replay_dir,
+                    response_schema=AtomListEnvelope,
+                )
+                repair_candidate = _extract_json_value(repair_content)
+                if repair_candidate is None:
+                    repair_candidate = json.loads(repair_content)
+                coerced = _coerce_atom_list_envelope(repair_candidate)
+                try:
+                    atom_list = AtomListEnvelope.model_validate(coerced)
+                except ValidationError:
+                    kept, dropped = _partial_validate_atoms(
+                        coerced, AtomEnvelope, ValidationError
+                    )
+                    if kept:
+                        atom_list = AtomListEnvelope(atoms=kept)
+            except Exception as repair_exc:
+                err(f"CAR atom-list repair failed: {repair_exc}")
         if atom_list is None:
             err("CAR atom-list response failed schema validation:")
-            for e in first_exc.errors():
-                loc = " → ".join(str(x) for x in e["loc"])
-                print(f"    [{loc}]  {e['msg']}")
+            errors = getattr(first_exc, "errors", None)
+            if callable(errors):
+                for e in first_exc.errors():
+                    loc = " → ".join(str(x) for x in e["loc"])
+                    print(f"    [{loc}]  {e['msg']}")
+            else:
+                print(f"    {first_exc}")
             raise
         if dropped:
             print(
@@ -5899,11 +6155,11 @@ def _negated_positive_modality_ref(conclusion: dict[str, Any]) -> str | None:
         turned the second's correct TRUE NEGATIVE into a confident FALSE
         POSITIVE -- strictly worse than the false negative it was meant to
         fix.
-      * VALID side: an item asking whether an employer treated someone
-        justly compiled to `not(ref(may_treat_unfairly_or_dismiss))` and was
+      * VALID side: an item asking whether an employer had acted fairly
+        compiled to `not(ref(may_treat_unfairly_or_dismiss))` and was
         found VALID (the policy does prohibit unfair treatment). The naive
-        VALID -> PASS/yes mapping reported a positive on that treatment
-        question against gold "no" -- a FALSE POSITIVE, and the first
+        VALID -> PASS/yes mapping reported "yes, the employer acted
+        fairly" against gold "no" -- a FALSE POSITIVE, and the first
         unsound commit observed after the abstain-over-guess work landed.
         Note the deeper problem it exposes, which abstaining here
         contains but does not solve: "the policy forbids X" is a claim
@@ -7061,7 +7317,7 @@ def _raw_encode_question(
         reason: str
 
     def _require_semantic_link(envelope: Any) -> Any:
-        """Deterministic audit is a hard gate; LLM link judgment is advisory.
+        """Hard gate: deterministic audit first, then LLM link judgment.
 
         The two checks are deliberately distinct, and NOT symmetric in how
         fail-closed they are:
@@ -7071,15 +7327,14 @@ def _raw_encode_question(
             reliable -- stays a hard gate.
           * ``_QuestionSemanticAudit`` (trace_label
             ``question_semantic_audit``) -- LLM judgment of whether that
-            conclusion actually answers the asked question. Useful: the
-            deterministic check above verifies the conclusion is SOME
-            real, governed symbol, not that it's the RIGHT one -- a
-            wrong-but-declared candidate (e.g. matching a childcare-cost
-            question to a general business-expenses sink) passes the
-            deterministic check. A genuine negative LLM judgment is
-            surfaced as a warning only: not overriding matched, leaving
-            encoder matched-flag unchanged. The encoder match and the
-            deterministic audit remain the commitment gates.
+            conclusion actually answers the asked question. Genuinely
+            necessary: the deterministic check above verifies the
+            conclusion is SOME real, governed symbol, not that it's the
+            RIGHT one -- a wrong-but-declared candidate (e.g. matching a
+            childcare-cost question to a general business-expenses sink)
+            passes the deterministic check and needs this second,
+            semantic check to catch. Still a hard gate on a genuine
+            negative judgment (`supported=False`), for that reason.
 
         Two things this function does NOT do, both confirmed live as real
         bugs in the prior version:
@@ -7157,11 +7412,13 @@ def _raw_encode_question(
             return envelope
         if audit.supported:
             return envelope
-        warn(
-            f"question semantic audit reported unsupported ({audit.reason}) -- "
-            "not overriding matched, leaving encoder matched-flag unchanged"
-        )
-        return envelope
+        return envelope.model_copy(update={
+            "matched": False,
+            "unsupported_fragments": [*envelope.unsupported_fragments, {
+                "text": question_text,
+                "reason": f"semantic-link audit abstained: {audit.reason}",
+            }],
+        })
 
     try:
         content = _once()
