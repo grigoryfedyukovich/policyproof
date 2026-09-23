@@ -109,6 +109,25 @@ Usage
   python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
       --evidence-source document
 
+Isolated frontier protocol (car_monolithic only — never one zip of three prompts)
+---------------------------------------------------------------------------------
+  # Wave 1: emit formalize_car pack ONLY (no scenario/question files in the zip)
+  python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
+      --emit-phase formalize_car --bundle-dir work/dev-0
+  #   equivalent: --emit-bundle work/dev-0
+  #   send ONLY work/dev-0_formalize_car.zip  →  fill formalize_car.json
+
+  # Compose atoms → write isolated scenario + question packs with REAL vocab
+  python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
+      --advance-bundle work/dev-0
+  #   two isolated sessions (no shared context):
+  #     work/dev-0_scenario.zip  →  scenario.json
+  #     work/dev-0_question.zip  →  question.json
+
+  # Wave 3: parse + deterministic gates + SMT (no live LLM; llm_audit=skipped)
+  python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
+      --consume-bundle work/dev-0
+
 Install (Gemini path — no OpenAI, no CUDA):
   cd policyproof && pip install -e ".[gemini]"
 """
@@ -1211,6 +1230,9 @@ class BenchConfigError(RuntimeError):
 
 
 _WORK_DIR: Path | None = None
+# Set for --consume-bundle: no live LLM, no repair hops, LLM audits skipped
+# (deterministic semantic audit still runs). Not a "supported=true" stub.
+_CONSUME_BUNDLE_MODE: bool = False
 
 
 class EmitPending(RuntimeError):
@@ -1219,6 +1241,10 @@ class EmitPending(RuntimeError):
     The runner stops cleanly so a frontier model (or human) can fill
     ``{phase}.json`` under --work-dir, then the same command is re-run.
     """
+
+
+class OfflineSecondarySkip(RuntimeError):
+    """Offline bundle: skip an LLM audit/repair hop rather than inventing a pass."""
 
 
 class BenchmarkLeakError(RuntimeError):
@@ -1579,23 +1605,31 @@ def _is_unfilled_placeholder(raw: object) -> bool:
 
 
 def _offline_stub_for_phase(trace_label: str) -> str | None:
-    """Deterministic JSON for secondary phases when one-shot bundle has only core keys.
+    """No longer stubs audits as supported=true (that was a silent protocol change).
 
-    formalize_car / scenario / question must come from the frontier bundle.
-    Repair + semantic-audit hops are optional; stubbing them avoids a second
-    human/LLM round-trip after --consume-bundle.
+    Offline secondary hops are skipped via OfflineSecondarySkip in ``_raw_call``.
     """
-    label = (trace_label or "").lower()
-    if "semantic_audit" in label or label.endswith("_audit"):
-        return json.dumps(
-            {"supported": True, "reason": "offline consume-bundle stub: audit skipped"},
-            ensure_ascii=False,
-        )
-    if "repair" in label:
-        # Signal "no repair payload" — callers that require a full envelope
-        # will still fail schema and abstain, which is safer than inventing rules.
-        return None
+    _ = trace_label
     return None
+
+
+def _parse_json_text(text: str, *, path: str = "") -> Any:
+    """json.loads, then fence/prose salvage via _extract_json_value."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        extracted = _extract_json_value(text)
+        if extracted is not None:
+            return extracted
+        where = f" ({path})" if path else ""
+        raise BenchConfigError(
+            f"ERROR: response is not valid JSON{where}. "
+            "Strip markdown fences and save the JSON object only."
+        )
+
+
+def _read_json_maybe_fenced(path: Path) -> Any:
+    return _parse_json_text(path.read_text(encoding="utf-8"), path=str(path))
 
 
 def _try_load_work_response(work_dir: Path, trace_label: str) -> str | None:
@@ -1603,7 +1637,7 @@ def _try_load_work_response(work_dir: Path, trace_label: str) -> str | None:
     # Prefer same shapes as --replay-dir (enveloped NN-phase-response.json, bare phase.json)
     enveloped = sorted(work_dir.glob(f"*-{trace_label}-response.json"))
     if enveloped:
-        raw = json.loads(enveloped[-1].read_text(encoding="utf-8"))
+        raw = _read_json_maybe_fenced(enveloped[-1])
         if isinstance(raw, dict) and "raw_content" in raw:
             if _is_unfilled_placeholder(raw):
                 return None
@@ -1616,7 +1650,7 @@ def _try_load_work_response(work_dir: Path, trace_label: str) -> str | None:
     bare = _work_response_path(work_dir, trace_label)
     if not bare.exists():
         return None
-    raw = json.loads(bare.read_text(encoding="utf-8"))
+    raw = _read_json_maybe_fenced(bare)
     if _is_unfilled_placeholder(raw):
         return None
     if isinstance(raw, dict) and "raw_content" in raw and set(raw.keys()) <= {
@@ -1713,292 +1747,562 @@ def _write_emit_pack(
 
 
 
-# ── Frontier bundle: separate prompt/output files per phase ─────────────────
+# ── Frontier bundle: isolated phases, compose between waves ─────────────────
+#
+# Protocol (not one zip of three prompts):
+#   1. --emit-bundle DIR     → formalize_car.prompt.txt ONLY (+ isolated zip)
+#   2. fill formalize_car.json
+#   3. --advance-bundle DIR  → compose atoms → write scenario + question packs
+#                              (separate zips; real vocabulary / sinks)
+#   4. fill scenario.json and question.json in ISOLATED model sessions
+#   5. --consume-bundle DIR  → parse + deterministic gates + SMT
+#
+# Isolation is which files go in the upload zip, not INSTRUCTIONS.md.
 
-_BUNDLE_PHASES = ("formalize_car", "scenario", "question")
+_BUNDLE_PROTOCOL = "conditionalqa-frontier-phased-v1"
+_BUNDLE_CORE_PHASES = ("formalize_car", "scenario", "question")
+_PHASE_PLACEHOLDER = {
+    "_fill_me": True,
+    "_instruction": (
+        "Replace this whole file with the model's JSON object for this phase. "
+        "JSON only — no markdown fences."
+    ),
+}
 
 
-def _bundle_paths(bundle_dir: Path) -> dict[str, Path]:
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _combined_live_message(system_prompt: str, user_payload: dict[str, Any]) -> str:
+    return f"{system_prompt}\n\nINPUT:\n{json.dumps(user_payload, ensure_ascii=False)}"
+
+
+def _manifest_path(bundle_dir: Path) -> Path:
+    return Path(bundle_dir) / "manifest.json"
+
+
+def _load_manifest(bundle_dir: Path) -> dict[str, Any]:
+    path = _manifest_path(bundle_dir)
+    if not path.exists():
+        raise BenchConfigError(
+            f"ERROR: missing {path} — run --emit-bundle {bundle_dir} first."
+        )
+    raw = _read_json_maybe_fenced(path)
+    if not isinstance(raw, dict):
+        raise BenchConfigError(f"ERROR: {path} is not a JSON object")
+    return raw
+
+
+def _save_manifest(bundle_dir: Path, data: dict[str, Any]) -> None:
+    path = _manifest_path(bundle_dir)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _phase_filled(path: Path) -> bool:
+    if not path.exists():
+        return False
+    try:
+        raw = _read_json_maybe_fenced(path)
+    except BenchConfigError:
+        return False
+    return not _is_unfilled_placeholder(raw)
+
+
+def _write_phase_placeholder(path: Path, *, force: bool = False) -> None:
+    if path.exists() and not force:
+        try:
+            raw = _read_json_maybe_fenced(path)
+        except BenchConfigError:
+            return
+        if not _is_unfilled_placeholder(raw):
+            return
+    path.write_text(
+        json.dumps(_PHASE_PLACEHOLDER, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _isolated_zip_path(bundle_dir: Path, phase: str) -> Path:
+    return Path(bundle_dir).parent / f"{Path(bundle_dir).name}_{phase}.zip"
+
+
+def _write_isolated_phase_pack(
+    bundle_dir: Path,
+    *,
+    phase: str,
+    system_prompt: str,
+    user_payload: dict[str, Any],
+    invalidate_if_prompt_changed: bool = True,
+    previous_prompt_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Write one prompt + placeholder JSON + a zip that contains ONLY that pair.
+
+    Leak-checks the payload before writing. Does not put item ids or URLs in
+    the prompt. Does not include sibling phase files in the zip.
+    """
+    import zipfile
+
+    assert_no_benchmark_leak(user_payload, trace_label=phase)
     bundle_dir = Path(bundle_dir)
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    combined = _combined_live_message(system_prompt, user_payload)
+    prompt_path = bundle_dir / f"{phase}.prompt.txt"
+    json_path = bundle_dir / f"{phase}.json"
+    file_text = (
+        f"# Phase: {phase}\n"
+        f"# Isolated pack: send THIS FILE ONLY. Do not open other *.prompt.txt files.\n"
+        f"# Write JSON only into {phase}.json (no markdown fences).\n"
+        f"{'=' * 72}\n\n"
+        f"{combined}\n"
+    )
+    new_sha = _sha256_text(file_text)
+    combined_sha = _sha256_text(combined)
+    stale = (
+        invalidate_if_prompt_changed
+        and previous_prompt_sha256 is not None
+        and previous_prompt_sha256 != new_sha
+        and _phase_filled(json_path)
+    )
+    prompt_path.write_text(file_text, encoding="utf-8")
+    if stale:
+        warn(
+            f"Resetting {json_path.name}: prompt changed since the last fill "
+            f"(sha {previous_prompt_sha256[:12]}… → {new_sha[:12]}…)"
+        )
+        _write_phase_placeholder(json_path, force=True)
+    else:
+        _write_phase_placeholder(json_path, force=False)
+
+    # Zip always contains a placeholder so a re-emit cannot leak a prior fill
+    # into the upload. The on-disk JSON is left as-is (never overwrite a fill
+    # unless the prompt hash changed above).
+    zip_path = _isolated_zip_path(bundle_dir, phase)
+    placeholder_bytes = json.dumps(_PHASE_PLACEHOLDER, ensure_ascii=False, indent=2).encode("utf-8")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(prompt_path, arcname=prompt_path.name)
+        zf.writestr(json_path.name, placeholder_bytes)
+        names = set(zf.namelist())
+    expected = {prompt_path.name, json_path.name}
+    if names != expected:
+        raise BenchConfigError(
+            f"isolated zip for {phase} must contain only {sorted(expected)}, got {sorted(names)}"
+        )
     return {
-        "dir": bundle_dir,
-        "instructions": bundle_dir / "INSTRUCTIONS.md",
-        "readme": bundle_dir / "README.txt",
-        "manifest": bundle_dir / "manifest.json",
+        "phase": phase,
+        "prompt_file": prompt_path.name,
+        "output_file": json_path.name,
+        "prompt_sha256": new_sha,
+        "combined_sha256": combined_sha,
+        "payload_sha256": _sha256_text(
+            json.dumps(user_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        ),
+        "zip": str(zip_path),
+        "status": "awaiting_fill" if not _phase_filled(json_path) else "filled",
     }
 
 
-def _phase_prompt_path(bundle_dir: Path, phase: str) -> Path:
-    return Path(bundle_dir) / f"{phase}.prompt.txt"
+def _write_operator_md(bundle_dir: Path, body: str) -> None:
+    (Path(bundle_dir) / "OPERATOR.md").write_text(body, encoding="utf-8")
 
 
-def _phase_output_path(bundle_dir: Path, phase: str) -> Path:
-    return Path(bundle_dir) / f"{phase}.json"
+def _require_car_monolithic(mode: str, flag: str) -> None:
+    if mode != "car_monolithic":
+        raise BenchConfigError(
+            f"{flag} requires --formalize-mode car_monolithic "
+            f"(got {mode!r}). Isolated packs only exist for the one-call CAR path."
+        )
 
 
-def _build_phase_prompt_formalize(*, evidence_text: str) -> str:
-    return f"""TASK: formalize_car
-Return ONE JSON object only. No markdown, no commentary.
+def _resolve_frontier_bundle_args(
+    args: argparse.Namespace,
+) -> tuple[str | None, Path | None]:
+    """Map CLI flags onto exactly one of emit / advance / consume.
 
-Extract policy atoms from the POLICY TEXT below.
-Shape: {{"atoms": [ atom, ... ]}}
-Each atom:
-  {{"kind": "mixed"|"condition"|"action"|"procedure",
-   "condition": null or {{"label": "<2-8 words>", "polarity": "positive"|"negative"}},
-   "action": null or {{"label": "<2-8 words>", "modality": "may"|"must"|"must_not"}},
-   "relation": null or "enables"|"necessary"|"prohibits"|"obligation"|"exception"|"alternative",
-   "unsupported": null}}
-Rules: one atom per distinct clause; put condition+action in the SAME atom when
-the text is a conditional; short labels; cover the whole policy text.
+    Canonical shape:
+      --emit-phase formalize_car --bundle-dir DIR
+      --advance-bundle DIR
+      --consume-bundle DIR
+    ``--emit-bundle DIR`` is an alias for emit-phase formalize_car.
+    """
+    emit_bundle = getattr(args, "emit_bundle", None)
+    emit_phase = getattr(args, "emit_phase", None)
+    bundle_dir = getattr(args, "bundle_dir", None)
+    advance_bundle = getattr(args, "advance_bundle", None)
+    consume_bundle = getattr(args, "consume_bundle", None)
 
-POLICY TEXT:
-{evidence_text}
-"""
+    actions: list[tuple[str, Path]] = []
+    if emit_bundle:
+        actions.append(("emit", Path(emit_bundle)))
+    if emit_phase or bundle_dir:
+        if not emit_phase or not bundle_dir:
+            raise BenchConfigError(
+                "--emit-phase and --bundle-dir must be used together "
+                "(or pass --emit-bundle DIR)."
+            )
+        if emit_phase != "formalize_car":
+            raise BenchConfigError(
+                f"--emit-phase {emit_phase!r} is not valid at emit time. "
+                "Wave 1 can only emit formalize_car. Scenario and question "
+                "packs are written by --advance-bundle after composition."
+            )
+        actions.append(("emit", Path(bundle_dir)))
+    if advance_bundle:
+        actions.append(("advance", Path(advance_bundle)))
+    if consume_bundle:
+        actions.append(("consume", Path(consume_bundle)))
 
-
-def _build_phase_prompt_scenario(*, scenario_text: str) -> str:
-    return f"""TASK: scenario
-Return ONE JSON object only. No markdown, no commentary.
-
-Encode ONLY facts explicitly stated in the SCENARIO text below.
-Use short symbol labels consistent with formalize_car.json (produce that file first
-in this same pack; reuse the same wording style for labels).
-
-Shape (minimum):
-  {{"schema_version": "0.2",
-   "translator_id": "arc_bench_t0",
-   "policy_model_id": "draft",
-   "policy_semantic_hash": "0",
-   "premise": <Expr>,
-   "unsupported_fragments": []}}
-Expr is a tree of {{"op": "ref", "symbol_id": "..."}} / and / or / not / bool.
-Do NOT assert outcome/permission sinks as bare facts unless the scenario
-explicitly states them.
-
-SCENARIO:
-{scenario_text}
-"""
-
-
-def _build_phase_prompt_question(*, question_text: str) -> str:
-    return f"""TASK: question
-Return ONE JSON object only. No markdown, no commentary.
-
-Encode the QUESTION below as a conclusion over the same vocabulary as
-formalize_car.json / scenario.json (same label style).
-
-Shape (minimum):
-  {{"schema_version": "0.2",
-   "translator_id": "arc_bench_t0",
-   "policy_model_id": "draft",
-   "policy_semantic_hash": "0",
-   "question_kind": "YES_NO_FACT",
-   "matched": true or false,
-   "conclusion": <Expr>,
-   "ambiguities": [],
-   "unsupported_fragments": []}}
-If the question cannot be expressed, set matched=false and still return JSON.
-
-QUESTION:
-{question_text}
-"""
+    if len(actions) > 1:
+        labels = [a[0] for a in actions]
+        # Two emit aliases pointing at the same directory is one action.
+        if labels == ["emit", "emit"] and actions[0][1].resolve() == actions[1][1].resolve():
+            return "emit", actions[0][1]
+        raise BenchConfigError(
+            "ERROR: use only one of --emit-bundle / --emit-phase, "
+            "--advance-bundle, --consume-bundle"
+        )
+    if not actions:
+        return None, None
+    return actions[0]
 
 
-def _phase_prompt_builder(phase: str):
-    return {
-        "formalize_car": _build_phase_prompt_formalize,
-        "scenario": _build_phase_prompt_scenario,
-        "question": _build_phase_prompt_question,
-    }[phase]
+def prepare_consume_bundle(bundle_dir: Path, *, formalize_mode: str) -> dict[str, Any]:
+    """Hard-gate consume: filled JSON, prompt hashes, car_monolithic only."""
+    _require_car_monolithic(formalize_mode, "--consume-bundle")
+    assert_consume_ready(bundle_dir)
+    return _load_manifest(bundle_dir)
 
 
-def emit_oneshot_bundle(
+def emit_formalize_bundle(
     bundle_dir: Path,
     *,
     item_id: str,
     document_title: str,
     document_url: str,
     evidence_text: str,
-    scenario_text: str,
-    question_text: str,
     formalize_mode: str,
+    proposal_id: str,
 ) -> Path:
-    """Write one prompt file + one empty output file per phase, plus INSTRUCTIONS.md.
+    """Wave 1: write formalize_car pack only. No scenario/question prompts."""
+    from app.llm.services import CAR_LIST_PROMPT  # noqa: PLC0415
 
-    The model is told to read each ``*.prompt.txt`` and write each matching
-    ``*.json``. Policy, scenario, and question are never merged into one prompt.
-    """
-    import zipfile
-
+    _require_car_monolithic(formalize_mode, "--emit-bundle")
     bundle_dir = Path(bundle_dir)
     bundle_dir.mkdir(parents=True, exist_ok=True)
-    paths = _bundle_paths(bundle_dir)
-
-    phase_inputs = {
-        "formalize_car": {"evidence_text": evidence_text},
-        "scenario": {"scenario_text": scenario_text},
-        "question": {"question_text": question_text},
+    # Never leave a one-shot INSTRUCTIONS.md (it listed the QA pair). Isolation
+    # is which files exist in the upload, not what a master instruction file
+    # asks the model to ignore.
+    leftover_instructions = bundle_dir / "INSTRUCTIONS.md"
+    if leftover_instructions.exists():
+        leftover_instructions.unlink()
+    prev = {}
+    if _manifest_path(bundle_dir).exists():
+        try:
+            prev = _load_manifest(bundle_dir)
+        except BenchConfigError:
+            prev = {}
+    prev_sha = ((prev.get("phases") or {}).get("formalize_car") or {}).get("prompt_sha256")
+    payload = {"text": evidence_text, "known_labels": {"conditions": [], "actions": []}}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase="formalize_car",
+        system_prompt=CAR_LIST_PROMPT,
+        user_payload=payload,
+        previous_prompt_sha256=prev_sha,
+    )
+    manifest = {
+        "protocol": _BUNDLE_PROTOCOL,
+        "item_id": item_id,
+        "formalize_mode": formalize_mode,
+        "proposal_id": proposal_id,
+        "document_title": document_title,
+        "document_url": document_url,
+        "llm_audit": "skipped_on_consume",
+        "phases": {"formalize_car": pack},
     }
-
-    written_prompts: list[str] = []
-    written_outputs: list[str] = []
-    for phase in _BUNDLE_PHASES:
-        prompt_path = _phase_prompt_path(bundle_dir, phase)
-        out_path = _phase_output_path(bundle_dir, phase)
-        builder = _phase_prompt_builder(phase)
-        prompt_path.write_text(builder(**phase_inputs[phase]), encoding="utf-8")
-        out_path.write_text(
-            json.dumps(
-                {
-                    "_fill_me": True,
-                    "_instruction": (
-                        f"Replace this file with the JSON result for task '{phase}' "
-                        f"(see {phase}.prompt.txt). JSON only."
-                    ),
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        written_prompts.append(prompt_path.name)
-        written_outputs.append(out_path.name)
-
-    prompt_list = "\n".join(f"- `{n}`" for n in written_prompts)
-    output_list = "\n".join(f"- `{n}`" for n in written_outputs)
-    instructions = f"""# Instructions for the language model
-
-You are given a folder of task files. Do **not** invent a single combined essay.
-
-## What to do
-
-1. Read each `*.prompt.txt` file listed below **separately**.
-2. For each prompt file, perform **only** the task described in that file.
-3. Write the answer as **JSON only** into the matching `*.json` output file
-   (same basename: `formalize_car.prompt.txt` → `formalize_car.json`, etc.).
-4. Process tasks in this order (later tasks may reuse labels from earlier ones):
-   1. `formalize_car`
-   2. `scenario`
-   3. `question`
-5. Do not merge policy text, scenario, and question into one reply.
-   Each output file must stand alone as valid JSON for its task.
-
-## Input (prompt) files
-
-{prompt_list}
-
-## Output files to write
-
-{output_list}
-
-## Metadata (do not put this in the JSON answers)
-
-- item_id: {item_id}
-- document_title: {document_title}
-- document_url: {document_url}
-- formalize_mode: {formalize_mode}
-
-## Output rules
-
-- JSON only in each `*.json` file (no markdown fences, no commentary).
-- If a field is unknown, use null or an empty list as appropriate for that schema.
-- Keep symbol/label wording consistent across the three outputs.
-"""
-    paths["instructions"].write_text(instructions, encoding="utf-8")
-    paths["readme"].write_text(
+    _save_manifest(bundle_dir, manifest)
+    zip_path = pack["zip"]
+    _write_operator_md(
+        bundle_dir,
         (
-            "FRONTIER BUNDLE (separate files per phase)\n"
-            "==========================================\n"
-            "1. Upload this folder or the zip to a frontier model.\n"
-            "2. Tell the model: follow INSTRUCTIONS.md — read each *.prompt.txt,\n"
-            "   write each matching *.json.\n"
-            "3. After the model fills formalize_car.json, scenario.json, question.json:\n"
-            f"   python bench/arc_bench.py --item {item_id} "
-            f"--formalize-mode {formalize_mode} "
-            f"--consume-bundle {bundle_dir}\n"
+            "# Operator — wave 1 (formalize only)\n\n"
+            "**Upload the zip, not this folder.** The zip contains only\n"
+            "`formalize_car.prompt.txt` and `formalize_car.json`.\n"
+            "A model that sees `scenario.prompt.txt` or `question.prompt.txt`\n"
+            "in the same session breaks the evaluation protocol.\n\n"
+            f"- **upload:** `{zip_path}`\n"
+            "- Save the JSON reply into `formalize_car.json` (replace the placeholder).\n\n"
+            "Then compose and emit Phase 2 packs:\n\n"
+            "```bash\n"
+            f"python bench/arc_bench.py --item {item_id} "
+            f"--formalize-mode car_monolithic --advance-bundle {bundle_dir}\n"
+            "```\n"
         ),
-        encoding="utf-8",
     )
-    paths["manifest"].write_text(
-        json.dumps(
-            {
-                "item_id": item_id,
-                "formalize_mode": formalize_mode,
-                "document_title": document_title,
-                "document_url": document_url,
-                "phases": list(_BUNDLE_PHASES),
-                "prompt_files": written_prompts,
-                "output_files": written_outputs,
-                "instructions_file": paths["instructions"].name,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
+    print(f"  Bundle dir:     {bundle_dir}")
+    print(f"  Upload zip:     {zip_path}")
+    print("  Prompt:         formalize_car.prompt.txt  (send this file ONLY)")
+    print("  Fill:           formalize_car.json")
+    print(f"  Operator notes: {bundle_dir / 'OPERATOR.md'}")
+    return bundle_dir
+
+
+def _parse_formalize_car_payload(raw: Any) -> Any:
+    from app.llm.schemas import AtomEnvelope, AtomListEnvelope  # noqa: PLC0415
+    from pydantic import ValidationError  # noqa: PLC0415
+
+    candidate: Any = raw
+    if isinstance(raw, str):
+        candidate = _extract_json_value(raw)
+        if candidate is None:
+            candidate = json.loads(raw)
+    try:
+        if isinstance(candidate, dict):
+            return AtomListEnvelope.model_validate(candidate)
+    except ValidationError:
+        pass
+    if isinstance(candidate, (dict, list)):
+        coerced = _coerce_atom_list_envelope(candidate)
+        try:
+            return AtomListEnvelope.model_validate(coerced)
+        except ValidationError:
+            kept, dropped = _partial_validate_atoms(coerced, AtomEnvelope, ValidationError)
+            if kept:
+                if dropped:
+                    warn(f"Dropped {dropped} invalid atom(s) during coerce")
+                return AtomListEnvelope(atoms=kept)
+    raise BenchConfigError(
+        "formalize_car.json could not be parsed as {\"atoms\": [...]} "
+        "even after coerce. Re-fill it with a JSON object, no markdown."
     )
 
-    zip_path = Path(str(bundle_dir) + "_bundle.zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for p in sorted(bundle_dir.iterdir()):
-            if p.is_file():
-                zf.write(p, arcname=p.name)
-    print(f"  Bundle dir:  {bundle_dir}")
-    print(f"  Upload zip:  {zip_path}")
-    print(f"  Instructions:{paths['instructions']}")
-    print(f"  Prompts:     {', '.join(written_prompts)}")
-    print(f"  Outputs:     {', '.join(written_outputs)}")
-    return paths["instructions"]
+
+def _compose_module_from_atoms(
+    atom_list: Any,
+    *,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    norm_doc: Any,
+) -> tuple[Any, Any]:
+    from app.llm.schemas import PolicyUnitEnvelope  # noqa: PLC0415
+    from app.llm.services import atom_to_answer_dict  # noqa: PLC0415
+    from app.policy_builder.intake import diagnose_policy_unit  # noqa: PLC0415
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
+
+    atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
+    composed = compose_envelope_from_atoms(
+        atoms,
+        proposal_id=proposal_id,
+        document_id=document_id,
+        span_id=span_id,
+        proposer_id="arc_bench",
+    )
+    envelope = PolicyUnitEnvelope.model_validate(composed)
+    _envelope_out, diagnostics, module = diagnose_policy_unit(
+        envelope.model_dump_json(), norm_doc
+    )
+    errors = [d for d in diagnostics if getattr(d, "severity", None) and d.severity.name == "ERROR"]
+    if not errors:
+        try:
+            from app.policy_builder.intake import DiagnosticSeverity  # noqa: PLC0415
+            errors = [d for d in diagnostics if d.severity == DiagnosticSeverity.ERROR]
+        except Exception:
+            errors = []
+    if module is None:
+        msgs = "; ".join(getattr(d, "message", str(d)) for d in errors) or "no module"
+        raise BenchConfigError(
+            f"Phase 1 composition produced no valid PolicyModule ({msgs}). "
+            "Fix formalize_car.json before --advance-bundle."
+        )
+    if errors:
+        warn(
+            f"Phase 1 composition has {len(errors)} ERROR diagnostic(s); "
+            "writing Phase 2 prompts anyway (same as live: later consume may abstain)."
+        )
+    return envelope, module
 
 
-def load_oneshot_bundle_response(bundle_dir: Path) -> dict[str, Any]:
-    """Load per-phase *.json outputs written by the frontier model."""
+def advance_frontier_bundle(
+    bundle_dir: Path,
+    *,
+    item_id: str,
+    formalize_mode: str,
+    scenario_text: str,
+    question_text: str,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    norm_doc: Any,
+) -> Path:
+    """Wave 2: compose filled formalize_car.json, then emit isolated Phase 2 packs."""
+    from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
+    from app.llm.services import policy_vocabulary  # noqa: PLC0415
+
+    _require_car_monolithic(formalize_mode, "--advance-bundle")
     bundle_dir = Path(bundle_dir)
-    out: dict[str, Any] = {}
+    manifest = _load_manifest(bundle_dir)
+    if manifest.get("protocol") != _BUNDLE_PROTOCOL:
+        warn(
+            f"manifest protocol {manifest.get('protocol')!r} != {_BUNDLE_PROTOCOL}; continuing"
+        )
+    fc_path = bundle_dir / "formalize_car.json"
+    if not _phase_filled(fc_path):
+        raise BenchConfigError(
+            f"ERROR: {fc_path} is missing or still a placeholder. "
+            "Fill it from formalize_car.prompt.txt, then re-run --advance-bundle."
+        )
+    rec = (manifest.get("phases") or {}).get("formalize_car") or {}
+    prompt_path = bundle_dir / "formalize_car.prompt.txt"
+    if rec.get("prompt_sha256") and prompt_path.exists():
+        actual = _sha256_text(prompt_path.read_text(encoding="utf-8"))
+        if actual != rec["prompt_sha256"]:
+            raise BenchConfigError(
+                "ERROR: formalize_car.prompt.txt hash mismatch "
+                "(prompt edited after emit). Re-run --emit-bundle or restore the prompt."
+            )
+
+    raw = _read_json_maybe_fenced(fc_path)
+    atom_list = _parse_formalize_car_payload(raw)
+    stored_pid = str(manifest.get("proposal_id") or proposal_id)
+    envelope, module = _compose_module_from_atoms(
+        atom_list,
+        proposal_id=stored_pid,
+        document_id=document_id,
+        span_id=span_id,
+        norm_doc=norm_doc,
+    )
+    _ = envelope
+    outcome_candidates = infer_outcome_symbols(module)
+    if not outcome_candidates:
+        raise BenchConfigError(
+            "ERROR: composed module has no outcome sink symbols. "
+            "The question pack cannot be built. Re-fill formalize_car.json "
+            "so at least one atom names a governed action."
+        )
+    vocab = policy_vocabulary(module)
+    policy_hash = module_semantic_hash(module)
+    translator_id = "arc_bench_t0"
+    rules_ctx = outcome_candidate_context(module, outcome_candidates)
+
+    scenario_payload = {
+        "translator_id": translator_id,
+        "policy_model_id": module.module_id,
+        "policy_semantic_hash": policy_hash,
+        "scenario": scenario_text,
+        "policy_vocabulary": vocab,
+    }
+    question_payload = {
+        "translator_id": translator_id,
+        "policy_model_id": module.module_id,
+        "policy_semantic_hash": policy_hash,
+        "question": question_text,
+        "outcome_candidates": outcome_candidates,
+        "outcome_candidate_rules": rules_ctx,
+        "policy_vocabulary": vocab,
+    }
+    has_groups = bool(vocab.get("groups"))
+    prev_phases = manifest.get("phases") or {}
+    scenario_pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase="scenario",
+        system_prompt=build_premise_prompt(has_groups=has_groups),
+        user_payload=scenario_payload,
+        previous_prompt_sha256=(prev_phases.get("scenario") or {}).get("prompt_sha256"),
+    )
+    question_pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase="question",
+        system_prompt=build_question_prompt(has_groups=has_groups),
+        user_payload=question_payload,
+        previous_prompt_sha256=(prev_phases.get("question") or {}).get("prompt_sha256"),
+    )
+    fc_pack = dict(prev_phases.get("formalize_car") or {})
+    fc_pack["status"] = "filled"
+    manifest["proposal_id"] = stored_pid
+    manifest["policy_semantic_hash"] = policy_hash
+    manifest["outcome_candidates"] = list(outcome_candidates)
+    manifest["phases"] = {
+        "formalize_car": fc_pack,
+        "scenario": scenario_pack,
+        "question": question_pack,
+    }
+    _save_manifest(bundle_dir, manifest)
+    _write_operator_md(
+        bundle_dir,
+        (
+            "# Operator — wave 2 (scenario + question, isolated)\n\n"
+            "Composition succeeded. **Two separate model sessions:**\n\n"
+            f"1. Upload `{scenario_pack['zip']}` only → fill `scenario.json`\n"
+            f"2. Upload `{question_pack['zip']}` only → fill `question.json`\n\n"
+            "Do **not** upload this folder or both zips to the same chat.\n"
+            "The scenario pack must not see the question; the question pack\n"
+            "must not see the scenario. Vocabulary in each prompt is the\n"
+            "compiled module from `formalize_car.json`.\n\n"
+            "Then verify:\n\n"
+            "```bash\n"
+            f"python bench/arc_bench.py --item {item_id} "
+            f"--formalize-mode car_monolithic --consume-bundle {bundle_dir}\n"
+            "```\n"
+        ),
+    )
+    print(f"  Composed module: {len(getattr(module, 'rules', ()) or ())} rule(s)")
+    print(f"  Outcome sinks:   {', '.join(outcome_candidates)}")
+    print(f"  Policy hash:     {policy_hash}")
+    print(f"  Scenario zip:    {scenario_pack['zip']}  (session A — scenario only)")
+    print(f"  Question zip:    {question_pack['zip']}  (session B — question only)")
+    print("  Fill:            scenario.json , question.json")
+    print(f"  Operator notes:  {bundle_dir / 'OPERATOR.md'}")
+    return bundle_dir
+
+
+def _verify_prompt_hash(bundle_dir: Path, phase: str, manifest: dict[str, Any]) -> None:
+    rec = (manifest.get("phases") or {}).get(phase) or {}
+    expected = rec.get("prompt_sha256")
+    path = Path(bundle_dir) / f"{phase}.prompt.txt"
+    if not expected:
+        raise BenchConfigError(
+            f"ERROR: manifest has no prompt_sha256 for phase {phase!r}. "
+            "Re-run --emit-bundle / --advance-bundle; refuse to consume an unhashed prompt."
+        )
+    if not path.exists():
+        raise BenchConfigError(
+            f"ERROR: missing {path.name} (hash was stored at emit). "
+            "Re-run --emit-bundle / --advance-bundle; do not consume a pack with no prompt."
+        )
+    actual = _sha256_text(path.read_text(encoding="utf-8"))
+    if actual != expected:
+        raise BenchConfigError(
+            f"ERROR: {path.name} hash mismatch (prompt edited after emit). "
+            "Re-run --emit-bundle / --advance-bundle; do not reuse a stale fill."
+        )
+
+
+def assert_consume_ready(bundle_dir: Path) -> None:
+    bundle_dir = Path(bundle_dir)
+    manifest = _load_manifest(bundle_dir)
     missing: list[str] = []
     unfilled: list[str] = []
-    for phase in _BUNDLE_PHASES:
-        path = _phase_output_path(bundle_dir, phase)
+    for phase in _BUNDLE_CORE_PHASES:
+        path = bundle_dir / f"{phase}.json"
         if not path.exists():
             missing.append(phase)
             continue
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(raw, dict) and raw.get("_fill_me") is True:
+        if not _phase_filled(path):
             unfilled.append(phase)
-            continue
-        if isinstance(raw, dict) and "raw_content" in raw and set(raw.keys()) <= {
-            "raw_content", "_fill_me", "_instruction", "call", "phase", "model",
-        }:
-            body = raw.get("raw_content")
-            if body in (None, ""):
-                unfilled.append(phase)
-                continue
-            raw = json.loads(body) if isinstance(body, str) else body
-        out[phase] = raw
+        _verify_prompt_hash(bundle_dir, phase, manifest)
     if missing:
+        hint = ""
+        if "scenario" in missing or "question" in missing:
+            hint = f" Run --advance-bundle {bundle_dir} after filling formalize_car.json."
         raise BenchConfigError(
-            f"ERROR: missing phase output file(s) under {bundle_dir}: {missing}"
+            f"ERROR: consume-bundle missing {missing} under {bundle_dir}.{hint}"
         )
     if unfilled:
         raise BenchConfigError(
-            f"ERROR: phase output still placeholder under {bundle_dir}: {unfilled}. "
-            "Have the model write JSON into each *.json file listed in INSTRUCTIONS.md."
+            f"ERROR: still placeholder: {unfilled} under {bundle_dir}. "
+            "Fill each *.json from its isolated prompt/zip."
         )
-    return out
-
-
-def materialize_bundle_into_work_dir(bundle_dir: Path, work_dir: Path) -> None:
-    """Copy per-phase JSON into work_dir for the offline _raw_call path."""
-    phases = load_oneshot_bundle_response(bundle_dir)
-    work_dir = Path(work_dir)
-    work_dir.mkdir(parents=True, exist_ok=True)
-    for phase, payload in phases.items():
-        body = (
-            payload
-            if isinstance(payload, str)
-            else json.dumps(payload, ensure_ascii=False)
-        )
-        (work_dir / f"{phase}.json").write_text(body, encoding="utf-8")
-    print(f"  Materialized phases into {work_dir}: {', '.join(phases)}")
 
 
 def _estimate_tokens_from_text(text: str) -> int:
@@ -2468,29 +2772,39 @@ def _raw_call(
     if work_dir is not None:
         content = _try_load_work_response(work_dir, trace_label)
         if content is None:
-            # One-shot consume: optional repair/audit phases not in the bundle.
-            # Provide safe deterministic stubs so SMT can still run.
-            stub = _offline_stub_for_phase(trace_label)
-            if stub is not None:
-                content = stub
-                field("Model", f"{model}  [WORK-DIR stub:{trace_label}]")
-            else:
-                resp_path = _write_emit_pack(
-                    work_dir,
-                    call_n=n,
-                    trace_label=trace_label,
-                    model=model,
-                    system_prompt=system_prompt,
-                    user_payload=user_payload if isinstance(user_payload, dict) else {},
-                    combined=combined,
-                    schema_name=schema_name,
+            label_l = (trace_label or "").lower()
+            is_audit = "semantic_audit" in label_l or label_l.endswith("_audit")
+            is_repair = "repair" in label_l
+            if is_audit:
+                raise OfflineSecondarySkip(
+                    f"offline: skipping LLM {trace_label} "
+                    "(deterministic audit still runs; llm_audit=skipped)"
                 )
-                raise EmitPending(
-                    f"EMIT: wrote prompt pack for phase '{trace_label}'.\n"
-                    f"  prompt:   {_work_prompt_path(work_dir, trace_label)}\n"
-                    f"  fill:     {resp_path}\n"
-                    f"  then re-run the same command with --work-dir {work_dir}"
+            if _CONSUME_BUNDLE_MODE:
+                if is_repair:
+                    raise OfflineSecondarySkip(
+                        f"consume-bundle: no repair hop for {trace_label}"
+                    )
+                raise BenchConfigError(
+                    f"consume-bundle missing filled {trace_label}.json under {work_dir}. "
+                    "Fill that phase (isolated session) or run --advance-bundle first."
                 )
+            resp_path = _write_emit_pack(
+                work_dir,
+                call_n=n,
+                trace_label=trace_label,
+                model=model,
+                system_prompt=system_prompt,
+                user_payload=user_payload if isinstance(user_payload, dict) else {},
+                combined=combined,
+                schema_name=schema_name,
+            )
+            raise EmitPending(
+                f"EMIT: wrote prompt pack for phase '{trace_label}'.\n"
+                f"  prompt:   {_work_prompt_path(work_dir, trace_label)}\n"
+                f"  fill:     {resp_path}\n"
+                f"  then re-run the same command with --work-dir {work_dir}"
+            )
         else:
             field("Model", f"{model}  [WORK-DIR]")
     elif replay_dir is not None:
@@ -7534,7 +7848,23 @@ def _raw_translate_scenario(
                 response_schema=_ScenarioSemanticAudit,
             )
             audit = _ScenarioSemanticAudit.model_validate_json(audit_content)
+        except OfflineSecondarySkip as exc:
+            # Three-step offline protocol: drop the LLM audit, keep the
+            # compiled premise, tag llm_audit=skipped. Do NOT treat skip as
+            # supported=false (that would inject an unsupported fragment)
+            # and do NOT stub supported=true.
+            warn(
+                f"scenario semantic audit skipped ({exc}) — "
+                "llm_audit=skipped; keeping the compiled premise."
+            )
+            return finalized
         except Exception as exc:
+            if _CONSUME_BUNDLE_MODE:
+                warn(
+                    f"scenario semantic audit unavailable ({type(exc).__name__}: {exc}) — "
+                    "llm_audit=skipped; keeping the compiled premise."
+                )
+                return finalized
             audit = _ScenarioSemanticAudit(
                 supported=False, reason=f"semantic audit unavailable: {type(exc).__name__}",
             )
@@ -8422,10 +8752,40 @@ def main() -> None:
         default=None,
         metavar="DIR",
         help=(
-            "Write a ONE-SHOT frontier pack under DIR: single prompt covering "
-            "formalize_car + scenario + question, empty bundle_response.json, "
-            "and DIR_bundle.zip for upload. Exits without calling an LLM. "
-            "Fill bundle_response.json, then --consume-bundle DIR."
+            "Wave 1 alias for --emit-phase formalize_car --bundle-dir DIR. "
+            "Write ONLY formalize_car.prompt.txt + placeholder "
+            "formalize_car.json and an isolated zip (no scenario/question "
+            "files in the zip). Fill formalize_car.json, then --advance-bundle DIR. "
+            "Requires --formalize-mode car_monolithic. No live LLM."
+        ),
+    )
+    parser.add_argument(
+        "--emit-phase",
+        choices=["formalize_car"],
+        default=None,
+        help=(
+            "Wave 1 of the isolated frontier protocol. Currently only "
+            "formalize_car is valid at emit time; scenario/question packs "
+            "are written by --advance-bundle after composition. Requires "
+            "--bundle-dir DIR."
+        ),
+    )
+    parser.add_argument(
+        "--bundle-dir",
+        default=None,
+        metavar="DIR",
+        help="Directory for --emit-phase (isolated pack + manifest + OPERATOR.md).",
+    )
+    parser.add_argument(
+        "--advance-bundle",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Wave 2: compose filled DIR/formalize_car.json into a PolicyModule, "
+            "then write isolated scenario and question packs (separate zips) "
+            "using the live premise/question prompts and the compiled "
+            "vocabulary / outcome sinks. Fill those JSON files in isolated "
+            "model sessions, then --consume-bundle DIR."
         ),
     )
     parser.add_argument(
@@ -8433,9 +8793,10 @@ def main() -> None:
         default=None,
         metavar="DIR",
         help=(
-            "Offline: load DIR/bundle_response.json (all phases at once), "
-            "split into phase files, run parse + SMT. No live LLM. "
-            "Use after a frontier model filled the emit-bundle response."
+            "Wave 3: load filled formalize_car.json + scenario.json + "
+            "question.json from DIR, run parse/gates/SMT. No live LLM. "
+            "LLM semantic audits are skipped (deterministic audit still runs; "
+            "llm_audit=skipped). Repair hops abstain rather than inventing a fourth fill."
         ),
     )
     parser.add_argument(
@@ -8491,12 +8852,20 @@ def main() -> None:
         )
     work_dir: Path | None = Path(args.work_dir) if getattr(args, "work_dir", None) else None
     replay_dir: Path | None = Path(args.replay_dir) if args.replay_dir else None
-    emit_bundle = getattr(args, "emit_bundle", None)
-    consume_bundle = getattr(args, "consume_bundle", None)
+    try:
+        bundle_action, bundle_dir = _resolve_frontier_bundle_args(args)
+    except BenchConfigError as exc:
+        sys.exit(str(exc) if str(exc).startswith("ERROR:") else f"ERROR: {exc}")
+    emit_bundle = bundle_dir if bundle_action == "emit" else None
+    advance_bundle = bundle_dir if bundle_action == "advance" else None
+    consume_bundle = bundle_dir if bundle_action == "consume" else None
     if work_dir is not None and replay_dir is not None:
         sys.exit("ERROR: use either --work-dir (staged emit/fill) or --replay-dir, not both")
-    if emit_bundle and consume_bundle:
-        sys.exit("ERROR: use --emit-bundle or --consume-bundle, not both")
+    if work_dir is not None and bundle_action is not None:
+        sys.exit(
+            "ERROR: --work-dir is sequential staged mode; "
+            "do not mix it with --emit-bundle / --advance-bundle / --consume-bundle"
+        )
     if work_dir is not None:
         work_dir.mkdir(parents=True, exist_ok=True)
         global _WORK_DIR
@@ -8504,10 +8873,9 @@ def main() -> None:
         # Offline staged mode — no provider credentials required.
         # Do NOT set replay_dir=work_dir: empty placeholders must go through
         # emit path, not strict replay.
-    elif emit_bundle or consume_bundle:
+    elif bundle_action is not None:
         # Offline pack modes — no provider credentials required.
-        if consume_bundle and work_dir is None:
-            pass  # phase dir created later under bundle/_phases
+        pass
     elif replay_dir is None:
         _check_env()
     elif not replay_dir.is_dir():
@@ -8571,12 +8939,15 @@ def main() -> None:
     raw_client: Any = None
     model_label: str
     timeout_value: float
-    if work_dir is not None or emit_bundle or consume_bundle:
+    if work_dir is not None or emit_bundle or advance_bundle or consume_bundle:
         if emit_bundle:
-            header("EMIT BUNDLE — write one-shot frontier pack (no LLM call)")
+            header("EMIT BUNDLE — wave 1: formalize_car only (no LLM call)")
             field("Emit dir", str(emit_bundle))
+        elif advance_bundle:
+            header("ADVANCE BUNDLE — compose + isolated scenario/question packs")
+            field("Bundle dir", str(advance_bundle))
         elif consume_bundle:
-            header("CONSUME BUNDLE — offline verify from frontier JSON")
+            header("CONSUME BUNDLE — offline verify from isolated phase JSON")
             field("Bundle dir", str(consume_bundle))
         else:
             header("STAGED WORK-DIR — no live LLM; emit prompts / load filled responses")
@@ -8692,44 +9063,70 @@ def main() -> None:
     field("Formalize repair", "yes" if args.formalize_repair else "no")
     print()
 
-    # ── one-shot frontier bundle: emit or consume ─────────────────────────────
-    if getattr(args, "emit_bundle", None):
-        if args.formalize_mode not in ("car_monolithic", "monolithic", "preprocess"):
-            sys.exit(f"ERROR: --emit-bundle needs a normal --formalize-mode, got {args.formalize_mode!r}")
-        resp = emit_oneshot_bundle(
-            Path(args.emit_bundle),
+    # ── isolated frontier protocol: emit / advance / consume ──────────────────
+    if emit_bundle is not None:
+        proposal_id = str(uuid.uuid4())
+        emit_formalize_bundle(
+            Path(emit_bundle),
             item_id=args.item,
             document_title=str(doc_meta.get("title", "")),
             document_url=str(item.get("url", "")),
             evidence_text=evidence_text,
-            scenario_text=item["scenario"],
-            question_text=item["question"],
             formalize_mode=args.formalize_mode,
+            proposal_id=proposal_id,
         )
         print()
-        ok(f"Emit done. Follow {resp}; model fills each *.json, then --consume-bundle {args.emit_bundle}")
+        ok(
+            "Wave 1 done. Upload the formalize_car zip only, fill "
+            f"formalize_car.json, then --advance-bundle {emit_bundle}"
+        )
         raise SystemExit(0)
 
-    if getattr(args, "consume_bundle", None):
-        bundle_dir = Path(args.consume_bundle)
-        work = Path(args.work_dir) if getattr(args, "work_dir", None) else (bundle_dir / "_phases")
-        materialize_bundle_into_work_dir(bundle_dir, work)
-        global _WORK_DIR
-        _WORK_DIR = work
-        work_dir = work
-        # Ensure offline client path (no provider)
-        if raw_client is not None:
-            pass  # already built; for consume we prefer offline
-        # Force offline semantics for remaining phases
+    if advance_bundle is not None:
+        proposal_id = str(uuid.uuid4())
+        try:
+            prev_man = _load_manifest(Path(advance_bundle))
+            if prev_man.get("proposal_id"):
+                proposal_id = str(prev_man["proposal_id"])
+        except BenchConfigError:
+            pass
+        advance_frontier_bundle(
+            Path(advance_bundle),
+            item_id=args.item,
+            formalize_mode=args.formalize_mode,
+            scenario_text=item["scenario"],
+            question_text=item["question"],
+            proposal_id=proposal_id,
+            document_id=norm_doc.document_id,
+            span_id=span_id,
+            norm_doc=norm_doc,
+        )
+        print()
+        ok(
+            "Wave 2 done. Fill scenario.json and question.json in isolated "
+            f"sessions, then --consume-bundle {advance_bundle}"
+        )
+        raise SystemExit(0)
+
+    consume_manifest: dict[str, Any] = {}
+    if consume_bundle is not None:
+        consume_manifest = prepare_consume_bundle(
+            Path(consume_bundle), formalize_mode=args.formalize_mode,
+        )
+        global _WORK_DIR, _CONSUME_BUNDLE_MODE
+        _WORK_DIR = Path(consume_bundle)
+        _CONSUME_BUNDLE_MODE = True
+        work_dir = Path(consume_bundle)
         model_label = args.model or "(consume-bundle)"
         timeout_value = 0.0
-        header("CONSUME BUNDLE — offline phases from frontier JSON")
-        field("Bundle", str(bundle_dir))
-        field("Phase dir", str(work))
+        _RUN_LEAK_META["llm_audit"] = "skipped"
+        field("llm_audit", "skipped (deterministic semantic audit still runs)")
         print()
 
 
     proposal_id = str(uuid.uuid4())
+    if consume_manifest.get("proposal_id"):
+        proposal_id = str(consume_manifest["proposal_id"])
     from pydantic import ValidationError  # noqa: PLC0415
     # Only ever populated by the preprocess formalize-mode path (Skolemized
     # from "Some X are Y" evidence atoms -- see compose_envelope_from_trees
@@ -8786,7 +9183,12 @@ def main() -> None:
                 replay_dir=replay_dir,
             )
 
-        if args.formalize_repair:
+        if args.formalize_repair and _CONSUME_BUNDLE_MODE:
+            warn(
+                "consume-bundle: skipping --formalize-repair "
+                "(no live LLM; schema failure abstains rather than a fourth hop)"
+            )
+        elif args.formalize_repair:
             print()
             print("  Repair pass: original paragraph + candidate envelope …")
             envelope = _raw_formalize_repair(
@@ -8799,7 +9201,7 @@ def main() -> None:
                 call_counter=call_counter,
                 replay_dir=replay_dir,
             )
-    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError) as exc:
+    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError, OfflineSecondarySkip) as exc:
         gt = ""
         if answers and not item.get("not_answerable"):
             gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
@@ -8954,7 +9356,7 @@ def main() -> None:
             call_counter=call_counter,
             replay_dir=replay_dir,
         )
-    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError) as exc:
+    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError, OfflineSecondarySkip) as exc:
         gt = ""
         if answers and not item.get("not_answerable"):
             gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
@@ -9049,7 +9451,7 @@ def main() -> None:
             call_counter=call_counter,
             replay_dir=replay_dir,
         )
-    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError) as exc:
+    except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError, OfflineSecondarySkip) as exc:
         gt = ""
         if answers and not item.get("not_answerable"):
             gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
@@ -9875,6 +10277,14 @@ if __name__ == "__main__":
         # semantic-link audit; the sealed helper remains available for external
         # adapter experiments but is not a substitute for this runner.
         main()
+    except EmitPending as exc:
+        # Staged --work-dir: prompt pack written, waiting on a fill.
+        print()
+        print(str(exc))
+        sys.exit(0)
     except BenchConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    except BenchmarkLeakError as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(2)
