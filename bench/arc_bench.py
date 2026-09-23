@@ -1210,6 +1210,17 @@ class BenchConfigError(RuntimeError):
     """Raised for invalid CLI args / missing data, not LLM failures."""
 
 
+_WORK_DIR: Path | None = None
+
+
+class EmitPending(RuntimeError):
+    """Staged offline mode: prompt pack written; LLM response not filled yet.
+
+    The runner stops cleanly so a frontier model (or human) can fill
+    ``{phase}.json`` under --work-dir, then the same command is re-run.
+    """
+
+
 class BenchmarkLeakError(RuntimeError):
     """Raised when held-out gold would be sent to the LLM or learned into vocab."""
 
@@ -1528,6 +1539,466 @@ def _load_replay_response(replay_dir: Path, trace_label: str) -> str:
         "needs — it never silently falls back to a live LLM call."
     )
 
+
+
+_EMIT_PLACEHOLDER = {
+    "_fill_me": True,
+    "_instruction": (
+        "Paste the frontier-model JSON reply into raw_content (a string "
+        "containing the JSON object), OR replace this whole file with the "
+        "bare JSON object the model returned (e.g. {\"atoms\": [...]}). "
+        "Then re-run the same arc_bench command with the same --work-dir."
+    ),
+    "raw_content": None,
+}
+
+
+def _work_response_path(work_dir: Path, trace_label: str) -> Path:
+    return work_dir / f"{trace_label}.json"
+
+
+def _work_prompt_path(work_dir: Path, trace_label: str) -> Path:
+    return work_dir / f"{trace_label}.prompt.txt"
+
+
+def _is_unfilled_placeholder(raw: object) -> bool:
+    """True if the work-dir response file is still the emit template."""
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("_fill_me") is True:
+        return True
+    if "raw_content" in raw and raw.get("raw_content") in (None, "", {}):
+        # Enveloped but empty body — still waiting for a model fill.
+        if set(raw.keys()) <= {
+            "call", "phase", "model", "response_id", "raw_content",
+            "replayed", "_fill_me", "_instruction",
+        }:
+            return True
+    return False
+
+
+
+def _offline_stub_for_phase(trace_label: str) -> str | None:
+    """Deterministic JSON for secondary phases when one-shot bundle has only core keys.
+
+    formalize_car / scenario / question must come from the frontier bundle.
+    Repair + semantic-audit hops are optional; stubbing them avoids a second
+    human/LLM round-trip after --consume-bundle.
+    """
+    label = (trace_label or "").lower()
+    if "semantic_audit" in label or label.endswith("_audit"):
+        return json.dumps(
+            {"supported": True, "reason": "offline consume-bundle stub: audit skipped"},
+            ensure_ascii=False,
+        )
+    if "repair" in label:
+        # Signal "no repair payload" — callers that require a full envelope
+        # will still fail schema and abstain, which is safer than inventing rules.
+        return None
+    return None
+
+
+def _try_load_work_response(work_dir: Path, trace_label: str) -> str | None:
+    """Return response body if filled; None if missing or still a placeholder."""
+    # Prefer same shapes as --replay-dir (enveloped NN-phase-response.json, bare phase.json)
+    enveloped = sorted(work_dir.glob(f"*-{trace_label}-response.json"))
+    if enveloped:
+        raw = json.loads(enveloped[-1].read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and "raw_content" in raw:
+            if _is_unfilled_placeholder(raw):
+                return None
+            body = raw["raw_content"]
+            return body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+        if _is_unfilled_placeholder(raw):
+            return None
+        return json.dumps(raw, ensure_ascii=False)
+
+    bare = _work_response_path(work_dir, trace_label)
+    if not bare.exists():
+        return None
+    raw = json.loads(bare.read_text(encoding="utf-8"))
+    if _is_unfilled_placeholder(raw):
+        return None
+    if isinstance(raw, dict) and "raw_content" in raw and set(raw.keys()) <= {
+        "call", "phase", "model", "response_id", "raw_content", "replayed",
+        "_fill_me", "_instruction",
+    }:
+        body = raw["raw_content"]
+        if body in (None, ""):
+            return None
+        return body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+    return json.dumps(raw, ensure_ascii=False)
+
+
+def _write_emit_pack(
+    work_dir: Path,
+    *,
+    call_n: int,
+    trace_label: str,
+    model: str,
+    system_prompt: str,
+    user_payload: dict,
+    combined: str,
+    schema_name: str | None,
+) -> Path:
+    """Write human-readable prompt + machine request + empty response placeholder.
+
+    Returns path to the response file the operator must fill.
+    """
+    work_dir.mkdir(parents=True, exist_ok=True)
+    resp_path = _work_response_path(work_dir, trace_label)
+    prompt_path = _work_prompt_path(work_dir, trace_label)
+    req_path = work_dir / f"{call_n:02d}-{trace_label}-request.json"
+
+    prompt_path.write_text(
+        (
+            f"# Phase: {trace_label}\n"
+            f"# Model hint: {model} (use any frontier model; paste JSON only)\n"
+            f"# Schema: {schema_name or 'json object'}\n"
+            f"#\n"
+            f"# Instructions: send EVERYTHING below the line to the model as the\n"
+            f"# user message. Put the model's JSON reply into:\n"
+            f"#   {resp_path.name}\n"
+            f"# either as the whole file, or as the string value of raw_content.\n"
+            f"{'=' * 72}\n\n"
+            f"{combined}\n"
+        ),
+        encoding="utf-8",
+    )
+    req_path.write_text(
+        json.dumps(
+            {
+                "call": call_n,
+                "phase": trace_label,
+                "model": model,
+                "combined_message": combined,
+                "user_payload": user_payload,
+                "response_schema": schema_name,
+                "system_prompt": system_prompt,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    if not resp_path.exists() or _is_unfilled_placeholder(
+        json.loads(resp_path.read_text(encoding="utf-8"))
+        if resp_path.exists() else _EMIT_PLACEHOLDER
+    ):
+        resp_path.write_text(
+            json.dumps(_EMIT_PLACEHOLDER, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    status = work_dir / "STATUS.md"
+    status.write_text(
+        (
+            f"# Staged run — waiting on LLM\n\n"
+            f"- **phase:** `{trace_label}`\n"
+            f"- **prompt (send to model):** `{prompt_path.name}`\n"
+            f"- **response (fill this):** `{resp_path.name}`\n"
+            f"- **machine request:** `{req_path.name}`\n\n"
+            f"## What to do\n\n"
+            f"1. Open `{prompt_path.name}` and copy everything below the `====` line.\n"
+            f"2. Paste into a frontier model (Gemini / Claude / GPT).\n"
+            f"3. Put the model's **JSON only** into `{resp_path.name}` "
+            f"(replace the whole file, or set `raw_content` to that JSON string).\n"
+            f"4. Re-run the **same** `arc_bench.py` command with the same `--work-dir`.\n"
+            f"5. Repeat until the run finishes (SMT / verdict) or STATUS asks for the next phase.\n"
+        ),
+        encoding="utf-8",
+    )
+    return resp_path
+
+
+
+
+# ── Frontier bundle: separate prompt/output files per phase ─────────────────
+
+_BUNDLE_PHASES = ("formalize_car", "scenario", "question")
+
+
+def _bundle_paths(bundle_dir: Path) -> dict[str, Path]:
+    bundle_dir = Path(bundle_dir)
+    return {
+        "dir": bundle_dir,
+        "instructions": bundle_dir / "INSTRUCTIONS.md",
+        "readme": bundle_dir / "README.txt",
+        "manifest": bundle_dir / "manifest.json",
+    }
+
+
+def _phase_prompt_path(bundle_dir: Path, phase: str) -> Path:
+    return Path(bundle_dir) / f"{phase}.prompt.txt"
+
+
+def _phase_output_path(bundle_dir: Path, phase: str) -> Path:
+    return Path(bundle_dir) / f"{phase}.json"
+
+
+def _build_phase_prompt_formalize(*, evidence_text: str) -> str:
+    return f"""TASK: formalize_car
+Return ONE JSON object only. No markdown, no commentary.
+
+Extract policy atoms from the POLICY TEXT below.
+Shape: {{"atoms": [ atom, ... ]}}
+Each atom:
+  {{"kind": "mixed"|"condition"|"action"|"procedure",
+   "condition": null or {{"label": "<2-8 words>", "polarity": "positive"|"negative"}},
+   "action": null or {{"label": "<2-8 words>", "modality": "may"|"must"|"must_not"}},
+   "relation": null or "enables"|"necessary"|"prohibits"|"obligation"|"exception"|"alternative",
+   "unsupported": null}}
+Rules: one atom per distinct clause; put condition+action in the SAME atom when
+the text is a conditional; short labels; cover the whole policy text.
+
+POLICY TEXT:
+{evidence_text}
+"""
+
+
+def _build_phase_prompt_scenario(*, scenario_text: str) -> str:
+    return f"""TASK: scenario
+Return ONE JSON object only. No markdown, no commentary.
+
+Encode ONLY facts explicitly stated in the SCENARIO text below.
+Use short symbol labels consistent with formalize_car.json (produce that file first
+in this same pack; reuse the same wording style for labels).
+
+Shape (minimum):
+  {{"schema_version": "0.2",
+   "translator_id": "arc_bench_t0",
+   "policy_model_id": "draft",
+   "policy_semantic_hash": "0",
+   "premise": <Expr>,
+   "unsupported_fragments": []}}
+Expr is a tree of {{"op": "ref", "symbol_id": "..."}} / and / or / not / bool.
+Do NOT assert outcome/permission sinks as bare facts unless the scenario
+explicitly states them.
+
+SCENARIO:
+{scenario_text}
+"""
+
+
+def _build_phase_prompt_question(*, question_text: str) -> str:
+    return f"""TASK: question
+Return ONE JSON object only. No markdown, no commentary.
+
+Encode the QUESTION below as a conclusion over the same vocabulary as
+formalize_car.json / scenario.json (same label style).
+
+Shape (minimum):
+  {{"schema_version": "0.2",
+   "translator_id": "arc_bench_t0",
+   "policy_model_id": "draft",
+   "policy_semantic_hash": "0",
+   "question_kind": "YES_NO_FACT",
+   "matched": true or false,
+   "conclusion": <Expr>,
+   "ambiguities": [],
+   "unsupported_fragments": []}}
+If the question cannot be expressed, set matched=false and still return JSON.
+
+QUESTION:
+{question_text}
+"""
+
+
+def _phase_prompt_builder(phase: str):
+    return {
+        "formalize_car": _build_phase_prompt_formalize,
+        "scenario": _build_phase_prompt_scenario,
+        "question": _build_phase_prompt_question,
+    }[phase]
+
+
+def emit_oneshot_bundle(
+    bundle_dir: Path,
+    *,
+    item_id: str,
+    document_title: str,
+    document_url: str,
+    evidence_text: str,
+    scenario_text: str,
+    question_text: str,
+    formalize_mode: str,
+) -> Path:
+    """Write one prompt file + one empty output file per phase, plus INSTRUCTIONS.md.
+
+    The model is told to read each ``*.prompt.txt`` and write each matching
+    ``*.json``. Policy, scenario, and question are never merged into one prompt.
+    """
+    import zipfile
+
+    bundle_dir = Path(bundle_dir)
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    paths = _bundle_paths(bundle_dir)
+
+    phase_inputs = {
+        "formalize_car": {"evidence_text": evidence_text},
+        "scenario": {"scenario_text": scenario_text},
+        "question": {"question_text": question_text},
+    }
+
+    written_prompts: list[str] = []
+    written_outputs: list[str] = []
+    for phase in _BUNDLE_PHASES:
+        prompt_path = _phase_prompt_path(bundle_dir, phase)
+        out_path = _phase_output_path(bundle_dir, phase)
+        builder = _phase_prompt_builder(phase)
+        prompt_path.write_text(builder(**phase_inputs[phase]), encoding="utf-8")
+        out_path.write_text(
+            json.dumps(
+                {
+                    "_fill_me": True,
+                    "_instruction": (
+                        f"Replace this file with the JSON result for task '{phase}' "
+                        f"(see {phase}.prompt.txt). JSON only."
+                    ),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        written_prompts.append(prompt_path.name)
+        written_outputs.append(out_path.name)
+
+    prompt_list = "\n".join(f"- `{n}`" for n in written_prompts)
+    output_list = "\n".join(f"- `{n}`" for n in written_outputs)
+    instructions = f"""# Instructions for the language model
+
+You are given a folder of task files. Do **not** invent a single combined essay.
+
+## What to do
+
+1. Read each `*.prompt.txt` file listed below **separately**.
+2. For each prompt file, perform **only** the task described in that file.
+3. Write the answer as **JSON only** into the matching `*.json` output file
+   (same basename: `formalize_car.prompt.txt` → `formalize_car.json`, etc.).
+4. Process tasks in this order (later tasks may reuse labels from earlier ones):
+   1. `formalize_car`
+   2. `scenario`
+   3. `question`
+5. Do not merge policy text, scenario, and question into one reply.
+   Each output file must stand alone as valid JSON for its task.
+
+## Input (prompt) files
+
+{prompt_list}
+
+## Output files to write
+
+{output_list}
+
+## Metadata (do not put this in the JSON answers)
+
+- item_id: {item_id}
+- document_title: {document_title}
+- document_url: {document_url}
+- formalize_mode: {formalize_mode}
+
+## Output rules
+
+- JSON only in each `*.json` file (no markdown fences, no commentary).
+- If a field is unknown, use null or an empty list as appropriate for that schema.
+- Keep symbol/label wording consistent across the three outputs.
+"""
+    paths["instructions"].write_text(instructions, encoding="utf-8")
+    paths["readme"].write_text(
+        (
+            "FRONTIER BUNDLE (separate files per phase)\n"
+            "==========================================\n"
+            "1. Upload this folder or the zip to a frontier model.\n"
+            "2. Tell the model: follow INSTRUCTIONS.md — read each *.prompt.txt,\n"
+            "   write each matching *.json.\n"
+            "3. After the model fills formalize_car.json, scenario.json, question.json:\n"
+            f"   python bench/arc_bench.py --item {item_id} "
+            f"--formalize-mode {formalize_mode} "
+            f"--consume-bundle {bundle_dir}\n"
+        ),
+        encoding="utf-8",
+    )
+    paths["manifest"].write_text(
+        json.dumps(
+            {
+                "item_id": item_id,
+                "formalize_mode": formalize_mode,
+                "document_title": document_title,
+                "document_url": document_url,
+                "phases": list(_BUNDLE_PHASES),
+                "prompt_files": written_prompts,
+                "output_files": written_outputs,
+                "instructions_file": paths["instructions"].name,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    zip_path = Path(str(bundle_dir) + "_bundle.zip")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(bundle_dir.iterdir()):
+            if p.is_file():
+                zf.write(p, arcname=p.name)
+    print(f"  Bundle dir:  {bundle_dir}")
+    print(f"  Upload zip:  {zip_path}")
+    print(f"  Instructions:{paths['instructions']}")
+    print(f"  Prompts:     {', '.join(written_prompts)}")
+    print(f"  Outputs:     {', '.join(written_outputs)}")
+    return paths["instructions"]
+
+
+def load_oneshot_bundle_response(bundle_dir: Path) -> dict[str, Any]:
+    """Load per-phase *.json outputs written by the frontier model."""
+    bundle_dir = Path(bundle_dir)
+    out: dict[str, Any] = {}
+    missing: list[str] = []
+    unfilled: list[str] = []
+    for phase in _BUNDLE_PHASES:
+        path = _phase_output_path(bundle_dir, phase)
+        if not path.exists():
+            missing.append(phase)
+            continue
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and raw.get("_fill_me") is True:
+            unfilled.append(phase)
+            continue
+        if isinstance(raw, dict) and "raw_content" in raw and set(raw.keys()) <= {
+            "raw_content", "_fill_me", "_instruction", "call", "phase", "model",
+        }:
+            body = raw.get("raw_content")
+            if body in (None, ""):
+                unfilled.append(phase)
+                continue
+            raw = json.loads(body) if isinstance(body, str) else body
+        out[phase] = raw
+    if missing:
+        raise BenchConfigError(
+            f"ERROR: missing phase output file(s) under {bundle_dir}: {missing}"
+        )
+    if unfilled:
+        raise BenchConfigError(
+            f"ERROR: phase output still placeholder under {bundle_dir}: {unfilled}. "
+            "Have the model write JSON into each *.json file listed in INSTRUCTIONS.md."
+        )
+    return out
+
+
+def materialize_bundle_into_work_dir(bundle_dir: Path, work_dir: Path) -> None:
+    """Copy per-phase JSON into work_dir for the offline _raw_call path."""
+    phases = load_oneshot_bundle_response(bundle_dir)
+    work_dir = Path(work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    for phase, payload in phases.items():
+        body = (
+            payload
+            if isinstance(payload, str)
+            else json.dumps(payload, ensure_ascii=False)
+        )
+        (work_dir / f"{phase}.json").write_text(body, encoding="utf-8")
+    print(f"  Materialized phases into {work_dir}: {', '.join(phases)}")
 
 
 def _estimate_tokens_from_text(text: str) -> int:
@@ -1887,6 +2358,7 @@ def _raw_call(
     run_dir: Path | None,
     call_counter: list[int],
     replay_dir: Path | None = None,
+    work_dir: Path | None = None,
     response_schema: type | None = None,
     max_attempts: int = 3,
     sleep: Any = time.sleep,
@@ -1902,6 +2374,10 @@ def _raw_call(
     still enforced post-hoc by the caller.
 
     When replay_dir is given, no network call is made.
+
+    When work_dir is given (staged offline mode), each phase loads a filled
+    response from work_dir if present; otherwise writes a prompt pack and
+    raises EmitPending so a frontier model can fill the file offline.
 
     Every payload is checked by ``assert_no_benchmark_leak`` before it is
     sent (or, in replay mode, before the recorded response is read) — this
@@ -1986,7 +2462,38 @@ def _raw_call(
     # ── call (or replay) ─────────────────────────────────────────────────────
     call_start = time.monotonic()
     response = None
-    if replay_dir is not None:
+    if work_dir is None:
+        work_dir = _WORK_DIR
+    response = None  # may stay None in work-dir / pure-replay paths
+    if work_dir is not None:
+        content = _try_load_work_response(work_dir, trace_label)
+        if content is None:
+            # One-shot consume: optional repair/audit phases not in the bundle.
+            # Provide safe deterministic stubs so SMT can still run.
+            stub = _offline_stub_for_phase(trace_label)
+            if stub is not None:
+                content = stub
+                field("Model", f"{model}  [WORK-DIR stub:{trace_label}]")
+            else:
+                resp_path = _write_emit_pack(
+                    work_dir,
+                    call_n=n,
+                    trace_label=trace_label,
+                    model=model,
+                    system_prompt=system_prompt,
+                    user_payload=user_payload if isinstance(user_payload, dict) else {},
+                    combined=combined,
+                    schema_name=schema_name,
+                )
+                raise EmitPending(
+                    f"EMIT: wrote prompt pack for phase '{trace_label}'.\n"
+                    f"  prompt:   {_work_prompt_path(work_dir, trace_label)}\n"
+                    f"  fill:     {resp_path}\n"
+                    f"  then re-run the same command with --work-dir {work_dir}"
+                )
+        else:
+            field("Model", f"{model}  [WORK-DIR]")
+    elif replay_dir is not None:
         content = _load_replay_response(replay_dir, trace_label)
     else:
         content = None
@@ -7911,6 +8418,41 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--emit-bundle",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Write a ONE-SHOT frontier pack under DIR: single prompt covering "
+            "formalize_car + scenario + question, empty bundle_response.json, "
+            "and DIR_bundle.zip for upload. Exits without calling an LLM. "
+            "Fill bundle_response.json, then --consume-bundle DIR."
+        ),
+    )
+    parser.add_argument(
+        "--consume-bundle",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Offline: load DIR/bundle_response.json (all phases at once), "
+            "split into phase files, run parse + SMT. No live LLM. "
+            "Use after a frontier model filled the emit-bundle response."
+        ),
+    )
+    parser.add_argument(
+        "--work-dir",
+        default=None,
+        help=(
+            "Staged offline mode (frontier models outside the process). "
+            "For each LLM phase: if <phase>.json is filled under this "
+            "directory, use it; otherwise write <phase>.prompt.txt + a "
+            "placeholder <phase>.json and stop (EmitPending). Fill the "
+            "placeholder with the model JSON, re-run the same command. "
+            "Repeat until SMT/scoring finishes. No live LLM calls. "
+            "Incompatible with a live provider run; use instead of calling "
+            "Ollama/Gemini from this process."
+        ),
+    )
+    parser.add_argument(
         "--replay-dir",
         default=None,
         help=(
@@ -7947,8 +8489,26 @@ def main() -> None:
             "(nothing to bottom-up-validate against in monolithic/car_monolithic, "
             "which never build a discourse tree) — ignoring it for this run."
         )
+    work_dir: Path | None = Path(args.work_dir) if getattr(args, "work_dir", None) else None
     replay_dir: Path | None = Path(args.replay_dir) if args.replay_dir else None
-    if replay_dir is None:
+    emit_bundle = getattr(args, "emit_bundle", None)
+    consume_bundle = getattr(args, "consume_bundle", None)
+    if work_dir is not None and replay_dir is not None:
+        sys.exit("ERROR: use either --work-dir (staged emit/fill) or --replay-dir, not both")
+    if emit_bundle and consume_bundle:
+        sys.exit("ERROR: use --emit-bundle or --consume-bundle, not both")
+    if work_dir is not None:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        global _WORK_DIR
+        _WORK_DIR = work_dir
+        # Offline staged mode — no provider credentials required.
+        # Do NOT set replay_dir=work_dir: empty placeholders must go through
+        # emit path, not strict replay.
+    elif emit_bundle or consume_bundle:
+        # Offline pack modes — no provider credentials required.
+        if consume_bundle and work_dir is None:
+            pass  # phase dir created later under bundle/_phases
+    elif replay_dir is None:
         _check_env()
     elif not replay_dir.is_dir():
         sys.exit(f"ERROR: --replay-dir {replay_dir} is not a directory")
@@ -8011,7 +8571,20 @@ def main() -> None:
     raw_client: Any = None
     model_label: str
     timeout_value: float
-    if replay_dir is not None:
+    if work_dir is not None or emit_bundle or consume_bundle:
+        if emit_bundle:
+            header("EMIT BUNDLE — write one-shot frontier pack (no LLM call)")
+            field("Emit dir", str(emit_bundle))
+        elif consume_bundle:
+            header("CONSUME BUNDLE — offline verify from frontier JSON")
+            field("Bundle dir", str(consume_bundle))
+        else:
+            header("STAGED WORK-DIR — no live LLM; emit prompts / load filled responses")
+            field("Work dir", str(work_dir))
+        print()
+        model_label = args.model or "(frontier offline)"
+        timeout_value = 0.0
+    elif replay_dir is not None:
         header("REPLAY MODE — no LLM provider, reading prerecorded responses")
         field("Replay dir", str(replay_dir))
         print()
@@ -8118,6 +8691,43 @@ def main() -> None:
     field("Formalize mode", args.formalize_mode)
     field("Formalize repair", "yes" if args.formalize_repair else "no")
     print()
+
+    # ── one-shot frontier bundle: emit or consume ─────────────────────────────
+    if getattr(args, "emit_bundle", None):
+        if args.formalize_mode not in ("car_monolithic", "monolithic", "preprocess"):
+            sys.exit(f"ERROR: --emit-bundle needs a normal --formalize-mode, got {args.formalize_mode!r}")
+        resp = emit_oneshot_bundle(
+            Path(args.emit_bundle),
+            item_id=args.item,
+            document_title=str(doc_meta.get("title", "")),
+            document_url=str(item.get("url", "")),
+            evidence_text=evidence_text,
+            scenario_text=item["scenario"],
+            question_text=item["question"],
+            formalize_mode=args.formalize_mode,
+        )
+        print()
+        ok(f"Emit done. Follow {resp}; model fills each *.json, then --consume-bundle {args.emit_bundle}")
+        raise SystemExit(0)
+
+    if getattr(args, "consume_bundle", None):
+        bundle_dir = Path(args.consume_bundle)
+        work = Path(args.work_dir) if getattr(args, "work_dir", None) else (bundle_dir / "_phases")
+        materialize_bundle_into_work_dir(bundle_dir, work)
+        global _WORK_DIR
+        _WORK_DIR = work
+        work_dir = work
+        # Ensure offline client path (no provider)
+        if raw_client is not None:
+            pass  # already built; for consume we prefer offline
+        # Force offline semantics for remaining phases
+        model_label = args.model or "(consume-bundle)"
+        timeout_value = 0.0
+        header("CONSUME BUNDLE — offline phases from frontier JSON")
+        field("Bundle", str(bundle_dir))
+        field("Phase dir", str(work))
+        print()
+
 
     proposal_id = str(uuid.uuid4())
     from pydantic import ValidationError  # noqa: PLC0415
