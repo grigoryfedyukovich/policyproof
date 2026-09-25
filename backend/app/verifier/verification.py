@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import z3
@@ -42,10 +43,63 @@ class QueryResult:
     core_rule_ids: list[str]
 
 
+@dataclass
+class SmtDumpSession:
+    """Stateful SMT2 dump sink for one benchmark item/run.
+
+    Every verifier `_query()` invocation gets a distinct numbered file.
+    A single session should be shared across the primary verification and any
+    follow-up checks (confirmatory, heuristic, dual-check) so no dump is
+    overwritten.
+    """
+
+    directory: Path
+    stem: str
+    _index: int = 0
+
+    def next_path(self, label: str) -> Path:
+        self._index += 1
+        safe_label = "-".join(
+            part for part in label.replace("_", "-").split() if part
+        )
+        return self.directory / f"{self.stem}-{self._index:03d}-{safe_label}.smt2"
+
+
+def _dump_solver_query(
+    path: Path,
+    solver: z3.Solver,
+    assumptions: list[z3.BoolRef],
+) -> None:
+    """Dump the exact Phase-3 solver query in SMT-LIB2 form.
+
+    ``solver.to_smt2()`` contains the asserted constraints, while
+    ``solver.check(*assumptions)`` supplies activation literals separately.
+    Append the corresponding ``check-sat-assuming`` command so the file
+    captures both parts of the actual query sent to Z3.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = solver.to_smt2().rstrip()
+    # ``Solver.to_smt2()`` appends a plain ``(check-sat)`` command.
+    # The live verifier calls ``solver.check(*assumptions)`` instead, so
+    # remove that generated command and emit exactly one equivalent
+    # ``check-sat-assuming`` command below.
+    if text.endswith("(check-sat)"):
+        text = text[: -len("(check-sat)")].rstrip()
+    if assumptions:
+        text += "\n(check-sat-assuming (" + " ".join(map(str, assumptions)) + "))"
+    else:
+        text += "\n(check-sat)"
+    text += "\n"
+    path.write_text(text, encoding="utf-8")
+
+
 def _query(
     compiled: CompiledPolicy,
     extra: list[z3.BoolRef],
     timeout_ms: int,
+    *,
+    dump_session: SmtDumpSession | None = None,
+    dump_label: str | None = None,
 ) -> QueryResult:
     solver = z3.Solver()
     solver.set(timeout=timeout_ms)
@@ -54,6 +108,9 @@ def _query(
     solver.add(compiled.rule_constraints)
     solver.add(extra)
     assumptions = list(compiled.activations.values())
+    if dump_session is not None:
+        dump_path = dump_session.next_path(dump_label or "query")
+        _dump_solver_query(dump_path, solver, assumptions)
     status = solver.check(*assumptions)
     if status == z3.sat:
         return QueryResult(status=status, model=solver.model(), core_rule_ids=[])
@@ -101,6 +158,7 @@ def verify_claim(
     high_assurance: bool = False,
     secondary_timeout_ms: int | None = None,
     secondary_rechecker: ValidityRechecker | None = None,
+    smt_dump_session: SmtDumpSession | None = None,
 ) -> VerificationResult:
     policy_hash = module_semantic_hash(module)
     try:
@@ -152,7 +210,13 @@ def verify_claim(
     gi_by_id = {inst.group_id: inst for inst in claim.group_instantiations}
     p = compile_expr(premise, compiled_policy.context, group_instantiations=gi_by_id)
     c = compile_expr(conclusion, compiled_policy.context, group_instantiations=gi_by_id)
-    q_p = _query(compiled_policy, [p], timeout_ms)
+    q_p = _query(
+        compiled_policy,
+        [p],
+        timeout_ms,
+        dump_session=smt_dump_session,
+        dump_label="premises",
+    )
     statuses = {"premises": str(q_p.status)}
     if q_p.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
@@ -183,7 +247,13 @@ def verify_claim(
             independently_validated=True,
         )
 
-    q_true = _query(compiled_policy, [p, c], timeout_ms)
+    q_true = _query(
+        compiled_policy,
+        [p, c],
+        timeout_ms,
+        dump_session=smt_dump_session,
+        dump_label="premises-and-conclusion",
+    )
     statuses["premises_and_conclusion"] = str(q_true.status)
     if q_true.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)
@@ -214,7 +284,13 @@ def verify_claim(
             independently_validated=True,
         )
 
-    q_false = _query(compiled_policy, [p, z3.Not(c)], timeout_ms)
+    q_false = _query(
+        compiled_policy,
+        [p, z3.Not(c)],
+        timeout_ms,
+        dump_session=smt_dump_session,
+        dump_label="premises-and-not-conclusion",
+    )
     statuses["premises_and_not_conclusion"] = str(q_false.status)
     if q_false.status == z3.unknown:
         return _unknown(module, claim, policy_hash, statuses)

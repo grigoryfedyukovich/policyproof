@@ -9077,6 +9077,14 @@ def main() -> None:
                         help="Override OPENAI_TIMEOUT_SECONDS from .env (seconds)")
     parser.add_argument("--trace-dir", default=DEFAULT_TRACE_DIR,
                         help=f"Directory for trace files (default: {DEFAULT_TRACE_DIR})")
+    parser.add_argument(
+        "--smt-dump-dir",
+        default=None,
+        help=(
+            "Dump every Phase-3 Z3 query made during verification as a separate "
+            "numbered <item>-NNN-*.smt2 file under this directory."
+        ),
+    )
     parser.add_argument("--no-trace", action="store_true",
                         help="Disable file tracing (terminal output still shown)")
     parser.add_argument(
@@ -9333,7 +9341,7 @@ def main() -> None:
         from app.llm.openai_provider import create_openai_provider
         from app.policy_builder.intake import DiagnosticSeverity, diagnose_policy_unit
         from app.verifier.models import Finding
-        from app.verifier.verification import verify_claim
+        from app.verifier.verification import SmtDumpSession, verify_claim
     except ImportError as exc:
         sys.exit(
             f"ERROR: cannot import app modules: {exc}\n"
@@ -10040,10 +10048,18 @@ def main() -> None:
     header("PHASE 3 — Verify  Rules ∧ Scenario ⊨ Answer(Question)")
     print()
 
+    smt_dump_session = None
+    if args.smt_dump_dir:
+        smt_dump_session = SmtDumpSession(
+            directory=Path(args.smt_dump_dir),
+            stem=args.item,
+        )
+
     result = verify_claim(
-        claim  = claim,
-        module = module,
-        timeout_ms = args.solver_timeout_ms,
+        claim=claim,
+        module=module,
+        timeout_ms=args.solver_timeout_ms,
+        smt_dump_session=smt_dump_session,
     )
 
     field("  Claim",   claim.claim_id)
@@ -10083,7 +10099,10 @@ def main() -> None:
         )
         confirmatory_claim = claim.model_copy(update={"premise": stripped_premise})
         confirmatory_result = verify_claim(
-            claim=confirmatory_claim, module=module, timeout_ms=args.solver_timeout_ms,
+            claim=confirmatory_claim,
+            module=module,
+            timeout_ms=args.solver_timeout_ms,
+            smt_dump_session=smt_dump_session,
         )
         if confirmatory_result.finding != result.finding:
             sink_load_bearing = True
@@ -10117,7 +10136,10 @@ def main() -> None:
                 update={"rules": [*module.rules, *heuristic_rules]},
             )
             candidate_result = verify_claim(
-                claim=claim, module=heuristic_module, timeout_ms=args.solver_timeout_ms,
+                claim=claim,
+                module=heuristic_module,
+                timeout_ms=args.solver_timeout_ms,
+                smt_dump_session=smt_dump_session,
             )
             if candidate_result.finding == Finding.VALID:
                 heuristic_result = candidate_result
@@ -10277,7 +10299,10 @@ def main() -> None:
             neg_conclusion = Expr.model_validate(neg_dict)
             dual_claim = claim.model_copy(update={"conclusion": neg_conclusion})
             dual_result = verify_claim(
-                claim=dual_claim, module=module, timeout_ms=args.solver_timeout_ms,
+                claim=dual_claim,
+                module=module,
+                timeout_ms=args.solver_timeout_ms,
+                smt_dump_session=smt_dump_session,
             )
             if dual_result.finding == Finding.VALID:
                 dual_check_refuted = True
