@@ -127,6 +127,8 @@ Isolated frontier protocol (car_monolithic only — never one zip of three promp
   # Wave 3: parse + deterministic gates + SMT (no live LLM; llm_audit=skipped)
   python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
       --consume-bundle work/dev-0
+  #   Smart denial: if primary is SAT, dual-check ¬C; FAIL only when ¬C
+  #   is entailed. Plain "not entailed" stays DEFERRED (no closed-world).
 
 Install (Gemini path — no OpenAI, no CUDA):
   cd policyproof && pip install -e ".[gemini]"
@@ -1233,6 +1235,12 @@ _WORK_DIR: Path | None = None
 # Set for --consume-bundle: no live LLM, no repair hops, LLM audits skipped
 # (deterministic semantic audit still runs). Not a "supported=true" stub.
 _CONSUME_BUNDLE_MODE: bool = False
+# --consume-bundle and live only: when primary finding is
+# SATISFIABLE_BUT_NOT_ENTAILED, optionally re-verify ¬conclusion. If that
+# is VALID (rules entail the negation), commit FAIL/no. Never map plain
+# "not entailed" to no (that caused mass FNs). Replay / sequential
+# --work-dir / emit / advance skip this dual-check.
+_SMART_DENIAL_DUAL_CHECK: bool = False
 
 
 class EmitPending(RuntimeError):
@@ -2031,7 +2039,13 @@ def emit_formalize_bundle(
             "A model that sees `scenario.prompt.txt` or `question.prompt.txt`\n"
             "in the same session breaks the evaluation protocol.\n\n"
             f"- **upload:** `{zip_path}`\n"
-            "- Save the JSON reply into `formalize_car.json` (replace the placeholder).\n\n"
+            "- Open `formalize_car.prompt.txt` (system prompt + INPUT).\n"
+            "- Write **JSON only** into `formalize_car.json` (replace placeholder).\n"
+            "- **No markdown fences, no commentary.**\n"
+            "- Expected shape: `{\"atoms\": [{\"condition\": ..., \"action\": ..., \"relation\": ...}, ...]}`\n"
+            "- Atoms must be self-contained CAR atoms: condition/action/relation with grounded symbol_ids from policy text.\n"
+            "- Keep `known_labels` as in INPUT (empty), do not invent.\n"
+            "- Copy no gold answer, keep policy text as-is.\n\n"
             "Then compose and emit Phase 2 packs:\n\n"
             "```bash\n"
             f"python bench/arc_bench.py --item {item_id} "
@@ -2232,13 +2246,29 @@ def advance_frontier_bundle(
         bundle_dir,
         (
             "# Operator — wave 2 (scenario + question, isolated)\n\n"
-            "Composition succeeded. **Two separate model sessions:**\n\n"
-            f"1. Upload `{scenario_pack['zip']}` only → fill `scenario.json`\n"
-            f"2. Upload `{question_pack['zip']}` only → fill `question.json`\n\n"
+            "Composition succeeded. **Two separate model sessions (isolation required):**\n\n"
+            f"1. Upload `{scenario_pack['zip']}` only → fill `scenario.json` (session A — scenario only)\n"
+            f"2. Upload `{question_pack['zip']}` only → fill `question.json` (session B — question only)\n\n"
             "Do **not** upload this folder or both zips to the same chat.\n"
             "The scenario pack must not see the question; the question pack\n"
             "must not see the scenario. Vocabulary in each prompt is the\n"
             "compiled module from `formalize_car.json`.\n\n"
+            "**For scenario.json:**\n"
+            "- Open `scenario.prompt.txt` — system prompt + INPUT (translator_id, policy_model_id, policy_semantic_hash, scenario, policy_vocabulary).\n"
+            "- Write **JSON only** (no markdown fences) into `scenario.json`.\n"
+            "- Copy identity fields from INPUT: schema_version, translator_id, policy_model_id, policy_semantic_hash.\n"
+            "- Expected shape: `{\"premise\": Expr, \"group_instantiations\": [], \"ambiguities\": [], \"unsupported_fragments\": []}` (+ identity).\n"
+            "- Translate **only facts explicitly stated** in scenario text — lexical match/intent/request is not a fact.\n"
+            "- Never assert `may_*/must_*` outcome sinks as bare facts unless scenario explicitly states permission holds/denied.\n"
+            "- Use `bool true` for zero-fact case, `ref/not/and/or` for facts, handle groups via STAGE 4B if vocab has groups.\n\n"
+            "**For question.json:**\n"
+            "- Open `question.prompt.txt` — system prompt + INPUT (translator_id, policy_model_id, policy_semantic_hash, question, outcome_candidates, outcome_candidate_rules, policy_vocabulary).\n"
+            "- Write **JSON only** (no markdown fences) into `question.json`.\n"
+            "- Copy identity fields from INPUT.\n"
+            "- Expected shape: `{\"question_kind\": ..., \"matched\": bool, \"conclusion\": Expr, \"ambiguities\": [], \"unsupported_fragments\": []}` (+ identity).\n"
+            "- If no declared candidate matches the proposition a YES would affirm, set `matched=false` and conclusion to `bool false` placeholder — harness abstains.\n"
+            "- Never invent symbol_id, never use `bool true`, never put scenario facts in conclusion, conclusion must be from outcome_candidates.\n"
+            "- For all/any questions over a role, build `forall/exists` over `group_id+attribute` if needed.\n\n"
             "Then verify:\n\n"
             "```bash\n"
             f"python bench/arc_bench.py --item {item_id} "
@@ -7218,6 +7248,47 @@ def _compute_force_abstain(
     return force_abstain, reasons
 
 
+def _finding_value(finding: Any) -> str:
+    return str(getattr(finding, "value", finding) or "")
+
+
+def _verdict_from_primary_finding(
+    *,
+    finding_value: str,
+    force_abstain: bool,
+    sink_load_bearing: bool,
+    dual_check_refuted: bool = False,
+) -> tuple[str, str, str]:
+    """Map the primary solver finding to (verdict_str, color, yes/no/abstain).
+
+    SATISFIABLE_BUT_NOT_ENTAILED is a *non-proof*, not a refutation.
+    Blind closed-world FAIL on SAT is wrong (mass FNs). Only commit FAIL
+    for SAT when ``dual_check_refuted`` is True: a second verify showed
+    Rules ∧ Premise ⊨ ¬Conclusion (true refutation, equivalent to INVALID).
+
+    INVALID always maps to FAIL when not force-abstained / sink-load-bearing.
+    """
+    if force_abstain or sink_load_bearing:
+        return "DEFERRED", "33", "abstain"
+    if finding_value == "VALID":
+        return "PASS", "32", "yes"
+    if finding_value == "INVALID":
+        return "FAIL", "31", "no"
+    if dual_check_refuted and finding_value == "SATISFIABLE_BUT_NOT_ENTAILED":
+        return "FAIL", "31", "no"
+    return "DEFERRED", "33", "abstain"
+
+
+def _negate_expr_dict(expr: dict[str, Any]) -> dict[str, Any]:
+    """Build ¬E for dual-check denial. Double-negation cancels."""
+    if not isinstance(expr, dict):
+        return {"op": "not", "arg": expr}
+    op = expr.get("op")
+    if op == "not" and isinstance(expr.get("arg"), dict):
+        return dict(expr["arg"])
+    return {"op": "not", "arg": expr}
+
+
 def _is_tautology_true(expr: Any, _depth: int = 0) -> bool:
     """True if `expr` is entailed by ANY premise, independent of its symbols.
 
@@ -7520,6 +7591,23 @@ def _finalize_premise_envelope(
         repair_dict = _coerce_phase2_envelope(repair_dict, kind="premise")
         new_envelope = type(envelope).model_validate(repair_dict)
     except Exception as repair_exc:
+        # consume-bundle has no live LLM — repair hop is intentionally skipped.
+        # To avoid hiding valid FAIL ("no") answers behind sink_load_bearing downgrade,
+        # deterministically strip the unwarranted sink facts instead of flagging them.
+        if _CONSUME_BUNDLE_MODE:
+            try:
+                cleaned_dict = _strip_symbols_from_expr(premise_dict, suspects)
+                from app.dsl.ast import Expr as _RepairExpr  # noqa: PLC0415
+                cleaned_premise = _RepairExpr.model_validate(cleaned_dict)
+                new_env = envelope.model_copy(update={"premise": cleaned_premise, "unwarranted_sink_symbols": []})
+                warn(
+                    f"consume-bundle: sink repair unavailable ({repair_exc}); "
+                    f"deterministically stripped unwarranted sink(s) {', '.join(suspects)} "
+                    "to avoid load-bearing downgrade — FAIL/no can still appear."
+                )
+                return new_env
+            except Exception as strip_exc:
+                warn(f"consume-bundle deterministic strip failed ({strip_exc}); falling back to flagged envelope")
         err(f"Premise sink repair pass failed: {repair_exc}")
         envelope.unwarranted_sink_symbols = suspects
         return envelope
@@ -8610,6 +8698,10 @@ def _emit_deferred_and_exit(
 
 
 def main() -> None:
+    # Declare once at the top. A second `global _WORK_DIR` later in this
+    # function (after any assignment) is a SyntaxError in CPython.
+    global _WORK_DIR, _CONSUME_BUNDLE_MODE, _LLM_PROVIDER_NAME, _SMART_DENIAL_DUAL_CHECK
+
     _load_env_file(_REPO_ROOT / ".env")
 
     parser = argparse.ArgumentParser(
@@ -8868,7 +8960,6 @@ def main() -> None:
         )
     if work_dir is not None:
         work_dir.mkdir(parents=True, exist_ok=True)
-        global _WORK_DIR
         _WORK_DIR = work_dir
         # Offline staged mode — no provider credentials required.
         # Do NOT set replay_dir=work_dir: empty placeholders must go through
@@ -8880,6 +8971,13 @@ def main() -> None:
         _check_env()
     elif not replay_dir.is_dir():
         sys.exit(f"ERROR: --replay-dir {replay_dir} is not a directory")
+
+    # Smart denial dual-check (consume-bundle + live only): if primary is
+    # SAT, re-verify ¬conclusion; FAIL only when the negation is entailed.
+    # Never map plain "not entailed" → no.
+    _SMART_DENIAL_DUAL_CHECK = bool(consume_bundle) or (
+        work_dir is None and replay_dir is None and bundle_action is None
+    )
 
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
@@ -8964,7 +9062,6 @@ def main() -> None:
     else:
         try:
             settings = LLMSettings.from_env()
-            global _LLM_PROVIDER_NAME
             _LLM_PROVIDER_NAME = settings.provider
             if settings.provider == "gemini":
                 raw_client = create_gemini_raw_client(settings)
@@ -8980,6 +9077,11 @@ def main() -> None:
             sys.exit(1)
 
         print_config(settings)
+        if _SMART_DENIAL_DUAL_CHECK:
+            field(
+                "Smart denial",
+                "yes (SAT → dual-check ¬C; FAIL only if ¬C entailed)",
+            )
         _warn_if_weak_model(settings.model)
         model_label = settings.model
         timeout_value = settings.timeout_seconds
@@ -9113,7 +9215,6 @@ def main() -> None:
         consume_manifest = prepare_consume_bundle(
             Path(consume_bundle), formalize_mode=args.formalize_mode,
         )
-        global _WORK_DIR, _CONSUME_BUNDLE_MODE
         _WORK_DIR = Path(consume_bundle)
         _CONSUME_BUNDLE_MODE = True
         work_dir = Path(consume_bundle)
@@ -9121,6 +9222,10 @@ def main() -> None:
         timeout_value = 0.0
         _RUN_LEAK_META["llm_audit"] = "skipped"
         field("llm_audit", "skipped (deterministic semantic audit still runs)")
+        field(
+            "Smart denial",
+            "yes (SAT → dual-check ¬C; FAIL only if ¬C entailed)",
+        )
         print()
 
 
@@ -9810,6 +9915,45 @@ def main() -> None:
     # the unscoped version of this gate discarded all 46 Phase-3-reaching
     # items, including 8 sound VALID/INVALID proofs, in a 285-item run).
     finding_already_conclusive = result.finding in (Finding.VALID, Finding.INVALID)
+    dual_check_refuted = False
+    # Smart denial (consume-bundle / live only): primary SAT means "not
+    # proved", not "false". Re-verify ¬C; FAIL only if ¬C is entailed
+    # (true refutation). Blind SAT→FAIL caused 31 FN vs 10 TN.
+    if (
+        _SMART_DENIAL_DUAL_CHECK
+        and result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED
+        and not sink_load_bearing
+        and question_matched
+        and _audit_ok
+        and not is_bool_true
+        and not primary_polarity_abstain
+        and not narrow_permission_abstain
+        and not formalization_uncertain
+    ):
+        try:
+            neg_dict = _negate_expr_dict(conclusion_expr.model_dump())
+            neg_conclusion = Expr.model_validate(neg_dict)
+            dual_claim = claim.model_copy(update={"conclusion": neg_conclusion})
+            dual_result = verify_claim(
+                claim=dual_claim, module=module, timeout_ms=args.solver_timeout_ms,
+            )
+            if dual_result.finding == Finding.VALID:
+                dual_check_refuted = True
+                finding_already_conclusive = True
+                warn(
+                    "Smart denial dual-check: primary was "
+                    "SATISFIABLE_BUT_NOT_ENTAILED, but Rules ∧ Premise ⊨ ¬Conclusion "
+                    "(VALID). Treating as refutation → FAIL/no."
+                )
+                field("Dual-check (¬C)", dual_result.finding.value)
+            else:
+                field(
+                    "Dual-check (¬C)",
+                    f"{dual_result.finding.value} — not a refutation; keep DEFERRED",
+                )
+        except Exception as dual_exc:  # noqa: BLE001 — never fail the run on dual-check
+            warn(f"Smart denial dual-check skipped ({dual_exc})")
+
     has_ambiguity = bool(getattr(question_envelope, "ambiguities", ())) or bool(getattr(premise_envelope, "ambiguities", ()))
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
@@ -9830,14 +9974,12 @@ def main() -> None:
             "; abstaining rather than treating an incomplete translation as proof."
         )
 
-    if force_abstain:
-        verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
-    elif result.finding == Finding.VALID and not sink_load_bearing:
-        verdict_str, verdict_color, verdict_word = "PASS", "32", "yes"
-    elif result.finding == Finding.INVALID and not sink_load_bearing:
-        verdict_str, verdict_color, verdict_word = "FAIL", "31", "no"
-    else:
-        verdict_str, verdict_color, verdict_word = "DEFERRED", "33", "abstain"
+    verdict_str, verdict_color, verdict_word = _verdict_from_primary_finding(
+        finding_value=_finding_value(result.finding),
+        force_abstain=force_abstain,
+        sink_load_bearing=sink_load_bearing,
+        dual_check_refuted=dual_check_refuted,
+    )
 
     print(_c(f"  {verdict_str}  verdict: {verdict_word}  —  item {args.item}", verdict_color))
 
