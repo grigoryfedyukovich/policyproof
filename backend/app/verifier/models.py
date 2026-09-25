@@ -31,6 +31,7 @@ class Evidence(BaseModel):
     refutes_conclusion: Mapping[str, Any] | None = None
     solver_statuses: Mapping[str, str] = Field(default_factory=dict)
     secondary_solver_recheck: SecondarySolverRecheck | None = None
+    suspect_rule_ids: tuple[str, ...] = ()
     note: str | None = None
 
     @model_validator(mode="after")

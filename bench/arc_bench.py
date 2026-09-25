@@ -10077,6 +10077,19 @@ def main() -> None:
             field("Counter-ex", "")
             for k, v in ev.refutes_conclusion.items():
                 print(f"    {k} = {v}")
+        if ev.suspect_rule_ids:
+            print()
+            warn("Possibly wrong rule encodings suggested by the SAT counterexample model:")
+            rules_by_id = {rule.rule_id: rule for rule in module.rules}
+            for rule_id in ev.suspect_rule_ids:
+                rule = rules_by_id.get(rule_id)
+                if rule is None:
+                    print(f"    {rule_id}")
+                    continue
+                antecedent = rule.assertion.antecedent if rule.assertion.op.value == "implies" else None
+                antecedent_text = render_expr(antecedent, name_map=name_map) if antecedent is not None else "<no explicit premise>"
+                print(f"    {rule_id}: {rule.name}")
+                print(f"      premise = {antecedent_text}  [FALSE in SAT model]")
 
     # ── soundness-fix-plan.md Issue 1b: confirmatory re-verify ────────────────
     # Only fires when there's actually something to downgrade (a PASS or a

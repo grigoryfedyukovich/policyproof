@@ -16,7 +16,7 @@ from app.compiler.z3_compiler import (
     decode_group_assignments,
     decode_model,
 )
-from app.dsl.ast import Claim, Expr, GroupInstantiation, PolicyModule
+from app.dsl.ast import Claim, Expr, ExprOp, GroupInstantiation, PolicyModule, Rule
 from app.dsl.canonicalize import canonicalize_expr
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import (
@@ -92,6 +92,93 @@ def _dump_solver_query(
     text += "\n"
     path.write_text(text, encoding="utf-8")
 
+
+
+def _expr_symbol_refs(expr: Expr) -> set[str]:
+    """Return all policy symbol IDs referenced by an expression."""
+    refs: set[str] = set()
+
+    def visit(node: Expr | None) -> None:
+        if node is None:
+            return
+        if node.op.value == "ref" and node.symbol_id:
+            refs.add(node.symbol_id)
+            return
+        for child in (
+            node.arg,
+            node.left,
+            node.right,
+            node.antecedent,
+            node.consequent,
+        ):
+            visit(child)
+        for child in node.args:
+            visit(child)
+
+    visit(expr)
+    return refs
+
+
+def _rule_antecedent(rule: Rule) -> Expr | None:
+    """Return the rule assertion's condition/premise, if it has one."""
+    assertion = rule.assertion
+    if assertion.op == ExprOp.IMPLIES:
+        return assertion.antecedent
+    return None
+
+
+def _rule_consequent(rule: Rule) -> Expr | None:
+    """Return the part of a rule assertion that is being asserted."""
+    assertion = rule.assertion
+    if assertion.op == ExprOp.IMPLIES:
+        return assertion.consequent
+    return assertion
+
+
+def _find_suspect_rules(
+    module: PolicyModule,
+    assignment: Mapping[str, Any],
+    conclusion: Expr,
+    *,
+    group_instantiations: Mapping[str, GroupInstantiation] | None = None,
+) -> tuple[str, ...]:
+    """Find rules that could explain a false conclusion but cannot fire.
+
+    A rule is suspect when:
+      1. its asserted conclusion shares a symbol with the question conclusion;
+      2. its rule premise/antecedent evaluates to FALSE in the SAT witness model.
+
+    This is a debugging aid, not a proof that the rule is wrong.
+    """
+    question_refs = _expr_symbol_refs(conclusion)
+    if not question_refs:
+        return ()
+
+    suspect_ids: list[str] = []
+    for rule in module.rules:
+        consequent = _rule_consequent(rule)
+        if consequent is None:
+            continue
+        assertion_refs = _expr_symbol_refs(consequent)
+        if not (assertion_refs & question_refs):
+            continue
+        antecedent = _rule_antecedent(rule)
+        if antecedent is None:
+            continue
+        try:
+            premise_value = bool(
+                evaluate(
+                    antecedent,
+                    assignment,
+                    group_instantiations=group_instantiations,
+                )
+            )
+        except Exception:
+            # Do not report a rule when its premise cannot be evaluated reliably.
+            continue
+        if not premise_value:
+            suspect_ids.append(rule.rule_id)
+    return tuple(suspect_ids)
 
 def _query(
     compiled: CompiledPolicy,
@@ -400,10 +487,17 @@ def verify_claim(
         expected_conclusion=False,
         group_instantiations=gi_by_id,
     )
+    suspect_rule_ids = _find_suspect_rules(
+        module,
+        false_assignment,
+        conclusion,
+        group_instantiations=gi_by_id,
+    )
     evidence = Evidence(
         supports_conclusion=true_assignment,
         refutes_conclusion=false_assignment,
         solver_statuses=statuses,
+        suspect_rule_ids=suspect_rule_ids,
         note="Both assignments were checked by the independent AST evaluator.",
     )
     if not valid_true or not valid_false:
