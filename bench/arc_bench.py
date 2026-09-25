@@ -11,7 +11,11 @@ the complete source document; annotator spans and mutable evaluation vocabulary
 are refused. Prompt templates use two invented (non-corpus) match-calibration
 examples plus a proposition-test / topical-neighbor rule (also invented;
 never corpus items). Question mapping matches a declared outcome sink by the
-proposition it asserts (same *action*, not same polarity as a YES), not shared wording, backed by a provenance-backed deterministic
+proposition it asserts (same *claim* — action AND the question's speech act —
+not same polarity as a YES), not shared wording. Claim-restricting qualifiers
+named in the question (time bound, rate/amount, unpaid vs paid, only/solely,
+legal form, means/eligibility) are part of that claim: a generic sink that
+drops them is unmatched. Mapping is backed by a provenance-backed deterministic
 audit (hard gate) plus an LLM semantic-link judgment (also a hard gate on a
 genuine negative result, but not on the audit call itself merely failing to
 run). Phase 1 must declare a prohibition as a first-class ``must_not_*``
@@ -1056,14 +1060,21 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
 
     The proposition test restates the opening rule so paraphrase (same
     action, different wording) stays a match and a topical neighbor
-    (same subject, different action) does not. Match is "same action",
-    not "a YES would affirm the ASSERT's polarity": a ban of the asked
-    action is a match for a permission question. One-line invented
-    contrasts only -- not items from the evaluation corpus. Qualifying
-    phrases remain scenario conditions (STAGE 3), not near-misses. A
-    more general or more specific *name* of the same asserted claim is
-    not a near-miss -- confirmed live as a false-negative when the
-    auditor auto-rejected may_apply_to_reduce_payments as merely
+    (same subject, different action) does not. Match is the same *claim*,
+    including the question's speech act (permission vs ban vs "is X not
+    required?" vs "must X?" vs "may they refuse?"). A ban of the asked
+    action remains a match for a permission question via polarity
+    encoding: conclusion is not(ref(must_not_X)). One-line invented
+    contrasts only -- not items from the evaluation corpus.
+
+    Claim-restricting qualifiers in the question (time bound, numeric
+    rate/amount, "only/solely", unpaid vs paid, type of legal person,
+    means/eligibility) are part of the asked claim: they must appear in
+    the chosen sink's symbol, ASSERT, or governing WHEN, otherwise
+    unmatched. Who the applicant is, and "in this case", remain scenario
+    conditions. A more general or more specific *name* of the same
+    asserted claim is not a near-miss -- confirmed live as a false-negative
+    when the auditor auto-rejected may_apply_to_reduce_payments as merely
     "narrower". Permission questions against a ban of the same action
     are a polarity encoding, not a non-match: conclusion is
     not(ref(must_not_X)). Bare ref(must_not_X) and not(ref(may_X)) are
@@ -1081,16 +1092,20 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "You are a question compiler.",
         "Map QUESTION to a proposition over INPUT policy_vocabulary.",
         "INPUT includes outcome_candidates and their provenance-backed rules.",
-        "Select a candidate when its rule ASSERTS the asked action or status —",
-        "same action, not same polarity as a YES. Judge by the asserted sink, not",
+        "Select a candidate when its rule ASSERTS the asked claim —",
+        "same action AND the question's speech act (permission vs ban vs",
+        "\"is X not required?\" vs \"must X?\" vs \"may they refuse?\").",
+        "Same topic is not enough. Judge by the asserted sink, not",
         "by whether the rule text or symbol_id shares words with the question.",
         "Match YES means \"this sink is about the asked action\" (a ban of that",
-        "action counts). Solver YES means \"the asked permission holds\" and may",
-        "encode as not(ref(must_not_X)). A YES to \"Can I X?\" does not have to",
+        "action counts, encoded as not(ref(must_not_X))). Solver YES means",
+        "\"the asked permission holds\". A YES to \"Can I X?\" does not have to",
         "affirm the ASSERT as written.",
         "If no declared candidate is about that action or status, set matched=false and",
         'conclusion to {"op":"bool","bool_value":false} (placeholder; harness abstains).',
         "Never invent a symbol. Never use bool true. Never put scenario facts in the conclusion.",
+        "When uncertain whether sink ≡ question claim, leave unmatched.",
+        "A deferred answer is better than a committed yes on a related rule.",
         "",
         "SEMANTIC FIT IS REQUIRED, JUDGED BY MEANING, NOT WORDING -- both",
         "directions of mismatch below are equally real; two synthetic",
@@ -1112,10 +1127,15 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "  semantic fit -- matched=false.",
         "",
         "PROPOSITION TEST: a candidate matches iff its ASSERT is about the same",
-        "action or status the question asks — not iff a YES would affirm that",
-        "ASSERT's polarity. Extra circumstances in the question (who, when,",
-        "\"in this case\") are for the scenario/solver, not a different",
-        "proposition. Paraphrase is a match (swimming / subsidy above). A topical",
+        "action or status the question asks, with the question's speech act —",
+        "not iff a YES would affirm that ASSERT's polarity. Who the applicant",
+        "is, and \"in this case\", are scenario facts for the solver. Claim-",
+        "restricting qualifiers named in the question (time bound, numeric",
+        "rate/amount, \"only/solely\", unpaid vs paid, type of legal person,",
+        "means/eligibility) ARE the asked claim: they must appear in the chosen",
+        "sink's symbol, ASSERT, or governing WHEN, otherwise matched=false.",
+        "Do not answer with a bare may_* / must_* that omits the restriction.",
+        "Paraphrase is a match (swimming / subsidy above). A topical",
         "neighbor is not. A ban of the asked action is a match for a permission",
         "question (PERMISSION vs BAN); a ban of a different action is a neighbor.",
         "NEAR-MISS (unmatched even if it is the only sink, even if words overlap):",
@@ -1164,14 +1184,28 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "    that action is the ban. Match YES (same action) + solver YES",
         "    (permission holds) -- matched=true,",
         "    conclusion=not(ref(must_not_camp_after_dark)).",
-        "  - A qualifying or conditional phrase in the question (synthetic",
-        "    examples: \"while the shelter was closed\", \"for a rescue dog\", \"by",
-        "    courier\") describes a SCENARIO CONDITION for the solver to resolve",
-        "    via the premise, not a different claim -- it is not itself a reason",
-        "    to treat an otherwise-matching candidate as a non-match. Only decline",
-        "    the match if the candidate's own asserted action or status differs",
-        "    from the question's core claim, not because the question adds a",
-        "    condition the candidate's rule doesn't separately mention.",
+        "DO NOT INVERT VIA A DIFFERENT SPEECH ACT",
+        "  - \"Is X not required / not needed?\" must not be answered by proving",
+        "    must_X. Encode as not(ref(must_X)) only when that duty (and any",
+        "    named condition such as a licence) is the asked exemption; else",
+        "    unmatched.",
+        "  - \"Is only one Y OK?\" must not be answered by proving must_two_Y as a yes.",
+        "  - \"May they refuse Z?\" must not be answered by proving must_Z as a yes.",
+        "    Encode as ref(may_refuse_Z) or not(ref(must_Z)); else unmatched.",
+        "CLAIM QUALIFIERS vs SCENARIO CIRCUMSTANCES",
+        "  - Who the applicant is, and \"in this case\", stay scenario conditions",
+        "    (STAGE 4) — not a reason to unmatch an otherwise-identical claim.",
+        "  - A restriction that narrows the asked outcome IS the claim:",
+        "    time bound (\"for 5 years\"), numeric rate/amount, unpaid vs paid,",
+        "    \"only/solely\", type of legal person, means/eligibility.",
+        "    If the chosen sink's symbol / ASSERT / WHEN does not mention that",
+        "    restriction, matched=false. Invented contrasts, not corpus items:",
+        '      "Can I claim benefit B for goods with no payment?" is not',
+        "      may_claim_benefit_b (generic claim omits unpaid/non-cash)",
+        '      "Can I get support for 5 years?" is not',
+        "      may_get_support_max_3_years (3-year cap does not entail 5)",
+        "  - A more generally or more specifically worded *name* of the SAME",
+        "    asserted claim (no extra restriction) is still a match.",
         "STAGE 4 - DO NOT ENCODE SCENARIO",
         "",
         "Return only this JSON object, copying identity fields from INPUT:",
@@ -2370,8 +2404,10 @@ def advance_frontier_bundle(
             "- Write **JSON only** (no markdown fences) into `question.json`.\n"
             "- Copy identity fields from INPUT.\n"
             "- Expected shape: `{\"question_kind\": ..., \"matched\": bool, \"conclusion\": Expr, \"ambiguities\": [], \"unsupported_fragments\": []}` (+ identity).\n"
-            "- If no declared candidate is about the asked action or status, set `matched=false` and conclusion to `bool false` placeholder — harness abstains. Match is same *action*, not whether a YES would affirm the ASSERT's polarity.\n"
-            "- A topical neighbor (same subject, different asserted action/status) is not a match; do not take the closest sink. A more general/specific name of the same asserted claim still matches. Qualifying phrases are scenario conditions, not grounds to unmatched.\n"
+            "- If no declared candidate is about the asked action or status, set `matched=false` and conclusion to `bool false` placeholder — harness abstains. Match is same *claim* (action AND speech act), not whether a YES would affirm the ASSERT's polarity.\n"
+            "- A topical neighbor (same subject, different asserted action/status) is not a match; do not take the closest sink. A more general/specific name of the same asserted claim still matches.\n"
+            "- Claim-restricting qualifiers (time bound, rate/amount, unpaid vs paid, only/solely, legal form, means/eligibility) ARE the asked claim: if the sink's symbol/ASSERT/WHEN omits them, unmatched. Who the applicant is, and \"in this case\", stay scenario conditions.\n"
+            "- Do not invert speech acts: proving must_X is not a yes to \"is X not required?\"; proving must_Z is not a yes to \"may they refuse Z?\"; proving must_two_Y is not a yes to \"is only one Y OK?\". When uncertain, unmatched.\n"
             "- Permission vs ban: \"Can I / May I X?\" is YES_NO_PERMISSION. If the only sink about X is must_not_X, that is still a match: conclusion is `not(ref(must_not_X))` (solver YES = the asked permission holds = the ban does not). Prefer ref(may_X) when both exist. Never bare-ref a ban for a permission question, and never `not(ref(may_*))`.\n"
             "- Never invent symbol_id, never use `bool true`, never put scenario facts in conclusion, conclusion must be from outcome_candidates.\n"
             "- For all/any questions over a role, build `forall/exists` over `group_id+attribute` if needed.\n\n"
@@ -3456,10 +3492,90 @@ def _conclusion_atom_pick(item: Any) -> tuple[str, str] | None:
     return None
 
 
+_PERMISSION_QUESTION_RE = re.compile(
+    r"\b(can i|may i|could i|am i allowed|am i able|is it ok(?:ay)? to|"
+    r"is it allowed|am i permitted)\b",
+    re.IGNORECASE,
+)
+
+
+def _question_is_permission(question_text: str) -> bool:
+    """True iff the question is a 'can / may / am I allowed' permission ask."""
+    return bool(_PERMISSION_QUESTION_RE.search(question_text or ""))
+
+
+def _sid_is_must_not(symbol_id: str) -> bool:
+    return str(symbol_id or "").lower().startswith("must_not_")
+
+
+def _wrap_bare_must_not_ref(node: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Wrap a bare ref(must_not_X) as not(ref(...)). Recurses into top-level or.
+
+    Returns (node, changed). Idempotent: not(ref(must_not_X)) is left alone.
+    """
+    if not isinstance(node, dict):
+        return node, False
+    op = node.get("op")
+    if hasattr(op, "value"):
+        op = op.value
+    op = str(op or "")
+    if op == "ref" and _sid_is_must_not(str(node.get("symbol_id") or "")):
+        return {"op": "not", "arg": {"op": "ref", "symbol_id": node["symbol_id"]}}, True
+    if op == "or":
+        changed = False
+        new_args: list[Any] = []
+        for arg in node.get("args") or []:
+            rewritten, arg_changed = _wrap_bare_must_not_ref(arg)
+            new_args.append(rewritten)
+            changed = changed or arg_changed
+        if changed:
+            out = dict(node)
+            out["args"] = new_args
+            return out, True
+        return node, False
+    return node, False
+
+
+def apply_permission_ban_encoding(question_text: str, conclusion: Any) -> Any:
+    """Never bare-ref a ban as the answer to 'is it allowed?'.
+
+    If the question is a permission question and ``conclusion`` is a bare
+    ``ref(must_not_X)`` (or a top-level OR of those), wrap those refs in
+    ``not(...)``. Idempotent. Does not invent symbols, unmatch neighbors,
+    or rewrite ``not(ref(may_X))``.
+    """
+    if not _question_is_permission(question_text) or conclusion is None:
+        return conclusion
+    if isinstance(conclusion, dict):
+        rewritten, changed = _wrap_bare_must_not_ref(conclusion)
+        return rewritten if changed else conclusion
+    dump = getattr(conclusion, "model_dump", None)
+    if not callable(dump):
+        return conclusion
+    try:
+        raw = dump()
+    except Exception:
+        return conclusion
+    if not isinstance(raw, dict):
+        return conclusion
+    rewritten, changed = _wrap_bare_must_not_ref(raw)
+    if not changed:
+        return conclusion
+    load = getattr(type(conclusion), "model_validate", None)
+    if callable(load):
+        try:
+            return load(rewritten)
+        except Exception:
+            return conclusion
+    return rewritten
+
+
 def _compile_conclusion_atoms(
     selected: Any,
     *,
     outcome_candidates: list[str],
+    question_kind: str = "",
+    question_text: str = "",
 ) -> tuple[dict[str, Any], bool, list[str]]:
     """Deterministically compile a flat selection of outcome_candidates into
     a conclusion Expr, mirroring build_question_prompt's own STAGE 3 rule:
@@ -3474,6 +3590,13 @@ def _compile_conclusion_atoms(
     so historical fills keep working. Selections not present in
     `outcome_candidates` are dropped (never invented) and returned as
     `dropped` for the caller to report.
+
+    Permission vs ban (mechanical, not a match judgment): if the question
+    is a permission ask (question_kind YES_NO_PERMISSION, or the question
+    text itself) and the model selected a bare must_not_* string, rewrite
+    that pick to polarity=negative so the compiled conclusion is
+    not(ref(must_not_X)) rather than a bare ban asserted as a yes to
+    "is it allowed?".
     """
     allowed = list(dict.fromkeys(outcome_candidates))
     literals: list[dict[str, Any]] = []
@@ -3491,6 +3614,15 @@ def _compile_conclusion_atoms(
         if sid not in allowed:
             dropped.append(sid)
             continue
+        if (
+            pol == "positive"
+            and _sid_is_must_not(sid)
+            and (
+                str(question_kind or "").upper() == "YES_NO_PERMISSION"
+                or _question_is_permission(question_text)
+            )
+        ):
+            pol = "negative"
         key = (sid, pol)
         if key in seen:
             continue
@@ -3597,16 +3729,20 @@ def build_question_atom_prompt() -> str:
     """
     return "\n".join([
         "You are a question compiler.",
-        "Select an outcome candidate when its rule ASSERTS the asked action or",
-        "status — same action, not same polarity as a YES. Shared wording is",
-        "neither required nor sufficient. A topical neighbor (same subject,",
-        "different asserted action or status) is not a match; select none rather",
-        "than the closest sink. A more general or more specific name of the same",
-        "asserted claim still matches. A qualifying or conditional phrase in the",
-        "question is a scenario condition for the solver, not a reason by itself",
-        "to decline an otherwise-matching candidate. If no declared candidate is",
-        "about that action or status, select none and record the question as",
-        "unsupported.",
+        "Select an outcome candidate when its rule ASSERTS the asked claim —",
+        "same action AND the question's speech act (permission vs ban vs",
+        "\"is X not required?\" vs \"must X?\" vs \"may they refuse?\").",
+        "Shared wording is neither required nor sufficient. A topical neighbor",
+        "(same subject, different asserted action or status) is not a match;",
+        "select none rather than the closest sink. A more general or more",
+        "specific name of the same asserted claim still matches.",
+        "Claim-restricting qualifiers in the question (time bound, numeric",
+        "rate/amount, unpaid vs paid, only/solely, legal form, means) are part",
+        "of the claim: if the sink's symbol/ASSERT/WHEN omits them, select none.",
+        "Who the applicant is, and \"in this case\", are scenario conditions.",
+        "If no declared candidate is about that action or status, select none",
+        "and record the question as unsupported.",
+        "When uncertain whether sink ≡ question claim, select none.",
         "Never invent a symbol.",
         "Each matched_outcome_candidates item is a symbol_id string (positive",
         "ref) or {\"symbol_id\": \"<id>\", \"polarity\": \"positive\"|\"negative\"}.",
@@ -3619,6 +3755,13 @@ def build_question_atom_prompt() -> str:
         "polarity=negative on a may_* or must_* (not a must_not_*) symbol.",
         "Match YES means \"this sink is about the asked action\" (a ban of X",
         "counts). Solver YES means \"the asked permission holds\".",
+        "Do not invert via a different speech act:",
+        "  \"Is X not required?\" — do not select must_X as a positive ref;",
+        "    encode {must_X, polarity=negative} only if the rule names the",
+        "    exemption condition, else select none.",
+        "  \"May they refuse Z?\" — do not select must_Z as a positive ref;",
+        "    select may_refuse_Z or {must_Z, polarity=negative}.",
+        "  \"Is only one Y OK?\" — do not select must_two_Y as a positive ref.",
         "Synthetic (not from any real policy -- polarity, not a template):",
         '  QUESTION: "Can I camp on the ridge after dark?"',
         "  outcome_candidates includes must_not_camp_after_dark (no may_camp_*),",
@@ -3626,6 +3769,8 @@ def build_question_atom_prompt() -> str:
         "  MATCH: the asked action is camping after dark; the only sink about",
         "  that action is the ban. Select {\"symbol_id\":",
         '  "must_not_camp_after_dark", "polarity": "negative"}.',
+        '  QUESTION: "Can I claim benefit B for goods with no payment?"',
+        "  sink may_claim_benefit_b — NO MATCH (qualifier dropped).",
         "Return only the required top-level JSON fields: schema_version,",
         "translator_id, policy_model_id, policy_semantic_hash, question_kind,",
         "matched_outcome_candidates, ambiguities, unsupported_fragments.",
@@ -8264,6 +8409,8 @@ def _raw_encode_question_atoms(
         conclusion, matched, dropped = _compile_conclusion_atoms(
             list(atom_dict.get("matched_outcome_candidates") or []),
             outcome_candidates=outcome_candidates,
+            question_kind=str(atom_dict.get("question_kind") or ""),
+            question_text=question_text,
         )
         unsupported = list(atom_dict.get("unsupported_fragments") or [])
         for sid in dropped:
@@ -8474,6 +8621,10 @@ def _raw_encode_question(
                 }],
             })
         ok(f"deterministic semantic audit: {det_reason}")
+        rewritten = apply_permission_ban_encoding(question_text, envelope.conclusion)
+        if rewritten is not envelope.conclusion:
+            envelope = envelope.model_copy(update={"conclusion": rewritten})
+            ok("permission-vs-ban encoding: wrapped bare must_not ref as not(ref(...))")
         audit_payload = {
             "question": question_text,
             "candidate_conclusion": envelope.conclusion.model_dump(),
@@ -8494,6 +8645,14 @@ def _raw_encode_question(
             "A permission question encoded as not(ref(must_not_X)) against a ban",
             "of that same action X is the SAME claim (polarity encoding), not a",
             "mismatch. A ban of a different action is a topical neighbor.",
+            "Claim-restricting qualifiers in the question (time bound, unpaid vs",
+            "paid, only/solely, legal form, means, named rate/amount) must appear",
+            "in the conclusion symbol or its governing rule; a generic sink that",
+            "drops them is not the asked claim.",
+            "Do not treat proving must_X as a yes to 'is X not required?', proving",
+            "must_Z as a yes to 'may they refuse Z?', or proving must_two_Y as a",
+            "yes to 'is only one Y OK?'. Those are inverted speech acts.",
+            "When uncertain whether sink ≡ question claim, return supported=false.",
             'Return only {"supported": true|false, "reason": "..."}.',
         ])
         try:
