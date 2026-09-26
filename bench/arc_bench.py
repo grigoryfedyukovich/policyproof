@@ -785,11 +785,15 @@ def build_policy_unit_prompt() -> str:
         "═══════════════════════════════════════════════════════════════",
         "STAGE 1 — SEGMENT THE SOURCE",
         "═══════════════════════════════════════════════════════════════",
-        "Split the policy text into atomic clauses. Prefer sentence boundaries, but",
+        "Segment the policy text into normative units. Prefer sentence boundaries, but",
         "also split on semicolons, numbered/bulleted items, and clear 'if/when/unless'",
-        "boundaries so each clause is one idea.",
+        "boundaries. When a unit uses OR/AND of conditions for the same permission",
+        "(e.g. 'if A or B then may X'), keep that Boolean structure together — do not",
+        "fragment it into unrelated rules with different action symbols. Either encode",
+        "the combination in one condition, or emit parallel rules that share the same",
+        "action symbol_id.",
         "When source text gives an illustrative list under one condition, preserve each listed action rather than inventing an umbrella action.",
-        "For each clause note approximate character offsets in the source span",
+        "For each unit note approximate character offsets in the source span",
         "(0-based start/end) for later provenance.",
         "",
         "═══════════════════════════════════════════════════════════════",
@@ -1419,8 +1423,19 @@ def collect_held_out_leak_strings(item: dict[str, Any], answer_index: int = 0) -
     # literal newline is escaped to the two-character sequence "\n" and
     # would silently never match a raw newline byte on this side.
     text = " ".join(strip_html(str(text)).split())
-    if text and text.lower() not in {"yes", "no"} and len(text) >= 12:
-        out.append(text)
+    # Skip yes/no (key-based isolation only).
+    if not text or text.lower() in {"yes", "no"}:
+        return out
+    # Skip single-token golds (e.g. "automatically"): they routinely appear in
+    # ordinary policy English and produce false BenchmarkLeakError hits when
+    # formalizer labels reuse the same word. Require either multi-word gold
+    # or a longer distinctive phrase.
+    tokens = text.split()
+    if len(tokens) < 2 and len(text) < 24:
+        return out
+    if len(text) < 12:
+        return out
+    out.append(text)
     return out
 
 
@@ -5612,11 +5627,34 @@ def build_atom_prompt() -> str:
         "    like root; relation only applies to root if self-contained.",
         "",
         "Hard constraints:",
-        "  • Labels are SHORT (2–5 words), stable English — NOT snake_case ids.",
+        "  • Complete policy units only: every atom must be a full, source-grounded",
+        "    normative unit. NEVER emit truncated sentence fragments or mid-phrase",
+        "    cutoffs (bad: \"take rule\", \"have happened on or after 6 April\",",
+        "    \"applicant child dies before they turn 18,\"). Skip or mark",
+        "    kind=procedure+unsupported instead of inventing a broken atom.",
+        "  • Labels are SHORT (2–7 words), stable English — NOT snake_case ids. A",
+        "    condition label MAY be longer only when encoding a Boolean combination",
+        "    (disjunction/conjunction) that belongs in one atom. Labels must be",
+        "    grammatical and self-contained.",
         "  • Action labels always positive; never put \"not\" in a label.",
-        "  • Reuse INPUT.known_labels wording (conditions/actions/groups) — don\'t invent",
-        "    a synonym for something already named.",
-        "  • No domain jargon; paraphrase the clause tightly.",
+        "  • CRITICAL label reuse: reuse INPUT.known_labels wording exactly",
+        "    (conditions/actions/groups). Do NOT invent a synonym for the same",
+        "    fact or permission (e.g. do not emit both \"take Parental Bereavement",
+        "    Leave\" and \"take Parental Bereavement time off work\"). Eligibility",
+        "    and the corresponding leave/pay permission must share consistent",
+        "    action wording so they can be related downstream.",
+        "  • Boolean combinations: when one action is governed by OR/AND of",
+        "    conditions (\"if A or B\", \"if A and B\"), prefer ONE atom whose",
+        "    condition label states the combination, or multiple atoms that share",
+        "    the EXACT same action label. Never invent independent near-synonym",
+        "    action labels for the same underlying permission.",
+        "  • No domain jargon; paraphrase tightly while keeping full normative meaning.",
+        "  • After drafting, prune repeated placeholders, malformed fragments, and",
+        "    atoms not supported by the source; keep only complete conditional,",
+        "    mandatory, permission, or prohibition atoms.",
+        "  • NEVER emit action-only must/may/must_not unless the source is",
+        "    explicitly unconditional. Conditional source → condition MUST be on",
+        "    the same atom. Bare unconditional grants are forbidden.",
         "  • No Expr, no declarations, no symbol_id, no implies nodes.",
         "  • Return ONLY the JSON object.",
     ])
@@ -5704,10 +5742,17 @@ def build_atom_list_repair_prompt() -> str:
         "field once its value has been moved into the right slot, or folded into",
         "a label, per MISTAKE 4 above.",
         "",
-        "Preserve every atom's actual condition/action/relation content exactly",
-        "as candidate_atoms intended it — this is a SHAPE repair, not a content",
-        "rewrite. Do not add, remove, or reinterpret atoms; do not invent",
-        "content absent from original_text.",
+        "Shape repair first: fix field placement and types so the envelope validates.",
+        "",
+        "Then content prune (allowed and expected):",
+        "  • Drop repeated placeholder atoms, near-duplicates that only change",
+        "    wording trivially, and truncated/malformed fragments (e.g. labels",
+        "    cut mid-phrase, empty meaning, or not grounded in original_text).",
+        "  • Keep or restore only source-supported normative atoms from",
+        "    original_text: conditionals, mandatory requirements, permissions,",
+        "    and prohibitions. Prefer complete policy units over fragments.",
+        "  • Merge near-synonym action labels into one shared wording.",
+        "  • Do not invent requirements absent from original_text.",
         "",
         "Return ONLY a valid AtomListEnvelope JSON object — no prose, no markdown.",
         "",

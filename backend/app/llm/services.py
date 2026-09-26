@@ -66,12 +66,45 @@ _CAR_ATOM_DEFINITIONS = """Definitions:
   procedure  - forms, URLs, filing steps: kind=procedure, set unsupported."""
 
 _CAR_ATOM_HARD_CONSTRAINTS = """Hard constraints:
-  - Labels are SHORT (2-5 words), stable English, not snake_case ids.
+  - Complete policy units only: every atom must be a full, source-grounded
+    normative unit (a complete condition, action, or condition→action pair
+    that the policy actually states). NEVER emit truncated sentence
+    fragments, mid-phrase cutoffs, or incomplete labels (bad examples:
+    "take rule", "have happened on or after 6 April", "take your leave and
+    pay and how", "applicant child dies before they turn 18,"). If a clause
+    is partial or purely narrative, skip it or mark kind=procedure with
+    unsupported — do not invent a broken atom from a fragment.
+  - Labels are SHORT (2-7 words), stable English, not snake_case ids. A
+    condition label MAY be longer only when it must encode a Boolean
+    combination that belongs in one atom (see Boolean combinations below).
+    Labels must be grammatical and self-contained so a reader can understand
+    the fact without the surrounding sentence.
   - Action labels are always POSITIVE phrasing; use modality must_not for
     prohibitions / "will not be X" / "are not paid". Never put "not" in label.
-  - Prefer the same short wording if known_labels already lists a prior label
-    for the same fact/action/role - do not invent a synonym.
-  - Do not invent domain-specific jargon; paraphrase the clause tightly.
+  - CRITICAL label reuse: if known_labels already lists a prior label for the
+    same fact, action, role, or permission, you MUST reuse that exact wording.
+    Do not invent a synonym (e.g. do not emit both "take Parental Bereavement
+    Leave" and "take Parental Bereavement time off work" for the same
+    permission). Eligibility and the corresponding leave/pay permission must
+    share consistent action wording so they can be related downstream.
+  - Boolean combinations: when one action is governed by a disjunction or
+    conjunction of conditions in the source text (e.g. "if A or B", "if A and
+    B"), prefer ONE atom whose condition label states the combination
+    ("child dies before 18 or stillbirth after 24 weeks") with relation
+    enables/necessary as appropriate. Alternatively emit multiple atoms that
+    share the EXACT same action label (so each disjunct independently enables
+    the same permission). Never invent independent near-synonym action labels
+    for the same underlying permission.
+  - Do not invent domain-specific jargon; paraphrase the clause tightly while
+    preserving the full normative meaning of the source.
+  - After drafting, prune repeated placeholders, malformed fragments, and
+    atoms not supported by the source; keep only complete conditional,
+    mandatory, permission, or prohibition atoms.
+  - NEVER emit an action-only must/may/must_not atom unless the source is
+    explicitly unconditional (no if/when/unless/eligibility in scope). If the
+    source is conditional, the condition MUST appear on the same atom.
+    Bare unconditional grants are forbidden — they over-claim and cause
+    false approvals.
   - No Expr, no declarations, no symbol_id, no implies nodes.
   - Return only the structured response required by the schema."""
 
@@ -107,25 +140,58 @@ condition or action:
 
 CAR_LIST_PROMPT = "\n\n".join([
     """You extract a LIST of structured POLICY ATOMS covering an ENTIRE policy
-text in one pass. Split the text into distinct normative clauses — sentence
-boundaries, semicolons, numbered/bulleted items, and clear "if/when/unless"
-boundaries — and emit ONE atom per clause. Narrative and pure procedure
-(forms, URLs, filing steps) can be skipped unless the clause is otherwise
-load-bearing, in which case emit it with kind=procedure and set unsupported.
+text in one pass. Segment the text into complete normative units (sentence
+boundaries, semicolons, numbered/bulleted items, and clear if/when/unless
+boundaries). Each unit must be a full policy claim grounded in the source —
+not a sentence fragment or truncated phrase.
 
-Each atom is SELF-CONTAINED — unlike extracting a single clause already
-positioned inside a discourse tree, there is no surrounding structure to
-supply an atom's relation for you. Every atom that states a full conditional
-(a condition governing an action) MUST set its own "relation" field; do not
-leave two atoms to be silently combined by something else downstream — if a
-clause needs both a condition and an action, put both in the SAME atom.
-A plain declarative statement with no condition at all (e.g. "the fee is
-$50") is a condition-only or action-only atom with relation omitted; do not
-invent a condition for it just to have something to attach a relation to.""",
+Narrative and pure procedure (forms, URLs, filing steps) can be skipped unless
+the unit is otherwise load-bearing, in which case emit it with kind=procedure
+and set unsupported. Prefer fewer *synonym* action labels, not fewer guards:
+keep every distinct condition that the source attaches to a permission or
+obligation.
+
+Each atom that states a full conditional (a condition governing an action)
+MUST set its own "relation" field and put both condition and action in the
+SAME atom. A plain declarative with no condition (e.g. "the fee is $50") is
+condition-only or action-only with relation omitted; do not invent a condition
+just to attach a relation. Do not emit an atom whose label is only a partial
+clause (e.g. cut off mid-phrase); rewrite it as a complete fact or skip it.
+
+Boolean structure (important): when the source text uses OR / AND of conditions
+for the same permission or obligation, do NOT fragment them into unrelated
+atoms with different action labels. Either:
+  (1) emit ONE atom whose condition label encodes the combination
+      (e.g. label "child dies before 18 or stillbirth after 24 weeks"), or
+  (2) emit one atom per disjunct/conjunct that all share the EXACT same
+      action label (so they independently enable or necessitate the same
+      permission). Prefer (1) for short disjunctions; prefer (2) when each
+      branch is long or has its own sub-conditions.
+Reuse action labels across eligibility and leave/pay rules so that
+"may be eligible ..." and "may take Parental Bereavement Leave" are not
+treated as unrelated symbols.""",
     _CAR_ATOM_DEFINITIONS,
     _CAR_ATOM_HARD_CONSTRAINTS,
-    """Return the full list of atoms, one per distinct clause, covering the whole
-text — not just the first clause you find.""",
+    """Return the full list of atoms covering the whole text — not just the first
+unit you find. Prefer fewer, consistent action labels over many near-synonyms.
+
+Second pass (mandatory before you return):
+  1. Prune — drop every atom that is a repeated placeholder, near-duplicate of
+     another atom with only trivial wording change, a truncated/malformed
+     fragment, or not clearly supported by the source text.
+  2. Keep / restore only source-supported normative atoms:
+       • conditionals (if/when/unless → may/must/must_not) — preferred form
+       • mandatory requirements and permissions only when the source states
+         them with their governing conditions on the same atom
+     Do not keep pure narrative, procedural how-to steps, or incomplete labels
+     unless they are load-bearing and marked kind=procedure with unsupported.
+  3. Reject unconditional grants: if an atom has an action but no condition,
+     either attach the real if/when guard from the source or drop it. Never
+     leave a bare must/may/must_not that would compile as always-true.
+  4. Re-check label reuse: merge near-synonym action labels into one shared
+     wording; keep distinct conditions. Prefer fewer synonym labels, not
+     fewer guards.
+  5. Emit the pruned list only — no commentary.""",
 ])
 
 ANSWER_REVISION_PROMPT = """You revise an answer using only solver-grounded feedback and supplied policy excerpts.

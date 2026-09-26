@@ -1647,17 +1647,54 @@ def compose_envelope_from_atoms(
             continue
 
         if act and not cond:
+            # Action-only atoms must NOT become TRUE → outcome rules.
+            # That pattern was the dominant false-positive engine on CAR
+            # monolithic runs (hedged/conditional permissions collapsed to
+            # unconditional grants). Keep the symbol declared only if some
+            # other conditional atom references it; otherwise record as
+            # unsupported so the envelope stays non-empty and honest.
             aid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
-            if looks_like_outcome_symbol(aid):
-                rule_n += 1
-                rules.append({
-                    "rule_id": f"r-{rule_n:03d}",
-                    "name": act["label"][:80],
-                    "guard": {"op": "bool", "bool_value": True},
-                    "assertion": implies({"op": "bool", "bool_value": True}, ref(aid)),
-                    "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
-                })
+            unsupported.append({
+                "text": (act.get("label") or aid).strip() or aid,
+                "reason": (
+                    "Action-only atom with no governing condition — not "
+                    "compiled as unconditional TRUE→outcome (would over-claim "
+                    "permissions/obligations that are typically conditional "
+                    "in source policy). Re-extract with an explicit if/when "
+                    "guard, or mark kind=procedure if purely narrative."
+                ),
+            })
             continue
+
+    # Safety net: strip any residual unconditional TRUE→outcome rules.
+    # These force VALID regardless of scenario and dominate residual FPs.
+    def _is_true_implies_outcome(rule: dict) -> bool:
+        assertion = rule.get("assertion") or {}
+        if assertion.get("op") != "implies":
+            return False
+        ant = assertion.get("antecedent") or {}
+        cons = assertion.get("consequent") or {}
+        if not (ant.get("op") == "bool" and ant.get("bool_value") is True):
+            return False
+        # consequent is a bare ref or not(ref) to an outcome-shaped symbol
+        sid = ""
+        if cons.get("op") == "ref":
+            sid = str(cons.get("symbol_id") or "")
+        elif cons.get("op") == "not" and isinstance(cons.get("arg"), dict):
+            sid = str((cons.get("arg") or {}).get("symbol_id") or "")
+        return bool(sid) and looks_like_outcome_symbol(sid)
+
+    dropped_uncond = [r for r in rules if _is_true_implies_outcome(r)]
+    if dropped_uncond:
+        for r in dropped_uncond:
+            unsupported.append({
+                "text": str(r.get("name") or r.get("rule_id") or "unconditional outcome"),
+                "reason": (
+                    "Dropped unconditional TRUE→outcome rule (action-only / "
+                    "ungarded grant) — not entailed without a source condition."
+                ),
+            })
+        rules = [r for r in rules if not _is_true_implies_outcome(r)]
 
     clean_uf = []
     for uf in unsupported:
