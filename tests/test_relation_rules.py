@@ -1106,13 +1106,25 @@ def test_compose_envelope_from_atoms_matches_tree_path_for_need_before_plus_alte
     assert all(rule["assertion"] != sufficiency_rule for rule in env["rules"])
 
 
-def test_compose_envelope_from_atoms_bare_outcome_action_is_unconditional() -> None:
+def test_compose_envelope_from_atoms_bare_outcome_action_is_unsupported_not_unconditional() -> None:
+    """An action-only atom with no governing condition must NOT compile to an
+    unconditional TRUE -> outcome rule. That pattern was the dominant
+    false-positive engine on CAR monolithic runs: a hedged/conditional
+    permission that lost its condition during extraction would otherwise
+    silently become an unconditional grant, always entailed regardless of
+    scenario. It must instead be reported as an unsupported_fragment (and
+    its now-unused symbol declaration dropped), keeping the envelope honest
+    about what it could not ground.
+    """
     atoms = [_car_atom(action={"label": "opt out of the open register", "modality": "may", "symbol_id": None, "group": None})]
     env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
-    assert len(env["rules"]) == 1
-    assert env["rules"][0]["assertion"] == implies(
-        {"op": "bool", "bool_value": True}, ref("may_opt_out_of_the_open_register"),
-    )
+    assert env["rules"] == []
+    assert env["declarations"] == []
+    assert len(env["unsupported_fragments"]) == 1
+    fragment = env["unsupported_fragments"][0]
+    assert fragment["text"] == "opt out of the open register"
+    assert "not compiled as unconditional" in fragment["reason"]
+    PolicyUnitEnvelope(**env)
 
 
 def test_compose_envelope_from_atoms_condition_only_produces_no_rule() -> None:
@@ -1148,23 +1160,26 @@ def test_compose_envelope_from_atoms_lone_orphan_condition_reports_unsupported_n
 
 
 def test_compose_envelope_from_atoms_orphan_condition_still_dropped_when_span_has_other_content() -> None:
-    """Guard against over-fixing: the empty-envelope fallback must only
-    kick in when it's the ONLY thing in the span. When a genuine rule is
-    also present, an unrelated unused condition should still be silently
-    dropped as noise (the original, intentional "drops junk like
-    must_make_important_decisions from elaboration heads" behavior) rather
-    than padded into a spurious unsupported_fragment.
+    """Guard against over-fixing: an unrelated, unused standalone condition
+    atom must still be silently dropped as noise (the original, intentional
+    "drops junk like must_make_important_decisions from elaboration heads"
+    behavior) rather than padded into a spurious unsupported_fragment --
+    even now that the separate bare action atom in the same span produces
+    its own unsupported_fragment instead of an unconditional rule (see
+    test_compose_envelope_from_atoms_bare_outcome_action_is_unsupported_not_unconditional).
+    The two atoms are never combined into one conditional rule here because
+    they are NOT the same atom -- compose_envelope_from_atoms only pairs a
+    condition with an action when both appear on a single atom.
     """
     atoms = [
         _car_atom(condition={"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None}),
         _car_atom(action={"label": "opt out of the open register", "modality": "may", "symbol_id": None, "group": None}),
     ]
     env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
-    assert len(env["rules"]) == 1
-    decl_ids = {d.get("symbol_id") for d in env["declarations"]}
-    assert decl_ids == {"may_opt_out_of_the_open_register"}  # only the used one survives
-    assert "has_is_a_uk_resident" not in decl_ids  # the orphan condition is still dropped as noise
-    assert env["unsupported_fragments"] == []  # and NOT turned into a fake unsupported entry
+    assert env["rules"] == []
+    assert env["declarations"] == []  # both the orphan condition and the now-unused action symbol are dropped
+    assert len(env["unsupported_fragments"]) == 1
+    assert env["unsupported_fragments"][0]["text"] == "opt out of the open register"
     PolicyUnitEnvelope(**env)
 
 

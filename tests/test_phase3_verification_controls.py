@@ -86,7 +86,7 @@ def test_solver_unknown_at_each_query_stage(
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
     iterator = iter(statuses)
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     result = verification.verify_claim(module, claim, compiled=compiled)
     assert result.finding == Finding.SOLVER_UNKNOWN
     assert tuple(result.evidence.solver_statuses) == expected_keys
@@ -148,7 +148,7 @@ def test_unsat_premises_with_successful_independent_recheck(
 ) -> None:
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
-    monkeypatch.setattr(verification, "_query", lambda *args: query(first_status, core=["r1"]))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: query(first_status, core=["r1"]))
     monkeypatch.setattr(verification, "_recheck_unsat_core", lambda *args: True)
     result = verification.verify_claim(module, claim, compiled=compiled)
     assert result.finding == expected
@@ -187,7 +187,7 @@ def test_failed_unsat_recheck_is_internal_error(
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
     iterator = iter(sequence)
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     monkeypatch.setattr(verification, "_recheck_unsat_core", lambda *args: False)
     result = verification.verify_claim(module, claim, compiled=compiled)
     assert result.finding == expected
@@ -202,7 +202,7 @@ def test_unsat_premises_and_conclusion_is_invalid(
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
     iterator = iter([query(SAT), query(UNSAT, core=["r2"])])
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     monkeypatch.setattr(verification, "_recheck_unsat_core", lambda *args: True)
     result = verification.verify_claim(module, claim, compiled=compiled)
     assert result.finding == Finding.INVALID
@@ -253,7 +253,7 @@ def test_secondary_solver_policy_matrix(
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
     iterator = iter([query(SAT), query(SAT, model={}), query(UNSAT, core=["r"])])
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     monkeypatch.setattr(verification, "_recheck_unsat_core", lambda *args: True)
     rechecker = Rechecker(status, detail="secondary detail")
     result = verification.verify_claim(
@@ -277,7 +277,7 @@ def test_high_assurance_constructs_default_cvc5_rechecker(
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
     iterator = iter([query(SAT), query(SAT, model={}), query(UNSAT)])
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     monkeypatch.setattr(verification, "_recheck_unsat_core", lambda *args: True)
     rechecker = Rechecker(RecheckStatus.CONFIRMED_UNSAT)
     monkeypatch.setattr(verification, "CVC5Rechecker", lambda: rechecker)
@@ -299,7 +299,7 @@ def test_sat_without_both_models_is_internal_error(
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
     iterator = iter([query(SAT), query(SAT, model=true_model), query(SAT, model=false_model)])
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     result = verification.verify_claim(module, claim, compiled=compiled)
     assert result.finding == Finding.INTERNAL_VALIDATION_ERROR
     assert "without returning both witness models" in (result.error or "")
@@ -313,7 +313,7 @@ def test_two_valid_witnesses_produce_satisfiable_not_entailed(
     install_control_fakes(monkeypatch)
     true_model, false_model = object(), object()
     iterator = iter([query(SAT), query(SAT, model=true_model), query(SAT, model=false_model)])
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     assignments = iter([{"p": True, "c": True}, {"p": True, "c": False}])
     monkeypatch.setattr(verification, "decode_model", lambda *args: next(assignments))
     monkeypatch.setattr(verification, "_validate_witness", lambda *args, **kwargs: (True, None))
@@ -341,7 +341,7 @@ def test_bad_witness_is_internal_error(
     module, claim, compiled = module_claim_compiled
     install_control_fakes(monkeypatch)
     iterator = iter([query(SAT), query(SAT, model=object()), query(SAT, model=object())])
-    monkeypatch.setattr(verification, "_query", lambda *args: next(iterator))
+    monkeypatch.setattr(verification, "_query", lambda *args, **kwargs: next(iterator))
     monkeypatch.setattr(verification, "decode_model", lambda *args: {"p": True, "c": True})
     validations = iter(validation_results)
     monkeypatch.setattr(

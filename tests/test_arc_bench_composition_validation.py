@@ -763,7 +763,12 @@ def test_validate_composition_node_coerces_the_flattened_shape_from_real_runs(ar
     assert result["ok"] is True
     assert result["repaired"] is False
     assert result["error"] is None
-    assert len(result["assertions"]) == 1
+    # The coerced atom is action-only (no condition) -- compose_envelope_from_atoms
+    # deliberately does not compile a bare action into an unconditional
+    # TRUE->outcome rule (see relation_rules.py), so this correctly produces
+    # no assertions. What this test actually checks is the coerce path
+    # itself: the shape was fixed for free, with no repair retry.
+    assert result["assertions"] == []
     # Coerce rescued it -- only the original attempt, no repair retry.
     assert calls == ["validate_composition_s0_"]
 
@@ -807,7 +812,11 @@ def test_validate_composition_node_repairs_a_shape_coerce_cannot_rescue(arc, mon
     assert result["ok"] is True
     assert result["repaired"] is True
     assert result["error"] is None
-    assert len(result["assertions"]) == 1
+    # The repaired atom is action-only (no condition) -- correctly produces
+    # no assertions under compose_envelope_from_atoms' anti-overclaim
+    # safeguard (see relation_rules.py); this test's real focus is that the
+    # repair retry fired and produced a valid, parseable shape.
+    assert result["assertions"] == []
     assert calls == ["validate_composition_s0_", "validate_composition_repair_s0_"]
 
 

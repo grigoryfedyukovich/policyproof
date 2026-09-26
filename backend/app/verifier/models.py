@@ -32,6 +32,11 @@ class Evidence(BaseModel):
     solver_statuses: Mapping[str, str] = Field(default_factory=dict)
     secondary_solver_recheck: SecondarySolverRecheck | None = None
     suspect_rule_ids: tuple[str, ...] = ()
+    # Why each id in suspect_rule_ids didn't fire in the SAT counterexample
+    # model (e.g. "guard evaluated FALSE", "premise/antecedent evaluated
+    # FALSE"). Populated alongside suspect_rule_ids by
+    # verification._find_suspect_rules; empty whenever suspect_rule_ids is.
+    suspect_rule_reasons: Mapping[str, str] = Field(default_factory=dict)
     note: str | None = None
 
     @model_validator(mode="after")
@@ -51,6 +56,9 @@ class Evidence(BaseModel):
             else MappingProxyType(dict(self.refutes_conclusion)),
         )
         object.__setattr__(self, "solver_statuses", MappingProxyType(dict(self.solver_statuses)))
+        object.__setattr__(
+            self, "suspect_rule_reasons", MappingProxyType(dict(self.suspect_rule_reasons))
+        )
         return self
 
     @field_serializer("supports_conclusion", "refutes_conclusion")
@@ -62,7 +70,7 @@ class Evidence(BaseModel):
             for key, item in value.items()
         }
 
-    @field_serializer("solver_statuses")
+    @field_serializer("solver_statuses", "suspect_rule_reasons")
     def serialize_statuses(self, value: Mapping[str, str]) -> dict[str, str]:
         return dict(value)
 

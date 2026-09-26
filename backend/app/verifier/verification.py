@@ -135,26 +135,141 @@ def _rule_consequent(rule: Rule) -> Expr | None:
     return assertion
 
 
+def _rule_fires_in_witness(
+    rule: Rule,
+    assignment: Mapping[str, Any],
+    *,
+    group_instantiations: Mapping[str, GroupInstantiation] | None = None,
+) -> tuple[bool | None, str]:
+    """Evaluate whether ``rule`` actually fires under ``assignment``.
+
+    Mirrors the compiled Z3 activation constraint exactly (see
+    app.compiler.z3_compiler.compile_policy):
+        activation => ((guard AND NOT(any exception)) => assertion)
+    so the real firing precondition is ``guard AND NOT(exceptions) AND
+    antecedent`` -- the antecedent only exists when the assertion itself is
+    an ``implies``; a bare-fact assertion is gated by guard/exceptions alone.
+    A prior version of this check looked only at ``assertion.antecedent``,
+    which silently ignored the guard and exceptions entirely: a rule blocked
+    by a false guard (or a triggered exception) was never reported as
+    suspect even though that is exactly the situation this check exists to
+    surface, and a bare-fact rule (no top-level ``implies``) was skipped
+    outright regardless of its guard.
+
+    Returns ``(fires, reason)``. ``fires`` is ``None`` when some part of the
+    firing condition could not be evaluated reliably -- the caller should
+    not report a rule it can't reason about. ``reason`` is a short,
+    human-readable explanation of which part evaluated FALSE, populated
+    only when ``fires`` is ``False``.
+    """
+    try:
+        guard_value = bool(
+            evaluate(rule.guard, assignment, group_instantiations=group_instantiations)
+        )
+    except Exception:
+        return None, ""
+    if not guard_value:
+        return False, "guard evaluated FALSE in the SAT model"
+
+    for exception in rule.exceptions:
+        try:
+            exception_value = bool(
+                evaluate(exception, assignment, group_instantiations=group_instantiations)
+            )
+        except Exception:
+            return None, ""
+        if exception_value:
+            return False, "an exception evaluated TRUE in the SAT model"
+
+    antecedent = _rule_antecedent(rule)
+    if antecedent is None:
+        return True, ""
+    try:
+        antecedent_value = bool(
+            evaluate(antecedent, assignment, group_instantiations=group_instantiations)
+        )
+    except Exception:
+        return None, ""
+    if not antecedent_value:
+        return False, "premise/antecedent evaluated FALSE in the SAT model"
+    return True, ""
+
+
+def _literal_value(expr: Expr) -> Any:
+    if expr.op == ExprOp.BOOL:
+        return expr.bool_value
+    if expr.op == ExprOp.INT:
+        return expr.int_value
+    if expr.op == ExprOp.REAL:
+        return expr.real_value.as_fraction()
+    if expr.op == ExprOp.ENUM:
+        return expr.enum_member
+    raise ValueError(f"not a literal: {expr.op}")
+
+
+_LITERAL_OPS = (ExprOp.BOOL, ExprOp.INT, ExprOp.REAL, ExprOp.ENUM)
+
+
+def _consequent_pin(consequent: Expr) -> tuple[str, Any] | None:
+    """If ``consequent`` is a single boolean ref, its negation, or an
+    equality between a ref and a literal, return the ``(symbol_id, value)``
+    it forces when it holds. Returns ``None`` for anything more complex (a
+    conjunction/disjunction of several facts, a comparison other than
+    equality, etc.) -- callers then fall back to the conservative
+    symbol-overlap heuristic rather than guess what the consequent pins.
+    """
+    if consequent.op == ExprOp.REF and consequent.symbol_id:
+        return consequent.symbol_id, True
+    if (
+        consequent.op == ExprOp.NOT
+        and consequent.arg is not None
+        and consequent.arg.op == ExprOp.REF
+        and consequent.arg.symbol_id
+    ):
+        return consequent.arg.symbol_id, False
+    if consequent.op == ExprOp.EQ and consequent.left is not None and consequent.right is not None:
+        left, right = consequent.left, consequent.right
+        if left.op == ExprOp.REF and left.symbol_id and right.op in _LITERAL_OPS:
+            return left.symbol_id, _literal_value(right)
+        if right.op == ExprOp.REF and right.symbol_id and left.op in _LITERAL_OPS:
+            return right.symbol_id, _literal_value(left)
+    return None
+
+
 def _find_suspect_rules(
     module: PolicyModule,
     assignment: Mapping[str, Any],
     conclusion: Expr,
     *,
     group_instantiations: Mapping[str, GroupInstantiation] | None = None,
-) -> tuple[str, ...]:
+) -> tuple[tuple[str, ...], dict[str, str]]:
     """Find rules that could explain a false conclusion but cannot fire.
 
-    A rule is suspect when:
+    A rule is suspect when all of the following hold:
       1. its asserted conclusion shares a symbol with the question conclusion;
-      2. its rule premise/antecedent evaluates to FALSE in the SAT witness model.
+      2. forcing that consequent's symbol to the value it pins would actually
+         make ``conclusion`` evaluate to TRUE (skipped -- i.e. NOT filtered
+         out -- whenever the consequent is too complex for `_consequent_pin`
+         to pin down a definite value; see that function). Without this
+         check, a rule whose consequent asserts the OPPOSITE of what's
+         needed (e.g. a denial rule) was flagged as suspect merely for
+         sharing a symbol with the conclusion, even though firing it could
+         never have made the conclusion true;
+      3. the rule does not actually fire in the witness model, once its
+         guard, exceptions, and (if present) antecedent are ALL accounted
+         for -- see `_rule_fires_in_witness` (a prior version looked only at
+         the antecedent, missing guard/exception-gated rules entirely).
 
-    This is a debugging aid, not a proof that the rule is wrong.
+    This is a debugging aid, not a proof that the rule is wrong. Returns
+    ``(suspect_rule_ids, reasons)`` where ``reasons`` maps each suspect id to
+    a short explanation of why it didn't fire.
     """
     question_refs = _expr_symbol_refs(conclusion)
     if not question_refs:
-        return ()
+        return (), {}
 
     suspect_ids: list[str] = []
+    reasons: dict[str, str] = {}
     for rule in module.rules:
         consequent = _rule_consequent(rule)
         if consequent is None:
@@ -162,23 +277,37 @@ def _find_suspect_rules(
         assertion_refs = _expr_symbol_refs(consequent)
         if not (assertion_refs & question_refs):
             continue
-        antecedent = _rule_antecedent(rule)
-        if antecedent is None:
-            continue
-        try:
-            premise_value = bool(
-                evaluate(
-                    antecedent,
-                    assignment,
-                    group_instantiations=group_instantiations,
+
+        pin = _consequent_pin(consequent)
+        if pin is not None:
+            pinned_symbol, pinned_value = pin
+            hypothetical = dict(assignment)
+            hypothetical[pinned_symbol] = pinned_value
+            try:
+                would_satisfy = bool(
+                    evaluate(conclusion, hypothetical, group_instantiations=group_instantiations)
                 )
-            )
-        except Exception:
-            # Do not report a rule when its premise cannot be evaluated reliably.
+            except Exception:
+                # Cannot determine either way; stay conservative and don't
+                # filter this rule out on that basis.
+                would_satisfy = True
+            if not would_satisfy:
+                # Firing this rule could not have made the conclusion true
+                # (e.g. it asserts the opposite of what's needed) -- not a
+                # meaningful "should have fired" candidate.
+                continue
+
+        fires, reason = _rule_fires_in_witness(
+            rule, assignment, group_instantiations=group_instantiations
+        )
+        if fires is None:
+            # Some part of the firing condition could not be evaluated
+            # reliably; do not report a rule we can't reason about.
             continue
-        if not premise_value:
+        if not fires:
             suspect_ids.append(rule.rule_id)
-    return tuple(suspect_ids)
+            reasons[rule.rule_id] = reason
+    return tuple(suspect_ids), reasons
 
 def _query(
     compiled: CompiledPolicy,
@@ -487,7 +616,7 @@ def verify_claim(
         expected_conclusion=False,
         group_instantiations=gi_by_id,
     )
-    suspect_rule_ids = _find_suspect_rules(
+    suspect_rule_ids, suspect_rule_reasons = _find_suspect_rules(
         module,
         false_assignment,
         conclusion,
@@ -498,6 +627,7 @@ def verify_claim(
         refutes_conclusion=false_assignment,
         solver_statuses=statuses,
         suspect_rule_ids=suspect_rule_ids,
+        suspect_rule_reasons=suspect_rule_reasons,
         note="Both assignments were checked by the independent AST evaluator.",
     )
     if not valid_true or not valid_false:
