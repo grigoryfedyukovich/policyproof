@@ -1382,6 +1382,12 @@ _CONSUME_BUNDLE_MODE: bool = False
 # "not entailed" to no (that caused mass FNs). Replay / sequential
 # --work-dir / emit / advance skip this dual-check.
 _SMART_DENIAL_DUAL_CHECK: bool = False
+# Set for --refine-bundle: after a --consume-bundle-equivalent run, if
+# suspect rules or a necessary-guard-discharge failure were found, write a
+# refine_car.prompt.txt + isolated zip asking an LLM to revise just the
+# implicated rule(s). A no-op (prints a message, writes nothing) when the
+# run found nothing wrong to refine.
+_REFINE_BUNDLE_MODE: bool = False
 
 
 class EmitPending(RuntimeError):
@@ -2083,6 +2089,10 @@ def _resolve_frontier_bundle_args(
       --emit-phase formalize_car --bundle-dir DIR
       --advance-bundle DIR
       --consume-bundle DIR
+      --refine-bundle DIR   (an alias for --consume-bundle DIR that ALSO
+                             writes a refine_car pack afterward if the run
+                             found a suspect rule or a necessary-guard
+                             discharge failure -- see maybe_write_refine_bundle)
     ``--emit-bundle DIR`` is an alias for emit-phase formalize_car.
     """
     emit_bundle = getattr(args, "emit_bundle", None)
@@ -2090,6 +2100,7 @@ def _resolve_frontier_bundle_args(
     bundle_dir = getattr(args, "bundle_dir", None)
     advance_bundle = getattr(args, "advance_bundle", None)
     consume_bundle = getattr(args, "consume_bundle", None)
+    refine_bundle = getattr(args, "refine_bundle", None)
 
     actions: list[tuple[str, Path]] = []
     if emit_bundle:
@@ -2111,15 +2122,21 @@ def _resolve_frontier_bundle_args(
         actions.append(("advance", Path(advance_bundle)))
     if consume_bundle:
         actions.append(("consume", Path(consume_bundle)))
+    if refine_bundle:
+        actions.append(("consume", Path(refine_bundle)))
 
     if len(actions) > 1:
         labels = [a[0] for a in actions]
         # Two emit aliases pointing at the same directory is one action.
         if labels == ["emit", "emit"] and actions[0][1].resolve() == actions[1][1].resolve():
             return "emit", actions[0][1]
+        # --consume-bundle and --refine-bundle pointing at the same dir is
+        # also one action (refine always implies consume).
+        if labels == ["consume", "consume"] and actions[0][1].resolve() == actions[1][1].resolve():
+            return "consume", actions[0][1]
         raise BenchConfigError(
             "ERROR: use only one of --emit-bundle / --emit-phase, "
-            "--advance-bundle, --consume-bundle"
+            "--advance-bundle, --consume-bundle, --refine-bundle"
         )
     if not actions:
         return None, None
@@ -4859,6 +4876,370 @@ def _necessity_components(assertion: Any) -> tuple[Any, Any] | None:
     if ant.op.value != "not" or cons.op.value != "not":
         return None
     return ant.arg, cons.arg
+
+
+def _expr_is_ref_to(expr: Any, symbol_ids: set[str]) -> bool:
+    """True iff expr is exactly ref(sid) for some sid in symbol_ids."""
+    if expr is None or not symbol_ids:
+        return False
+    op = getattr(expr, "op", None)
+    op_v = getattr(op, "value", op)
+    if op_v != "ref":
+        return False
+    sid = getattr(expr, "symbol_id", None)
+    return bool(sid) and str(sid) in symbol_ids
+
+
+def _guard_label(expr: Any) -> str:
+    try:
+        sid = getattr(expr, "symbol_id", None)
+        if sid:
+            return str(sid)
+        op = getattr(getattr(expr, "op", None), "value", None)
+        if op == "not":
+            arg = getattr(expr, "arg", None)
+            sid = getattr(arg, "symbol_id", None)
+            if sid:
+                return f"not:{sid}"
+        if op == "and":
+            args = getattr(expr, "args", None) or ()
+            parts = [_guard_label(a) for a in args]
+            return " and ".join(parts)
+    except Exception:
+        pass
+    return "guard"
+
+
+def collect_necessary_guards_for_conclusion(
+    module: Any,
+    conclusion_expr: Any,
+) -> list[tuple[Any, str]]:
+    """Return (guard_expr, rule_id) for each necessity rule targeting conclusion C.
+
+    Necessity means C → G (equivalently ¬G → ¬C). Under the beer example:
+      b → a  and  b → m
+    are two necessary guards for b. Sufficiency (a ∧ m) → b is a separate
+    enables/iff rule and is NOT returned here.
+
+    Guard discharge must prove each G from Scenario *without* these C→G
+    rules, otherwise a partial enables rule can derive C and the necessity
+    rules then "prove" unmet guards from C.
+
+    Relies exclusively on `_necessity_components`'s narrow, unambiguous
+    detection (the double-negated implies(not(X), not(Y)) shape that only
+    ever comes out of necessity_implies()). An earlier draft of this
+    function also tried to recognize a *direct*, non-negated
+    implies(ref(C), ref(G)) as necessity -- that shape is indistinguishable
+    from an ordinary sufficiency/obligation rule where C happens to be the
+    antecedent (e.g. "may_vote IMPLIES must_be_recorded", a downstream
+    consequence of C, not a prerequisite for it). Confirmed live: that
+    direct-form detector misfired on exactly this pattern, wrongly forcing
+    an abstain on an otherwise-sound VALID answer whenever some unrelated
+    rule happened to use the conclusion symbol as its antecedent. Only the
+    double-negated form is used here for that reason.
+    """
+    conclusion_sids = set(_conclusion_symbol_ids(conclusion_expr) or [])
+    if not conclusion_sids:
+        return []
+    out: list[tuple[Any, str]] = []
+    seen: set[str] = set()
+    for rule in getattr(module, "rules", ()) or ():
+        components = _necessity_components(getattr(rule, "assertion", None))
+        if components is None:
+            continue
+        guard_expr, outcome_expr = components
+        if not _expr_is_ref_to(outcome_expr, conclusion_sids):
+            continue
+        rid = str(getattr(rule, "rule_id", "") or "")
+        key = f"{rid}:{_guard_label(guard_expr)}"
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((guard_expr, rid))
+    return out
+
+
+def discharge_necessary_guards_with_scenario(
+    *,
+    module: Any,
+    premise_expr: Any,
+    conclusion_expr: Any,
+    group_instantiations: Any,
+    verify_claim_fn: Any,
+    finding_cls: Any,
+    claim_cls: Any,
+    expr_cls: Any,
+    timeout_ms: int,
+    smt_dump_session: Any = None,
+) -> tuple[bool, list[str]]:
+    """Beer-style soundness gate for PASS/yes.
+
+    Primary already checked F ∧ ¬C is UNSAT (Rules ∧ Scenario ⊨ C).
+    That is not enough when F contains an over-strong enables clause
+    (e.g. m → b) plus necessity (b → a): F ∧ ¬b is UNSAT and F even
+    forces a from m, yet the scenario never stated age.
+
+    Method (matches the CNF analysis):
+      For each necessary guard G of C (from C → G / ¬G → ¬C rules):
+        Let F' = F without those necessity rules targeting C.
+        Require F' ∧ Scenario ⊨ G  (i.e. F' ∧ Scenario ∧ ¬G is UNSAT).
+      If any G fails, C is not a sound "must buy" conclusion → abstain.
+
+    With full iff encoding (a ∧ m) ↔ b and scenario only m:
+      primary already fails (F ⊭ b). Discharge is not reached.
+    With broken m → b and b → a and scenario m:
+      primary passes; discharge fails on a → abstain.
+    """
+    pairs = collect_necessary_guards_for_conclusion(module, conclusion_expr)
+    if not pairs:
+        return True, []
+
+    drop_ids = {rid for _, rid in pairs if rid}
+    remaining_rules = tuple(
+        r for r in (getattr(module, "rules", ()) or ())
+        if str(getattr(r, "rule_id", "") or "") not in drop_ids
+    )
+    thin_module = module.model_copy(update={"rules": remaining_rules})
+
+    failed: list[str] = []
+    for idx, (guard_expr, rid) in enumerate(pairs):
+        label = _guard_label(guard_expr)
+        try:
+            guard_claim = claim_cls(
+                claim_id=f"c-guard-{idx + 1}",
+                premise=premise_expr,
+                conclusion=guard_expr,
+                source_text=f"necessary-guard discharge ({rid or idx}: {label})",
+                group_instantiations=group_instantiations or (),
+            )
+            guard_result = verify_claim_fn(
+                claim=guard_claim,
+                module=thin_module,
+                timeout_ms=timeout_ms,
+                smt_dump_session=smt_dump_session,
+            )
+        except Exception as exc:  # noqa: BLE001
+            failed.append(f"{label} (rule {rid or '?'}): error ({exc})")
+            continue
+        if guard_result.finding != finding_cls.VALID:
+            failed.append(
+                f"{label} (rule {rid or '?'} → {guard_result.finding.value}; "
+                "scenario does not establish this necessary condition without C→G)"
+            )
+    return (len(failed) == 0), failed
+
+
+# ── Refine bundle: revise a specific rule, keep everything else ────────────
+#
+# --refine-bundle DIR does everything --consume-bundle DIR does, then ALSO
+# checks two independent signals for "this rule is possibly wrong":
+#   1. Evidence.suspect_rule_ids / suspect_rule_reasons (SAT-counterexample
+#      analysis in app.verifier.verification._find_suspect_rules).
+#   2. necessary_guard_abstain (this file's discharge_necessary_guards_with_scenario,
+#      the beer-example soundness gate above).
+# When either fires, it writes refine_car.prompt.txt + a placeholder
+# refine_car.json + an isolated dev-*_refine_car.zip carrying the EXISTING
+# formalize_car.json atoms plus the flagged rule_id(s)/reason(s), asking a
+# model to revise just those atoms and leave the rest alone. A no-op when
+# nothing was flagged.
+
+
+def build_refine_car_prompt() -> str:
+    """System prompt for the refine_car phase.
+
+    Deliberately mirrors the "keep everything else unchanged" contract:
+    the model is given the FULL existing atom list (not a diff) and must
+    return the FULL corrected atom list, changing only what the named
+    refine_targets require -- unless it finds another clear error while
+    reviewing, in which case it may fix that too, but must not make
+    speculative or stylistic changes elsewhere.
+    """
+    return (
+        "You are revising an ALREADY-FORMALIZED policy encoding (CAR atoms) "
+        "in response to specific problem(s) found during independent SAT/SMT "
+        "verification of a downstream claim over this same policy.\n\n"
+        "You will be given, in INPUT:\n"
+        "  - existing_atoms: the full JSON object previously submitted for "
+        "the formalize_car phase (the same shape: {\"atoms\": [...]}).\n"
+        "  - refine_targets: a list of {rule_id, reason} — each one names a "
+        "rule (identified by its deterministic rule_id, derived from an "
+        "atom's condition/action/relation) that verification flagged as "
+        "possibly wrong, and explains why.\n\n"
+        "Two kinds of reason you may see:\n"
+        "  - \"Suspect (SAT counterexample)\": this rule shares a symbol with "
+        "the question's conclusion but did not fire in the SAT witness where "
+        "the conclusion came out false — its condition/guard was likely "
+        "formalized too narrowly (e.g. a condition atom was dropped, or a "
+        "guard/exception was mis-stated).\n"
+        "  - \"Candidate over-broad rule\": this rule successfully proves the "
+        "conclusion, but a condition the conclusion is supposed to also "
+        "require could not be independently established from the scenario — "
+        "this rule is likely missing a required condition (e.g. it grants an "
+        "outcome from one criterion alone when the source text requires "
+        "several together).\n\n"
+        "Your task:\n"
+        "  1. For each entry in refine_targets, find the atom(s) in "
+        "existing_atoms responsible for that rule_id. If you cannot map a "
+        "rule_id back to a specific atom with confidence, revise whichever "
+        "atom's condition/action most plausibly matches the reason given.\n"
+        "  2. Revise ONLY those atom(s) to fix the described problem. Common "
+        "fixes: re-adding a missing condition atom, narrowing an "
+        "over-broad condition to include a required guard, or correcting the "
+        "relation type (necessary vs enables vs prohibits vs exception).\n"
+        "  3. Leave every OTHER atom EXACTLY as it was, byte-for-byte, "
+        "UNLESS you find an additional, clear error while reviewing them — "
+        "if so, fix that too, but do not make speculative or stylistic "
+        "changes elsewhere.\n"
+        "  4. Return the FULL corrected atom list (not a diff, not just the "
+        "changed atoms) in the same {\"atoms\": [...]} shape as "
+        "existing_atoms.\n\n"
+        "Write JSON only into refine_car.json — no markdown fences, no "
+        "commentary outside the JSON object."
+    )
+
+
+def identify_refine_targets(
+    *,
+    module: Any,
+    conclusion_expr: Any,
+    suspect_rule_ids: tuple[str, ...] = (),
+    suspect_rule_reasons: dict[str, str] | None = None,
+    necessary_guard_abstain: bool = False,
+    guard_failures: list[str] | None = None,
+    necessary_guard_rule_ids: tuple[str, ...] = (),
+) -> list[dict[str, str]]:
+    """Turn suspect-rule evidence and/or a guard-discharge failure into a
+    list of {"rule_id", "reason"} refine targets. Pure function -- no I/O.
+
+    The two signals are attributed differently:
+      - suspect_rule_ids/reasons already name the exact rule (SAT-witness
+        analysis in the verifier); used as-is.
+      - necessary_guard_abstain does NOT name the exact rule at fault --
+        the necessity rule itself is correct (it's what caught the
+        problem). Every OTHER rule that asserts the conclusion and is not
+        itself necessity-shaped is listed as a candidate, with the missing
+        guard(s) named in the reason, so a reviewer can tell which one is
+        actually over-broad without this function guessing wrong.
+    """
+    suspect_rule_reasons = suspect_rule_reasons or {}
+    guard_failures = guard_failures or []
+    targets: dict[str, str] = {}
+    for rid in suspect_rule_ids:
+        reason = suspect_rule_reasons.get(rid, "")
+        targets[rid] = (
+            "Suspect (SAT counterexample): shares a symbol with the "
+            "question conclusion but did not fire in the SAT witness "
+            "where the conclusion came out false"
+            + (f" — {reason}." if reason else ".")
+        )
+    if necessary_guard_abstain:
+        conclusion_sids = set(_conclusion_symbol_ids(conclusion_expr) or [])
+        failure_text = "; ".join(guard_failures) if guard_failures else "a necessary guard"
+        for rule in getattr(module, "rules", ()) or ():
+            rid = str(getattr(rule, "rule_id", "") or "")
+            if not rid or rid in necessary_guard_rule_ids or rid in targets:
+                continue
+            assertion = getattr(rule, "assertion", None)
+            op = getattr(assertion, "op", None)
+            consequent = (
+                assertion.consequent
+                if op is not None and op.value == "implies"
+                else assertion
+            )
+            if not _expr_is_ref_to(consequent, conclusion_sids):
+                continue
+            targets[rid] = (
+                "Candidate over-broad rule: asserts the conclusion, but the "
+                "scenario cannot independently establish a condition the "
+                f"conclusion is supposed to require ({failure_text}). This "
+                "rule may be missing a required guard."
+            )
+    return [{"rule_id": rid, "reason": reason} for rid, reason in targets.items()]
+
+
+def write_refine_bundle(
+    bundle_dir: Path,
+    *,
+    existing_atoms_payload: Any,
+    targets: list[dict[str, str]],
+    proposal_id: str,
+) -> dict[str, Any]:
+    """Write refine_car.prompt.txt + refine_car.json placeholder + an
+    isolated dev-*_refine_car.zip, mirroring the formalize_car pack, and
+    record it in manifest.json. Caller (maybe_write_refine_bundle) is
+    responsible for only calling this when `targets` is non-empty.
+    """
+    bundle_dir = Path(bundle_dir)
+    manifest = _load_manifest(bundle_dir)
+    payload = {
+        "translator_id": "arc_bench_t0",
+        "proposal_id": proposal_id,
+        "existing_atoms": existing_atoms_payload,
+        "refine_targets": targets,
+    }
+    prev_phases = manifest.get("phases") or {}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase="refine_car",
+        system_prompt=build_refine_car_prompt(),
+        user_payload=payload,
+        previous_prompt_sha256=(prev_phases.get("refine_car") or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, "refine_car": pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+def maybe_write_refine_bundle(
+    bundle_dir: Path,
+    *,
+    module: Any,
+    conclusion_expr: Any,
+    proposal_id: str,
+    suspect_rule_ids: tuple[str, ...] = (),
+    suspect_rule_reasons: dict[str, str] | None = None,
+    necessary_guard_abstain: bool = False,
+    guard_failures: list[str] | None = None,
+    necessary_guard_rule_ids: tuple[str, ...] = (),
+) -> dict[str, Any] | None:
+    """Entry point main() calls under --refine-bundle, after the normal
+    --consume-bundle-equivalent run has computed a verdict. Reads
+    formalize_car.json fresh off disk (the existing atoms, exactly as
+    submitted) rather than re-deriving it from the composed module, so the
+    LLM gets back precisely what it's meant to revise. Returns the written
+    pack's manifest entry, or None (and prints a message) when nothing was
+    flagged.
+    """
+    targets = identify_refine_targets(
+        module=module,
+        conclusion_expr=conclusion_expr,
+        suspect_rule_ids=suspect_rule_ids,
+        suspect_rule_reasons=suspect_rule_reasons,
+        necessary_guard_abstain=necessary_guard_abstain,
+        guard_failures=guard_failures,
+        necessary_guard_rule_ids=necessary_guard_rule_ids,
+    )
+    if not targets:
+        print(
+            "  Refine bundle: nothing to refine (no suspect rules, "
+            "no necessary-guard discharge failure)."
+        )
+        return None
+    bundle_dir = Path(bundle_dir)
+    fc_path = bundle_dir / "formalize_car.json"
+    existing_atoms_payload = _read_json_maybe_fenced(fc_path)
+    pack = write_refine_bundle(
+        bundle_dir,
+        existing_atoms_payload=existing_atoms_payload,
+        targets=targets,
+        proposal_id=proposal_id,
+    )
+    print(f"  Refine bundle: {len(targets)} target rule(s) flagged")
+    for t in targets:
+        print(f"    - {t['rule_id']}: {t['reason']}")
+    print(f"  Refine zip:      {pack['zip']}")
+    print("  Fill:            refine_car.json (existing atoms + flagged rules in the prompt)")
+    return pack
 
 
 def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
@@ -9081,7 +9462,7 @@ def _emit_deferred_and_exit(
 def main() -> None:
     # Declare once at the top. A second `global _WORK_DIR` later in this
     # function (after any assignment) is a SyntaxError in CPython.
-    global _WORK_DIR, _CONSUME_BUNDLE_MODE, _LLM_PROVIDER_NAME, _SMART_DENIAL_DUAL_CHECK
+    global _WORK_DIR, _CONSUME_BUNDLE_MODE, _LLM_PROVIDER_NAME, _SMART_DENIAL_DUAL_CHECK, _REFINE_BUNDLE_MODE
 
     _load_env_file(_REPO_ROOT / ".env")
 
@@ -9281,6 +9662,24 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--refine-bundle",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Wave 4 (optional): everything --consume-bundle DIR does, PLUS: "
+            "if the run found a suspect rule (Evidence.suspect_rule_ids) or "
+            "a necessary-guard discharge failure (an over-broad rule masking "
+            "a missing precondition -- the beer example), write "
+            "refine_car.prompt.txt + a placeholder refine_car.json + an "
+            "isolated dev-*_refine_car.zip. The prompt carries the EXISTING "
+            "formalize_car.json atoms plus the specific rule_id(s)/reason(s) "
+            "flagged, and asks the model to revise only those atom(s) while "
+            "leaving everything else unchanged (unless it finds another "
+            "clear error). A no-op — prints a message, writes nothing — when "
+            "the run found nothing to refine."
+        ),
+    )
+    parser.add_argument(
         "--work-dir",
         default=None,
         help=(
@@ -9340,6 +9739,7 @@ def main() -> None:
     emit_bundle = bundle_dir if bundle_action == "emit" else None
     advance_bundle = bundle_dir if bundle_action == "advance" else None
     consume_bundle = bundle_dir if bundle_action == "consume" else None
+    _REFINE_BUNDLE_MODE = bool(getattr(args, "refine_bundle", None))
     if work_dir is not None and replay_dir is not None:
         sys.exit("ERROR: use either --work-dir (staged emit/fill) or --replay-dir, not both")
     if work_dir is not None and bundle_action is not None:
@@ -10379,6 +10779,57 @@ def main() -> None:
         except Exception as dual_exc:  # noqa: BLE001 — never fail the run on dual-check
             warn(f"Smart denial dual-check skipped ({dual_exc})")
 
+    # SAT decision procedure for permission C (consume / smart-denial only):
+    #   F ∧ ¬C  UNSAT  →  primary VALID  (Rules ∧ Scenario ⊨ C)
+    #   F ∧  C  UNSAT  →  dual VALID     (Rules ∧ Scenario ⊨ ¬C) → no
+    #   both SAT       →  abstain
+    # Plus necessary-guard discharge when primary is VALID: each guard G
+    # with C → G must satisfy F' ∧ Scenario ⊨ G where F' drops C→G rules
+    # (beer: m alone must not prove buy when buy requires age).
+    necessary_guard_abstain = False
+    guard_failures: list[str] = []
+    necessary_guard_rule_ids: tuple[str, ...] = ()
+    if (
+        _SMART_DENIAL_DUAL_CHECK
+        and result.finding == Finding.VALID
+        and not sink_load_bearing
+        and question_matched
+        and _audit_ok
+        and not is_bool_true
+    ):
+        try:
+            guard_pairs = collect_necessary_guards_for_conclusion(module, conclusion_expr)
+            necessary_guard_rule_ids = tuple(rid for _g, rid in guard_pairs if rid)
+            guards_ok, guard_failures = discharge_necessary_guards_with_scenario(
+                module=module,
+                premise_expr=premise_expr,
+                conclusion_expr=conclusion_expr,
+                group_instantiations=group_instantiations,
+                verify_claim_fn=verify_claim,
+                finding_cls=Finding,
+                claim_cls=Claim,
+                expr_cls=Expr,
+                timeout_ms=args.solver_timeout_ms,
+                smt_dump_session=smt_dump_session,
+            )
+            if not guards_ok:
+                necessary_guard_abstain = True
+                warn(
+                    "Necessary-guard discharge failed — scenario does not "
+                    "establish required condition(s) without using C→G: "
+                    + "; ".join(guard_failures)
+                    + ". Abstaining rather than PASS/yes."
+                )
+                field("Guard discharge", "FAIL: " + "; ".join(guard_failures))
+            else:
+                if guard_pairs:
+                    field(
+                        "Guard discharge",
+                        f"OK ({len(guard_pairs)} necessary guard(s) entailed by scenario)",
+                    )
+        except Exception as guard_exc:  # noqa: BLE001
+            warn(f"Necessary-guard discharge skipped ({guard_exc})")
+
     has_ambiguity = bool(getattr(question_envelope, "ambiguities", ())) or bool(getattr(premise_envelope, "ambiguities", ()))
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
@@ -10393,6 +10844,20 @@ def main() -> None:
         primary_polarity_abstain=primary_polarity_abstain,
         narrow_permission_abstain=narrow_permission_abstain,
     )
+    if necessary_guard_abstain:
+        force_abstain = True
+    if _REFINE_BUNDLE_MODE and consume_bundle is not None:
+        maybe_write_refine_bundle(
+            consume_bundle,
+            module=module,
+            conclusion_expr=conclusion_expr,
+            proposal_id=proposal_id,
+            suspect_rule_ids=result.evidence.suspect_rule_ids,
+            suspect_rule_reasons=dict(result.evidence.suspect_rule_reasons),
+            necessary_guard_abstain=necessary_guard_abstain,
+            guard_failures=guard_failures,
+            necessary_guard_rule_ids=necessary_guard_rule_ids,
+        )
     if strict_translation_reasons:
         warn(
             "Strict benchmark gate: " + ", ".join(strict_translation_reasons) +
