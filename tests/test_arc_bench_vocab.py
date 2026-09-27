@@ -654,10 +654,37 @@ def test_atom_prompt_contains_purpose_clause_example() -> None:
     assert '"kind": "procedure"' in prompt
     assert "explains what the session accomplishes" in prompt
 
+def test_atom_prompt_restricts_parallel_atoms_to_matching_connective_relation() -> None:
+    """Regression: the Boolean-combinations guidance used to permit
+    "multiple atoms sharing the same action label" for ANY OR/AND
+    combination. Confirmed live: for an AND-conjunction under an
+    enables/obligation relation, splitting into separate same-action atoms
+    silently encodes (A OR B) -> C instead of (A AND B) -> C -- e.g.
+    composing "is_at_least_21_years_old" and "has_at_least_3" as two
+    independent "enables" atoms for "may_buy_the_beer" lets someone with
+    only $3 (not 21) buy beer, verified VALID by the primary check even
+    though the source policy requires both. The guidance must restrict the
+    parallel-atoms alternative to the two combinations where it's sound
+    (OR+enables/obligation, AND+necessary) and explicitly forbid it for the
+    other two (AND+enables/obligation, OR+necessary).
+    """
+    prompt = _arc_bench.build_atom_prompt()
+    assert "NEVER split AND+enables or OR+necessary" in prompt
+    assert "silently swaps AND for OR" in prompt
 
-# ---------------------------------------------------------------------------
-# _undeclared_group_reference -- forall/exists over a group_id never
-# declared in the module (Phase 2b question-encoding guard)
+
+def test_policy_unit_prompt_restricts_parallel_rules_to_matching_connective() -> None:
+    """Same fix, applied to the older direct-Rule-authoring prompt
+    (build_policy_unit_prompt), which offers "parallel rules that share the
+    same action symbol_id" as an alternative to a compound condition and
+    has the identical AND-vs-OR risk.
+    """
+    prompt = _arc_bench.build_policy_unit_prompt()
+    assert "NEVER emit parallel rules for AND governing a permission/obligation" in prompt
+    assert "splitting those silently\nswaps AND for OR" in prompt
+
+
+
 # ---------------------------------------------------------------------------
 
 

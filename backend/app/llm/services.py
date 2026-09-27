@@ -91,10 +91,31 @@ _CAR_ATOM_HARD_CONSTRAINTS = """Hard constraints:
     conjunction of conditions in the source text (e.g. "if A or B", "if A and
     B"), prefer ONE atom whose condition label states the combination
     ("child dies before 18 or stillbirth after 24 weeks") with relation
-    enables/necessary as appropriate. Alternatively emit multiple atoms that
-    share the EXACT same action label (so each disjunct independently enables
-    the same permission). Never invent independent near-synonym action labels
-    for the same underlying permission.
+    enables/necessary as appropriate.
+    Alternatively, you may emit multiple atoms that share the EXACT same
+    action label, but ONLY in the two combinations where splitting into
+    separate atoms preserves the source's logic:
+      * OR combined with relation enables/obligation ("A or B" each grant
+        the same permission) — each atom independently sufficient is
+        correct disjunction semantics.
+      * AND combined with relation necessary ("A and B" are each required)
+        — each atom independently required is correct conjunction
+        semantics ((C→A) and (C→B) together equal C→(A and B)).
+    Do NOT split into multiple same-action atoms for the other two
+    combinations — doing so silently inverts the source's logic:
+      * AND combined with relation enables/obligation: splitting "A and B
+        together grant X" into a separate "A enables X" atom and a
+        separate "B enables X" atom asserts that EITHER ALONE suffices
+        (X entailed by A∨B), not that BOTH are required (X entailed only
+        by A∧B). This is a real, over-broad-permission bug, not a stylistic
+        choice — use ONE compound-label atom instead.
+      * OR combined with relation necessary: splitting "A or B is required
+        for X" into a separate "A necessary for X" atom and a separate "B
+        necessary for X" atom asserts that BOTH are independently required
+        (X requires A∧B), not that either alone suffices (X requires A∨B).
+        Use ONE compound-label atom instead.
+    Never invent independent near-synonym action labels for the same
+    underlying permission.
   - Do not invent domain-specific jargon; paraphrase the clause tightly while
     preserving the full normative meaning of the source.
   - After drafting, prune repeated placeholders, malformed fragments, and
@@ -164,9 +185,16 @@ atoms with different action labels. Either:
   (1) emit ONE atom whose condition label encodes the combination
       (e.g. label "child dies before 18 or stillbirth after 24 weeks"), or
   (2) emit one atom per disjunct/conjunct that all share the EXACT same
-      action label (so they independently enable or necessitate the same
-      permission). Prefer (1) for short disjunctions; prefer (2) when each
-      branch is long or has its own sub-conditions.
+      action label — but ONLY when the connective matches the relation:
+      OR with relation enables/obligation (each disjunct independently
+      sufficient is correct), or AND with relation necessary (each
+      conjunct independently required is correct). Prefer (1) for short
+      disjunctions; prefer (2) when each branch is long or has its own
+      sub-conditions and the connective/relation pairing above holds.
+  NEVER use (2) for AND combined with enables/obligation, or for OR
+  combined with necessary — splitting those into separate same-action
+  atoms silently swaps AND for OR (or OR for AND) in the compiled logic,
+  changing who the policy actually covers. Use (1) for those two cases.
 Reuse action labels across eligibility and leave/pay rules so that
 "may be eligible ..." and "may take Parental Bereavement Leave" are not
 treated as unrelated symbols.""",

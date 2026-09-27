@@ -1,0 +1,55 @@
+"""Regression tests for the Boolean-combinations guidance in
+app.llm.services (_CAR_ATOM_HARD_CONSTRAINTS and CAR_LIST_PROMPT).
+
+The guidance offers two ways to encode a source clause governed by an
+OR/AND of conditions: (1) one atom with a compound condition label, or
+(2) multiple atoms sharing the same action label, one per disjunct/
+conjunct. (2) is only sound for two of the four (connective, relation)
+combinations:
+
+  - OR combined with relation enables/obligation: each atom independently
+    sufficient correctly matches "either grants it".
+  - AND combined with relation necessary: each atom independently required
+    correctly matches "both are required" ((C->A) and (C->B) together
+    equal C->(A and B)).
+
+For the other two combinations, splitting into parallel same-action atoms
+silently inverts the connective:
+
+  - AND combined with relation enables/obligation: two independent
+    "X enables C" rules assert C is entailed by (A or B), not (A and B) --
+    confirmed live by composing exactly this shape through
+    compose_envelope_from_atoms and verify_claim: someone with only one of
+    two required conditions was verified VALID for the governed
+    permission.
+  - OR combined with relation necessary: two independent "C requires X"
+    rules assert C requires (A and B), not (A or B).
+
+The prior guidance offered (2) unconditionally, with no such restriction.
+This regression suite locks in the corrected text so the restriction
+cannot be silently dropped again.
+"""
+
+from __future__ import annotations
+
+from app.llm.services import CAR_LIST_PROMPT, _CAR_ATOM_HARD_CONSTRAINTS
+
+
+def test_car_atom_hard_constraints_forbids_and_enables_and_or_necessary() -> None:
+    assert "AND combined with relation enables" in _CAR_ATOM_HARD_CONSTRAINTS
+    assert "OR combined with relation necessary" in _CAR_ATOM_HARD_CONSTRAINTS
+    assert "silently inverts the source's logic" in _CAR_ATOM_HARD_CONSTRAINTS
+
+
+def test_car_atom_hard_constraints_permits_or_enables_and_and_necessary() -> None:
+    assert "OR combined with relation enables/obligation" in _CAR_ATOM_HARD_CONSTRAINTS
+    assert "AND combined with relation necessary" in _CAR_ATOM_HARD_CONSTRAINTS
+
+
+def test_car_list_prompt_forbids_and_enables_and_or_necessary() -> None:
+    assert "NEVER use (2) for AND combined with enables/obligation" in CAR_LIST_PROMPT
+    assert "or for OR\n  combined with necessary" in CAR_LIST_PROMPT
+
+
+def test_car_list_prompt_still_offers_compound_label_alternative() -> None:
+    assert 'emit ONE atom whose condition label encodes the combination' in CAR_LIST_PROMPT
