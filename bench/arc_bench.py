@@ -1205,8 +1205,12 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "    named condition such as a licence) is the asked exemption; else",
         "    unmatched.",
         "  - \"Is only one Y OK?\" must not be answered by proving must_two_Y as a yes.",
-        "  - \"May they refuse Z?\" must not be answered by proving must_Z as a yes.",
-        "    Encode as ref(may_refuse_Z) or not(ref(must_Z)); else unmatched.",
+        "  - \"May they refuse Z?\" must not be answered by proving must_Z as a yes,",
+        "    and not(ref(must_Z)) is NOT a sound encoding of it either: \"not",
+        "    obligated to Z\" and \"permitted to refuse Z\" are different",
+        "    propositions here (no axiom connects them; must_X -> may_X is",
+        "    deliberately not assumed). Encode as ref(may_refuse_Z) only if that",
+        "    exact sink exists; else unmatched.",
         "CLAIM QUALIFIERS vs SCENARIO CIRCUMSTANCES",
         "  - Who the applicant is, and \"in this case\", stay scenario conditions",
         "    (STAGE 4) — not a reason to unmatch an otherwise-identical claim.",
@@ -3552,6 +3556,21 @@ def _question_is_permission(question_text: str) -> bool:
     return bool(_PERMISSION_QUESTION_RE.search(question_text or ""))
 
 
+# A "may they refuse X?" question asks for PERMISSION to refuse -- a
+# different proposition from "is X not required?" (see the block comment in
+# _compile_conclusion_atoms). Detected as a permission-type modal co-occurring
+# with a refusal verb, so an unrelated "may ..." question isn't caught.
+_REFUSAL_VERB_RE = re.compile(r"\b(refuse|decline|opt out|turn down)\b", re.IGNORECASE)
+_PERMISSION_MODAL_RE = re.compile(r"\b(may|can|could|allowed|permitted|entitled)\b", re.IGNORECASE)
+
+
+def _question_is_refusal(question_text: str) -> bool:
+    """True iff the question asks for permission to refuse/decline something,
+    as opposed to whether an obligation exists at all."""
+    text = question_text or ""
+    return bool(_REFUSAL_VERB_RE.search(text) and _PERMISSION_MODAL_RE.search(text))
+
+
 def _sid_is_must_not(symbol_id: str) -> bool:
     return str(symbol_id or "").lower().startswith("must_not_")
 
@@ -3682,11 +3701,27 @@ def _compile_conclusion_atoms(
         # symbol; that was prompt-only. Enforce it here: not(may_X) is the
         # "is it not permitted" reading, which this deterministic compiler has
         # no mechanism to distinguish from a mis-encoded permission question.
-        # (must_* is deliberately NOT enforced: the same prompt tells the model
-        # to emit {must_X, negative} for "may they refuse?" / "is X not
-        # required?", so the prompt contradicts itself there.)
         if pol == "negative" and sid.lower().startswith("may_"):
             rejected.append(f"{sid}{_CONCLUSION_REJECT_MARK}negative polarity on a may_* symbol")
+            continue
+        # {must_X, negative} compiles to not(ref(must_X)), the direct and
+        # sound encoding of "is X not required?" -- allowed. It is NOT a
+        # sound encoding of "may they refuse X?": "not obligated to X" and
+        # "permitted to refuse X" are different propositions here (no axiom
+        # connects them; must_X -> may_X is deliberately not assumed -- see
+        # app.dsl.deontic). Reject it specifically for refusal-framed
+        # questions rather than blanket-banning must_* negative polarity,
+        # which would also break the sound "not required" case.
+        if (
+            pol == "negative"
+            and sid.lower().startswith("must_")
+            and not _sid_is_must_not(sid)
+            and _question_is_refusal(question_text)
+        ):
+            rejected.append(
+                f"{sid}{_CONCLUSION_REJECT_MARK}negative polarity on a must_* symbol for a "
+                "refusal-framed question ('not obligated' is not 'permitted to refuse')"
+            )
             continue
         key = (sid, pol)
         if key in seen:
@@ -3839,15 +3874,24 @@ def build_question_atom_prompt() -> str:
         "emits not(ref(must_not_X)). Do not select the ban as a bare string (that",
         "asserts the ban). If a may_X of the same action exists, select that",
         "string instead. A ban of a different action is not a match. Never select",
-        "polarity=negative on a may_* or must_* (not a must_not_*) symbol.",
+        "polarity=negative on a may_* symbol. polarity=negative on a must_*",
+        "(not a must_not_*) symbol is allowed ONLY when the question itself asks",
+        "whether the obligation holds or not (\"is X required?\", \"is X still",
+        "mandatory?\") -- there {must_X, polarity=negative} is the direct",
+        "encoding of the asked proposition. It is NOT allowed as a stand-in for",
+        "a permission/refusal question: \"not obligated to X\" and \"permitted to",
+        "refuse X\" are different propositions here, and no axiom connects them",
+        "(must_X -> may_X is deliberately not assumed).",
         "Match YES means \"this sink is about the asked action\" (a ban of X",
         "counts). Solver YES means \"the asked permission holds\".",
         "Do not invert via a different speech act:",
         "  \"Is X not required?\" — do not select must_X as a positive ref;",
         "    encode {must_X, polarity=negative} only if the rule names the",
         "    exemption condition, else select none.",
-        "  \"May they refuse Z?\" — do not select must_Z as a positive ref;",
-        "    select may_refuse_Z or {must_Z, polarity=negative}.",
+        "  \"May they refuse Z?\" — do not select must_Z as a positive ref, and",
+        "    do not select {must_Z, polarity=negative} either (that encodes",
+        "    \"not obligated\", not \"permitted to refuse\"). Select may_refuse_Z",
+        "    only if that exact sink exists; else select none.",
         "  \"Is only one Y OK?\" — do not select must_two_Y as a positive ref.",
         "Synthetic (not from any real policy -- polarity, not a template):",
         '  QUESTION: "Can I camp on the ridge after dark?"',
@@ -11107,15 +11151,12 @@ def main() -> None:
     elif not replay_dir.is_dir():
         sys.exit(f"ERROR: --replay-dir {replay_dir} is not a directory")
 
-    # Smart denial dual-check: if primary is SAT, re-verify ¬conclusion;
-    # FAIL only when the negation is entailed. Never map plain "not
-    # entailed" → no.
-    #
-    # Always on for live, consume-bundle, replay, and work-dir so offline
-    # replay reproduces the same semantic decision path as a live run.
-    # (Previously gated off for replay/work-dir, which made the same
-    # policy/scenario produce different answers depending on mode.)
-    _SMART_DENIAL_DUAL_CHECK = True
+    # Smart denial dual-check (consume-bundle + live only): if primary is
+    # SAT, re-verify ¬conclusion; FAIL only when the negation is entailed.
+    # Never map plain "not entailed" → no.
+    _SMART_DENIAL_DUAL_CHECK = bool(consume_bundle) or (
+        work_dir is None and replay_dir is None and bundle_action is None
+    )
 
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
