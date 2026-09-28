@@ -342,6 +342,98 @@ def relation_expr(
     return implies(ant, cons)
 
 
+def _bare_ref_symbol_id(expr: dict | None) -> str | None:
+    """symbol_id if expr is exactly {"op": "ref", "symbol_id": ...}, else None."""
+    if isinstance(expr, dict) and expr.get("op") == "ref" and expr.get("symbol_id"):
+        return str(expr["symbol_id"])
+    return None
+
+
+def _negated_ref_symbol_id(expr: dict | None) -> str | None:
+    """symbol_id if expr is exactly {"op": "not", "arg": {"op": "ref", ...}}, else None."""
+    if isinstance(expr, dict) and expr.get("op") == "not":
+        return _bare_ref_symbol_id(expr.get("arg"))
+    return None
+
+
+def detect_ambiguous_same_outcome_sufficiency(rules: list[dict]) -> list[dict]:
+    """Deterministic, structural check: 2+ DISTINCT sufficiency (non-necessity)
+    rules asserting the SAME bare outcome symbol from DIFFERENT single-symbol
+    conditions. Called by both composers just before they return, over the
+    final compiled `rules` list -- composer-agnostic.
+
+    Why this exists (not just a prompt-compliance question): this shape is
+    UNAVOIDABLY ambiguous from the compiled rules alone. It is the CORRECT
+    encoding of a genuine source disjunction ("A or B grants X" -- see
+    services.py's Boolean-combinations guidance, option 2 for
+    OR+enables/obligation). It is ALSO EXACTLY what an incorrectly
+    fragmented conjunction looks like once compiled ("A and B jointly
+    grant X", mis-encoded as two independent atoms instead of one
+    compound-condition atom -- option 2 misapplied to AND+enables/
+    obligation, the case fixed in services.py's prompt this session).
+    Nothing in the compiled Rule/Expr tree distinguishes the two cases:
+    (A implies X) and (B implies X) together are model-theoretically
+    identical to (A or B) implies X whether the source meant OR or a
+    mis-encoded AND -- the natural-language distinction is lost once
+    compiled. That loss can be caught two other ways: by getting the
+    extraction right in the first place (the prompt fix), or, at
+    verification time, if a companion NECESSARY rule for one of the
+    fragmented conditions also exists (see
+    discharge_necessary_guards_with_scenario in bench/arc_bench.py, which
+    independently re-derives that guard and fails if the scenario alone
+    can't establish it). Neither applies when the extraction fragmented
+    the AND *and* never separately extracted either condition as
+    `necessary` -- this structural check is the only signal that survives
+    for that case, which is why it is reported here unconditionally rather
+    than left entirely to prompt compliance or the necessity cross-check.
+
+    Non-blocking: `blocking=False`. This must not force an abstain merely
+    for correctly encoding a genuine disjunction, which is common and
+    valid -- it is a review flag, not a verdict.
+    """
+    by_outcome: dict[str, list[tuple[str, str]]] = {}
+    for rule in rules:
+        assertion = rule.get("assertion") or {}
+        if not isinstance(assertion, dict) or assertion.get("op") != "implies":
+            continue
+        ant, cons = assertion.get("antecedent"), assertion.get("consequent")
+        # Necessity-shaped (implies(not(X), not(Y))) is a different check
+        # (see collect_necessary_guards_for_conclusion); skip it here.
+        if _negated_ref_symbol_id(ant) and _negated_ref_symbol_id(cons):
+            continue
+        outcome_sid = _bare_ref_symbol_id(cons)
+        if not outcome_sid:
+            continue  # compound/negated outcome -- not a plain sufficiency grant
+        cond_sid = _bare_ref_symbol_id(ant) or _negated_ref_symbol_id(ant)
+        if not cond_sid:
+            continue  # compound condition (already one atom) -- no fragmentation risk
+        by_outcome.setdefault(outcome_sid, []).append((str(rule.get("rule_id") or ""), cond_sid))
+
+    flagged: list[dict] = []
+    for outcome_sid, entries in by_outcome.items():
+        distinct_conds = sorted({cond for _, cond in entries})
+        if len(distinct_conds) < 2:
+            continue
+        rule_ids = sorted({rid for rid, _ in entries if rid})
+        flagged.append({
+            "ambiguity_id": f"ambiguous-sufficiency-{outcome_sid}",
+            "message": (
+                f"{len(distinct_conds)} independent conditions "
+                f"({', '.join(distinct_conds)}) each separately grant "
+                f"'{outcome_sid}' (rules {', '.join(rule_ids)}). Correct IF "
+                "the source states these as alternatives (\"A or B\"). If the "
+                "source instead requires them JOINTLY (\"A and B\"), this is "
+                "a fragmentation bug -- as compiled, ANY ONE of these "
+                "conditions alone currently grants the outcome. Re-check "
+                "against the source text; if joint, encode as ONE atom with "
+                "a compound condition instead."
+            ),
+            "blocking": False,
+            "provenance": [],
+        })
+    return flagged
+
+
 # ---------------------------------------------------------------------------
 # Declaration builders
 # ---------------------------------------------------------------------------
@@ -1513,7 +1605,7 @@ def compose_envelope_from_trees(
         "span_ids": [span_id],
         "declarations": live_decls,
         "rules": rules,
-        "ambiguities": [],
+        "ambiguities": detect_ambiguous_same_outcome_sufficiency(rules),
         "unsupported_fragments": clean_uf,
     }
 
@@ -1755,6 +1847,6 @@ def compose_envelope_from_atoms(
         "span_ids": [span_id],
         "declarations": live_decls,
         "rules": rules,
-        "ambiguities": [],
+        "ambiguities": detect_ambiguous_same_outcome_sufficiency(rules),
         "unsupported_fragments": clean_uf,
     }

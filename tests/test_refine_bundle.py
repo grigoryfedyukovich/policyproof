@@ -280,3 +280,218 @@ def test_refine_bundle_and_consume_bundle_same_dir_is_one_action(arc, tmp_path) 
     action, resolved_dir = arc._resolve_frontier_bundle_args(args)
     assert action == "consume"
     assert resolved_dir == Path(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Stage 2 (--apply-refine): sequential rules-first, then scenario/question
+# ---------------------------------------------------------------------------
+
+
+def _seed_advanced_bundle_dir(arc, tmp_path: Path) -> dict:
+    """Build a REAL bundle directory via emit_formalize_bundle +
+    advance_frontier_bundle (both deterministic, no LLM calls), then
+    manually fill formalize_car.json/scenario.json/question.json so it's
+    consume-ready. Returns everything a test might need to drive it further.
+    """
+    from app.documents.normalization import normalize_document
+
+    bundle_dir = tmp_path / "bundle"
+    evidence_text = "A UK resident may vote in local elections."
+    item_id = "test-item-1"
+    proposal_id = "prop-1"
+    document_url = "https://example.org/voting"
+
+    arc.emit_formalize_bundle(
+        bundle_dir, item_id=item_id, document_title="Voting Rules",
+        document_url=document_url, evidence_text=evidence_text,
+        formalize_mode="car_monolithic", proposal_id=proposal_id,
+    )
+    atoms_payload = {"atoms": [{
+        "condition": {"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None},
+        "action": {"label": "vote in local elections", "modality": "may", "symbol_id": None, "group": None},
+        "relation": "enables", "unsupported": None,
+    }]}
+    (bundle_dir / "formalize_car.json").write_text(json.dumps(atoms_payload), encoding="utf-8")
+
+    norm_doc = normalize_document(evidence_text, source_name=document_url)
+    span_id = norm_doc.spans[0].span_id
+    scenario_text = "Alice is a UK resident."
+    question_text = "May Alice vote in local elections?"
+    arc.advance_frontier_bundle(
+        bundle_dir, item_id=item_id, formalize_mode="car_monolithic",
+        scenario_text=scenario_text, question_text=question_text,
+        proposal_id=proposal_id, document_id=norm_doc.document_id,
+        span_id=span_id, norm_doc=norm_doc,
+    )
+    manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+    policy_hash = manifest["policy_semantic_hash"]
+
+    scenario_json = {
+        "schema_version": "0.1", "translator_id": "arc_bench_t0",
+        "policy_model_id": "monolithic", "policy_semantic_hash": policy_hash,
+        "premise": {"op": "ref", "symbol_id": "is_a_uk_resident"},
+        "group_instantiations": [], "ambiguities": [], "unsupported_fragments": [],
+    }
+    question_json = {
+        "schema_version": "0.1", "translator_id": "arc_bench_t0",
+        "policy_model_id": "monolithic", "policy_semantic_hash": policy_hash,
+        "question_kind": "YES_NO_PERMISSION", "matched": True,
+        "conclusion": {"op": "ref", "symbol_id": "may_vote_in_local_elections"},
+        "ambiguities": [], "unsupported_fragments": [],
+    }
+    (bundle_dir / "scenario.json").write_text(json.dumps(scenario_json), encoding="utf-8")
+    (bundle_dir / "question.json").write_text(json.dumps(question_json), encoding="utf-8")
+
+    return {
+        "bundle_dir": bundle_dir,
+        "atoms_payload": atoms_payload,
+        "item_id": item_id,
+        "proposal_id": proposal_id,
+        "norm_doc": norm_doc,
+        "span_id": span_id,
+        "scenario_text": scenario_text,
+        "question_text": question_text,
+    }
+
+
+def _seed_refine_car_pack(arc, ctx: dict, *, targets: list[dict]) -> None:
+    arc.write_refine_bundle(
+        ctx["bundle_dir"],
+        existing_atoms_payload=ctx["atoms_payload"],
+        targets=targets,
+        proposal_id=ctx["proposal_id"],
+    )
+
+
+def _run_apply_refine(arc, ctx: dict) -> dict:
+    return arc.apply_refine_bundle(
+        ctx["bundle_dir"],
+        item_id=ctx["item_id"],
+        formalize_mode="car_monolithic",
+        scenario_text=ctx["scenario_text"],
+        question_text=ctx["question_text"],
+        proposal_id=ctx["proposal_id"],
+        document_id=ctx["norm_doc"].document_id,
+        span_id=ctx["span_id"],
+        norm_doc=ctx["norm_doc"],
+    )
+
+
+def test_apply_refine_flag_resolves_to_its_own_action(arc, tmp_path) -> None:
+    import argparse
+
+    args = argparse.Namespace(
+        emit_bundle=None, emit_phase=None, bundle_dir=None,
+        advance_bundle=None, consume_bundle=None, refine_bundle=None,
+        apply_refine=str(tmp_path),
+    )
+    action, resolved_dir = arc._resolve_frontier_bundle_args(args)
+    assert action == "apply_refine"
+    assert resolved_dir == Path(tmp_path)
+
+
+def test_split_phase_prompt_file_roundtrips_system_prompt_and_payload(arc, tmp_path) -> None:
+    bundle_dir = tmp_path / "bundle"
+    bundle_dir.mkdir()
+    arc._write_isolated_phase_pack(
+        bundle_dir,
+        phase="scenario",
+        system_prompt="SYSTEM PROMPT TEXT HERE",
+        user_payload={"scenario": "Alice is a UK resident.", "translator_id": "arc_bench_t0"},
+    )
+    system_prompt, payload = arc._split_phase_prompt_file(bundle_dir, "scenario")
+    assert system_prompt == "SYSTEM PROMPT TEXT HERE"
+    assert payload["scenario"] == "Alice is a UK resident."
+
+
+def test_refine_addendum_names_the_stage_and_phase(arc) -> None:
+    scenario_addendum = arc.build_refine_addendum("scenario")
+    assert "Stage 2 of refine mode" in scenario_addendum
+    assert "existing_scenario" in scenario_addendum
+    assert "refine_scenario.json" in scenario_addendum
+    question_addendum = arc.build_refine_addendum("question")
+    assert "existing_question" in question_addendum
+    assert "refine_question.json" in question_addendum
+    assert "wrong outcome symbol" in question_addendum
+
+
+def test_apply_refine_bundle_rules_unchanged_writes_stage_2(arc, tmp_path) -> None:
+    """Part 2 of the workflow: if refine_car.json is identical to
+    formalize_car.json, the rules were not the fix -- Stage 2 (symmetric
+    refine_scenario / refine_question prompts) is written instead, and
+    formalize_car.json / scenario.json / question.json are left untouched.
+    """
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    _seed_refine_car_pack(arc, ctx, targets=[{"rule_id": "r-001", "reason": "test reason"}])
+    (ctx["bundle_dir"] / "refine_car.json").write_text(
+        json.dumps(ctx["atoms_payload"]), encoding="utf-8"
+    )
+    fc_before = (ctx["bundle_dir"] / "formalize_car.json").read_text(encoding="utf-8")
+    scenario_before = (ctx["bundle_dir"] / "scenario.json").read_text(encoding="utf-8")
+
+    result = _run_apply_refine(arc, ctx)
+
+    assert result["stage"] == "scenario_question"
+    assert (ctx["bundle_dir"] / "refine_scenario.prompt.txt").exists()
+    assert (ctx["bundle_dir"] / "refine_question.prompt.txt").exists()
+    # formalize_car.json / scenario.json must be untouched.
+    assert (ctx["bundle_dir"] / "formalize_car.json").read_text(encoding="utf-8") == fc_before
+    assert (ctx["bundle_dir"] / "scenario.json").read_text(encoding="utf-8") == scenario_before
+    assert not (ctx["bundle_dir"] / "formalize_car.prev.json").exists()
+
+    # The diagnostic must have propagated through to the Stage 2 prompt.
+    _, scenario_refine_payload = arc._split_phase_prompt_file(ctx["bundle_dir"], "refine_scenario")
+    assert scenario_refine_payload["refine_targets"] == [{"rule_id": "r-001", "reason": "test reason"}]
+    assert "existing_scenario" in scenario_refine_payload
+
+
+def test_apply_refine_bundle_rules_changed_resets_scenario_question(arc, tmp_path) -> None:
+    """Part 1+3 of the workflow: if refine_car.json differs from
+    formalize_car.json, the rules WERE the fix -- apply them (with a
+    backup), and unconditionally reset + regenerate scenario/question so
+    they must be refilled against the (possibly new) vocabulary.
+    """
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    _seed_refine_car_pack(arc, ctx, targets=[{"rule_id": "r-001", "reason": "test reason"}])
+    new_atoms_payload = {"atoms": [{
+        "condition": {"label": "is a UK resident aged 18 or over", "polarity": "positive", "symbol_id": None, "group": None},
+        "action": {"label": "vote in local elections", "modality": "may", "symbol_id": None, "group": None},
+        "relation": "enables", "unsupported": None,
+    }]}
+    (ctx["bundle_dir"] / "refine_car.json").write_text(json.dumps(new_atoms_payload), encoding="utf-8")
+
+    result = _run_apply_refine(arc, ctx)
+
+    assert result["stage"] == "rules_changed"
+    fc_after = json.loads((ctx["bundle_dir"] / "formalize_car.json").read_text(encoding="utf-8"))
+    assert fc_after["atoms"][0]["condition"]["label"] == "is a UK resident aged 18 or over"
+    backup = json.loads((ctx["bundle_dir"] / "formalize_car.prev.json").read_text(encoding="utf-8"))
+    assert backup["atoms"][0]["condition"]["label"] == "is a UK resident"
+    # scenario/question must be reset to placeholders, unconditionally.
+    scenario_after = arc._read_json_maybe_fenced(ctx["bundle_dir"] / "scenario.json")
+    question_after = arc._read_json_maybe_fenced(ctx["bundle_dir"] / "question.json")
+    assert scenario_after.get("_fill_me") is True
+    assert question_after.get("_fill_me") is True
+    # Fresh prompts must exist (re-advanced against the new module).
+    assert (ctx["bundle_dir"] / "scenario.prompt.txt").exists()
+    assert (ctx["bundle_dir"] / "question.prompt.txt").exists()
+
+
+def test_apply_refine_bundle_requires_refine_car_filled(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    with pytest.raises(arc.BenchConfigError):
+        _run_apply_refine(arc, ctx)
+
+
+@pytest.mark.parametrize("phase", ["scenario", "question"])
+def test_refine_addendum_is_fully_formatted_and_schema_safe(arc, phase) -> None:
+    """The scenario/question envelopes are extra="forbid": the addendum must
+    not instruct the model to add fields (e.g. a note), and every {phase}
+    placeholder must be formatted, so refine_<phase>.json stays a drop-in
+    replacement for <phase>.json.
+    """
+    text = arc.build_refine_addendum(phase)
+    assert "{phase}" not in text
+    assert "refine_note" not in text
+    assert f"refine_{phase}.json" in text
+    assert "UNCHANGED, byte-for-byte" in text

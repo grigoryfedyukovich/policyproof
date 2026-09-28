@@ -2094,7 +2094,7 @@ def _require_car_monolithic(mode: str, flag: str) -> None:
 def _resolve_frontier_bundle_args(
     args: argparse.Namespace,
 ) -> tuple[str | None, Path | None]:
-    """Map CLI flags onto exactly one of emit / advance / consume.
+    """Map CLI flags onto exactly one of emit / advance / consume / apply_refine.
 
     Canonical shape:
       --emit-phase formalize_car --bundle-dir DIR
@@ -2104,6 +2104,8 @@ def _resolve_frontier_bundle_args(
                              writes a refine_car pack afterward if the run
                              found a suspect rule or a necessary-guard
                              discharge failure -- see maybe_write_refine_bundle)
+      --apply-refine DIR    (a distinct action: applies a filled
+                             refine_car.json -- see apply_refine_bundle)
     ``--emit-bundle DIR`` is an alias for emit-phase formalize_car.
     """
     emit_bundle = getattr(args, "emit_bundle", None)
@@ -2112,6 +2114,7 @@ def _resolve_frontier_bundle_args(
     advance_bundle = getattr(args, "advance_bundle", None)
     consume_bundle = getattr(args, "consume_bundle", None)
     refine_bundle = getattr(args, "refine_bundle", None)
+    apply_refine = getattr(args, "apply_refine", None)
 
     actions: list[tuple[str, Path]] = []
     if emit_bundle:
@@ -2135,6 +2138,8 @@ def _resolve_frontier_bundle_args(
         actions.append(("consume", Path(consume_bundle)))
     if refine_bundle:
         actions.append(("consume", Path(refine_bundle)))
+    if apply_refine:
+        actions.append(("apply_refine", Path(apply_refine)))
 
     if len(actions) > 1:
         labels = [a[0] for a in actions]
@@ -2147,7 +2152,7 @@ def _resolve_frontier_bundle_args(
             return "consume", actions[0][1]
         raise BenchConfigError(
             "ERROR: use only one of --emit-bundle / --emit-phase, "
-            "--advance-bundle, --consume-bundle, --refine-bundle"
+            "--advance-bundle, --consume-bundle, --refine-bundle, --apply-refine"
         )
     if not actions:
         return None, None
@@ -5251,6 +5256,274 @@ def maybe_write_refine_bundle(
     print(f"  Refine zip:      {pack['zip']}")
     print("  Fill:            refine_car.json (existing atoms + flagged rules in the prompt)")
     return pack
+
+
+# ── Stage 2 of refine mode: scenario/question (--apply-refine) ─────────────
+#
+# maybe_write_refine_bundle above is Stage 1: it always writes refine_car
+# first (never scenario/question directly), because the rules are checked
+# first. --apply-refine DIR is run once refine_car.json has been filled,
+# and implements the branch:
+#   - rules were actually revised  -> apply them, and UNCONDITIONALLY reset
+#     + regenerate scenario/question (vocabulary may have shifted even if
+#     the fills looked fine before)
+#   - rules were NOT revised       -> the issue must be elsewhere; write
+#     symmetric refine_scenario / refine_question prompts instead, reusing
+#     the SAME refine_targets diagnostic Stage 1 used.
+
+
+def _split_phase_prompt_file(bundle_dir: Path, phase: str) -> tuple[str, dict[str, Any]]:
+    """Recover (system_prompt, user_payload) from an already-written
+    {phase}.prompt.txt.
+
+    Exactly inverts _write_isolated_phase_pack's construction:
+        file_text = header + "="*72 + "\n\n" + combined + "\n"
+        combined  = f"{system_prompt}\n\nINPUT:\n{json.dumps(user_payload)}"
+    (see _combined_live_message). Used to (a) recover the original
+    refine_targets from refine_car.prompt.txt, and (b) recover the
+    original scenario/question system prompt to build on for Stage 2,
+    without needing either persisted anywhere else.
+    """
+    path = Path(bundle_dir) / f"{phase}.prompt.txt"
+    if not path.exists():
+        raise BenchConfigError(f"ERROR: {path} not found.")
+    text = path.read_text(encoding="utf-8")
+    header_sep = "=" * 72 + "\n\n"
+    sep_idx = text.find(header_sep)
+    combined = text[sep_idx + len(header_sep):] if sep_idx != -1 else text
+    combined = combined.rstrip("\n")
+    marker = "\n\nINPUT:\n"
+    idx = combined.rfind(marker)
+    if idx == -1:
+        raise BenchConfigError(
+            f"ERROR: {path} does not contain the expected INPUT marker "
+            "(was it hand-edited?)."
+        )
+    system_prompt = combined[:idx]
+    try:
+        payload = json.loads(combined[idx + len(marker):])
+    except json.JSONDecodeError as exc:
+        raise BenchConfigError(f"ERROR: could not parse INPUT JSON in {path}: {exc}") from exc
+    return system_prompt, payload
+
+
+def build_refine_addendum(phase: str) -> str:
+    """Appended to the ORIGINAL {phase}.prompt.txt (scenario or question) to
+    turn it into a Stage 2 refine prompt.
+
+    Reuses the exact original phase prompt as the base — recovered fresh
+    via _split_phase_prompt_file — rather than re-deriving its schema,
+    since the exact required shape (has_groups True/False; the full
+    permission-vs-ban / speech-act rules for question) depends on which
+    prompt variant this particular bundle actually used. Reading it back
+    guarantees the refine response has to satisfy the SAME contract the
+    original fill did.
+
+    Reached ONLY when Stage 1 (refine_car, via apply_refine_bundle)
+    determined the rules were NOT the problem — i.e. refine_car.json's
+    atoms were identical to formalize_car.json's. That is the specific
+    claim this addendum tells the model: a rules-side fix was already
+    ruled out, so it should seriously consider revising {phase}.
+    """
+    if phase == "scenario":
+        phase_specific = (
+            "     - A fact stated in the scenario text was not asserted at "
+            "all, was asserted with the wrong polarity, or an outcome/"
+            "action symbol was wrongly asserted as a bare fact (only facts "
+            "explicitly stated may be asserted).\n"
+        )
+    else:
+        phase_specific = (
+            "     - The wrong outcome symbol was selected as the "
+            "conclusion, `matched` was set incorrectly, or the polarity/"
+            "speech-act was inverted (e.g. proving must_X answered a "
+            "question about may_X).\n"
+        )
+    return (
+        f"\n\n{'=' * 72}\n\n"
+        f"ADDENDUM — refine {phase} (Stage 2 of refine mode; read this after "
+        "the instructions above, which still define the required output "
+        "shape in full)\n\n"
+        "Independent SAT/SMT verification of a downstream claim over this "
+        "policy found the problem(s) given below as INPUT.refine_targets "
+        "(a list of {rule_id, reason}). A prior attempt to fix this by "
+        "revising the RULES (formalize_car) found the rules were NOT at "
+        f"fault — the atoms were returned unchanged — so this problem may "
+        f"instead stem from how {phase} was translated.\n\n"
+        f"You are additionally given INPUT.existing_{phase} — the {phase} "
+        "content previously submitted, in the exact shape the instructions "
+        "above define.\n\n"
+        "Your task:\n"
+        f"  1. Re-read each refine_targets reason and ask: could this stem "
+        f"from how {phase} was translated? In particular:\n"
+        f"{phase_specific}"
+        f"  2. If yes for at least one target: revise ONLY what's needed to "
+        f"fix it, following the instructions above exactly, and return the "
+        f"FULL corrected {phase} content (not a diff).\n"
+        f"  3. If no — the {phase} translation looks correct by the rules "
+        f"above and the issue must lie elsewhere — return "
+        f"INPUT.existing_{phase} UNCHANGED, byte-for-byte. Do NOT add any "
+        f"field that the {phase} schema above does not define: the schema "
+        f"rejects unknown fields, and refine_{phase}.json must remain usable "
+        f"as a drop-in replacement for {phase}.json.\n"
+        f"  4. Write JSON only into refine_{phase}.json — no markdown "
+        "fences, no commentary outside the JSON object.\n"
+    )
+
+
+def write_refine_bundle_for_phase(
+    bundle_dir: Path,
+    *,
+    phase: str,
+    targets: list[dict[str, str]],
+    proposal_id: str,
+) -> dict[str, Any]:
+    """Write refine_{phase}.prompt.txt + placeholder + isolated zip for
+    Stage 2 of refine mode. `phase` is "scenario" or "question".
+    """
+    if phase not in ("scenario", "question"):
+        raise BenchConfigError(f"ERROR: write_refine_bundle_for_phase: unknown phase {phase!r}")
+    bundle_dir = Path(bundle_dir)
+    existing_content_path = bundle_dir / f"{phase}.json"
+    if not _phase_filled(existing_content_path):
+        raise BenchConfigError(
+            f"ERROR: {existing_content_path} is missing or still a "
+            "placeholder — nothing to refine."
+        )
+    original_system_prompt, _original_payload = _split_phase_prompt_file(bundle_dir, phase)
+    existing_content = _read_json_maybe_fenced(existing_content_path)
+
+    system_prompt = original_system_prompt + build_refine_addendum(phase)
+    payload = {
+        "translator_id": "arc_bench_t0",
+        "proposal_id": proposal_id,
+        f"existing_{phase}": existing_content,
+        "refine_targets": targets,
+    }
+    manifest = _load_manifest(bundle_dir)
+    prev_phases = manifest.get("phases") or {}
+    refine_phase_name = f"refine_{phase}"
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase=refine_phase_name,
+        system_prompt=system_prompt,
+        user_payload=payload,
+        previous_prompt_sha256=(prev_phases.get(refine_phase_name) or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, refine_phase_name: pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+def apply_refine_bundle(
+    bundle_dir: Path,
+    *,
+    item_id: str,
+    formalize_mode: str,
+    scenario_text: str,
+    question_text: str,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    norm_doc: Any,
+) -> dict[str, Any]:
+    """Entry point for --apply-refine DIR: the sequential refine workflow.
+
+      1. Rules are checked first: does refine_car.json's atom list differ
+         from formalize_car.json's?
+      2a. Different (rules were revised): overwrite formalize_car.json
+          (backing up the previous version to formalize_car.prev.json),
+          then UNCONDITIONALLY reset scenario.json/question.json to
+          placeholders and re-run advance_frontier_bundle to recompose the
+          module and regenerate fresh scenario/question prompts — even if
+          the regenerated prompts would happen to hash identically to the
+          old ones. A rule revision can change the module's vocabulary
+          (symbol_ids, outcome_candidates, policy_vocabulary) in ways a
+          person filling refine_car.json may not realize, and a stale
+          scenario/question fill against the OLD vocabulary is never safe
+          to reuse regardless of whether this particular edit happened to
+          change the resulting prompt text.
+      2b. Identical (rules were NOT revised): the rules were not the
+          problem. Write refine_scenario.prompt.txt and
+          refine_question.prompt.txt (Stage 2, symmetric with refine_car),
+          carrying the SAME refine_targets diagnostic recovered from
+          refine_car.prompt.txt, so scenario and question can each be
+          independently reconsidered as the actual source of the problem.
+    """
+    bundle_dir = Path(bundle_dir)
+    fc_path = bundle_dir / "formalize_car.json"
+    refine_path = bundle_dir / "refine_car.json"
+    if not _phase_filled(refine_path):
+        raise BenchConfigError(
+            f"ERROR: {refine_path} is missing or still a placeholder. "
+            "Fill it from refine_car.prompt.txt first."
+        )
+    existing_raw = _read_json_maybe_fenced(fc_path)
+    existing_atoms = existing_raw.get("atoms") if isinstance(existing_raw, dict) else None
+    refined_raw = _read_json_maybe_fenced(refine_path)
+    refined_atoms = refined_raw.get("atoms") if isinstance(refined_raw, dict) else None
+    if refined_atoms is None:
+        raise BenchConfigError(f"ERROR: {refine_path} has no 'atoms' list.")
+
+    if refined_atoms == existing_atoms:
+        print(
+            "  Rules were NOT changed by refine_car.json (identical to "
+            "formalize_car.json's atoms)."
+        )
+        print("  Stage 2: writing symmetric refine_scenario / refine_question prompts.")
+        _, refine_car_input = _split_phase_prompt_file(bundle_dir, "refine_car")
+        targets = refine_car_input.get("refine_targets") or []
+        scenario_pack = write_refine_bundle_for_phase(
+            bundle_dir, phase="scenario", targets=targets, proposal_id=proposal_id,
+        )
+        question_pack = write_refine_bundle_for_phase(
+            bundle_dir, phase="question", targets=targets, proposal_id=proposal_id,
+        )
+        print(f"  Refine-scenario zip:  {scenario_pack['zip']}")
+        print(f"  Refine-question zip:  {question_pack['zip']}")
+        print("  Fill:                 refine_scenario.json, refine_question.json")
+        return {
+            "stage": "scenario_question",
+            "scenario_pack": scenario_pack,
+            "question_pack": question_pack,
+        }
+
+    print(
+        f"  Rules WERE changed by refine_car.json "
+        f"({len(existing_atoms or [])} -> {len(refined_atoms)} atom(s))."
+    )
+    backup_path = bundle_dir / "formalize_car.prev.json"
+    if backup_path.exists():
+        warn(f"Overwriting existing backup {backup_path.name} from a prior refine cycle.")
+    if fc_path.exists():
+        backup_path.write_text(fc_path.read_text(encoding="utf-8"), encoding="utf-8")
+    fc_path.write_text(
+        json.dumps({"atoms": refined_atoms}, ensure_ascii=False, indent=2), encoding="utf-8",
+    )
+
+    # Unconditionally reset BEFORE re-advancing: the staleness check inside
+    # _write_isolated_phase_pack only resets when the regenerated prompt
+    # happens to hash differently from before, which is not a strong
+    # enough guarantee here (see docstring above).
+    _write_phase_placeholder(bundle_dir / "scenario.json", force=True)
+    _write_phase_placeholder(bundle_dir / "question.json", force=True)
+
+    advance_frontier_bundle(
+        bundle_dir,
+        item_id=item_id,
+        formalize_mode=formalize_mode,
+        scenario_text=scenario_text,
+        question_text=question_text,
+        proposal_id=proposal_id,
+        document_id=document_id,
+        span_id=span_id,
+        norm_doc=norm_doc,
+    )
+    print("  Rules were refined — vocabulary may have changed.")
+    print("  scenario.json and question.json have been reset; refill them from")
+    print("  the newly-written scenario.prompt.txt / question.prompt.txt, then")
+    print(f"  re-run --consume-bundle {bundle_dir} (or --refine-bundle).")
+    return {"stage": "rules_changed", "backup": str(backup_path)}
 
 
 def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
@@ -9697,6 +9970,24 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--apply-refine",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Run once refine_car.json (from --refine-bundle) has been "
+            "filled. Rules are checked first: if the filled atoms differ "
+            "from formalize_car.json, applies them (backing up the "
+            "previous file to formalize_car.prev.json) and UNCONDITIONALLY "
+            "resets + regenerates scenario.json/question.json (vocabulary "
+            "may have changed) -- refill those, then re-run "
+            "--consume-bundle/--refine-bundle. If the atoms are identical "
+            "(rules were not the problem), instead writes symmetric "
+            "refine_scenario.prompt.txt + refine_question.prompt.txt "
+            "carrying the same diagnostic, so scenario/question can each "
+            "be reconsidered as the actual source of the problem."
+        ),
+    )
+    parser.add_argument(
         "--work-dir",
         default=None,
         help=(
@@ -9756,6 +10047,7 @@ def main() -> None:
     emit_bundle = bundle_dir if bundle_action == "emit" else None
     advance_bundle = bundle_dir if bundle_action == "advance" else None
     consume_bundle = bundle_dir if bundle_action == "consume" else None
+    apply_refine_bundle_arg = bundle_dir if bundle_action == "apply_refine" else None
     _REFINE_BUNDLE_MODE = bool(getattr(args, "refine_bundle", None))
     if work_dir is not None and replay_dir is not None:
         sys.exit("ERROR: use either --work-dir (staged emit/fill) or --replay-dir, not both")
@@ -9843,7 +10135,7 @@ def main() -> None:
     raw_client: Any = None
     model_label: str
     timeout_value: float
-    if work_dir is not None or emit_bundle or advance_bundle or consume_bundle:
+    if work_dir is not None or emit_bundle or advance_bundle or consume_bundle or apply_refine_bundle_arg:
         if emit_bundle:
             header("EMIT BUNDLE — wave 1: formalize_car only (no LLM call)")
             field("Emit dir", str(emit_bundle))
@@ -9853,6 +10145,9 @@ def main() -> None:
         elif consume_bundle:
             header("CONSUME BUNDLE — offline verify from isolated phase JSON")
             field("Bundle dir", str(consume_bundle))
+        elif apply_refine_bundle_arg:
+            header("APPLY REFINE — apply refine_car.json, or advance scenario/question refine")
+            field("Bundle dir", str(apply_refine_bundle_arg))
         else:
             header("STAGED WORK-DIR — no live LLM; emit prompts / load filled responses")
             field("Work dir", str(work_dir))
@@ -10013,6 +10308,27 @@ def main() -> None:
         ok(
             "Wave 2 done. Fill scenario.json and question.json in isolated "
             f"sessions, then --consume-bundle {advance_bundle}"
+        )
+        raise SystemExit(0)
+
+    if apply_refine_bundle_arg is not None:
+        proposal_id = str(uuid.uuid4())
+        try:
+            prev_man = _load_manifest(Path(apply_refine_bundle_arg))
+            if prev_man.get("proposal_id"):
+                proposal_id = str(prev_man["proposal_id"])
+        except BenchConfigError:
+            pass
+        apply_refine_bundle(
+            Path(apply_refine_bundle_arg),
+            item_id=args.item,
+            formalize_mode=args.formalize_mode,
+            scenario_text=item["scenario"],
+            question_text=item["question"],
+            proposal_id=proposal_id,
+            document_id=norm_doc.document_id,
+            span_id=span_id,
+            norm_doc=norm_doc,
         )
         raise SystemExit(0)
 
@@ -10188,6 +10504,10 @@ def main() -> None:
                 f"pinned rather than left to the scenario"
             )
         warn(f"[UNCONDITIONAL_OVERRIDE] {override['symbol_id']}: {detail}")
+
+    for ambiguity in getattr(envelope_out, "ambiguities", ()) or ():
+        marker = "blocking" if getattr(ambiguity, "blocking", True) else "review"
+        warn(f"[AMBIGUITY:{marker}] {ambiguity.ambiguity_id}: {ambiguity.message}")
 
     if module.declarations:
         subheader("Declarations")

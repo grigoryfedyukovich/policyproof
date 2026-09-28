@@ -11,6 +11,7 @@ from app.policy_builder.relation_rules import (
     compose_envelope_from_trees,
     default_action_id,
     default_condition_id,
+    detect_ambiguous_same_outcome_sufficiency,
     find_unconditional_overrides,
     implies,
     known_labels_from_declarations,
@@ -2149,4 +2150,139 @@ def test_quantified_categorical_condition_only_is_recorded_not_silently_dropped(
     reason = env["unsupported_fragments"][0]["reason"]
     assert "extracted only a condition" in reason
     assert "no action" in reason
+    PolicyUnitEnvelope(**env)
+
+
+# ---------------------------------------------------------------------------
+# detect_ambiguous_same_outcome_sufficiency -- structural safety net for the
+# AND-fragmented-into-OR risk (see services.py's Boolean-combinations fix
+# and docs/rule_encoding_semantics.md). Composer-agnostic: exercised here
+# directly against rule dicts, and via both composers below.
+# ---------------------------------------------------------------------------
+
+
+def _sufficiency_rule(rule_id: str, cond_sid: str, outcome_sid: str, negate_cond: bool = False) -> dict:
+    antecedent = not_ref(cond_sid) if negate_cond else ref(cond_sid)
+    return {
+        "rule_id": rule_id,
+        "name": rule_id,
+        "guard": {"op": "bool", "bool_value": True},
+        "assertion": implies(antecedent, ref(outcome_sid)),
+    }
+
+
+def _necessity_rule(rule_id: str, guard_sid: str, outcome_sid: str) -> dict:
+    return {
+        "rule_id": rule_id,
+        "name": rule_id,
+        "guard": {"op": "bool", "bool_value": True},
+        "assertion": necessity_implies(ref(guard_sid), ref(outcome_sid)),
+    }
+
+
+def test_detect_ambiguous_sufficiency_flags_two_distinct_conditions_same_outcome() -> None:
+    rules = [
+        _sufficiency_rule("r1", "is_a_veteran", "may_receive_grant"),
+        _sufficiency_rule("r2", "is_over_65", "may_receive_grant"),
+    ]
+    flagged = detect_ambiguous_same_outcome_sufficiency(rules)
+    assert len(flagged) == 1
+    entry = flagged[0]
+    assert entry["blocking"] is False
+    assert "is_a_veteran" in entry["message"]
+    assert "is_over_65" in entry["message"]
+    assert "may_receive_grant" in entry["ambiguity_id"]
+
+
+def test_detect_ambiguous_sufficiency_silent_for_single_rule() -> None:
+    rules = [_sufficiency_rule("r1", "is_a_veteran", "may_receive_grant")]
+    assert detect_ambiguous_same_outcome_sufficiency(rules) == []
+
+
+def test_detect_ambiguous_sufficiency_silent_for_compound_condition() -> None:
+    """A single atom's compound condition compiles to ONE rule referencing
+    ONE (opaque, compound) condition symbol -- no fragmentation risk, and
+    this function must not flag it.
+    """
+    rules = [_sufficiency_rule("r1", "is_a_veteran_and_is_over_65", "may_receive_grant")]
+    assert detect_ambiguous_same_outcome_sufficiency(rules) == []
+
+
+def test_detect_ambiguous_sufficiency_ignores_necessity_shaped_rules() -> None:
+    """Necessity rules (implies(not(X), not(Y))) are a different, unrelated
+    check (collect_necessary_guards_for_conclusion) and must never be
+    flagged here even though several can share an outcome by design (the
+    correct, conjunction-preserving way to split an AND requirement).
+    """
+    rules = [
+        _necessity_rule("r1", "is_21_or_over", "may_buy_the_beer"),
+        _necessity_rule("r2", "has_3_dollars", "may_buy_the_beer"),
+    ]
+    assert detect_ambiguous_same_outcome_sufficiency(rules) == []
+
+
+def test_detect_ambiguous_sufficiency_ignores_unrelated_outcomes() -> None:
+    rules = [
+        _sufficiency_rule("r1", "is_a_veteran", "may_receive_grant_a"),
+        _sufficiency_rule("r2", "is_over_65", "may_receive_grant_b"),
+    ]
+    assert detect_ambiguous_same_outcome_sufficiency(rules) == []
+
+
+def test_compose_envelope_from_atoms_surfaces_ambiguous_sufficiency() -> None:
+    """End-to-end through the real composer: the exact realistic bug shape
+    (an AND-conjunction misencoded via two independent 'enables' atoms) is
+    surfaced as a non-blocking ambiguity in the composed envelope.
+    """
+    atoms = [
+        _car_atom(
+            condition={"label": "is at least 21 years old", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "buy the beer", "modality": "may", "symbol_id": None, "group": None},
+            relation="necessary",
+        ),
+        _car_atom(
+            condition={"label": "has at least $3", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "buy the beer", "modality": "may", "symbol_id": None, "group": None},
+            relation="necessary",
+        ),
+        _car_atom(
+            condition={"label": "is at least 21 years old", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "buy the beer", "modality": "may", "symbol_id": None, "group": None},
+            relation="enables",
+        ),
+        _car_atom(
+            condition={"label": "has at least $3", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "buy the beer", "modality": "may", "symbol_id": None, "group": None},
+            relation="enables",
+        ),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert len(env["ambiguities"]) == 1
+    assert env["ambiguities"][0]["blocking"] is False
+    PolicyUnitEnvelope(**env)
+
+
+def test_compose_envelope_from_atoms_no_ambiguity_for_compound_label_option() -> None:
+    atoms = [
+        _car_atom(
+            condition={"label": "is at least 21 years old", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "buy the beer", "modality": "may", "symbol_id": None, "group": None},
+            relation="necessary",
+        ),
+        _car_atom(
+            condition={"label": "has at least $3", "polarity": "positive", "symbol_id": None, "group": None},
+            action={"label": "buy the beer", "modality": "may", "symbol_id": None, "group": None},
+            relation="necessary",
+        ),
+        _car_atom(
+            condition={
+                "label": "is at least 21 years old and has at least $3",
+                "polarity": "positive", "symbol_id": None, "group": None,
+            },
+            action={"label": "buy the beer", "modality": "may", "symbol_id": None, "group": None},
+            relation="enables",
+        ),
+    ]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
+    assert env["ambiguities"] == []
     PolicyUnitEnvelope(**env)

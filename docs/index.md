@@ -7,6 +7,11 @@
 3. [Bench spec](../bench/BENCH_SPEC.md) — one-item harness design and phase contracts
 4. [Bench tutorial](../bench/BENCH_TUTORIAL.md) — running live and replayed experiments
 
+## Specifications
+
+- [Rule encoding semantics](rule_encoding_semantics.md) — formal `Expr`/`Rule` → Z3 compilation, decision procedure, suspect-rule and guard-discharge definitions
+- [Refine mode](refine_mode.md) — `--refine-bundle` / `--apply-refine` state machine for rules, scenario, and question refinement
+
 ## Research context
 
 - [PolicyProof vs ARc](policyproof_vs_arc_analysis.md) — correspondence to the Automated Reasoning checks paper, scoped to the retained kernel and benchmark
