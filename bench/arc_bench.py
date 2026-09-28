@@ -8351,6 +8351,107 @@ def _verdict_from_primary_finding(
     return "DEFERRED", "33", "abstain"
 
 
+# ── Deontic exclusion axioms (audit finding #2) ────────────────────────────
+#
+# Phase 1 mints ``may_X``, ``must_X`` and ``must_not_X`` as three unrelated
+# Boolean symbols (relation_rules.default_action_id). Nothing in the solver
+# says "banned" excludes "permitted", so with
+#     A -> must_not_apply      B -> may_apply      scenario: A and B
+# Z3 happily derives may_apply (VALID -> "yes") while the same model also
+# derives the ban. These axioms add the missing background theory:
+#
+#     must_not_X -> not may_X        a prohibition excludes the permission
+#     must_not_X -> not must_X       no contradictory obligations
+#
+# They are deliberately EXCLUSION-ONLY: they remove models, they never
+# license a positive conclusion. In particular ``must_X -> may_X`` ("ought
+# implies may") is NOT added, because it would manufacture new "yes" answers.
+#
+# Effects on verdicts: a scenario that triggers both a ban and a permission
+# for the same action now yields IMPOSSIBLE_PREMISES (-> abstain) instead of a
+# confident VALID; and a triggered ban now makes ``may_X`` INVALID (-> "no")
+# where it used to be an unresolved SATISFIABLE_BUT_NOT_ENTAILED.
+#
+# IMPORTANT: verification-time only. These rules must never be added to the
+# module that infer_outcome_symbols / the semantic audit / the report see: they
+# use must_not_X as an antecedent, which would demote every ban from a "sink"
+# to an "input" and silently delete it from the outcome candidates.
+# Scope limit: pairs are matched on the EXACT stem after the modality prefix
+# (may_apply <-> must_not_apply). A ban of a differently-worded action
+# (must_not_apply_directly vs may_apply) is not linked.
+
+_DEONTIC_AXIOM_PREFIX = "deontic_axiom_"
+
+
+def _deontic_split(symbol_id: str) -> tuple[str, str] | None:
+    """('may'|'must'|'must_not', stem) for an id built by default_action_id."""
+    sid = str(symbol_id or "").lower()
+    # must_not_ first: it also starts with must_. Trailing underscore matters
+    # ("must_notify_x" is a must_ symbol, not a ban).
+    for prefix, kind in (("must_not_", "must_not"), ("must_", "must"), ("may_", "may")):
+        if sid.startswith(prefix):
+            stem = sid[len(prefix):]
+            return (kind, stem) if stem else None
+    return None
+
+
+def build_deontic_axiom_rules(module: Any, *, rule_cls: Any, expr_cls: Any) -> list[Any]:
+    """Exclusion axioms (see block comment above) for every exact-stem pair of
+    Bool-sorted deontic symbols DECLARED in ``module``. Pure; the classes are
+    injected (as in discharge_necessary_guards_with_scenario) so this is
+    testable without pydantic/Z3. Returns [] when nothing pairs up."""
+    by_stem: dict[str, dict[str, str]] = {}
+    for decl in getattr(module, "declarations", ()) or ():
+        sid = getattr(decl, "symbol_id", None)
+        if not sid:
+            continue  # EnumDecl / GroupDecl / AliasDecl
+        kind = getattr(getattr(decl, "sort", None), "kind", None)
+        if str(getattr(kind, "value", kind)) != "Bool":
+            continue
+        parts = _deontic_split(sid)
+        if parts is None:
+            continue
+        by_stem.setdefault(parts[1], {})[parts[0]] = sid
+
+    taken = {str(getattr(r, "rule_id", "")) for r in getattr(module, "rules", ()) or ()}
+    out: list[Any] = []
+
+    def _add(stem: str, suffix: str, name: str, ant: str, cons: str) -> None:
+        rid = f"{_DEONTIC_AXIOM_PREFIX}{stem}_{suffix}"
+        while rid in taken:
+            rid += "_"
+        taken.add(rid)
+        assertion = expr_cls.model_validate({
+            "op": "implies",
+            "antecedent": {"op": "ref", "symbol_id": ant},
+            "consequent": {"op": "not", "arg": {"op": "ref", "symbol_id": cons}},
+        })
+        out.append(rule_cls(rule_id=rid, name=name, assertion=assertion))
+
+    for stem in sorted(by_stem):
+        syms = by_stem[stem]
+        ban = syms.get("must_not")
+        if not ban:
+            continue
+        if "may" in syms:
+            _add(stem, "ban_excludes_may",
+                 f"[deontic axiom] {ban} excludes {syms['may']}", ban, syms["may"])
+        if "must" in syms:
+            _add(stem, "ban_excludes_must",
+                 f"[deontic axiom] {ban} excludes {syms['must']}", ban, syms["must"])
+    return out
+
+
+def with_deontic_axioms(module: Any, *, rule_cls: Any, expr_cls: Any) -> tuple[Any, list[str]]:
+    """(module + axioms, [axiom rule ids]); the ORIGINAL module object and []
+    when there is nothing to add."""
+    axioms = build_deontic_axiom_rules(module, rule_cls=rule_cls, expr_cls=expr_cls)
+    if not axioms:
+        return module, []
+    augmented = module.model_copy(update={"rules": (*module.rules, *axioms)})
+    return augmented, [a.rule_id for a in axioms]
+
+
 def _negate_expr_dict(expr: dict[str, Any]) -> dict[str, Any]:
     """Build ¬E for dual-check denial. Double-negation cancels."""
     if not isinstance(expr, dict):
@@ -10224,6 +10325,7 @@ def main() -> None:
             Expr,
             GroupDecl,
             GroupInstantiation,
+            Rule,
             SymbolDecl,
         )
         from app.dsl.renderer import render_expr, render_rule
@@ -10975,12 +11077,37 @@ def main() -> None:
             stem=args.item,
         )
 
+    # Verification-only module: the policy plus deontic exclusion axioms
+    # (may/must/must_not of the same action). `module` itself stays untouched
+    # for sink inference, the semantic audit and the report -- see the block
+    # comment above build_deontic_axiom_rules.
+    verify_module, deontic_axiom_ids = with_deontic_axioms(
+        module, rule_cls=Rule, expr_cls=Expr,
+    )
+    if deontic_axiom_ids:
+        field("Deontic axioms", f"{len(deontic_axiom_ids)} added for verification "
+              "(ban excludes permission/obligation of the same action)")
+
     result = verify_claim(
         claim=claim,
-        module=module,
+        module=verify_module,
         timeout_ms=args.solver_timeout_ms,
         smt_dump_session=smt_dump_session,
     )
+
+    if result.finding == Finding.IMPOSSIBLE_PREMISES:
+        axiom_hits = [
+            rid for rid in (getattr(result.evidence, "sufficient_rule_ids", ()) or ())
+            if str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
+        ]
+        if axiom_hits:
+            warn(
+                "The scenario triggers both a ban and a permission/obligation for "
+                f"the same action (via {', '.join(axiom_hits)}). The policy as "
+                "formalized contradicts itself on this scenario (typically a "
+                "general ban plus an exception encoded as a separate rule with no "
+                "priority). Abstaining rather than picking a side."
+            )
 
     field("  Claim",   claim.claim_id)
     field("Finding",  result.finding.value)
@@ -11000,7 +11127,7 @@ def main() -> None:
         if ev.suspect_rule_ids:
             print()
             warn("Possibly wrong rule encodings suggested by the SAT counterexample model:")
-            rules_by_id = {rule.rule_id: rule for rule in module.rules}
+            rules_by_id = {rule.rule_id: rule for rule in verify_module.rules}
             for rule_id in ev.suspect_rule_ids:
                 rule = rules_by_id.get(rule_id)
                 if rule is None:
@@ -11033,7 +11160,7 @@ def main() -> None:
         confirmatory_claim = claim.model_copy(update={"premise": stripped_premise})
         confirmatory_result = verify_claim(
             claim=confirmatory_claim,
-            module=module,
+            module=verify_module,
             timeout_ms=args.solver_timeout_ms,
             smt_dump_session=smt_dump_session,
         )
@@ -11233,7 +11360,7 @@ def main() -> None:
             dual_claim = claim.model_copy(update={"conclusion": neg_conclusion})
             dual_result = verify_claim(
                 claim=dual_claim,
-                module=module,
+                module=verify_module,
                 timeout_ms=args.solver_timeout_ms,
                 smt_dump_session=smt_dump_session,
             )
@@ -11276,7 +11403,7 @@ def main() -> None:
             guard_pairs = collect_necessary_guards_for_conclusion(module, conclusion_expr)
             necessary_guard_rule_ids = tuple(rid for _g, rid in guard_pairs if rid)
             guards_ok, guard_failures = discharge_necessary_guards_with_scenario(
-                module=module,
+                module=verify_module,
                 premise_expr=premise_expr,
                 conclusion_expr=conclusion_expr,
                 group_instantiations=group_instantiations,
@@ -11327,7 +11454,10 @@ def main() -> None:
             module=module,
             conclusion_expr=conclusion_expr,
             proposal_id=proposal_id,
-            suspect_rule_ids=result.evidence.suspect_rule_ids,
+            suspect_rule_ids=tuple(
+                rid for rid in result.evidence.suspect_rule_ids
+                if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
+            ),
             suspect_rule_reasons=dict(result.evidence.suspect_rule_reasons),
             necessary_guard_abstain=necessary_guard_abstain,
             guard_failures=guard_failures,
