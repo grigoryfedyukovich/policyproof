@@ -26,6 +26,16 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
 
 ## Unreleased
 
+- **Necessity detection:** compose tags necessity rules with a `nec-` rule_id prefix. Discharge accepts the double-negated shape always, and the direct `Y → X` shape only when tagged (`nec-`), preserving the untagged false-positive protection for ordinary sufficiency/obligation rules.
+
+- **Necessary-guard applicability:** discharge skips a necessity rule when the scenario proves it inapplicable (`Scenario ⊨ ¬guard` or `Scenario ⊨ exception`), avoiding unnecessary abstains from guarded/excepted rules. Unknown applicability stays conservative (still demands G).
+
+- **Necessary-guard / smart-denial soundness:**
+  - Guard-discharge exceptions are **fail-closed** (abstain) instead of silently preserving PASS/yes.
+  - Discharge also runs when smart denial establishes ¬C (closes the yes-only asymmetry).
+  - `_SMART_DENIAL_DUAL_CHECK` is always on so replay/work-dir matches live verification.
+  - Documented intentional shape-only recognition of `¬X → ¬Y` in `_necessity_components` (no direct `Y → X`).
+
 - **Deontic modality soundness (may/must/must_not):**
   - `symbol_id` is always aligned to the action's modality (`align_action_symbol_id`); explicit/custom IDs can no longer invert a prohibition into a permission.
   - `normalize_action_label_modality` always forces leading negation into `must_not` (including when stated modality is `may`), so `"not vote" + may` becomes `must_not_vote`, not `may_vote`.

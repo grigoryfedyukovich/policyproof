@@ -4908,20 +4908,17 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
 
 
 def _necessity_components(assertion: Any) -> tuple[Any, Any] | None:
-    """If `assertion` is exactly necessity_implies()'s output shape --
+    """If `assertion` is necessity_implies()'s output shape --
     implies(not(X), not(Y)) -- return (X, Y). Else None.
 
-    This is a *structural* detector, not a tag set at rule-creation time:
-    it never touches relation_rules.py, so it carries zero risk to any of
-    the composition logic validated earlier this session. The tradeoff is
-    a narrow, known false-match risk: a "prohibits" rule whose condition
-    happened to be phrased with negative polarity (e.g. "if you have NOT
-    paid tax, you may not claim") produces the exact same
-    implies(not(X), not(Y)) shape, even though "prohibits" doesn't license
-    the sufficiency direction the way "necessary" does. That's judged an
-    acceptable, narrow risk here specifically *because* the heuristic tier
-    this feeds is never silently merged into a plain PASS -- see
-    build_heuristic_sufficiency_rules and its call site in main().
+    Untagged direct form Y → X is intentionally *not* recognized here:
+    that shape is indistinguishable from ordinary sufficiency/obligation
+    (e.g. may_vote → must_be_recorded) and caused live false-positive
+    abstains. Pipeline-minted necessity rules use the double-negated
+    shape *and* a ``nec-`` rule_id prefix (see relation_rules).
+
+    Tagged direct form is handled by ``_necessity_components_for_rule``,
+    which may accept Y → X only when the rule_id carries that prefix.
     """
     if getattr(assertion, "op", None) is None or assertion.op.value != "implies":
         return None
@@ -4931,6 +4928,53 @@ def _necessity_components(assertion: Any) -> tuple[Any, Any] | None:
     if ant.op.value != "not" or cons.op.value != "not":
         return None
     return ant.arg, cons.arg
+
+
+_NECESSITY_RULE_ID_PREFIX = "nec-"
+
+
+def _is_necessity_rule_id(rule_id: str | None) -> bool:
+    return str(rule_id or "").startswith(_NECESSITY_RULE_ID_PREFIX)
+
+
+def _direct_necessity_components(assertion: Any) -> tuple[Any, Any] | None:
+    """Y → X with both sides bare refs → (X, Y) i.e. (guard, outcome).
+
+    Only safe when the rule is explicitly tagged as necessity (nec- id);
+    callers must gate on that before using this.
+    """
+    if getattr(assertion, "op", None) is None or assertion.op.value != "implies":
+        return None
+    ant, cons = assertion.antecedent, assertion.consequent
+    if ant is None or cons is None:
+        return None
+    if getattr(ant, "op", None) is None or getattr(cons, "op", None) is None:
+        return None
+    if ant.op.value != "ref" or cons.op.value != "ref":
+        return None
+    # C → G  encoded as implies(outcome, guard)? No: necessity as direct
+    # form is outcome → guard i.e. Y → X where Y is conclusion, X is guard.
+    # components return (guard, outcome) = (cons, ant)? 
+    # C → G means implies(C, G): ant=C (outcome), cons=G (guard).
+    # Return (guard, outcome) = (cons, ant).
+    return cons, ant
+
+
+def _necessity_components_for_rule(rule: Any) -> tuple[Any, Any] | None:
+    """Necessity (guard, outcome) from assertion shape and optional nec- tag.
+
+    1. Always accept implies(not(X), not(Y)) → (X, Y).
+    2. If rule_id starts with ``nec-``, also accept implies(ref(Y), ref(X))
+       as (X, Y) — tagged direct encoding only, never untagged.
+    """
+    assertion = getattr(rule, "assertion", None)
+    components = _necessity_components(assertion)
+    if components is not None:
+        return components
+    rid = str(getattr(rule, "rule_id", "") or "")
+    if _is_necessity_rule_id(rid):
+        return _direct_necessity_components(assertion)
+    return None
 
 
 def _expr_is_ref_to(expr: Any, symbol_ids: set[str]) -> bool:
@@ -4980,6 +5024,12 @@ def collect_necessary_guards_for_conclusion(
     rules, otherwise a partial enables rule can derive C and the necessity
     rules then "prove" unmet guards from C.
 
+    Rule.guard / rule.exceptions are not filtered here (no scenario yet).
+    ``discharge_necessary_guards_with_scenario`` skips a collected pair
+    when the scenario *proves* the necessity rule inapplicable
+    (scenario ⊨ ¬guard, or scenario ⊨ some exception). Unknown applicability
+    stays conservative: G is still demanded.
+
     Relies exclusively on `_necessity_components`'s narrow, unambiguous
     detection (the double-negated implies(not(X), not(Y)) shape that only
     ever comes out of necessity_implies()). An earlier draft of this
@@ -4999,7 +5049,7 @@ def collect_necessary_guards_for_conclusion(
     out: list[tuple[Any, str]] = []
     seen: set[str] = set()
     for rule in getattr(module, "rules", ()) or ():
-        components = _necessity_components(getattr(rule, "assertion", None))
+        components = _necessity_components_for_rule(rule)
         if components is None:
             continue
         guard_expr, outcome_expr = components
@@ -5010,8 +5060,92 @@ def collect_necessary_guards_for_conclusion(
         if key in seen:
             continue
         seen.add(key)
+        # Candidate carries the rule's own guard/exceptions for discharge
+        # applicability (scenario-relative); collection stays scenario-free.
         out.append((guard_expr, rid))
     return out
+
+
+def _rule_by_id(module: Any, rule_id: str) -> Any | None:
+    if not rule_id:
+        return None
+    for rule in getattr(module, "rules", ()) or ():
+        if str(getattr(rule, "rule_id", "") or "") == rule_id:
+            return rule
+    return None
+
+
+def _expr_is_trivial_true(expr: Any) -> bool:
+    op = getattr(expr, "op", None)
+    op_v = getattr(op, "value", op)
+    if op_v == "bool":
+        return bool(getattr(expr, "bool_value", False)) is True
+    return False
+
+
+def _necessity_rule_proven_inapplicable(
+    *,
+    rule: Any,
+    premise_expr: Any,
+    thin_module: Any,
+    group_instantiations: Any,
+    verify_claim_fn: Any,
+    finding_cls: Any,
+    claim_cls: Any,
+    expr_cls: Any,
+    timeout_ms: int,
+    smt_dump_session: Any,
+    claim_prefix: str,
+) -> bool:
+    """True when Scenario proves the necessity rule cannot fire.
+
+    A rule with guard H and exceptions E is inapplicable when
+    Scenario ⊨ ¬H, or Scenario ⊨ E_i for some exception. If applicability
+    is unknown, return False so discharge stays conservative (still demand G).
+    """
+    if rule is None:
+        return False
+
+    def _entailed(conclusion: Any, tag: str) -> bool:
+        try:
+            claim = claim_cls(
+                claim_id=f"{claim_prefix}-{tag}",
+                premise=premise_expr,
+                conclusion=conclusion,
+                source_text=f"necessity-rule applicability ({tag})",
+                group_instantiations=group_instantiations or (),
+            )
+            result = verify_claim_fn(
+                claim=claim,
+                module=thin_module,
+                timeout_ms=timeout_ms,
+                smt_dump_session=smt_dump_session,
+            )
+            return result.finding == finding_cls.VALID
+        except Exception:  # noqa: BLE001
+            return False
+
+    guard = getattr(rule, "guard", None)
+    if guard is not None and not _expr_is_trivial_true(guard):
+        # Scenario ⊨ ¬H  →  rule does not apply
+        neg_guard = None
+        try:
+            from app.dsl.ast import ExprOp as _EO
+            neg_guard = expr_cls(op=_EO.NOT, arg=guard)
+        except Exception:
+            try:
+                neg_guard = expr_cls.model_validate(
+                    {"op": "not", "arg": guard.model_dump()}
+                )
+            except Exception:
+                neg_guard = None
+        if neg_guard is not None and _entailed(neg_guard, "not-guard"):
+            return True
+
+    for i, exc in enumerate(getattr(rule, "exceptions", ()) or ()):
+        if exc is not None and _entailed(exc, f"exc-{i}"):
+            return True
+    return False
 
 
 def discharge_necessary_guards_with_scenario(
@@ -5059,6 +5193,24 @@ def discharge_necessary_guards_with_scenario(
     failed: list[str] = []
     for idx, (guard_expr, rid) in enumerate(pairs):
         label = _guard_label(guard_expr)
+        nec_rule = _rule_by_id(module, rid)
+        # Skip when scenario proves this necessity rule inapplicable
+        # (guard false or an exception holds). Avoids demanding G from a
+        # rule that cannot fire — pure conservatism reduction, not fail-open.
+        if _necessity_rule_proven_inapplicable(
+            rule=nec_rule,
+            premise_expr=premise_expr,
+            thin_module=thin_module,
+            group_instantiations=group_instantiations,
+            verify_claim_fn=verify_claim_fn,
+            finding_cls=finding_cls,
+            claim_cls=claim_cls,
+            expr_cls=expr_cls,
+            timeout_ms=timeout_ms,
+            smt_dump_session=smt_dump_session,
+            claim_prefix=f"c-guard-applicable-{idx + 1}",
+        ):
+            continue
         try:
             guard_claim = claim_cls(
                 claim_id=f"c-guard-{idx + 1}",
@@ -6126,7 +6278,7 @@ def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
 
     heuristic_rules: list[Any] = []
     for symbol_id, governing_rules in rules_by_symbol.items():
-        components = [_necessity_components(r.assertion) for r in governing_rules]
+        components = [_necessity_components_for_rule(r) for r in governing_rules]
         if any(c is None for c in components):
             # At least one governing rule is NOT necessity-shaped -- a
             # real signal of a different kind of information for this
@@ -10955,12 +11107,15 @@ def main() -> None:
     elif not replay_dir.is_dir():
         sys.exit(f"ERROR: --replay-dir {replay_dir} is not a directory")
 
-    # Smart denial dual-check (consume-bundle + live only): if primary is
-    # SAT, re-verify ¬conclusion; FAIL only when the negation is entailed.
-    # Never map plain "not entailed" → no.
-    _SMART_DENIAL_DUAL_CHECK = bool(consume_bundle) or (
-        work_dir is None and replay_dir is None and bundle_action is None
-    )
+    # Smart denial dual-check: if primary is SAT, re-verify ¬conclusion;
+    # FAIL only when the negation is entailed. Never map plain "not
+    # entailed" → no.
+    #
+    # Always on for live, consume-bundle, replay, and work-dir so offline
+    # replay reproduces the same semantic decision path as a live run.
+    # (Previously gated off for replay/work-dir, which made the same
+    # policy/scenario produce different answers depending on mode.)
+    _SMART_DENIAL_DUAL_CHECK = True
 
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
@@ -12041,21 +12196,42 @@ def main() -> None:
     necessary_guard_abstain = False
     guard_failures: list[str] = []
     necessary_guard_rule_ids: tuple[str, ...] = ()
+    # Discharge target: primary C when VALID, or dual ¬C when smart denial
+    # refuted. Both sides are soundness gates — only applying the gate to
+    # yes/PASS left no-side answers unprotected (#2 asymmetry).
+    _discharge_conclusion = None
     if (
         _SMART_DENIAL_DUAL_CHECK
-        and result.finding == Finding.VALID
         and not sink_load_bearing
         and question_matched
         and _audit_ok
         and not is_bool_true
     ):
+        if result.finding == Finding.VALID:
+            _discharge_conclusion = conclusion_expr
+        elif dual_check_refuted:
+            try:
+                _discharge_conclusion = Expr.model_validate(
+                    _negate_expr_dict(conclusion_expr.model_dump())
+                )
+            except Exception:  # noqa: BLE001
+                _discharge_conclusion = None
+                necessary_guard_abstain = True
+                guard_failures = ["dual ¬C reconstruction failed"]
+                warn(
+                    "Necessary-guard discharge: could not rebuild ¬C for "
+                    "dual-side gate; abstaining rather than FAIL/no."
+                )
+    if _discharge_conclusion is not None:
         try:
-            guard_pairs = collect_necessary_guards_for_conclusion(module, conclusion_expr)
+            guard_pairs = collect_necessary_guards_for_conclusion(
+                module, _discharge_conclusion
+            )
             necessary_guard_rule_ids = tuple(rid for _g, rid in guard_pairs if rid)
             guards_ok, guard_failures = discharge_necessary_guards_with_scenario(
                 module=verify_module,
                 premise_expr=premise_expr,
-                conclusion_expr=conclusion_expr,
+                conclusion_expr=_discharge_conclusion,
                 group_instantiations=group_instantiations,
                 verify_claim_fn=verify_claim,
                 finding_cls=Finding,
@@ -12066,11 +12242,12 @@ def main() -> None:
             )
             if not guards_ok:
                 necessary_guard_abstain = True
+                side = "¬C" if dual_check_refuted else "C"
                 warn(
-                    "Necessary-guard discharge failed — scenario does not "
-                    "establish required condition(s) without using C→G: "
+                    f"Necessary-guard discharge failed on {side} — scenario does not "
+                    "establish required condition(s) without using conclusion→G: "
                     + "; ".join(guard_failures)
-                    + ". Abstaining rather than PASS/yes."
+                    + ". Abstaining rather than a definitive answer."
                 )
                 field("Guard discharge", "FAIL: " + "; ".join(guard_failures))
             else:
@@ -12080,7 +12257,15 @@ def main() -> None:
                         f"OK ({len(guard_pairs)} necessary guard(s) entailed by scenario)",
                     )
         except Exception as guard_exc:  # noqa: BLE001
-            warn(f"Necessary-guard discharge skipped ({guard_exc})")
+            # Fail-closed: inability to run a soundness gate must not
+            # preserve PASS/yes or FAIL/no (#4).
+            necessary_guard_abstain = True
+            guard_failures = [f"discharge error: {guard_exc}"]
+            warn(
+                f"Necessary-guard discharge failed open-prevented ({guard_exc}); "
+                "abstaining rather than a definitive answer."
+            )
+            field("Guard discharge", f"ERROR → abstain ({guard_exc})")
 
     # Fragmented-conjunction sensitivity gate (see block comment above
     # find_fragmented_sufficiency_groups). Only ever downgrades a VALID.

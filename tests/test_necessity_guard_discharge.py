@@ -393,3 +393,291 @@ def test_shape2_regression_downstream_corollary_is_not_misdetected(arc) -> None:
         timeout_ms=5_000,
     )
     assert (guards_ok, guard_failures) == (True, [])
+
+
+# ---------------------------------------------------------------------------
+# Call-site soundness: fail-closed + dual-side (documented in arc_bench main)
+# ---------------------------------------------------------------------------
+
+
+def test_discharge_inner_exception_counts_as_guard_failure(arc) -> None:
+    """Per-guard verify errors are recorded as failures, not success."""
+    module = PolicyModule(
+        module_id="m",
+        declarations=(
+            SymbolDecl(symbol_id="a", name="a", sort=BOOL, description="a"),
+            SymbolDecl(symbol_id="b", name="b", sort=BOOL, description="b"),
+        ),
+        rules=(
+            Rule(
+                rule_id="nec",
+                name="b requires a",
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
+                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
+                ),
+            ),
+        ),
+    )
+
+    def boom(**kwargs):
+        raise RuntimeError("solver exploded")
+
+    ok, failures = arc.discharge_necessary_guards_with_scenario(
+        module=module,
+        premise_expr=Expr.ref("a"),
+        conclusion_expr=Expr.ref("b"),
+        group_instantiations=(),
+        verify_claim_fn=boom,
+        finding_cls=Finding,
+        claim_cls=Claim,
+        expr_cls=Expr,
+        timeout_ms=1000,
+    )
+    assert ok is False
+    assert failures and "error" in failures[0]
+
+
+def test_collect_necessary_guards_for_negated_conclusion(arc) -> None:
+    """Dual-side: necessity rules targeting ¬C / must_not sinks are collectable."""
+    # ¬G → ¬(¬ban) is not the shape we emit; necessity for a ban sink
+    # uses ¬G → ¬must_not_X? Actually necessity_implies emits ¬X→¬Y for
+    # "X necessary for Y". For conclusion must_not_X, components are
+    # (guard, must_not_X).
+    module = PolicyModule(
+        module_id="m",
+        declarations=(
+            SymbolDecl(symbol_id="has_age", name="age", sort=BOOL, description="a"),
+            SymbolDecl(
+                symbol_id="must_not_buy", name="must not buy", sort=BOOL, description="ban"
+            ),
+        ),
+        rules=(
+            Rule(
+                rule_id="nec",
+                name="ban requires age",
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("has_age")),
+                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("must_not_buy")),
+                ),
+            ),
+        ),
+    )
+    pairs = arc.collect_necessary_guards_for_conclusion(
+        module, Expr.ref("must_not_buy")
+    )
+    assert len(pairs) == 1
+    assert pairs[0][1] == "nec"
+
+
+def test_discharge_skips_necessity_rule_with_false_guard(arc) -> None:
+    """Inapplicable necessity (guard proven false) must not demand its G."""
+    # Rules: under H, b requires a. Scenario has ¬H and m, broken enables m→b.
+    # Without applicability check, discharge would demand a and abstain.
+    # With check, rule is inapplicable → discharge OK.
+    module = PolicyModule(
+        module_id="m",
+        declarations=(
+            SymbolDecl(symbol_id="a", name="age", sort=BOOL, description="a"),
+            SymbolDecl(symbol_id="b", name="buy", sort=BOOL, description="b"),
+            SymbolDecl(symbol_id="m", name="money", sort=BOOL, description="m"),
+            SymbolDecl(symbol_id="h", name="weekday", sort=BOOL, description="h"),
+        ),
+        rules=(
+            Rule(
+                rule_id="nec",
+                name="on weekdays buy requires age",
+                guard=Expr.ref("h"),
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
+                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
+                ),
+            ),
+            Rule(
+                rule_id="en",
+                name="money enables buy",
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr.ref("m"),
+                    consequent=Expr.ref("b"),
+                ),
+            ),
+        ),
+    )
+    # Scenario: money, not weekday (necessity rule inapplicable)
+    premise = Expr(
+        op=ExprOp.AND,
+        args=(
+            Expr.ref("m"),
+            Expr(op=ExprOp.NOT, arg=Expr.ref("h")),
+        ),
+    )
+    ok, failures = arc.discharge_necessary_guards_with_scenario(
+        module=module,
+        premise_expr=premise,
+        conclusion_expr=Expr.ref("b"),
+        group_instantiations=(),
+        verify_claim_fn=verify_claim,
+        finding_cls=Finding,
+        claim_cls=Claim,
+        expr_cls=Expr,
+        timeout_ms=5000,
+    )
+    assert ok is True, failures
+    assert failures == []
+
+
+def test_discharge_skips_necessity_rule_with_triggered_exception(arc) -> None:
+    """Exception proven by scenario makes the necessity rule inapplicable."""
+    module = PolicyModule(
+        module_id="m",
+        declarations=(
+            SymbolDecl(symbol_id="a", name="age", sort=BOOL, description="a"),
+            SymbolDecl(symbol_id="b", name="buy", sort=BOOL, description="b"),
+            SymbolDecl(symbol_id="m", name="money", sort=BOOL, description="m"),
+            SymbolDecl(symbol_id="ex", name="holiday", sort=BOOL, description="ex"),
+        ),
+        rules=(
+            Rule(
+                rule_id="nec",
+                name="buy requires age except holiday",
+                exceptions=(Expr.ref("ex"),),
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
+                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
+                ),
+            ),
+            Rule(
+                rule_id="en",
+                name="money enables buy",
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr.ref("m"),
+                    consequent=Expr.ref("b"),
+                ),
+            ),
+        ),
+    )
+    premise = Expr(
+        op=ExprOp.AND,
+        args=(Expr.ref("m"), Expr.ref("ex")),
+    )
+    ok, failures = arc.discharge_necessary_guards_with_scenario(
+        module=module,
+        premise_expr=premise,
+        conclusion_expr=Expr.ref("b"),
+        group_instantiations=(),
+        verify_claim_fn=verify_claim,
+        finding_cls=Finding,
+        claim_cls=Claim,
+        expr_cls=Expr,
+        timeout_ms=5000,
+    )
+    assert ok is True, failures
+
+
+def test_discharge_still_demands_guard_when_rule_guard_holds(arc) -> None:
+    """When the necessity rule's guard is true, G is still required."""
+    module = PolicyModule(
+        module_id="m",
+        declarations=(
+            SymbolDecl(symbol_id="a", name="age", sort=BOOL, description="a"),
+            SymbolDecl(symbol_id="b", name="buy", sort=BOOL, description="b"),
+            SymbolDecl(symbol_id="m", name="money", sort=BOOL, description="m"),
+            SymbolDecl(symbol_id="h", name="weekday", sort=BOOL, description="h"),
+        ),
+        rules=(
+            Rule(
+                rule_id="nec",
+                name="on weekdays buy requires age",
+                guard=Expr.ref("h"),
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
+                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
+                ),
+            ),
+            Rule(
+                rule_id="en",
+                name="money enables buy",
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr.ref("m"),
+                    consequent=Expr.ref("b"),
+                ),
+            ),
+        ),
+    )
+    # Scenario: money + weekday, no age → must fail discharge on age
+    premise = Expr(
+        op=ExprOp.AND,
+        args=(Expr.ref("m"), Expr.ref("h")),
+    )
+    ok, failures = arc.discharge_necessary_guards_with_scenario(
+        module=module,
+        premise_expr=premise,
+        conclusion_expr=Expr.ref("b"),
+        group_instantiations=(),
+        verify_claim_fn=verify_claim,
+        finding_cls=Finding,
+        claim_cls=Claim,
+        expr_cls=Expr,
+        timeout_ms=5000,
+    )
+    assert ok is False
+    assert failures
+
+
+def test_tagged_direct_necessity_is_recognized(arc) -> None:
+    """nec- rule_id + Y→X is accepted; untagged Y→X is still rejected."""
+    # Untagged direct form: still None (false-positive protection)
+    untagged = Rule(
+        rule_id="r-001",
+        name="downstream",
+        assertion=Expr(
+            op=ExprOp.IMPLIES,
+            antecedent=Expr.ref("b"),
+            consequent=Expr.ref("a"),
+        ),
+    )
+    assert arc._necessity_components_for_rule(untagged) is None
+    assert arc._necessity_components(untagged.assertion) is None
+
+    tagged = Rule(
+        rule_id="nec-001",
+        name="b requires a",
+        assertion=Expr(
+            op=ExprOp.IMPLIES,
+            antecedent=Expr.ref("b"),
+            consequent=Expr.ref("a"),
+        ),
+    )
+    assert arc._necessity_components_for_rule(tagged) == (Expr.ref("a"), Expr.ref("b"))
+
+
+def test_collect_finds_tagged_direct_necessity(arc) -> None:
+    module = PolicyModule(
+        module_id="m",
+        declarations=(
+            SymbolDecl(symbol_id="a", name="a", sort=BOOL, description="a"),
+            SymbolDecl(symbol_id="b", name="b", sort=BOOL, description="b"),
+        ),
+        rules=(
+            Rule(
+                rule_id="nec-001",
+                name="b requires a",
+                assertion=Expr(
+                    op=ExprOp.IMPLIES,
+                    antecedent=Expr.ref("b"),
+                    consequent=Expr.ref("a"),
+                ),
+            ),
+        ),
+    )
+    pairs = arc.collect_necessary_guards_for_conclusion(module, Expr.ref("b"))
+    assert len(pairs) == 1
+    assert pairs[0][1] == "nec-001"

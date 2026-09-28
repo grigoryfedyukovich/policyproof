@@ -294,6 +294,24 @@ def _prohibits_already_negative(action_modality: str | None) -> bool:
     return (action_modality or "").strip().lower() == "must_not"
 
 
+NECESSITY_RULE_ID_PREFIX = "nec-"
+
+
+def is_necessity_rule_id(rule_id: str | None) -> bool:
+    """True for rules minted with the necessity id prefix at compose time."""
+    return str(rule_id or "").startswith(NECESSITY_RULE_ID_PREFIX)
+
+
+def _assertion_is_necessity_shape(expr: dict | None) -> bool:
+    """Structural check matching necessity_implies() output (and arc_bench detector)."""
+    if not isinstance(expr, dict) or expr.get("op") != "implies":
+        return False
+    ant, cons = expr.get("antecedent"), expr.get("consequent")
+    if not isinstance(ant, dict) or not isinstance(cons, dict):
+        return False
+    return ant.get("op") == "not" and cons.get("op") == "not"
+
+
 def necessity_implies(ant: dict, cons: dict) -> dict:
     """ant is a NECESSARY -- not necessarily SUFFICIENT -- condition for cons.
 
@@ -1250,8 +1268,9 @@ def compose_envelope_from_trees(
         op = expr.get("op")
         if op == "implies":
             rule_n += 1
+            prefix = NECESSITY_RULE_ID_PREFIX if _assertion_is_necessity_shape(expr) else "r-"
             rules.append({
-                "rule_id": f"r-{rule_n:03d}",
+                "rule_id": f"{prefix}{rule_n:03d}",
                 "name": t.surface[:80],
                 "guard": {"op": "bool", "bool_value": True},
                 "assertion": expr,
@@ -1829,8 +1848,14 @@ def compose_envelope_from_atoms(
                 action_modality=resolved_mod,
             )
             rule_n += 1
+            prefix = (
+                NECESSITY_RULE_ID_PREFIX
+                if (atom.get("relation") or "").strip().lower() == "necessary"
+                or _assertion_is_necessity_shape(expr)
+                else "r-"
+            )
             rules.append({
-                "rule_id": f"r-{rule_n:03d}",
+                "rule_id": f"{prefix}{rule_n:03d}",
                 "name": (cond["label"] + " / " + act["label"])[:80],
                 "guard": {"op": "bool", "bool_value": True},
                 "assertion": expr,
