@@ -409,10 +409,12 @@ def test_negated_ref_from_vocab_merge_collision_gets_hedge_checked_not_dropped()
         proposal_id="p1", document_id="d1", span_id="s1",
     )
     decl_ids = {d["symbol_id"] for d in env["declarations"]}
-    assert "must_pay_gambling_duties" in decl_ids
+    # Explicit conflicting symbol_id is realigned to must_not_* (no NOT-wrap workaround).
+    assert "must_not_pay_gambling_duties" in decl_ids
+    assert "must_pay_gambling_duties" not in decl_ids
     assert len(env["rules"]) == 1
     consequent = env["rules"][0]["assertion"]["consequent"]
-    assert consequent == {"op": "not", "arg": {"op": "ref", "symbol_id": "must_pay_gambling_duties"}}
+    assert consequent == {"op": "ref", "symbol_id": "must_not_pay_gambling_duties"}
 
 
 def test_fully_suppressed_module_reports_unsupported_instead_of_crashing() -> None:
@@ -725,36 +727,22 @@ def test_find_unconditional_overrides_silent_on_two_conditional_rules() -> None:
 
 
 def test_relation_expr_prohibits_negates_the_action_not_the_condition() -> None:
-    """Regression test for a bug introduced (and caught) during the
-    relation_expr extraction: "prohibits" must negate the ACTION (cons),
-    not the CONDITION (cid) a second time. ant -> not(cid) would be a
-    completely different, nonsensical claim ("if the condition holds, the
-    condition doesn't hold") instead of "if the condition holds, the
-    action is forbidden".
+    """Model A: prohibits compiles to a first-class must_not action, never
+    ¬may_X, and never rewrites the condition.
     """
     ant = ref("has_prior_conviction")
     cons = ref("may_hold_licence")
-    got = relation_expr(ant, cons, "has_prior_conviction", "prohibits", "positive")
-    assert got == implies(ant, negate_expr(cons))
-    assert got == implies(ant, not_ref("may_hold_licence"))
+    got = relation_expr(
+        ant, cons, "has_prior_conviction", "prohibits", "positive", action_modality="may",
+    )
+    assert got == implies(ant, ref("must_not_hold_licence"))
     assert got != implies(ant, not_ref("has_prior_conviction"))
+    assert got != implies(ant, not_ref("may_hold_licence"))
 
 
 def test_relation_expr_prohibits_does_not_double_negate_a_must_not_action() -> None:
-    """Regression test for a real unsound result (SylloQA bench, syllo-64,
-    2026-08-19): "no philosopher will live forever" extracts as
-    condition="is a philosopher", action="will live forever" with
-    modality="must_not" (the action itself already IS the prohibition),
-    relation="prohibits". The old code always did
-    implies(ant, negate_expr(cons)) regardless of the action's own
-    modality, so this compiled to "is_a_philosopher IMPLIES NOT
-    must_not_will_live_forever" -- "philosophers are NOT prohibited from
-    living forever", the exact opposite of the source sentence. Z3 then
-    soundly proved that wrong rule's negated conclusion, producing a
-    confident PASS/yes verdict against a gold answer of "no".
-
-    When action_modality="must_not" is passed through, "prohibits" must
-    leave cons untouched -- the prohibition is already there.
+    """Regression (syllo-64): prohibits + must_not must not wrap the symbol
+    in NOT. Model A also rewrites may_/must_ consequents to must_not_.
     """
     ant = ref("is_a_philosopher")
     cons = ref("must_not_will_live_forever")
@@ -766,15 +754,13 @@ def test_relation_expr_prohibits_does_not_double_negate_a_must_not_action() -> N
     assert got != implies(ant, negate_expr(cons))
     assert got != implies(ant, not_ref("must_not_will_live_forever"))
 
-    # A "may"/"must" action has no baked-in negation, so prohibits must
-    # still negate it -- confirms the fix is scoped to must_not only, not
-    # a blanket "never negate" regression.
     may_cons = ref("may_hold_licence")
-    still_negates = relation_expr(
+    rewritten = relation_expr(
         ant, may_cons, "is_a_philosopher", "prohibits", "positive",
         action_modality="may",
     )
-    assert still_negates == implies(ant, negate_expr(may_cons))
+    assert rewritten == implies(ant, ref("must_not_hold_licence"))
+    assert rewritten != implies(ant, negate_expr(may_cons))
 
 
 def test_compose_envelope_from_trees_prohibits_must_not_action_stays_a_prohibition() -> None:
@@ -1217,8 +1203,11 @@ def test_compose_envelope_from_atoms_prohibits_negates_the_action() -> None:
     env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
     assert len(env["rules"]) == 1
     assert env["rules"][0]["assertion"] == implies(
-        ref("has_a_prior_conviction"), not_ref("may_hold_a_licence"),
+        ref("has_a_prior_conviction"), ref("must_not_hold_a_licence"),
     )
+    decl_ids = {d["symbol_id"] for d in env["declarations"]}
+    assert "must_not_hold_a_licence" in decl_ids
+    assert "may_hold_a_licence" not in decl_ids
 
 
 def test_compose_envelope_from_atoms_unsupported_fragment_is_kept() -> None:

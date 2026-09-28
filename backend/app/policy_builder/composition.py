@@ -26,6 +26,7 @@ from app.dsl.canonicalize import canonicalize_rule, semantic_hash
 from app.dsl.typecheck import DSLValidationError, validate_module
 from app.llm.schemas import PolicyUnitEnvelope
 from app.policy_builder.linting import Severity, lint_module
+from app.dsl.deontic import deontic_kind
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -125,7 +126,20 @@ def propose_symbol_links(
             score = min(
                 1.0, (0.7 if exact else 0.0) + 0.2 * name_similarity + 0.1 * description_similarity
             )
-            if not compatible and (exact or score >= review_threshold):
+            left_mod = deontic_kind(left.symbol_id)
+            right_mod = deontic_kind(right.symbol_id)
+            deontic_conflict = (
+                left_mod is not None
+                and right_mod is not None
+                and left_mod != right_mod
+            )
+            if deontic_conflict and (exact or score >= review_threshold):
+                disposition = LinkDisposition.REJECT
+                rationale = (
+                    "Deontic modalities differ (may/must/must_not); these are "
+                    "distinct propositions and must not be merged."
+                )
+            elif not compatible and (exact or score >= review_threshold):
                 disposition = LinkDisposition.REJECT
                 rationale = "Names overlap but declared sorts are incompatible."
             elif compatible and exact:
@@ -341,6 +355,23 @@ def compose_policy_units(
                     message="Explicit merge decision uses incompatible sorts.",
                     related_ids=(source_symbol.symbol_id, target_symbol.symbol_id),
                     suggested_action="Correct the sort or keep the symbols separate.",
+                )
+            )
+        elif (
+            (sk := deontic_kind(source_symbol.symbol_id)) is not None
+            and (tk := deontic_kind(target_symbol.symbol_id)) is not None
+            and sk != tk
+        ):
+            conflicts.append(
+                CompositionConflict(
+                    code="MERGE_DEONTIC_CONFLICT",
+                    severity=Severity.ERROR,
+                    message=(
+                        "Explicit merge decision mixes deontic modalities "
+                        f"({sk} vs {tk}); may/must/must_not are distinct propositions."
+                    ),
+                    related_ids=(source_symbol.symbol_id, target_symbol.symbol_id),
+                    suggested_action="Keep the symbols separate; do not collapse modalities.",
                 )
             )
         else:

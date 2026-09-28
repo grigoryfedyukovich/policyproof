@@ -28,6 +28,14 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from app.dsl.deontic import (
+    align_action_symbol_id,
+    apply_deontic_prefix,
+    coerce_action_modality_for_relation,
+    deontic_split,
+    normalize_modality,
+)
+
 # ---------------------------------------------------------------------------
 # Default (ontology-free) symbol-id canonicalization
 #
@@ -54,17 +62,14 @@ def default_condition_id(label: str) -> str:
 
 
 def default_action_id(label: str, modality: str = "may") -> str:
+    """Slug the label and apply the modality prefix, always.
+
+    A label that already looks like ``must_vote`` is stripped back to the
+    stem before the *intended* prefix is applied, so
+    ``default_action_id("must vote", "may")`` is ``may_vote``.
+    """
     slug = slug_label(label)
-    mod = (modality or "may").lower()
-    if mod == "must_not":
-        prefix = "must_not_"
-    elif mod == "must":
-        prefix = "must_"
-    else:
-        prefix = "may_"
-    if not any(slug.startswith(p) for p in ("may_", "must_", "can_")):
-        slug = f"{prefix}{slug}" if slug else f"{prefix}action"
-    return slug[:64]
+    return apply_deontic_prefix(slug, normalize_modality(modality))[:64]
 
 
 _MODALITY_NAME_PREFIX = {"must": "must ", "must_not": "must not ", "may": "may "}
@@ -124,11 +129,15 @@ def normalize_action_label_modality(label: str, modality: str | None) -> tuple[s
     the preferred {"label": "be paid", "modality": "must_not"}.  That produces
     awkward symbol_ids (must_not_being_paid) and confuses downstream matching.
     This normalizer is a deterministic safety net used by both composition paths.
+
+    Leading negation is *always* pushed into ``must_not``, including when the
+    stated modality is ``may``. ``"not vote"`` / ``"cannot vote"`` + ``may``
+    is a prohibition in natural language and must become
+    ``("vote", "must_not")``, never ``("vote", "may")`` (which would mint
+    ``may_vote``, a false-positive permission).
     """
     lab = (label or "").strip()
-    mod = (modality or "may").lower().strip()
-    if mod not in ("may", "must", "must_not"):
-        mod = "may"
+    mod = normalize_modality(modality)
     if not lab:
         return lab, mod
 
@@ -137,18 +146,50 @@ def normalize_action_label_modality(label: str, modality: str | None) -> tuple[s
     if lower.startswith("not being "):
         rest = lab[len("not being "):].strip()
         if rest:
-            if mod != "may":
-                mod = "must_not"
-            return f"be {rest}", mod
-    # Leading "not " / "no " / "never " → strip and force must_not (unless may)
-    for prefix in ("not ", "no ", "never "):
+            return f"be {rest}", "must_not"
+    # Leading inability / negation phrases → strip and force must_not.
+    # Longest first so "can not " wins over "can " and "cannot " is exact.
+    # "cannot vote" / "can not vote" / "can't vote" with modality=may is
+    # still a prohibition in natural language; leaving them as may_vote
+    # would mint a false-positive permission.
+    for prefix in (
+        "cannot ",
+        "can not ",
+        "can't ",
+        "can’t ",  # curly apostrophe
+        "unable to ",
+        "not ",
+        "no ",
+        "never ",
+    ):
         if lower.startswith(prefix):
             stripped = lab[len(prefix):].strip()
             if stripped:
-                if mod != "may":
-                    mod = "must_not"
-                return stripped, mod
+                return stripped, "must_not"
     return lab, mod
+
+
+def resolved_action_identity(
+    label: str,
+    modality: str | None,
+    *,
+    relation: str | None = None,
+    symbol_id: str | None = None,
+    canonical_action_id: Callable[[str, str], str] = default_action_id,
+) -> tuple[str, str, str]:
+    """Return ``(positive_label, modality, symbol_id)`` with deontic identity agreed.
+
+    Order: strip leading negation into ``must_not``, coerce ``prohibits`` to
+    ``must_not``, then align any explicit/custom ``symbol_id`` prefix to that
+    modality. The prefix on the returned id is the single source of truth.
+    """
+    label, modality = normalize_action_label_modality(label, modality)
+    modality = coerce_action_modality_for_relation(modality, relation)
+    requested = symbol_id or canonical_action_id(label, modality)
+    sid = align_action_symbol_id(
+        requested, modality, fallback_stem=slug_label(label) or "action"
+    )
+    return label, modality, sid[:64]
 
 
 def default_group_id(label: str) -> str:
@@ -298,6 +339,23 @@ def necessity_implies(ant: dict, cons: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def _as_must_not_action_ref(cons: dict, action_modality: str | None) -> dict:
+    """Model A: a prohibition's consequent is a first-class ``must_not_X`` ref.
+
+    Never compiles to ``¬may_X`` or ``¬must_X``. A mismatched may_/must_ ref
+    is rewritten in place to the must_not_ stem; callers that register
+    declarations must have already coerced the action's modality so the
+    rewritten id exists.
+    """
+    if _prohibits_already_negative(action_modality):
+        return cons
+    if isinstance(cons, dict) and cons.get("op") == "ref" and cons.get("symbol_id"):
+        new_sid = apply_deontic_prefix(str(cons["symbol_id"]), "must_not")
+        if new_sid != cons["symbol_id"]:
+            return {**cons, "symbol_id": new_sid}
+    return cons
+
+
 def relation_expr(
     ant: dict,
     cons: dict,
@@ -327,9 +385,9 @@ def relation_expr(
     if relation == "exception":
         return implies({"op": "not", "arg": ant}, cons)
     if relation == "prohibits":
-        if _prohibits_already_negative(action_modality):
-            return implies(ant, cons)
-        return implies(ant, negate_expr(cons))
+        # Model A: prohibition is a first-class must_not action.
+        # Never compile as ¬may_X or ¬must_X.
+        return implies(ant, _as_must_not_action_ref(cons, action_modality))
     if relation == "alternative":
         # "if NOT condition then action" -- always negates the raw fact,
         # regardless of stated polarity: an "alternative" path is offered
@@ -864,11 +922,20 @@ def compose_envelope_from_trees(
         return sid
 
     def ensure_action(
-        label: str, modality: str = "may", symbol_id: str | None = None, group: dict | None = None,
+        label: str,
+        modality: str = "may",
+        symbol_id: str | None = None,
+        group: dict | None = None,
+        relation: str | None = None,
     ) -> str:
         ensure_group(group)
-        label, modality = normalize_action_label_modality(label, modality)
-        sid = symbol_id or canonical_action_id(label, modality)
+        label, modality, sid = resolved_action_identity(
+            label,
+            modality,
+            relation=relation,
+            symbol_id=symbol_id,
+            canonical_action_id=canonical_action_id,
+        )
         action_symbol_ids.add(sid)
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
@@ -913,23 +980,35 @@ def compose_envelope_from_trees(
             sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
             return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
         if role in ("consequent", "example") and act:
-            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
-            # must_not is already encoded in the symbol_id prefix; do not also
-            # wrap with not_ref (that would double-negate).
-            if act.get("modality") == "must_not" and not str(sid).startswith("must_not_"):
-                return not_ref(sid)
+            sid = ensure_action(
+                act["label"],
+                act.get("modality") or "may",
+                act.get("symbol_id"),
+                act.get("group"),
+                ans.get("relation"),
+            )
             return ref(sid)
         if cond and not act:
             sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
             return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
         if act and not cond:
-            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
-            if act.get("modality") == "must_not" and not str(sid).startswith("must_not_"):
-                return not_ref(sid)
+            sid = ensure_action(
+                act["label"],
+                act.get("modality") or "may",
+                act.get("symbol_id"),
+                act.get("group"),
+                ans.get("relation"),
+            )
             return ref(sid)
         if cond and act:
             # mixed root: prefer action as expression; relation handled above
-            sid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            sid = ensure_action(
+                act["label"],
+                act.get("modality") or "may",
+                act.get("symbol_id"),
+                act.get("group"),
+                ans.get("relation"),
+            )
             return ref(sid)
         return None
 
@@ -1053,9 +1132,7 @@ def compose_envelope_from_trees(
                 if node.children[1].is_leaf():
                     cons_action = leaf_answer(t_idx, child_path(1)).get("action") or {}
                     cons_modality = cons_action.get("modality")
-                if _prohibits_already_negative(cons_modality):
-                    return implies(ant, cons)
-                return implies(ant, negate_expr(cons))
+                return implies(ant, _as_must_not_action_ref(cons, cons_modality))
             if rel == "necessary":
                 return necessity_implies(ant, cons)
             return implies(ant, cons)
@@ -1370,7 +1447,13 @@ def compose_envelope_from_trees(
             # necessity it wasn't told.
             if ans.get("condition") and ans.get("action"):
                 cid = ensure_condition(ans["condition"]["label"], ans["condition"].get("symbol_id"), ans["condition"].get("group"))
-                aid = ensure_action(ans["action"]["label"], ans["action"].get("modality") or "may", ans["action"].get("symbol_id"), ans["action"].get("group"))
+                aid = ensure_action(
+                    ans["action"]["label"],
+                    ans["action"].get("modality") or "may",
+                    ans["action"].get("symbol_id"),
+                    ans["action"].get("group"),
+                    ans.get("relation"),
+                )
                 ant = not_ref(cid) if ans["condition"].get("polarity") == "negative" else ref(cid)
                 cons = ref(aid)
                 if tree.type == "quantified" and tree.meta.get("quantifier") == "some":
@@ -1435,9 +1518,12 @@ def compose_envelope_from_trees(
                     if ans.get("unsupported"):
                         unsupported.append(ans["unsupported"])
                     continue
+                resolved_mod = (deontic_split(aid) or (None, None))[0] or (
+                    ans["action"].get("modality") or "may"
+                )
                 expr = relation_expr(
                     ant, cons, cid, ans.get("relation"), ans["condition"].get("polarity") or "positive",
-                    action_modality=ans["action"].get("modality"),
+                    action_modality=resolved_mod,
                 )
                 emit_rule_for(tree, expr)
                 if ans.get("unsupported"):
@@ -1692,10 +1778,21 @@ def compose_envelope_from_atoms(
             )
         return sid
 
-    def ensure_action(label: str, modality: str, symbol_id: str | None, group: dict | None) -> str:
+    def ensure_action(
+        label: str,
+        modality: str,
+        symbol_id: str | None,
+        group: dict | None,
+        relation: str | None = None,
+    ) -> str:
         ensure_group(group)
-        label, modality = normalize_action_label_modality(label, modality)
-        sid = symbol_id or canonical_action_id(label, modality)
+        label, modality, sid = resolved_action_identity(
+            label,
+            modality,
+            relation=relation,
+            symbol_id=symbol_id,
+            canonical_action_id=canonical_action_id,
+        )
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
                 sid, name=action_display_name(label, modality) or sid,
@@ -1715,12 +1812,21 @@ def compose_envelope_from_atoms(
 
         if cond and act:
             cid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
-            aid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            aid = ensure_action(
+                act["label"],
+                act.get("modality") or "may",
+                act.get("symbol_id"),
+                act.get("group"),
+                atom.get("relation"),
+            )
             ant = not_ref(cid) if cond.get("polarity") == "negative" else ref(cid)
             cons = ref(aid)
+            resolved_mod = (deontic_split(aid) or (None, None))[0] or (
+                act.get("modality") or "may"
+            )
             expr = relation_expr(
                 ant, cons, cid, atom.get("relation"), cond.get("polarity") or "positive",
-                action_modality=act.get("modality"),
+                action_modality=resolved_mod,
             )
             rule_n += 1
             rules.append({
@@ -1745,7 +1851,13 @@ def compose_envelope_from_atoms(
             # unconditional grants). Keep the symbol declared only if some
             # other conditional atom references it; otherwise record as
             # unsupported so the envelope stays non-empty and honest.
-            aid = ensure_action(act["label"], act.get("modality") or "may", act.get("symbol_id"), act.get("group"))
+            aid = ensure_action(
+                act["label"],
+                act.get("modality") or "may",
+                act.get("symbol_id"),
+                act.get("group"),
+                atom.get("relation"),
+            )
             unsupported.append({
                 "text": (act.get("label") or aid).strip() or aid,
                 "reason": (

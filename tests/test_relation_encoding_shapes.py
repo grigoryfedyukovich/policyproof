@@ -4,14 +4,11 @@ Pins, for every (relation, condition polarity) pair, the exact `implies`
 shape `compose_envelope_from_atoms` emits, plus the derived invariant that
 makes `_necessity_components`'s recognized shape unambiguous:
 
-    consequent is `not(ref(·))`  <=>  relation in {necessary, prohibits}
+    consequent is `not(ref(·))`  <=>  relation == necessary
 
-Every other relation (enables / obligation / None / exception /
-alternative) emits a positive `ref` consequent. Consequently a positive
-consequent carries no information about gating intent (the removed
-"direct implication" necessity shape was indistinguishable from the
-generic enables default), while a negated consequent can only originate
-from a gating-type relation.
+`prohibits` is Model A: a first-class must_not action, so it emits a
+positive `ref(must_not_Y)` consequent (not Expr-level negation of may_Y).
+Every other non-necessary relation also emits a positive `ref` consequent.
 
 The final test characterizes a KNOWN, DOCUMENTED LIMITATION (not a
 desired behavior): the antecedent-positive / consequent-negated shape is
@@ -88,8 +85,8 @@ _EXPECTED = {
     ("alternative", "negative"): "->+",
     ("necessary", "positive"): "->-",
     ("necessary", "negative"): "+>-",
-    ("prohibits", "positive"): "+>-",
-    ("prohibits", "negative"): "->-",
+    ("prohibits", "positive"): "+>+",
+    ("prohibits", "negative"): "->+",
 }
 
 
@@ -109,20 +106,28 @@ def test_action_modality_never_changes_necessity_shape(action_modality, cond_pol
 
 
 def test_negated_consequent_iff_gating_relation() -> None:
-    gating = {"necessary", "prohibits"}
+    gating = {"necessary"}
     for (relation, cond_polarity), shape in _EXPECTED.items():
         consequent_negated = shape.split(">")[-1] in {"-", "--"}
         assert consequent_negated == (relation in gating), (relation, cond_polarity)
 
 
+@pytest.mark.parametrize("action_modality", ["may", "must", "must_not"])
+def test_prohibits_always_compiles_to_must_not_symbol(action_modality) -> None:
+    """Model A: prohibits + any modality → must_not_Y, never ¬may_Y."""
+    assertion = _compiled_assertion("prohibits", "positive", action_modality)
+    cons = assertion["consequent"]
+    assert cons["op"] == "ref"
+    assert str(cons["symbol_id"]).startswith("must_not_")
+
+
 def test_necessity_components_recognizes_both_negated_from_either_gating_relation(arc) -> None:
-    for relation, cond_polarity in (("necessary", "positive"), ("prohibits", "negative")):
-        components = arc._necessity_components(_as_expr(_compiled_assertion(relation, cond_polarity)))
-        assert components is not None, (relation, cond_polarity)
+    components = arc._necessity_components(_as_expr(_compiled_assertion("necessary", "positive")))
+    assert components is not None
 
 
 def test_necessity_components_never_matches_positive_consequent_relations(arc) -> None:
-    for relation in ("enables", None, "obligation", "exception", "alternative"):
+    for relation in ("enables", None, "obligation", "exception", "alternative", "prohibits"):
         for cond_polarity in ("positive", "negative"):
             assert arc._necessity_components(_as_expr(_compiled_assertion(relation, cond_polarity))) is None
 
@@ -133,8 +138,7 @@ def test_known_gap_antecedent_positive_consequent_negated_is_not_recognized(arc)
     -- from necessary+negative-condition or prohibits+positive-condition --
     is not matched by `_necessity_components`.
     """
-    for relation, cond_polarity in (("necessary", "negative"), ("prohibits", "positive")):
-        assert arc._necessity_components(_as_expr(_compiled_assertion(relation, cond_polarity))) is None
+    assert arc._necessity_components(_as_expr(_compiled_assertion("necessary", "negative"))) is None
 
 
 def _as_expr(assertion: dict):

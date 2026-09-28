@@ -13,8 +13,13 @@ from app.dsl.ast import (
     GroupDecl,
     GroupInstantiation,
     PolicyModule,
+    Rule,
     SortKind,
     SymbolDecl,
+)
+from app.dsl.deontic import (
+    build_deontic_axiom_rules,
+    module_already_has_deontic_axioms,
 )
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import TypeEnvironment, validate_module
@@ -111,6 +116,18 @@ def compile_policy(
                 z3.Implies(z3.And(guard, z3.Not(excepted)), assertion),
             )
         )
+    # Shared deontic exclusion contract (must_not_X → ¬may_X / ¬must_X).
+    # Verification-time only: not added to the PolicyModule that sink-inference
+    # sees. Skip if the caller already attached axiom rules to the module.
+    if not module_already_has_deontic_axioms(module):
+        for axiom in build_deontic_axiom_rules(module, rule_cls=Rule, expr_cls=Expr):
+            rid = axiom.rule_id
+            if rid in activations:
+                continue
+            activation = z3.Bool(f"activate__{rid}")
+            activations[rid] = activation
+            assertion = compile_expr(axiom.assertion, context)
+            rules.append(z3.Implies(activation, assertion))
     return CompiledPolicy(
         module=module,
         env=validated_env,

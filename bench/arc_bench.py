@@ -7032,26 +7032,43 @@ def _load_vocab_ontology(path: Path | None = None) -> dict:
     return data
 
 
-def _ontology_label_index(ontology: dict) -> tuple[dict[str, str], dict[str, str], dict]:
-    """Build lowercase-label → symbol_id maps split by role + keyword buckets."""
+def _ontology_label_index(
+    ontology: dict,
+) -> tuple[dict[str, str], dict[str, str], dict, dict[tuple[str, str], str]]:
+    """Build lowercase-label → symbol_id maps split by role + keyword buckets.
+
+    Also returns ``act_mod_index`` mapping ``(label, modality) → symbol_id``
+    so action lookups can prefer a same-modality concept when both
+    ``may_X`` and ``must_not_X`` share English labels.
+    """
+    from app.dsl.deontic import deontic_split
+
     cond: dict[str, str] = {}
     act: dict[str, str] = {}
+    act_mod: dict[tuple[str, str], str] = {}
     for sid, meta in (ontology.get("concepts") or {}).items():
         role = (meta.get("role") or "").lower()
         target = cond if role == "condition" else act if role == "action" else None
         if target is None:
             continue
+        parts = deontic_split(sid) if role == "action" else None
+        mod = parts[0] if parts else "may"
         for lab in meta.get("labels") or []:
             key = re.sub(r"\s+", " ", str(lab).lower().strip())
             if key:
                 target[key] = sid
-        # also index the symbol_id and display as labels
+                if role == "action":
+                    act_mod[(key, mod)] = sid
         target[sid.lower()] = sid
+        if role == "action":
+            act_mod[(sid.lower(), mod)] = sid
         disp = (meta.get("display") or "").lower().strip()
         if disp:
             target[disp] = sid
+            if role == "action":
+                act_mod[(disp, mod)] = sid
     buckets = ontology.get("keyword_buckets") or {}
-    return cond, act, buckets
+    return cond, act, buckets, act_mod
 
 
 def _slug_label(label: str) -> str:
@@ -7069,41 +7086,57 @@ def _match_label_to_concept(
     act_index: dict[str, str],
     buckets: dict | None = None,  # unused — kept for call-site compat; never keyword-maps
     modality: str = "may",
+    act_mod_index: dict | None = None,
 ) -> str:
     """Map label → symbol_id.
 
     Only uses the *learned/loaded ontology* (exact + soft substring on listed
     labels). Does **not** apply domain keyword heuristics. Unknown labels get
     a deterministic slug from the text itself.
+
+    For actions, modality is part of the identity: a hit on a permission
+    symbol is never reused for a prohibition (or vice versa). Prefer an
+    exact (label, modality) ontology entry when available; otherwise align
+    any hit's deontic prefix to the requested modality.
     """
+    from app.dsl.deontic import apply_deontic_prefix, deontic_split, normalize_modality
+
     key = re.sub(r"\s+", " ", (label or "").lower().strip())
     key = key.replace("'", "'").replace("'", "'")
     index = cond_index if role == "condition" else act_index
 
+    if role == "action":
+        mod = normalize_modality(modality)
+        if act_mod_index:
+            if (key, mod) in act_mod_index:
+                return act_mod_index[(key, mod)]
+            for (alias, alias_mod), sid in act_mod_index.items():
+                if alias_mod != mod or len(alias) < 4:
+                    continue
+                if alias in key or key in alias:
+                    return sid
+        # Fall back to label index, but never keep a conflicting modality.
+        if key in index:
+            return apply_deontic_prefix(index[key], mod)[:64]
+        for alias, sid in index.items():
+            if len(alias) < 4:
+                continue
+            if alias in key or key in alias:
+                return apply_deontic_prefix(sid, mod)[:64]
+        slug = _slug_label(label)
+        return apply_deontic_prefix(slug, mod)[:64]
+
     if key in index:
         return index[key]
-    # Soft: ontology alias contained in label or vice versa (still only listed labels)
     for alias, sid in index.items():
         if len(alias) < 4:
-            continue  # avoid tiny accidental hits
+            continue
         if alias in key or key in alias:
             return sid
 
-    # Deterministic content slug — no domain table
     slug = _slug_label(label)
-    if role == "condition":
-        if not slug.startswith(("has_", "is_")):
-            slug = f"has_{slug}" if slug else "has_condition"
-        return slug[:64]
-    mod = (modality or "may").lower()
-    if mod == "must_not":
-        prefix = "must_not_"
-    elif mod == "must":
-        prefix = "must_"
-    else:
-        prefix = "may_"
-    if not any(slug.startswith(p) for p in ("may_", "must_", "can_")):
-        slug = f"{prefix}{slug}" if slug else f"{prefix}action"
+    if not slug.startswith(("has_", "is_")):
+        slug = f"has_{slug}" if slug else "has_condition"
     return slug[:64]
 
 
@@ -7126,7 +7159,7 @@ def _canonical_attribute_id(label: str) -> str:
 # Back-compat wrappers used elsewhere in the file
 def _canonical_condition_id(label: str) -> str:
     ont = _load_vocab_ontology()
-    cond, act, buckets = _ontology_label_index(ont)
+    cond, act, buckets, act_mod = _ontology_label_index(ont)
     return _match_label_to_concept(
         label, role="condition", cond_index=cond, act_index=act, buckets=buckets
     )
@@ -7134,7 +7167,7 @@ def _canonical_condition_id(label: str) -> str:
 
 def _canonical_action_id(label: str, modality: str = "may") -> str:
     ont = _load_vocab_ontology()
-    cond, act, buckets = _ontology_label_index(ont)
+    cond, act, buckets, act_mod = _ontology_label_index(ont)
     return _match_label_to_concept(
         label,
         role="action",
@@ -7142,6 +7175,7 @@ def _canonical_action_id(label: str, modality: str = "may") -> str:
         act_index=act,
         buckets=buckets,
         modality=modality,
+        act_mod_index=act_mod,
     )
 
 
@@ -7342,8 +7376,8 @@ def _normalize_vocabulary(
     Returns label→symbol_id; metrics under key "_metrics".
     """
     ontology = _load_vocab_ontology(ontology_path)
-    cond_index, act_index, buckets = _ontology_label_index(ontology)
-    known = set(cond_index.values()) | set(act_index.values())
+    cond_index, act_index, buckets, act_mod_index = _ontology_label_index(ontology)
+    known = set(cond_index.values()) | set(act_index.values()) | set(act_mod_index.values())
 
     cond_items: list = []
     act_items: list = []
@@ -7375,6 +7409,7 @@ def _normalize_vocabulary(
             act_index=act_index,
             buckets=buckets,
             modality=modality,
+            act_mod_index=act_mod_index,
         )
 
     for c in cond_items:
@@ -7548,6 +7583,12 @@ def _embedding_link_novel(
             for i, cand in enumerate(seed_ids):
                 if (concepts.get(cand) or {}).get("role") != role:
                     continue
+                if role == "action":
+                    from app.dsl.deontic import deontic_split, normalize_modality
+                    item_mod = normalize_modality(it.get("modality") or "may")
+                    cand_parts = deontic_split(cand)
+                    if cand_parts is not None and cand_parts[0] != item_mod:
+                        continue
                 if float(scores[i]) > best_s:
                     best_s = float(scores[i])
                     best_i = i
@@ -9010,76 +9051,27 @@ def check_fragmented_conjunction_sensitivity(
 # (may_apply <-> must_not_apply). A ban of a differently-worded action
 # (must_not_apply_directly vs may_apply) is not linked.
 
+# Re-export shared deontic helpers (implementation lives in app.dsl.deontic).
+# Lazy import so this module remains importable without pydantic for the
+# pure truth-table tests in tests/test_deontic_axioms.py when backend is
+# on PYTHONPATH.
+
+def _deontic_split(symbol_id: str):
+    from app.dsl.deontic import deontic_split
+    return deontic_split(symbol_id)
+
+
+def build_deontic_axiom_rules(module, *, rule_cls, expr_cls):
+    from app.dsl.deontic import build_deontic_axiom_rules as _build
+    return _build(module, rule_cls=rule_cls, expr_cls=expr_cls)
+
+
+def with_deontic_axioms(module, *, rule_cls, expr_cls):
+    from app.dsl.deontic import with_deontic_axioms as _with
+    return _with(module, rule_cls=rule_cls, expr_cls=expr_cls)
+
+
 _DEONTIC_AXIOM_PREFIX = "deontic_axiom_"
-
-
-def _deontic_split(symbol_id: str) -> tuple[str, str] | None:
-    """('may'|'must'|'must_not', stem) for an id built by default_action_id."""
-    sid = str(symbol_id or "").lower()
-    # must_not_ first: it also starts with must_. Trailing underscore matters
-    # ("must_notify_x" is a must_ symbol, not a ban).
-    for prefix, kind in (("must_not_", "must_not"), ("must_", "must"), ("may_", "may")):
-        if sid.startswith(prefix):
-            stem = sid[len(prefix):]
-            return (kind, stem) if stem else None
-    return None
-
-
-def build_deontic_axiom_rules(module: Any, *, rule_cls: Any, expr_cls: Any) -> list[Any]:
-    """Exclusion axioms (see block comment above) for every exact-stem pair of
-    Bool-sorted deontic symbols DECLARED in ``module``. Pure; the classes are
-    injected (as in discharge_necessary_guards_with_scenario) so this is
-    testable without pydantic/Z3. Returns [] when nothing pairs up."""
-    by_stem: dict[str, dict[str, str]] = {}
-    for decl in getattr(module, "declarations", ()) or ():
-        sid = getattr(decl, "symbol_id", None)
-        if not sid:
-            continue  # EnumDecl / GroupDecl / AliasDecl
-        kind = getattr(getattr(decl, "sort", None), "kind", None)
-        if str(getattr(kind, "value", kind)) != "Bool":
-            continue
-        parts = _deontic_split(sid)
-        if parts is None:
-            continue
-        by_stem.setdefault(parts[1], {})[parts[0]] = sid
-
-    taken = {str(getattr(r, "rule_id", "")) for r in getattr(module, "rules", ()) or ()}
-    out: list[Any] = []
-
-    def _add(stem: str, suffix: str, name: str, ant: str, cons: str) -> None:
-        rid = f"{_DEONTIC_AXIOM_PREFIX}{stem}_{suffix}"
-        while rid in taken:
-            rid += "_"
-        taken.add(rid)
-        assertion = expr_cls.model_validate({
-            "op": "implies",
-            "antecedent": {"op": "ref", "symbol_id": ant},
-            "consequent": {"op": "not", "arg": {"op": "ref", "symbol_id": cons}},
-        })
-        out.append(rule_cls(rule_id=rid, name=name, assertion=assertion))
-
-    for stem in sorted(by_stem):
-        syms = by_stem[stem]
-        ban = syms.get("must_not")
-        if not ban:
-            continue
-        if "may" in syms:
-            _add(stem, "ban_excludes_may",
-                 f"[deontic axiom] {ban} excludes {syms['may']}", ban, syms["may"])
-        if "must" in syms:
-            _add(stem, "ban_excludes_must",
-                 f"[deontic axiom] {ban} excludes {syms['must']}", ban, syms["must"])
-    return out
-
-
-def with_deontic_axioms(module: Any, *, rule_cls: Any, expr_cls: Any) -> tuple[Any, list[str]]:
-    """(module + axioms, [axiom rule ids]); the ORIGINAL module object and []
-    when there is nothing to add."""
-    axioms = build_deontic_axiom_rules(module, rule_cls=rule_cls, expr_cls=expr_cls)
-    if not axioms:
-        return module, []
-    augmented = module.model_copy(update={"rules": (*module.rules, *axioms)})
-    return augmented, [a.rule_id for a in axioms]
 
 
 def _negate_expr_dict(expr: dict[str, Any]) -> dict[str, Any]:
