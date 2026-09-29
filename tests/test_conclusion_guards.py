@@ -140,7 +140,7 @@ def test_compiler_rejects_negative_may():
 def test_compiler_dual_polarity_on_must_not_also_rejected():
     c, m, d = _compile([{"symbol_id": "must_not_claim", "polarity": "positive"},
                         {"symbol_id": "must_not_claim", "polarity": "negative"}],
-                       q="Is the claim banned?")   # non-permission q: no auto-flip
+                       q="Is the claim banned?")   # non-permission q: ban literal is fine
     assert (c, m) == ABSTAIN
 
 
@@ -152,16 +152,41 @@ def test_compiler_one_bad_pick_poisons_selection():
 
 def test_compiler_valid_shapes_unchanged():
     assert _compile(["may_claim"])[:2] == (ref("may_claim"), True)
-    assert _compile([{"symbol_id": "must_not_claim", "polarity": "negative"}])[:2] == (
+    # Ban literals are valid on a NON-permission question ("is it banned?") ...
+    q = "Is the claim banned?"
+    assert _compile(["must_not_claim"], q=q)[:2] == (ref("must_not_claim"), True)
+    assert _compile([{"symbol_id": "must_not_claim", "polarity": "negative"}], q=q)[:2] == (
         NOT(ref("must_not_claim")), True)
-    # bare ban on a permission question is auto-flipped to not(ban), as before
-    assert _compile(["must_not_claim"])[:2] == (NOT(ref("must_not_claim")), True)
     c, m, _ = _compile(["may_claim", "must_register"])
     assert (c, m) == (OR(ref("may_claim"), ref("must_register")), True)
     assert _compile([])[:2] == ABSTAIN
     # unknown ids are still just dropped, with no reject marker
     c, m, d = _compile(["may_claim", "made_up"])
     assert (c, m) == (ref("may_claim"), True) and d == ["made_up"]
+
+
+def test_compiler_rejects_ban_literal_on_permission_question():
+    """"Can I claim?" asks may_claim.  A ban literal -- bare (asserts the ban) or
+    negated ("no ban applies", which is not "permitted") -- is a different
+    proposition: fail closed, never rewrite, and point at the right symbol."""
+    for pick in ("must_not_claim", {"symbol_id": "must_not_claim", "polarity": "negative"},
+                 {"symbol_id": "must_not_claim", "polarity": "positive"}):
+        c, m, d = _compile([pick])
+        assert (c, m) == ABSTAIN, pick
+        assert any("must_not_claim" in x and "may_claim" in x for x in d), d
+
+
+def test_compiler_ban_rejection_covers_permission_phrasings_the_old_regex_missed():
+    for q in ("Can we claim?", "Can a tenant claim?", "Am I entitled to claim?",
+              "Is claiming permitted?", "Under what circumstances can I claim?"):
+        assert _compile(["must_not_claim"], q=q)[:2] == ABSTAIN, q
+
+
+def test_compiler_permission_kind_alone_triggers_rejection():
+    c, m, d = ab._compile_conclusion_atoms(
+        ["must_not_claim"], outcome_candidates=CANDS, question_kind="YES_NO_PERMISSION",
+        question_text="Claiming -- what applies?")
+    assert (c, m) == ABSTAIN and d
 
 
 if __name__ == "__main__":

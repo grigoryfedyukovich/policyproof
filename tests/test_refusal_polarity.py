@@ -81,12 +81,23 @@ def test_may_refuse_sink_unaffected_by_refusal_question():
     assert matched and concl == {"op": "ref", "symbol_id": "may_refuse_claim"}
 
 
-def test_must_not_negative_unaffected_by_refusal_wording():
-    """_sid_is_must_not symbols were never the concern here; make sure the
-    new guard doesn't accidentally catch them too."""
+def test_must_not_negative_rejected_on_refusal_question_by_the_ban_rule():
+    """A ban literal is not the proposition a refusal/permission question asks
+    (may_refuse_X / may_X), so it is rejected -- by the ban rule, not by the
+    must_* obligation rule (which must not mislabel it)."""
     concl, matched, dropped = _compile(
         [{"symbol_id": "must_not_claim", "polarity": "negative"}],
         "May they refuse to withdraw the claim?",
+    )
+    assert not matched
+    assert any("must_not_claim" in d and "ban literal" in d for d in dropped)
+    assert not any("obligated" in d for d in dropped)
+
+
+def test_must_not_negative_allowed_when_question_is_not_permission_framed():
+    concl, matched, dropped = _compile(
+        [{"symbol_id": "must_not_claim", "polarity": "negative"}],
+        "Is the claim banned?",
     )
     assert matched and dropped == []
 

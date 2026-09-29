@@ -202,8 +202,9 @@ def test_dangling_colon_list_head_does_not_compose_an_unconditional_rule() -> No
         proposal_id="p1", document_id="d1", span_id="s1",
     )
 
-    decl_ids = {d["symbol_id"] for d in env["declarations"]}
-    assert "may_get_reduced_rate" not in decl_ids
+    # Modal closure declares sibling modalities, so "not declared" is no longer
+    # the check; what matters is that no rule mentions the unstated permission.
+    assert "may_get_reduced_rate" not in str(env["rules"])
 
     # No rule may assert an unconditional (bool-True) guard/antecedent for
     # the reduced-rate action -- that's the exact shape of the soundness bug.
@@ -378,7 +379,7 @@ def test_negated_ref_from_vocab_merge_collision_gets_hedge_checked_not_dropped()
     decl_ids = {d["symbol_id"] for d in env["declarations"]}
     # Explicit conflicting symbol_id is realigned to must_not_* (no NOT-wrap workaround).
     assert "must_not_pay_gambling_duties" in decl_ids
-    assert "must_pay_gambling_duties" not in decl_ids
+    assert "must_pay_gambling_duties" not in str(env["rules"])  # sibling is declared, never asserted
     assert len(env["rules"]) == 1
     consequent = env["rules"][0]["assertion"]["consequent"]
     assert consequent == {"op": "ref", "symbol_id": "must_not_pay_gambling_duties"}
@@ -765,7 +766,10 @@ def test_compose_envelope_from_trees_some_atom_does_not_become_a_universal_rule(
     # get silently pruned (see the used_ids fix next to the quantifier
     # branch) despite being the only source of truth for that fact.
     declared = {d["symbol_id"] for d in env["declarations"]}
-    assert declared == {"is_a_licensed_engineer", "must_is_an_inventive_problem_solver_89319b09885612cc"}
+    stem = "is_an_inventive_problem_solver_89319b09885612cc"
+    assert declared >= {"is_a_licensed_engineer", f"must_{stem}"}
+    # ... plus only the modal-closure siblings of that one action, nothing else.
+    assert declared - {"is_a_licensed_engineer", f"must_{stem}"} == {f"may_{stem}", f"must_not_{stem}"}
     # witness_premise_facts_out is explicitly NOT part of the envelope --
     # PolicyUnitEnvelope is extra="forbid", and many existing/other
     # callers pass this dict straight into it.
@@ -1094,7 +1098,10 @@ def test_compose_envelope_from_atoms_prohibits_negates_the_action() -> None:
     )
     decl_ids = {d["symbol_id"] for d in env["declarations"]}
     assert "must_not_hold_a_licence" in decl_ids
-    assert "may_hold_a_licence" not in decl_ids
+    # Modal closure: the permission is declared (queryable; the exclusion axiom
+    # makes a fired ban answer NO) but no rule asserts it.
+    assert "may_hold_a_licence" in decl_ids
+    assert "may_hold_a_licence" not in str(env["rules"])
 
 
 def test_compose_envelope_from_atoms_unsupported_fragment_is_kept() -> None:

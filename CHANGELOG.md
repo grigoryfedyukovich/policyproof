@@ -1,3 +1,28 @@
+## Permission questions ask `may_X`
+
+Fixed: "can I X?" was compiled as `¬must_not_X`, and `apply_permission_ban_encoding`
+rewrote a bare `must_not_X` into it even when the model never wrote it. "No ban
+applies" is not "permitted": an unrelated duty `must_X` entails `¬must_not_X`, so the
+encoding could manufacture a "yes" that `may_X` would not give.
+
+- Modal closure: both composers now declare `may_X`, `must_X` and `must_not_X` for every
+  action (`relation_rules.close_action_modalities`; declarations only, conservative).
+  A ban-only policy therefore has a `may_X` to ask about; a fired ban answers NO via the
+  existing exclusion axiom, a silent policy abstains.
+- Removed `apply_permission_ban_encoding` / `_wrap_bare_must_not_ref` and the bare-ban
+  auto-flip in `_compile_conclusion_atoms`; all four prompts (live, file, atom, LLM
+  audit) now teach `ref(may_X)`.
+- A ban literal (bare or negated) on a permission- or refusal-framed question is rejected
+  by the compiler and the deterministic audit (fail closed to abstain). Detection is
+  broader ("Can we…", "Can a tenant…", "Am I entitled…", "Is X permitted?", a modal
+  anywhere in the question).
+- Expect fewer "yes" answers on questions the old encoding answered through a duty and
+  more abstains where the policy is silent; that is the intended paper-faithful behavior.
+  Prompts list three symbols per action, so vocabularies are larger.
+- Tests: `tests/test_permission_encoding.py` (new), end-to-end Z3 cases appended to
+  `tests/test_paper_conformance.py`; tests that used "symbol not declared" as a proxy for
+  "not asserted" now check the rules.
+
 ## Paper-conformance corrections
 
 See `docs/paper_conformance_audit.md`. Structured CAR is now the default; relation

@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from app.dsl.deontic import (
+    DEONTIC_MODALITIES,
     align_action_symbol_id,
     apply_deontic_prefix,
     coerce_action_modality_for_relation,
@@ -480,6 +481,99 @@ def bool_symbol_decl(
     }
 
 
+def close_action_modalities(
+    declarations: list[dict],
+    *,
+    span_id: str,
+    action_ids: Iterable[str] | None = None,
+    labels: dict[str, str] | None = None,
+) -> list[dict]:
+    """Modal closure: declare ``may_X``, ``must_X`` and ``must_not_X`` for every action X.
+
+    The three modalities of one action are independent Bool atoms; the only
+    theory linking them is the verification-time exclusion axiom
+    ``must_not_X -> not may_X`` / ``not must_X`` (see ``app.dsl.deontic``).
+    A source that states only a ban therefore used to leave *no* ``may_X``
+    symbol to ask about, and the question layer compensated by encoding
+    "can I X?" as ``not(must_not_X)`` -- "no ban applies", which is a different
+    proposition from "X is permitted" (nothing derives permission from the
+    absence of a ban).  Declaring the sibling modalities keeps every
+    deontic query expressible as its own atom:
+
+    * a fired ban still yields NO for ``may_X`` through the axiom;
+    * a policy silent about X yields abstain, never a manufactured yes.
+
+    Closure adds declarations only -- never rules, guards or facts -- so it
+    cannot change what any existing rule entails.  A sibling whose id or
+    display name is already taken is skipped (nothing is overwritten), and a
+    sibling whose prefixed id would parse back to a different action (stem
+    ``not_x`` under ``must_`` reads as ``must_not_x``) is skipped as well.
+
+    ``action_ids`` restricts closure to those symbol ids (used by the
+    discourse-tree composer, whose declarations carry no explicit action
+    metadata); when omitted, a declaration counts as an action iff it carries
+    explicit ``action_id`` and ``modality``.
+    """
+    only = set(action_ids) if action_ids is not None else None
+    taken_ids: set[str] = set()
+    taken_names: set[str] = set()
+    for decl in declarations:
+        if not isinstance(decl, dict):
+            continue
+        for key in ("symbol_id", "group_id"):
+            if decl.get(key):
+                taken_ids.add(str(decl[key]))
+        if decl.get("name"):
+            taken_names.add(str(decl["name"]))
+
+    # stem -> {"modalities": set, "explicit": bool}, in first-seen order.
+    actions: dict[str, dict[str, Any]] = {}
+    for decl in declarations:
+        if not isinstance(decl, dict) or decl.get("kind") != "symbol":
+            continue
+        if (decl.get("sort") or {}).get("kind") != "Bool":
+            continue
+        sid = str(decl.get("symbol_id") or "")
+        if only is not None and sid not in only:
+            continue
+        stem, modality = decl.get("action_id"), decl.get("modality")
+        explicit = bool(stem and modality)
+        if not explicit:
+            if only is None:
+                continue
+            split = deontic_split(sid)
+            if split is None:
+                continue
+            modality, stem = split
+        info = actions.setdefault(str(stem), {"modalities": set(), "explicit": False})
+        info["modalities"].add(str(modality))
+        info["explicit"] = info["explicit"] or explicit
+
+    prefixes = {"may": "may_", "must": "must_", "must_not": "must_not_"}
+    labels = labels or {}
+    out = list(declarations)
+    for stem, info in actions.items():
+        label = (labels.get(stem) or stem.replace("_", " ")).strip()
+        for modality in DEONTIC_MODALITIES:
+            if modality in info["modalities"]:
+                continue
+            sid = f"{prefixes[modality]}{stem}"
+            if sid in taken_ids or deontic_split(sid) != (modality, stem):
+                continue
+            name = action_display_name(label, modality) or sid
+            if name in taken_names:
+                name = f"{name} [{sid}]"
+            decl = bool_symbol_decl(
+                sid, name=name, description=f"Whether {modality} {label}.", span_id=span_id,
+            )
+            if info["explicit"]:
+                decl.update(action_id=stem, modality=modality)
+            out.append(decl)
+            taken_ids.add(sid)
+            taken_names.add(name)
+    return out
+
+
 def group_decl(group_id: str, name: str, attributes: list[str], description: str, span_id: str) -> dict:
     return {
         "kind": "group",
@@ -852,6 +946,7 @@ def compose_envelope_from_trees(
     # the LLM actually tagged as an action/permission/obligation can ever
     # become an unconditional rule.
     action_symbol_ids: set[str] = set()
+    action_labels: dict[str, str] = {}
     # Keep CAR trace for debugging
     car_trace: list[dict] = []
     # Skolem-witness facts from "Some X are Y" atoms -- see the quantifier
@@ -921,6 +1016,8 @@ def compose_envelope_from_trees(
             canonical_action_id=canonical_action_id,
         )
         action_symbol_ids.add(sid)
+        if (split := deontic_split(sid)) is not None:
+            action_labels[split[1]] = label
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
                 sid,
@@ -1609,7 +1706,10 @@ def compose_envelope_from_trees(
 
     # Declared factual vocabulary is queryable even without an asserting rule.
     dropped_decls: list[dict] = []
-    live_decls = list(decls_by_id.values())
+    live_decls = close_action_modalities(
+        list(decls_by_id.values()), span_id=span_id,
+        action_ids=action_symbol_ids, labels=action_labels,
+    )
 
     # If the envelope would otherwise end up completely empty -- no live
     # declarations, no rules, nothing already reported via clean_uf --
@@ -1718,6 +1818,7 @@ def compose_envelope_from_atoms(
     import json
     declarations: dict[str, dict] = {}
     identities: dict[str, tuple] = {}
+    action_labels: dict[str, str] = {}
     rules: list[dict] = []
     unsupported: list[dict] = []
 
@@ -1769,6 +1870,7 @@ def compose_envelope_from_atoms(
                                       description=f"Whether {modality} {label}.", span_id=span_id,
                                       display=display_name_lookup(sid) if display_name_lookup else None)
         declaration.update(action_id=deontic_split(sid)[1], modality=modality)
+        action_labels[deontic_split(sid)[1]] = label
         return register(sid, ("action", label.casefold().strip(), modality), declaration,
                         explicit=bool(action.get("symbol_id")) or canonical_action_id is not default_action_id)
 
@@ -1819,5 +1921,7 @@ def compose_envelope_from_atoms(
                                 "reason": f"CAR record {index + 1}: {error}"[:500]})
     return {"schema_version": "0.2", "proposal_id": proposal_id, "proposer_id": proposer_id,
             "document_id": document_id, "span_ids": [span_id],
-            "declarations": list(declarations.values()), "rules": rules,
+            "declarations": close_action_modalities(
+                list(declarations.values()), span_id=span_id, labels=action_labels),
+            "rules": rules,
             "ambiguities": [], "unsupported_fragments": unsupported}

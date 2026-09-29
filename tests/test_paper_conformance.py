@@ -206,3 +206,32 @@ def test_assurance_scope_distinguishes_core_replay_from_ast_evaluation():
     m=mod(['a'],[])
     assert verify(m,R('a'),R('a')).validation_scope=='same_compiler_same_solver_core_replay'
     assert verify(m,B(True),R('a')).validation_scope=='independent_ast_witness_evaluation'
+
+
+# ---- permission is its own atom: modal closure + no ban-literal stand-in ------
+def test_permission_is_askable_when_the_source_only_bans():
+    m=envmod(compose([atom('after dark','camp','must_not')]))
+    assert {'may_camp','must_camp','must_not_camp'}<={d.symbol_id for d in m.declarations}
+    # a fired ban answers NO through the exclusion axiom ...
+    assert verify(m,R('has_after_dark'),R('may_camp')).finding==Finding.INVALID
+    # ... and a silent policy abstains instead of manufacturing a yes.
+    assert verify(m,N(R('has_after_dark')),R('may_camp')).finding==Finding.SATISFIABLE_BUT_NOT_ENTAILED
+
+def test_absence_of_a_ban_is_not_permission():
+    m=envmod(compose([atom('duty applies','camp','must')]))
+    assert verify(m,R('has_duty_applies'),R('may_camp')).finding==Finding.SATISFIABLE_BUT_NOT_ENTAILED
+    # not(must_not_camp) IS entailed here (must_camp excludes must_not_camp): it is a different
+    # proposition from may_camp, which is why it must never stand in for "can I camp?".
+    assert verify(m,R('has_duty_applies'),N(R('must_not_camp'))).finding==Finding.VALID
+
+def test_modal_closure_is_a_conservative_extension():
+    e=compose([atom('after dark','camp','must_not'),atom('adult','vote','may')])
+    siblings={'may_camp','must_camp','must_vote','must_not_vote'}   # declared by closure, in no rule
+    assert siblings<={d['symbol_id'] for d in e['declarations'] if 'symbol_id' in d}
+    closed=envmod(e)
+    opened=PolicyModule(module_id='audit',rules=e['rules'],
+        declarations=tuple(d for d in e['declarations'] if d.get('symbol_id') not in siblings))
+    for prem,concl in [(R('has_after_dark'),R('must_not_camp')),(N(R('has_after_dark')),R('must_not_camp')),
+                       (R('has_adult'),R('may_vote')),(B(True),R('may_vote')),
+                       (A(R('has_adult'),R('has_after_dark')),R('may_vote'))]:
+        assert verify(closed,prem,concl).finding==verify(opened,prem,concl).finding,(prem,concl)
