@@ -12,10 +12,11 @@ Scope boundary: this document covers ⟦·⟧ (the Expr → Z3 semantic
 function), the independent evaluator, and the decision procedure built on
 them. It does **not** cover which `Rule` objects a natural-language atom
 becomes — that step (`app.policy_builder.relation_rules`) runs entirely
-before compilation and emits ordinary `Rule` objects with no distinguished
-status. §7.3 states this boundary precisely: the compiler has no notion of
-"necessity" or "sufficiency" and applies the identical ⟦·⟧ to every
-`implies` node regardless of the composer-assigned relation.
+before compilation and emits ordinary `Rule` objects. Composer provenance
+(`source_relation`, `source_condition`, `source_outcome`) may record how a
+rule arose, but that metadata is excluded from semantic hashing and from SMT
+compilation. The compiler therefore has no notion of "necessity" or
+"sufficiency" and applies the identical ⟦·⟧ to every `implies` node.
 
 ## 1. Expr grammar
 
@@ -291,7 +292,11 @@ short of `CONFIRMED_UNSAT` → `SOLVER_UNKNOWN`. This is the only place a
 The current benchmark does not override the four-way logical finding with necessity
 or fragmentation diagnostics. `--necessity-diagnostic` and `--fragmentation-gate warn`
 report advisory results. `--fragmentation-gate abstain` is a compatibility alias for
-`warn`. The default is `off`. See the conformance audit for examples and limitations.
+`warn`. The default is `off`. Necessity diagnostics recognize rules only from explicit
+`source_relation="necessary"` plus `source_condition`/`source_outcome` provenance;
+they do not infer relation identity from the assertion shape or from `rule_id` text.
+This is what preserves negative-polarity necessities whose logical assertion may be
+shape-identical to an unrelated implication. See the conformance audit for examples.
 
 ## 8. Current compiler identity and evidence guarantees
 

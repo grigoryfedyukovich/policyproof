@@ -10,9 +10,9 @@ makes `_necessity_components`'s recognized shape unambiguous:
 positive `ref(must_not_Y)` consequent (not Expr-level negation of may_Y).
 Every other non-necessary relation also emits a positive `ref` consequent.
 
-The final test characterizes a KNOWN, DOCUMENTED LIMITATION (not a
-desired behavior): the antecedent-positive / consequent-negated shape is
-not recognized by `_necessity_components`.
+The final test pins the important negative-polarity case: its assertion
+shape is not structurally recognizable as necessity, but explicit Rule
+provenance still recovers the original necessary condition and outcome.
 """
 
 from __future__ import annotations
@@ -140,13 +140,21 @@ def test_necessity_components_never_matches_positive_consequent_relations(arc) -
 
 
 
-def test_known_gap_antecedent_positive_consequent_negated_is_not_recognized(arc) -> None:
-    """Characterization of a documented limitation, not desired behavior
-    (see rule_encoding_semantics.md §7.2): `implies(ref(G), not(ref(C)))`
-    -- from necessary+negative-condition or prohibits+positive-condition --
-    is not matched by `_necessity_components`.
-    """
-    assert arc._necessity_components(_as_expr(_compiled_assertion("necessary", "negative"))) is None
+def test_negative_polarity_necessity_is_recovered_from_explicit_metadata(arc) -> None:
+    atom = {
+        "condition": {"label": "X", "polarity": "negative", "symbol_id": None, "group": None},
+        "action": {"label": "Y", "modality": "may", "symbol_id": None, "group": None},
+        "relation": "necessary",
+        "unsupported": None,
+    }
+    env = compose_envelope_from_atoms([atom], proposal_id="p", document_id="d", span_id="s")
+    from app.dsl.ast import Rule
+
+    rule = Rule.model_validate(env["rules"][0])
+    # Shape alone is deliberately insufficient: negative guard necessity is X -> ¬Y.
+    assert arc._necessity_components(rule.assertion) is None
+    assert rule.source_relation == "necessary"
+    assert arc._necessity_components_for_rule(rule) == (rule.source_condition, rule.source_outcome)
 
 
 def _as_expr(assertion: dict):

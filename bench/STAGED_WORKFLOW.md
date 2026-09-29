@@ -42,4 +42,4 @@ On-disk extras (`OPERATOR.md`, `manifest.json`, sibling prompts) are for the ope
 - Fill JSON only (no markdown fences). Prompt hashes must still match at consume.
 - Gold lives in the dataset; it is never in a prompt or zip.
 - Consume skips LLM semantic audits (`llm_audit=skipped`); the deterministic audit still runs.
-- Smart denial: `SAT` is not FAIL. Dual-check `¬C`; FAIL only if `¬C` is entailed. Plain “not entailed” stays DEFERRED.
+- `SATISFIABLE_BUT_NOT_ENTAILED` stays DEFERRED. A definite negative answer is the primary `INVALID` finding; there is no separate dual-check verdict path.

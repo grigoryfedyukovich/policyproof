@@ -157,8 +157,10 @@ def test_explicit_modality_is_not_rewritten_from_label_words():
     assert not any(d['symbol_id']=='must_not_vote' for d in e['declarations'])
 
 def test_necessity_metadata_supports_compound_direct_form():
-    r=Rule(rule_id='arbitrary',name='need',source_relation='necessary',assertion=I(R('may_vote'),A(R('a'),R('b'))))
-    assert ab._necessity_components_for_rule(r)==(r.assertion.consequent,r.assertion.antecedent)
+    guard=A(R('a'),R('b')); outcome=R('may_vote')
+    r=Rule(rule_id='arbitrary',name='need',source_relation='necessary',
+           source_condition=guard,source_outcome=outcome,assertion=I(outcome,guard))
+    assert ab._necessity_components_for_rule(r)==(guard,outcome)
     sufficient=r.model_copy(update={'source_relation':'enables'})
     assert ab._necessity_components_for_rule(sufficient) is None
 

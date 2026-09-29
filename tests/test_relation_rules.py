@@ -48,6 +48,43 @@ def test_relation_from_discourse_unless_is_exception() -> None:
     assert relation_from_discourse("unless", "", "implication") == "exception"
 
 
+def test_tree_composer_preserves_negative_polarity_necessity_metadata() -> None:
+    text = "You may enter only if you are not banned."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    answers = {
+        "s0_0": {
+            "kind": "condition",
+            "condition": {
+                "label": "you are banned", "polarity": "negative",
+                "symbol_id": None, "group": None,
+            },
+            "action": None, "relation": None, "declarations": [],
+            "expr": None, "unsupported": None,
+        },
+        "s0_1": {
+            "kind": "action", "condition": None,
+            "action": {
+                "label": "enter", "modality": "may",
+                "symbol_id": None, "group": None,
+            },
+            "relation": None, "declarations": [], "expr": None,
+            "unsupported": None,
+        },
+    }
+    env = compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p", document_id="d", span_id="s",
+    )
+    assert len(env["rules"]) == 1
+    rule = env["rules"][0]
+    assert rule["source_relation"] == "necessary"
+    assert rule["source_condition"] == not_ref("has_you_are_banned")
+    assert rule["source_outcome"] == ref("may_enter")
+    # The compiled formula is the contrapositive: banned -> not(may enter).
+    assert rule["assertion"] == implies(ref("has_you_are_banned"), not_ref("may_enter"))
+
+
 def test_necessity_implies_asserts_only_the_necessity_direction() -> None:
     """The core regression this module exists to prevent: a necessary condition
     must not also be encoded as sufficient (ant -> cons), only as necessary

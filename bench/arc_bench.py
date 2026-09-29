@@ -123,8 +123,8 @@ Isolated frontier protocol (car_monolithic only — never one zip of three promp
   # Wave 3: parse + deterministic gates + SMT (no live LLM; llm_audit=skipped)
   python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
       --consume-bundle work/dev-0
-  #   Smart denial: if primary is SAT, dual-check ¬C; FAIL only when ¬C
-  #   is entailed. Plain "not entailed" stays DEFERRED (no closed-world).
+  #   SATISFIABLE_BUT_NOT_ENTAILED stays DEFERRED (no closed-world).
+  #   A definite "no" is the primary INVALID finding.
 
 Install (Gemini path — no OpenAI, no CUDA):
   cd policyproof && pip install -e ".[gemini]"
@@ -1382,17 +1382,10 @@ _WORK_DIR: Path | None = None
 # Set for --consume-bundle: no live LLM, no repair hops, LLM audits skipped
 # (deterministic semantic audit still runs). Not a "supported=true" stub.
 _CONSUME_BUNDLE_MODE: bool = False
-# --consume-bundle and live only: when primary finding is
-# SATISFIABLE_BUT_NOT_ENTAILED, optionally re-verify ¬conclusion. If that
-# is VALID (rules entail the negation), commit FAIL/no. Never map plain
-# "not entailed" to no (that caused mass FNs). Replay / sequential
-# --work-dir / emit / advance skip this dual-check.
-_SMART_DENIAL_DUAL_CHECK: bool = False
 # Set for --refine-bundle: after a --consume-bundle-equivalent run, if
-# suspect rules or a necessary-guard-discharge failure were found, write a
-# refine_car.prompt.txt + isolated zip asking an LLM to revise just the
-# implicated rule(s). A no-op (prints a message, writes nothing) when the
-# run found nothing wrong to refine.
+# verifier evidence names suspect rules, write a refine_car.prompt.txt +
+# isolated zip asking an LLM to revise just the implicated rule(s). A no-op
+# when no suspect rule was identified.
 _REFINE_BUNDLE_MODE: bool = False
 
 
@@ -2096,9 +2089,9 @@ def _resolve_frontier_bundle_args(
       --advance-bundle DIR
       --consume-bundle DIR
       --refine-bundle DIR   (an alias for --consume-bundle DIR that ALSO
-                             writes a refine_car pack afterward if the run
-                             found a suspect rule or a necessary-guard
-                             discharge failure -- see maybe_write_refine_bundle)
+                             writes a refine_car pack afterward if verifier
+                             evidence names a suspect rule -- see
+                             maybe_write_refine_bundle)
       --apply-refine DIR    (a distinct action: applies a filled
                              refine_car.json -- see apply_refine_bundle)
     ``--emit-bundle DIR`` is an alias for emit-phase formalize_car.
@@ -4673,17 +4666,14 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
 
 
 def _necessity_components(assertion: Any) -> tuple[Any, Any] | None:
-    """If `assertion` is necessity_implies()'s output shape --
-    implies(not(X), not(Y)) -- return (X, Y). Else None.
+    """Legacy structural helper for tests/diagnostics only.
 
-    Untagged direct form Y → X is intentionally *not* recognized here:
-    that shape is indistinguishable from ordinary sufficiency/obligation
-    (e.g. may_vote → must_be_recorded) and caused live false-positive
-    abstains. Pipeline-minted necessity rules use the double-negated
-    shape *and* a ``nec-`` rule_id prefix (see relation_rules).
-
-    Tagged direct form is handled by ``_necessity_components_for_rule``,
-    which may accept Y → X only when the rule_id carries that prefix.
+    ``necessity_implies(X, Y)`` normally emits ``¬X → ¬Y`` and this helper
+    recovers ``(X, Y)`` from that exact shape.  The pipeline does *not* use
+    shape to decide relation identity: a Rule is treated as necessity only
+    when its explicit ``source_relation/source_condition/source_outcome``
+    provenance says so.  That is required for negative-polarity necessity,
+    whose assertion can be ``X → ¬Y`` and is not safely identifiable by shape.
     """
     if getattr(assertion, "op", None) is None or assertion.op.value != "implies":
         return None
@@ -4695,57 +4685,20 @@ def _necessity_components(assertion: Any) -> tuple[Any, Any] | None:
     return ant.arg, cons.arg
 
 
-_NECESSITY_RULE_ID_PREFIX = "nec-"
-
-
-def _is_necessity_rule_id(rule_id: str | None) -> bool:
-    return str(rule_id or "").startswith(_NECESSITY_RULE_ID_PREFIX)
-
-
-def _direct_necessity_components(assertion: Any) -> tuple[Any, Any] | None:
-    """Y → X with both sides bare refs → (X, Y) i.e. (guard, outcome).
-
-    Only safe when the rule is explicitly tagged as necessity (nec- id);
-    callers must gate on that before using this.
-    """
-    if getattr(assertion, "op", None) is None or assertion.op.value != "implies":
-        return None
-    ant, cons = assertion.antecedent, assertion.consequent
-    if ant is None or cons is None:
-        return None
-    if getattr(ant, "op", None) is None or getattr(cons, "op", None) is None:
-        return None
-    if ant.op.value != "ref" or cons.op.value != "ref":
-        return None
-    # C → G  encoded as implies(outcome, guard)? No: necessity as direct
-    # form is outcome → guard i.e. Y → X where Y is conclusion, X is guard.
-    # components return (guard, outcome) = (cons, ant)? 
-    # C → G means implies(C, G): ant=C (outcome), cons=G (guard).
-    # Return (guard, outcome) = (cons, ant).
-    return cons, ant
-
-
 def _necessity_components_for_rule(rule: Any) -> tuple[Any, Any] | None:
-    """Necessity (guard, outcome) from assertion shape and optional nec- tag.
+    """Return explicit necessity provenance as ``(guard, outcome)``.
 
-    1. Always accept implies(not(X), not(Y)) → (X, Y).
-    2. If rule_id starts with ``nec-``, also accept implies(ref(Y), ref(X))
-       as (X, Y) — tagged direct encoding only, never untagged.
+    Relation identity is metadata, not a logical-shape heuristic and not a
+    ``rule_id`` naming convention.  Missing provenance therefore means the
+    rule is not eligible for necessity-specific diagnostics.
     """
-    assertion = getattr(rule, "assertion", None)
-    relation = getattr(rule, "source_relation", None)
-    if relation == "enables":
+    if getattr(rule, "source_relation", None) != "necessary":
         return None
-    if relation == "necessary" and getattr(rule, "source_condition", None) is not None and getattr(rule, "source_outcome", None) is not None:
-        return rule.source_condition, rule.source_outcome
-    components = _necessity_components(assertion)
-    if components is not None:
-        return components
-    rid = str(getattr(rule, "rule_id", "") or "")
-    if relation == "necessary" or _is_necessity_rule_id(rid):
-        if getattr(getattr(assertion, "op", None), "value", None) == "implies":
-            return assertion.consequent, assertion.antecedent
-    return None
+    condition = getattr(rule, "source_condition", None)
+    outcome = getattr(rule, "source_outcome", None)
+    if condition is None or outcome is None:
+        return None
+    return condition, outcome
 
 
 def _expr_is_ref_to(expr: Any, symbol_ids: set[str]) -> bool:
@@ -4801,9 +4754,9 @@ def collect_necessary_guards_for_conclusion(
     (scenario ⊨ ¬guard, or scenario ⊨ some exception). Unknown applicability
     stays conservative: G is still demanded.
 
-    Newly composed CAR rules retain source condition/outcome metadata.
-    Legacy rules use the old structural/prefix detector, which is only a
-    diagnostic fallback, never an entailment rule.
+    Only explicit source relation/condition/outcome provenance is recognized.
+    Rules without that provenance are skipped; assertion shape and rule IDs
+    are intentionally not used to infer relation identity.
     """
     conclusion_sids = set(_conclusion_symbol_ids(conclusion_expr) or [])
     if not conclusion_sids:
@@ -5001,27 +4954,18 @@ def discharge_necessary_guards_with_scenario(
 # ── Refine bundle: revise a specific rule, keep everything else ────────────
 #
 # --refine-bundle DIR does everything --consume-bundle DIR does, then ALSO
-# checks two independent signals for "this rule is possibly wrong":
-#   1. Evidence.suspect_rule_ids / suspect_rule_reasons (SAT-counterexample
-#      analysis in app.verifier.verification._find_suspect_rules).
-#   2. necessary_guard_abstain (this file's discharge_necessary_guards_with_scenario,
-#      the beer-example soundness gate above).
-# When either fires, it writes refine_car.prompt.txt + a placeholder
-# refine_car.json + an isolated dev-*_refine_car.zip carrying the EXISTING
-# formalize_car.json atoms plus the flagged rule_id(s)/reason(s), asking a
-# model to revise just those atoms and leave the rest alone. A no-op when
-# nothing was flagged.
+# uses verifier-attributed Evidence.suspect_rule_ids / suspect_rule_reasons
+# (SAT-counterexample analysis in app.verifier.verification._find_suspect_rules)
+# to identify rules worth re-checking. Necessity/fragmentation checks are
+# advisory extraction diagnostics and do not create refine targets.
 
 
 def build_refine_car_prompt() -> str:
     """System prompt for the refine_car phase.
 
-    Deliberately mirrors the "keep everything else unchanged" contract:
-    the model is given the FULL existing atom list (not a diff) and must
-    return the FULL corrected atom list, changing only what the named
-    refine_targets require -- unless it finds another clear error while
-    reviewing, in which case it may fix that too, but must not make
-    speculative or stylistic changes elsewhere.
+    The model receives the FULL existing atom list and must return the FULL
+    corrected list, changing only atoms behind verifier-attributed suspect
+    rules unless it finds another clear, non-speculative error.
     """
     return (
         "You are revising an ALREADY-FORMALIZED policy encoding (CAR atoms) "
@@ -5034,18 +4978,11 @@ def build_refine_car_prompt() -> str:
         "rule (identified by its deterministic rule_id, derived from an "
         "atom's condition/action/relation) that verification flagged as "
         "possibly wrong, and explains why.\n\n"
-        "Two kinds of reason you may see:\n"
-        "  - \"Suspect (SAT counterexample)\": this rule shares a symbol with "
-        "the question's conclusion but did not fire in the SAT witness where "
-        "the conclusion came out false — its condition/guard was likely "
-        "formalized too narrowly (e.g. a condition atom was dropped, or a "
-        "guard/exception was mis-stated).\n"
-        "  - \"Candidate over-broad rule\": this rule successfully proves the "
-        "conclusion, but a condition the conclusion is supposed to also "
-        "require could not be independently established from the scenario — "
-        "this rule is likely missing a required condition (e.g. it grants an "
-        "outcome from one criterion alone when the source text requires "
-        "several together).\n\n"
+        "The reason will normally be \"Suspect (SAT counterexample)\": the "
+        "rule shares a symbol with the question's conclusion but did not fire "
+        "in the SAT witness where the conclusion came out false — its "
+        "condition/guard may have been formalized too narrowly (for example, "
+        "a condition atom was dropped or a guard/exception was mis-stated).\n\n"
         "Your task:\n"
         "  1. For each entry in refine_targets, find the atom(s) in "
         "existing_atoms responsible for that rule_id. If you cannot map a "
@@ -5069,29 +5006,15 @@ def build_refine_car_prompt() -> str:
 
 def identify_refine_targets(
     *,
-    module: Any,
-    conclusion_expr: Any,
     suspect_rule_ids: tuple[str, ...] = (),
     suspect_rule_reasons: dict[str, str] | None = None,
-    necessary_guard_abstain: bool = False,
-    guard_failures: list[str] | None = None,
-    necessary_guard_rule_ids: tuple[str, ...] = (),
 ) -> list[dict[str, str]]:
-    """Turn suspect-rule evidence and/or a guard-discharge failure into a
-    list of {"rule_id", "reason"} refine targets. Pure function -- no I/O.
+    """Turn verifier-attributed suspect rules into refine targets.
 
-    The two signals are attributed differently:
-      - suspect_rule_ids/reasons already name the exact rule (SAT-witness
-        analysis in the verifier); used as-is.
-      - necessary_guard_abstain does NOT name the exact rule at fault --
-        the necessity rule itself is correct (it's what caught the
-        problem). Every OTHER rule that asserts the conclusion and is not
-        itself necessity-shaped is listed as a candidate, with the missing
-        guard(s) named in the reason, so a reviewer can tell which one is
-        actually over-broad without this function guessing wrong.
+    Necessity/fragmentation checks are advisory extraction diagnostics and
+    intentionally do not create refine targets or alter verdicts.
     """
     suspect_rule_reasons = suspect_rule_reasons or {}
-    guard_failures = guard_failures or []
     targets: dict[str, str] = {}
     for rid in suspect_rule_ids:
         reason = suspect_rule_reasons.get(rid, "")
@@ -5101,28 +5024,6 @@ def identify_refine_targets(
             "where the conclusion came out false"
             + (f" — {reason}." if reason else ".")
         )
-    if necessary_guard_abstain:
-        conclusion_sids = set(_conclusion_symbol_ids(conclusion_expr) or [])
-        failure_text = "; ".join(guard_failures) if guard_failures else "a necessary guard"
-        for rule in getattr(module, "rules", ()) or ():
-            rid = str(getattr(rule, "rule_id", "") or "")
-            if not rid or rid in necessary_guard_rule_ids or rid in targets:
-                continue
-            assertion = getattr(rule, "assertion", None)
-            op = getattr(assertion, "op", None)
-            consequent = (
-                assertion.consequent
-                if op is not None and op.value == "implies"
-                else assertion
-            )
-            if not _expr_is_ref_to(consequent, conclusion_sids):
-                continue
-            targets[rid] = (
-                "Candidate over-broad rule: asserts the conclusion, but the "
-                "scenario cannot independently establish a condition the "
-                f"conclusion is supposed to require ({failure_text}). This "
-                "rule may be missing a required guard."
-            )
     return [{"rule_id": rid, "reason": reason} for rid, reason in targets.items()]
 
 
@@ -5162,14 +5063,9 @@ def write_refine_bundle(
 def maybe_write_refine_bundle(
     bundle_dir: Path,
     *,
-    module: Any,
-    conclusion_expr: Any,
     proposal_id: str,
     suspect_rule_ids: tuple[str, ...] = (),
     suspect_rule_reasons: dict[str, str] | None = None,
-    necessary_guard_abstain: bool = False,
-    guard_failures: list[str] | None = None,
-    necessary_guard_rule_ids: tuple[str, ...] = (),
 ) -> dict[str, Any] | None:
     """Entry point main() calls under --refine-bundle, after the normal
     --consume-bundle-equivalent run has computed a verdict. Reads
@@ -5180,19 +5076,11 @@ def maybe_write_refine_bundle(
     flagged.
     """
     targets = identify_refine_targets(
-        module=module,
-        conclusion_expr=conclusion_expr,
         suspect_rule_ids=suspect_rule_ids,
         suspect_rule_reasons=suspect_rule_reasons,
-        necessary_guard_abstain=necessary_guard_abstain,
-        guard_failures=guard_failures,
-        necessary_guard_rule_ids=necessary_guard_rule_ids,
     )
     if not targets:
-        print(
-            "  Refine bundle: nothing to refine (no suspect rules, "
-            "no necessary-guard discharge failure)."
-        )
+        print("  Refine bundle: nothing to refine (no suspect rules).")
         return None
     bundle_dir = Path(bundle_dir)
     fc_path = bundle_dir / "formalize_car.json"
@@ -5220,7 +5108,6 @@ def maybe_write_refine_bundle(
 #
 #   Finding.VALID      Rules ∧ P ∧ ¬C  UNSAT  -> "yes"   (core: rules entailing C)
 #   Finding.INVALID    Rules ∧ P ∧  C  UNSAT  -> "no"    (core: rules excluding C)
-#   dual-check refuted Rules ∧ P ∧  C  UNSAT  -> "no"    (smart denial, ¬C entailed)
 #
 # verify_claim already returns a minimized, independently rechecked unsat core
 # in Evidence.sufficient_rule_ids: the exact rules the answer depends on. Those
@@ -5331,8 +5218,6 @@ def identify_core_rules(
     *,
     finding_value: str,
     core_rule_ids: tuple[str, ...] | list[str] = (),
-    dual_check_refuted: bool = False,
-    dual_core_rule_ids: tuple[str, ...] | list[str] = (),
 ) -> dict[str, Any] | None:
     """Decide whether an UNSAT-based yes/no was reached and, if so, which
     rules it rests on. Pure function -- no I/O.
@@ -5343,9 +5228,7 @@ def identify_core_rules(
     verification-only deontic axioms that were also in the core (they are not
     atoms and cannot be mis-encoded by the formalizer).
     """
-    if dual_check_refuted:
-        decision, raw_ids = "no", dual_core_rule_ids
-    elif finding_value == "VALID":
+    if finding_value == "VALID":
         decision, raw_ids = "yes", core_rule_ids
     elif finding_value == "INVALID":
         decision, raw_ids = "no", core_rule_ids
@@ -5498,8 +5381,6 @@ def maybe_write_core_check_bundle(
     proposal_id: str,
     finding_value: str,
     core_rule_ids: tuple[str, ...] | list[str] = (),
-    dual_check_refuted: bool = False,
-    dual_core_rule_ids: tuple[str, ...] | list[str] = (),
     refine_car_written: bool = False,
 ) -> dict[str, Any] | None:
     """Entry point main() calls under --refine-bundle, after the verdict's
@@ -5516,8 +5397,6 @@ def maybe_write_core_check_bundle(
     found = identify_core_rules(
         finding_value=finding_value,
         core_rule_ids=core_rule_ids,
-        dual_check_refuted=dual_check_refuted,
-        dual_core_rule_ids=dual_core_rule_ids,
     )
     if found is None:
         print("  Core check: no definite yes/no from the solver — nothing to audit.")
@@ -8626,16 +8505,12 @@ def _verdict_from_primary_finding(
     finding_value: str,
     force_abstain: bool,
     sink_load_bearing: bool,
-    dual_check_refuted: bool = False,
 ) -> tuple[str, str, str]:
     """Map the primary solver finding to (verdict_str, color, yes/no/abstain).
 
-    SATISFIABLE_BUT_NOT_ENTAILED is a *non-proof*, not a refutation.
-    Blind closed-world FAIL on SAT is wrong (mass FNs). Only commit FAIL
-    for SAT when ``dual_check_refuted`` is True: a second verify showed
-    Rules ∧ Premise ⊨ ¬Conclusion (true refutation, equivalent to INVALID).
-
-    INVALID always maps to FAIL when not force-abstained / sink-load-bearing.
+    SATISFIABLE_BUT_NOT_ENTAILED is a *non-proof*, not a refutation, and
+    therefore remains DEFERRED.  Definite negative answers come from the
+    primary INVALID finding (Rules ∧ Premise ∧ Conclusion is UNSAT).
     """
     if force_abstain or sink_load_bearing:
         return "DEFERRED", "33", "abstain"
@@ -8643,8 +8518,6 @@ def _verdict_from_primary_finding(
         return "PASS", "32", "yes"
     if finding_value == "INVALID":
         return "FAIL", "31", "no"
-    if dual_check_refuted and finding_value == "SATISFIABLE_BUT_NOT_ENTAILED":
-        raise ValueError("inconsistent verification results: a two-model finding cannot also refute the query")
     return "DEFERRED", "33", "abstain"
 
 
@@ -8828,16 +8701,6 @@ def with_deontic_axioms(module, *, rule_cls, expr_cls):
 
 
 _DEONTIC_AXIOM_PREFIX = "deontic_axiom_"
-
-
-def _negate_expr_dict(expr: dict[str, Any]) -> dict[str, Any]:
-    """Build ¬E for dual-check denial. Double-negation cancels."""
-    if not isinstance(expr, dict):
-        return {"op": "not", "arg": expr}
-    op = expr.get("op")
-    if op == "not" and isinstance(expr.get("arg"), dict):
-        return dict(expr["arg"])
-    return {"op": "not", "arg": expr}
 
 
 # Max distinct atoms for the exhaustive propositional check below. 2**14 = 16k
@@ -10342,7 +10205,7 @@ def _emit_deferred_and_exit(
 def main() -> None:
     # Declare once at the top. A second `global _WORK_DIR` later in this
     # function (after any assignment) is a SyntaxError in CPython.
-    global _WORK_DIR, _CONSUME_BUNDLE_MODE, _LLM_PROVIDER_NAME, _SMART_DENIAL_DUAL_CHECK, _REFINE_BUNDLE_MODE
+    global _WORK_DIR, _CONSUME_BUNDLE_MODE, _LLM_PROVIDER_NAME, _REFINE_BUNDLE_MODE
 
     _load_env_file(_REPO_ROOT / ".env")
 
@@ -10553,9 +10416,7 @@ def main() -> None:
         metavar="DIR",
         help=(
             "Wave 4 (optional): everything --consume-bundle DIR does, PLUS: "
-            "if the run found a suspect rule (Evidence.suspect_rule_ids) or "
-            "a necessary-guard discharge failure (an over-broad rule masking "
-            "a missing precondition -- the beer example), write "
+            "if the run found a suspect rule (Evidence.suspect_rule_ids), write "
             "refine_car.prompt.txt + a placeholder refine_car.json + an "
             "isolated dev-*_refine_car.zip. The prompt carries the EXISTING "
             "formalize_car.json atoms plus the specific rule_id(s)/reason(s) "
@@ -10681,13 +10542,6 @@ def main() -> None:
     elif not replay_dir.is_dir():
         sys.exit(f"ERROR: --replay-dir {replay_dir} is not a directory")
 
-    # Smart denial dual-check (consume-bundle + live only): if primary is
-    # SAT, re-verify ¬conclusion; FAIL only when the negation is entailed.
-    # Never map plain "not entailed" → no.
-    _SMART_DENIAL_DUAL_CHECK = bool(consume_bundle) or (
-        work_dir is None and replay_dir is None and bundle_action is None
-    )
-
     # ── lazy imports ───────────────────────────────────────────────────────────
     try:
         from app.documents.normalization import normalize_document
@@ -10790,11 +10644,6 @@ def main() -> None:
             sys.exit(1)
 
         print_config(settings)
-        if _SMART_DENIAL_DUAL_CHECK:
-            field(
-                "Smart denial",
-                "yes (SAT → dual-check ¬C; FAIL only if ¬C entailed)",
-            )
         _warn_if_weak_model(settings.model)
         model_label = settings.model
         timeout_value = settings.timeout_seconds
@@ -10956,10 +10805,6 @@ def main() -> None:
         timeout_value = 0.0
         _RUN_LEAK_META["llm_audit"] = "skipped"
         field("llm_audit", "skipped (deterministic semantic audit still runs)")
-        field(
-            "Smart denial",
-            "yes (SAT → dual-check ¬C; FAIL only if ¬C entailed)",
-        )
         print()
 
 
@@ -11569,11 +11414,6 @@ def main() -> None:
     primary_polarity_abstain = False
     narrow_permission_abstain = False
     finding_already_conclusive = result.finding in (Finding.VALID, Finding.INVALID)
-    dual_check_refuted = False
-    dual_core_rule_ids: tuple[str, ...] = ()
-    necessary_guard_abstain = False
-    guard_failures: list[str] = []
-    necessary_guard_rule_ids: tuple[str, ...] = ()
     fragmentation_abstain = False
     fragment_rule_ids: tuple[str, ...] = ()
     robustness_diagnostics: dict[str, Any] = {}
@@ -11619,8 +11459,6 @@ def main() -> None:
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         refine_car_pack = maybe_write_refine_bundle(
             consume_bundle,
-            module=module,
-            conclusion_expr=conclusion_expr,
             proposal_id=proposal_id,
             suspect_rule_ids=tuple(dict.fromkeys((
                 *(rid for rid in result.evidence.suspect_rule_ids
@@ -11634,9 +11472,6 @@ def main() -> None:
                     for rid in fragment_rule_ids} if fragmentation_abstain else {}),
                 **dict(result.evidence.suspect_rule_reasons),
             },
-            necessary_guard_abstain=necessary_guard_abstain,
-            guard_failures=guard_failures,
-            necessary_guard_rule_ids=necessary_guard_rule_ids,
         )
         core_check_pack: dict[str, Any] | None = None
         if not getattr(args, "no_core_check", False):
@@ -11653,8 +11488,6 @@ def main() -> None:
                     proposal_id=proposal_id,
                     finding_value=_finding_value(result.finding),
                     core_rule_ids=tuple(result.evidence.sufficient_rule_ids),
-                    dual_check_refuted=dual_check_refuted,
-                    dual_core_rule_ids=dual_core_rule_ids,
                     refine_car_written=refine_car_pack is not None,
                 )
             except Exception as core_exc:  # noqa: BLE001
@@ -11680,7 +11513,6 @@ def main() -> None:
         finding_value=_finding_value(result.finding),
         force_abstain=force_abstain,
         sink_load_bearing=sink_load_bearing,
-        dual_check_refuted=dual_check_refuted,
     )
 
     print(_c(f"  {verdict_str}  verdict: {verdict_word}  —  item {args.item}", verdict_color))

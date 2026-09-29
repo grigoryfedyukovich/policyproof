@@ -69,23 +69,20 @@ evaluated FALSE in the SAT model` → `an exception evaluated TRUE in the SAT
 model` → `premise/antecedent evaluated FALSE in the SAT model`. The rule
 identifier is the exact rule; attribution is direct.
 
-### 2.2 Signal B — necessary-guard discharge failure
+### 2.2 Necessary-guard diagnostic
 
-Defined for `Finding.VALID` only, when `_SMART_DENIAL_DUAL_CHECK` is set
-(consume/refine runs), the sink is not load-bearing, the question matched,
-the deterministic audit passed, and the premise is not the constant `true`.
-`discharge_necessary_guards_with_scenario` (`rule_encoding_semantics.md`
-§7.2) returns `guards_ok = False` iff some guard `G` with a recognized
-necessity rule cannot be proven from the scenario with the necessity rules
-removed. Set `N` = the rule ids of all recognized necessity rules for the
-conclusion.
+`discharge_necessary_guards_with_scenario` is retained as an optional
+extraction diagnostic, not a verdict or refine trigger. For a recognized
+necessity rule it checks whether the source guard can be established from
+the scenario without deriving it through the queried outcome. Relation
+identity comes only from explicit `Rule.source_relation/source_condition/
+source_outcome` provenance; neither assertion shape nor `rule_id` text is
+used.
 
-This signal does **not** identify the offending rule (the necessity rule is
-correct; it is what detected the problem). Targets are the *candidate
-over-broad rules*: every rule `r ∉ N` whose `consequent(r)` is exactly
-`ref(s)` with `s` a symbol of the conclusion. Rules with compound or
-negated consequents are not candidates. The reason text names the failed
-guard(s); candidates are not ranked.
+The main benchmark reports this check under `--necessity-diagnostic` and
+does not turn a failure into PASS/FAIL/DEFERRED or automatically target
+rules for refinement. This keeps the verifier's four-way logical finding
+separate from extraction-robustness heuristics.
 
 ### 2.3 Outputs of Stage 1
 
@@ -111,7 +108,6 @@ the source text before it is trusted.
 |---|---|---|
 | `Finding.VALID` (`Rules ∧ P ∧ ¬C` UNSAT) | yes | `result.evidence.sufficient_rule_ids` |
 | `Finding.INVALID` (`Rules ∧ P ∧ C` UNSAT) | no | `result.evidence.sufficient_rule_ids` |
-| smart-denial dual check refuted (`Rules ∧ P ∧ C` UNSAT for `¬C`) | no | the dual result's `sufficient_rule_ids` |
 
 The trigger is the solver's finding, not the final bench verdict: it fires
 even if a later gate downgrades the answer to DEFERRED, because a mis-encoded
@@ -281,10 +277,10 @@ the core check returns the atoms unchanged.
   `question.json` and re-runs consume/refine.
 - `R == E` is order-sensitive.
 - One backup slot for `formalize_car.json`.
-- Signal B candidates are heuristic (§2.2); compound or negated consequents
-  are never candidates.
-- Guard discharge does not cover the antecedent-positive/consequent-negated
-  gating shape (`rule_encoding_semantics.md` §7.2.2).
+- Necessary-guard and fragmentation checks are advisory diagnostics only;
+  they do not create refine targets.
+- Necessity diagnostics require explicit relation provenance; assertion shape
+  and rule-ID naming conventions are intentionally not used to infer it.
 - Composition ambiguities (§3) do not feed refine targets.
 - Core check audits only the rules in the minimized core. Redundant support (a
   second rule that would also have entailed the answer) is not audited, and a

@@ -257,22 +257,6 @@ def _prohibits_already_negative(action_modality: str | None) -> bool:
     return (action_modality or "").strip().lower() == "must_not"
 
 
-NECESSITY_RULE_ID_PREFIX = "nec-"
-
-
-def is_necessity_rule_id(rule_id: str | None) -> bool:
-    """True for rules minted with the necessity id prefix at compose time."""
-    return str(rule_id or "").startswith(NECESSITY_RULE_ID_PREFIX)
-
-
-def _assertion_is_necessity_shape(expr: dict | None) -> bool:
-    """Structural check matching necessity_implies() output (and arc_bench detector)."""
-    if not isinstance(expr, dict) or expr.get("op") != "implies":
-        return False
-    ant, cons = expr.get("antecedent"), expr.get("consequent")
-    if not isinstance(ant, dict) or not isinstance(cons, dict):
-        return False
-    return ant.get("op") == "not" and cons.get("op") == "not"
 
 
 def necessity_implies(ant: dict, cons: dict) -> dict:
@@ -819,6 +803,24 @@ def compose_envelope_from_trees(
     rules: list[dict] = []
     unsupported: list[dict] = []
     rule_n = 0
+    # Relation identity is provenance, not syntax and not an identifier convention.
+    # Keep it attached to the exact composed Expr object until emit_rule_for turns
+    # that Expr into a Rule.  This is essential for negative-polarity necessity:
+    # "X only if NOT a" compiles to a -> ¬X, a shape that is intentionally
+    # indistinguishable from an ordinary implication by syntax alone.
+    relation_meta_by_expr_id: dict[int, tuple[str, dict, dict]] = {}
+
+    def record_relation_meta(
+        expr: dict, relation: str | None, condition: dict, outcome: dict,
+    ) -> dict:
+        source_relation = "necessary" if relation == "necessary" else "enables"
+        # necessity_implies can intentionally return an existing inner Expr for
+        # a redundant nested necessity. Preserve the metadata already attached
+        # to that exact Expr rather than relabeling it from an outer wrapper.
+        relation_meta_by_expr_id.setdefault(
+            id(expr), (source_relation, condition, outcome)
+        )
+        return expr
     # Clauses whose only rule was suppressed by a hedge cue / mixed-
     # conjunction check below (see emit_rule_for's ref branch and
     # gather_expr's conjunction/list branch) -- kept separately from
@@ -1092,8 +1094,10 @@ def compose_envelope_from_trees(
                     cons_modality = cons_action.get("modality")
                 return implies(ant, _as_must_not_action_ref(cons, cons_modality))
             if rel == "necessary":
-                return necessity_implies(ant, cons)
-            return implies(ant, cons)
+                return record_relation_meta(
+                    necessity_implies(ant, cons), rel, ant, cons
+                )
+            return record_relation_meta(implies(ant, cons), rel, ant, cons)
 
         if node.type == "exception" and len(node.children) >= 2:
             main = gather_expr(t_idx, node.children[0], child_path(0), "main")
@@ -1211,14 +1215,22 @@ def compose_envelope_from_trees(
         op = expr.get("op")
         if op == "implies":
             rule_n += 1
-            prefix = "r-"
-            rules.append({
-                "rule_id": f"{prefix}{rule_n:03d}",
+            source_meta = relation_meta_by_expr_id.get(id(expr))
+            rule = {
+                "rule_id": f"r-{rule_n:03d}",
                 "name": t.surface[:80],
                 "guard": {"op": "bool", "bool_value": True},
                 "assertion": expr,
                 "provenance": [{"span_id": span_id, "start": 0, "end": max(0, len(t.surface) - 1)}],
-            })
+            }
+            if source_meta is not None:
+                source_relation, source_condition, source_outcome = source_meta
+                rule.update({
+                    "source_relation": source_relation,
+                    "source_condition": source_condition,
+                    "source_outcome": source_outcome,
+                })
+            rules.append(rule)
             return
         if op == "and" and isinstance(expr.get("args"), list):
             for arg in expr["args"]:
@@ -1497,6 +1509,7 @@ def compose_envelope_from_trees(
                     ant, cons, cid, ans.get("relation"), ans["condition"].get("polarity") or "positive",
                     action_modality=resolved_mod,
                 )
+                record_relation_meta(expr, ans.get("relation"), ant, cons)
                 emit_rule_for(tree, expr)
                 if ans.get("unsupported"):
                     unsupported.append(ans["unsupported"])

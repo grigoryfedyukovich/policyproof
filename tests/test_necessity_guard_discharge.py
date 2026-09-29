@@ -40,18 +40,13 @@ feature (given verbatim by the person who requested these tests):
     where the sufficiency rule wrongly omits the age requirement (see
     test_discharge_fails_on_broken_over_strong_enables_rule below).
 
-A second, un-narrated bug was found and fixed while integrating this
-feature: an earlier draft of _necessity_components also tried to
-recognize a *direct*, non-negated implies(ref(C), ref(G)) as a necessity
-relation ("Shape 2"). That shape is indistinguishable from an entirely
-ordinary sufficiency/obligation rule that happens to use the conclusion
-symbol as its antecedent for an unrelated reason (e.g. "may_vote IMPLIES
-must_be_recorded" -- a downstream consequence of having permission, not a
-prerequisite for it). Confirmed live: that detector misfired on exactly
-this pattern and wrongly forced an abstain on an otherwise-sound VALID
-answer. It has been removed; only the unambiguous double-negated shape
-that necessity_implies() actually produces is recognized. See
-test_shape2_regression_downstream_corollary_is_not_misdetected below.
+Relation identity is now carried explicitly on Rule provenance
+(`source_relation`, `source_condition`, `source_outcome`). The structural
+`_necessity_components` helper remains only for shape-level tests and
+diagnostics; the live necessity collector never infers necessity from an
+implication shape or from a rule-id prefix. This avoids both direct-form
+false positives and the negative-polarity case where a genuine necessity
+can compile to `G -> not(C)`.
 """
 
 from __future__ import annotations
@@ -110,6 +105,21 @@ def _direct_implies(antecedent_id: str, consequent_id: str) -> Expr:
     return Expr(op=ExprOp.IMPLIES, antecedent=Expr.ref(antecedent_id), consequent=Expr.ref(consequent_id))
 
 
+def _necessity_rule(
+    rule_id: str, name: str, guard_id: str, outcome_id: str, **kwargs,
+) -> Rule:
+    """Build a necessity rule with the same explicit provenance as composers."""
+    return Rule(
+        rule_id=rule_id,
+        name=name,
+        source_relation="necessary",
+        source_condition=Expr.ref(guard_id),
+        source_outcome=Expr.ref(outcome_id),
+        assertion=_necessity(guard_id, outcome_id),
+        **kwargs,
+    )
+
+
 def _beer_symbols() -> tuple[SymbolDecl, ...]:
     return (
         SymbolDecl(symbol_id="a", name="At least 21", sort=BOOL, description="21 or over"),
@@ -127,8 +137,8 @@ def _beer_module_full_encoding() -> PolicyModule:
         module_id="beer",
         declarations=_beer_symbols(),
         rules=(
-            Rule(rule_id="r-necessity-a", name="buying requires 21+", assertion=_necessity("a", "b")),
-            Rule(rule_id="r-necessity-m", name="buying requires $3", assertion=_necessity("m", "b")),
+            _necessity_rule("r-necessity-a", "buying requires 21+", "a", "b"),
+            _necessity_rule("r-necessity-m", "buying requires $3", "m", "b"),
             Rule(
                 rule_id="r-sufficiency",
                 name="21+ and $3 suffice",
@@ -154,7 +164,7 @@ def _beer_module_broken_over_strong_enables() -> PolicyModule:
         module_id="beer-broken",
         declarations=_beer_symbols(),
         rules=(
-            Rule(rule_id="r-necessity-a", name="buying requires 21+", assertion=_necessity("a", "b")),
+            _necessity_rule("r-necessity-a", "buying requires 21+", "a", "b"),
             Rule(
                 rule_id="r-broken-sufficiency",
                 name="[BROKEN] $3 alone suffices",
@@ -396,7 +406,7 @@ def test_shape2_regression_downstream_corollary_is_not_misdetected(arc) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Call-site soundness: fail-closed + dual-side (documented in arc_bench main)
+# Necessity diagnostic behavior: fail-closed and negative outcomes
 # ---------------------------------------------------------------------------
 
 
@@ -409,15 +419,7 @@ def test_discharge_inner_exception_counts_as_guard_failure(arc) -> None:
             SymbolDecl(symbol_id="b", name="b", sort=BOOL, description="b"),
         ),
         rules=(
-            Rule(
-                rule_id="nec",
-                name="b requires a",
-                assertion=Expr(
-                    op=ExprOp.IMPLIES,
-                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
-                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
-                ),
-            ),
+            _necessity_rule("nec", "b requires a", "a", "b"),
         ),
     )
 
@@ -440,7 +442,7 @@ def test_discharge_inner_exception_counts_as_guard_failure(arc) -> None:
 
 
 def test_collect_necessary_guards_for_negated_conclusion(arc) -> None:
-    """Dual-side: necessity rules targeting ¬C / must_not sinks are collectable."""
+    """Necessity rules targeting negative/must_not outcomes are collectable."""
     # ¬G → ¬(¬ban) is not the shape we emit; necessity for a ban sink
     # uses ¬G → ¬must_not_X? Actually necessity_implies emits ¬X→¬Y for
     # "X necessary for Y". For conclusion must_not_X, components are
@@ -454,14 +456,8 @@ def test_collect_necessary_guards_for_negated_conclusion(arc) -> None:
             ),
         ),
         rules=(
-            Rule(
-                rule_id="nec",
-                name="ban requires age",
-                assertion=Expr(
-                    op=ExprOp.IMPLIES,
-                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("has_age")),
-                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("must_not_buy")),
-                ),
+            _necessity_rule(
+                "nec", "ban requires age", "has_age", "must_not_buy"
             ),
         ),
     )
@@ -486,15 +482,9 @@ def test_discharge_skips_necessity_rule_with_false_guard(arc) -> None:
             SymbolDecl(symbol_id="h", name="weekday", sort=BOOL, description="h"),
         ),
         rules=(
-            Rule(
-                rule_id="nec",
-                name="on weekdays buy requires age",
+            _necessity_rule(
+                "nec", "on weekdays buy requires age", "a", "b",
                 guard=Expr.ref("h"),
-                assertion=Expr(
-                    op=ExprOp.IMPLIES,
-                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
-                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
-                ),
             ),
             Rule(
                 rule_id="en",
@@ -541,15 +531,9 @@ def test_discharge_skips_necessity_rule_with_triggered_exception(arc) -> None:
             SymbolDecl(symbol_id="ex", name="holiday", sort=BOOL, description="ex"),
         ),
         rules=(
-            Rule(
-                rule_id="nec",
-                name="buy requires age except holiday",
+            _necessity_rule(
+                "nec", "buy requires age except holiday", "a", "b",
                 exceptions=(Expr.ref("ex"),),
-                assertion=Expr(
-                    op=ExprOp.IMPLIES,
-                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
-                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
-                ),
             ),
             Rule(
                 rule_id="en",
@@ -591,15 +575,9 @@ def test_discharge_still_demands_guard_when_rule_guard_holds(arc) -> None:
             SymbolDecl(symbol_id="h", name="weekday", sort=BOOL, description="h"),
         ),
         rules=(
-            Rule(
-                rule_id="nec",
-                name="on weekdays buy requires age",
+            _necessity_rule(
+                "nec", "on weekdays buy requires age", "a", "b",
                 guard=Expr.ref("h"),
-                assertion=Expr(
-                    op=ExprOp.IMPLIES,
-                    antecedent=Expr(op=ExprOp.NOT, arg=Expr.ref("a")),
-                    consequent=Expr(op=ExprOp.NOT, arg=Expr.ref("b")),
-                ),
             ),
             Rule(
                 rule_id="en",
@@ -632,34 +610,35 @@ def test_discharge_still_demands_guard_when_rule_guard_holds(arc) -> None:
     assert failures
 
 
-def test_tagged_direct_necessity_is_recognized(arc) -> None:
-    """nec- rule_id + Y→X is accepted; untagged Y→X is still rejected."""
-    # Untagged direct form: still None (false-positive protection)
-    untagged = Rule(
-        rule_id="r-001",
+def test_explicit_metadata_recognizes_direct_necessity_and_rule_id_is_irrelevant(arc) -> None:
+    """Necessity comes from provenance, not assertion shape or rule-id text."""
+    assertion = Expr(
+        op=ExprOp.IMPLIES,
+        antecedent=Expr.ref("b"),
+        consequent=Expr.ref("a"),
+    )
+    unannotated = Rule(
+        rule_id="nec-looking-but-meaningless",
         name="downstream",
-        assertion=Expr(
-            op=ExprOp.IMPLIES,
-            antecedent=Expr.ref("b"),
-            consequent=Expr.ref("a"),
-        ),
+        assertion=assertion,
     )
-    assert arc._necessity_components_for_rule(untagged) is None
-    assert arc._necessity_components(untagged.assertion) is None
+    assert arc._necessity_components_for_rule(unannotated) is None
 
-    tagged = Rule(
-        rule_id="nec-001",
+    annotated = Rule(
+        rule_id="r-001",
         name="b requires a",
-        assertion=Expr(
-            op=ExprOp.IMPLIES,
-            antecedent=Expr.ref("b"),
-            consequent=Expr.ref("a"),
-        ),
+        source_relation="necessary",
+        source_condition=Expr.ref("a"),
+        source_outcome=Expr.ref("b"),
+        assertion=assertion,
     )
-    assert arc._necessity_components_for_rule(tagged) == (Expr.ref("a"), Expr.ref("b"))
+    renamed = annotated.model_copy(update={"rule_id": "completely-renamed"})
+    expected = (Expr.ref("a"), Expr.ref("b"))
+    assert arc._necessity_components_for_rule(annotated) == expected
+    assert arc._necessity_components_for_rule(renamed) == expected
 
 
-def test_collect_finds_tagged_direct_necessity(arc) -> None:
+def test_collect_finds_metadata_backed_direct_necessity(arc) -> None:
     module = PolicyModule(
         module_id="m",
         declarations=(
@@ -668,8 +647,11 @@ def test_collect_finds_tagged_direct_necessity(arc) -> None:
         ),
         rules=(
             Rule(
-                rule_id="nec-001",
+                rule_id="r-001",
                 name="b requires a",
+                source_relation="necessary",
+                source_condition=Expr.ref("a"),
+                source_outcome=Expr.ref("b"),
                 assertion=Expr(
                     op=ExprOp.IMPLIES,
                     antecedent=Expr.ref("b"),
@@ -680,4 +662,4 @@ def test_collect_finds_tagged_direct_necessity(arc) -> None:
     )
     pairs = arc.collect_necessary_guards_for_conclusion(module, Expr.ref("b"))
     assert len(pairs) == 1
-    assert pairs[0][1] == "nec-001"
+    assert pairs[0][1] == "r-001"

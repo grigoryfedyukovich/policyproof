@@ -105,17 +105,6 @@ def test_invalid_is_no_with_its_core(arc) -> None:
     assert found["rule_ids"] == ["r-003"]
 
 
-def test_dual_check_refutation_is_no_and_uses_the_dual_core(arc) -> None:
-    found = arc.identify_core_rules(
-        finding_value="SATISFIABLE_BUT_NOT_ENTAILED",
-        core_rule_ids=(),
-        dual_check_refuted=True,
-        dual_core_rule_ids=("r-004",),
-    )
-    assert found["decision"] == "no"
-    assert found["rule_ids"] == ["r-004"]
-
-
 @pytest.mark.parametrize(
     "finding",
     ["SATISFIABLE_BUT_NOT_ENTAILED", "IMPOSSIBLE_PREMISES", "SOLVER_UNKNOWN", "TOO_COMPLEX"],
