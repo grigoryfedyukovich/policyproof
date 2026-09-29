@@ -6,7 +6,7 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, model_validator
 
 from app.solvers.cvc5_runner import SecondarySolverRecheck
 
@@ -82,5 +82,18 @@ class VerificationResult(BaseModel):
     policy_model_id: str
     policy_semantic_hash: str
     evidence: Evidence
+    # Legacy compatibility flag: evidence was rechecked, not source translation.
     independently_validated: bool
+
+    @computed_field
+    @property
+    def validation_scope(self) -> str:
+        if not self.independently_validated:
+            return "not_validated"
+        if self.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED:
+            return "independent_ast_witness_evaluation"
+        if self.evidence.secondary_solver_recheck is not None:
+            return "solver_core_replay_with_secondary_solver_result"
+        return "same_compiler_same_solver_core_replay"
+
     error: str | None = None

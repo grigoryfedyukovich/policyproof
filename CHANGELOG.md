@@ -1,3 +1,12 @@
+## Paper-conformance corrections
+
+See `docs/paper_conformance_audit.md`. Structured CAR is now the default; relation
+and modality are explicit, Boolean conditions/guards/exceptions are supported,
+coherence and solver identities are hardened, and translation completeness is
+separate from the logical finding. Necessity/fragmentation checks are advisory.
+`validation_scope` clarifies evidence assurance. Existing bare CAR grants must
+supply an explicit true condition rather than omit their relation.
+
 # Changelog
 
 ## 0.12.0 — Middle-path research kernel (2026-08-14)

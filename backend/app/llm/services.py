@@ -31,6 +31,7 @@ Reuse exact symbol IDs from the base vocabulary when meanings match.
 Report unresolved interpretations as blocking ambiguities and unrepresentable text as unsupported fragments.
 Return only the structured response required by the schema."""
 
+# Historical compatibility exports; active prompts use _STRUCTURED_CAR_CONTRACT.
 _CAR_ATOM_DEFINITIONS = """Definitions:
   condition  - a yes/no fact the policy tests (consent obtained, age >= 18, ...).
                Always write label in POSITIVE form; put negation in polarity.
@@ -128,99 +129,6 @@ _CAR_ATOM_HARD_CONSTRAINTS = """Hard constraints:
     false approvals.
   - No Expr, no declarations, no symbol_id, no implies nodes.
   - Return only the structured response required by the schema."""
-
-ATOM_PROMPT = "\n\n".join([
-    """You extract structured POLICY ATOMS from ONE English clause.
-Do NOT write rules, Expr trees, or symbol_id values — a later deterministic pass
-turns Condition + Action + Relation into policy-unit rules and symbol_ids. Do NOT
-invent implications: the discourse relation (if / before / unless / ...) is
-supplied by the surrounding clause structure, not by you, except when role=root
-and the clause itself states a full self-contained conditional.""",
-    _CAR_ATOM_DEFINITIONS.replace(
-        '  relation   - "necessary"',
-        '  relation   - ONLY fill when role=root AND the clause itself states a full\n'
-        '               conditional (need X before Y, if X then Y). Otherwise omit it;\n'
-        '               the surrounding structure already carries if/before/unless.\n'
-        '               "necessary"',
-    ),
-    """Role (supplied in the payload) - honour strictly. Treat an unfamiliar role like
-"root" (judge from the clause itself) rather than guessing it must be a
-condition or action:
-  antecedent / exception -> emit condition only (kind=condition).
-  consequent / example   -> emit action only (kind=action).
-  general / list_head    -> emit nothing (kind=procedure, all fields null). A
-                          "for example"/list head is never itself the rule.
-  scope                  -> the body a quantifier ranges over (parent sentence
-                          started with all/every/any/no(body) ...) - likely a
-                          condition or action about the WHOLE group; strongly
-                          consider setting group rather than a plain fact.
-  root                   -> condition and/or action; relation if self-contained.
-  (any other role)       -> judge condition vs action from the clause itself.""",
-    _CAR_ATOM_HARD_CONSTRAINTS,
-])
-
-CAR_LIST_PROMPT = "\n\n".join([
-    """You extract a LIST of structured POLICY ATOMS covering an ENTIRE policy
-text in one pass. Segment the text into complete normative units (sentence
-boundaries, semicolons, numbered/bulleted items, and clear if/when/unless
-boundaries). Each unit must be a full policy claim grounded in the source —
-not a sentence fragment or truncated phrase.
-
-Narrative and pure procedure (forms, URLs, filing steps) can be skipped unless
-the unit is otherwise load-bearing, in which case emit it with kind=procedure
-and set unsupported. Prefer fewer *synonym* action labels, not fewer guards:
-keep every distinct condition that the source attaches to a permission or
-obligation.
-
-Each atom that states a full conditional (a condition governing an action)
-MUST set its own "relation" field and put both condition and action in the
-SAME atom. A plain declarative with no condition (e.g. "the fee is $50") is
-condition-only or action-only with relation omitted; do not invent a condition
-just to attach a relation. Do not emit an atom whose label is only a partial
-clause (e.g. cut off mid-phrase); rewrite it as a complete fact or skip it.
-
-Boolean structure (important): when the source text uses OR / AND of conditions
-for the same permission or obligation, do NOT fragment them into unrelated
-atoms with different action labels. Either:
-  (1) emit ONE atom whose condition label encodes the combination
-      (e.g. label "child dies before 18 or stillbirth after 24 weeks"), or
-  (2) emit one atom per disjunct/conjunct that all share the EXACT same
-      action label — but ONLY when the connective matches the relation:
-      OR with relation enables/obligation (each disjunct independently
-      sufficient is correct), or AND with relation necessary (each
-      conjunct independently required is correct). Prefer (1) for short
-      disjunctions; prefer (2) when each branch is long or has its own
-      sub-conditions and the connective/relation pairing above holds.
-  NEVER use (2) for AND combined with enables/obligation, or for OR
-  combined with necessary — splitting those into separate same-action
-  atoms silently swaps AND for OR (or OR for AND) in the compiled logic,
-  changing who the policy actually covers. Use (1) for those two cases.
-Reuse action labels across eligibility and leave/pay rules so that
-"may be eligible ..." and "may take Parental Bereavement Leave" are not
-treated as unrelated symbols.""",
-    _CAR_ATOM_DEFINITIONS,
-    _CAR_ATOM_HARD_CONSTRAINTS,
-    """Return the full list of atoms covering the whole text — not just the first
-unit you find. Prefer fewer, consistent action labels over many near-synonyms.
-
-Second pass (mandatory before you return):
-  1. Prune — drop every atom that is a repeated placeholder, near-duplicate of
-     another atom with only trivial wording change, a truncated/malformed
-     fragment, or not clearly supported by the source text.
-  2. Keep / restore only source-supported normative atoms:
-       • conditionals (if/when/unless → may/must/must_not) — preferred form
-       • mandatory requirements and permissions only when the source states
-         them with their governing conditions on the same atom
-     Do not keep pure narrative, procedural how-to steps, or incomplete labels
-     unless they are load-bearing and marked kind=procedure with unsupported.
-  3. Reject unconditional grants: if an atom has an action but no condition,
-     either attach the real if/when guard from the source or drop it. Never
-     leave a bare must/may/must_not that would compile as always-true.
-  4. Re-check label reuse: merge near-synonym action labels into one shared
-     wording; keep distinct conditions. Prefer fewer synonym labels, not
-     fewer guards.
-  5. Emit the pruned list only — no commentary.""",
-])
 
 ANSWER_REVISION_PROMPT = """You revise an answer using only solver-grounded feedback and supplied policy excerpts.
 Do not invent facts, assumptions, exceptions, eligibility conditions, dates, amounts, or policy rules.
@@ -325,6 +233,7 @@ def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
     if atom.condition is not None:
         condition = {
             "label": atom.condition.label,
+            "expression": None if atom.condition.expression is None else atom.condition.expression.model_dump(exclude_none=True),
             "polarity": atom.condition.polarity,
             "symbol_id": None,
             "group": atom_group_to_answer_dict(atom.condition.group),
@@ -342,6 +251,8 @@ def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
         unsupported = {"text": atom.unsupported.text, "reason": atom.unsupported.reason}
     return {
         "kind": atom.kind,
+        "guard": None if atom.guard is None else atom.guard.model_dump(exclude_none=True),
+        "exceptions": [x.model_dump(exclude_none=True) for x in atom.exceptions],
         "condition": condition,
         "action": action,
         "relation": atom.relation,
@@ -403,41 +314,16 @@ def _group_is_valid(group: Any) -> bool:
 
 
 def _coerce_condition_dict(raw: Any) -> dict[str, Any] | None:
-    """Coerce a candidate condition sub-object. None means "nothing
-    salvageable" -- caller drops it rather than emitting a hollow one."""
     if not isinstance(raw, dict):
         return None
-    label = raw.get("label")
-    if not isinstance(label, str) or not label.strip():
-        return None
-    out: dict[str, Any] = {"label": label}
-    # A null polarity (neither AtomCondition literal accepts null) is
-    # dropped rather than passed through -- the field defaults to
-    # "positive" if simply omitted, so this is strictly safe.
-    polarity = raw.get("polarity")
-    if polarity in _ATOM_POLARITY_VALUES:
-        out["polarity"] = polarity
-    group = raw.get("group")
-    if _group_is_valid(group):
-        out["group"] = {"role_label": group["role_label"], "attribute_label": group["attribute_label"]}
-    return out
+    return {k: v for k, v in raw.items()
+            if k in {"label", "polarity", "group", "expression"}}
 
 
 def _coerce_action_dict(raw: Any) -> dict[str, Any] | None:
-    """Coerce a candidate action sub-object. See _coerce_condition_dict."""
     if not isinstance(raw, dict):
         return None
-    label = raw.get("label")
-    if not isinstance(label, str) or not label.strip():
-        return None
-    out: dict[str, Any] = {"label": label}
-    modality = raw.get("modality")
-    if modality in _ATOM_MODALITY_VALUES:
-        out["modality"] = modality
-    group = raw.get("group")
-    if _group_is_valid(group):
-        out["group"] = {"role_label": group["role_label"], "attribute_label": group["attribute_label"]}
-    return out
+    return {k: v for k, v in raw.items() if k in {"label", "modality", "group"}}
 
 
 def _coerce_unsupported_dict(raw: Any) -> dict[str, Any] | None:
@@ -474,7 +360,7 @@ def _describe_atom_for_unsupported(raw: dict[str, Any]) -> str:
     return " / ".join(p.strip() for p in parts if p.strip()) or "unlabeled clause"
 
 
-def _coerce_single_atom_dict(raw: Any) -> dict[str, Any] | None:
+def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     """Reshape one candidate atom into AtomEnvelope's nested {kind,
     condition, action, relation, unsupported} shape.
 
@@ -695,6 +581,27 @@ def _coerce_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     }
 
 
+def _coerce_single_atom_dict(raw: Any) -> dict[str, Any]:
+    """Repair syntax only; preserve every failed unit as an unsupported record."""
+    import json
+    candidate = _reshape_single_atom_dict(raw)
+    if isinstance(candidate, dict) and isinstance(raw, dict):
+        for key in ("guard", "exceptions"):
+            if key in raw:
+                candidate[key] = raw[key]
+    try:
+        AtomEnvelope.model_validate(candidate)
+        return candidate
+    except (ValidationError, TypeError, ValueError) as error:
+        return {
+            "kind": "procedure", "condition": None, "action": None, "relation": None,
+            "unsupported": {
+                "text": json.dumps(raw, ensure_ascii=False, default=str)[:2000] or "unrecognized CAR record",
+                "reason": ("CAR validation failed: " + str(error))[:500],
+            },
+        }
+
+
 def coerce_atom_envelope(raw: Any) -> Any:
     """`coerce` callback for single-atom (AtomEnvelope) generate() calls --
     see propose_via_discourse. Falls back to returning `raw` unchanged (so
@@ -743,24 +650,51 @@ def coerce_atom_list_envelope(raw: Any) -> Any:
     if not isinstance(atoms, list):
         return raw
 
-    kept: list[dict[str, Any]] = []
-    for atom in atoms:
-        candidate = _coerce_single_atom_dict(atom)
-        if candidate is None:
-            continue
-        try:
-            AtomEnvelope.model_validate(candidate)
-        except ValidationError:
-            continue
-        kept.append(candidate)
+    return {"atoms": [_coerce_single_atom_dict(atom) for atom in atoms]}
 
-    if atoms and not kept:
-        # Every candidate atom was unsalvageable -- report this as an
-        # unrecognized shape rather than a spuriously-valid empty envelope,
-        # which would look identical to a span that legitimately contained
-        # zero atoms.
-        return raw
-    return {"atoms": kept}
+
+# Structured CAR contract used by every provider, including offline packs.
+_STRUCTURED_CAR_CONTRACT = """
+STRUCTURED BOOLEAN CAR (authoritative):
+- A supported condition/action pair MUST specify enables or necessary.
+- Preserve may, must, and must_not explicitly; unknown modality is unsupported.
+- Do not move negation in an action label into its modality. They are independent.
+- Atomic condition: {"label":"adult","polarity":"positive"}.
+- Compound condition: {"expression":{"op":"and","args":[
+  {"op":"fact","label":"adult"},{"op":"fact","label":"funded"}]}}.
+- Expression operators: fact(label), bool(bool_value), not(arg), and(args),
+  or(args), implies(antecedent,consequent). Reuse identical fact labels.
+- Empty and is true; empty or is false. Do not hide AND/OR inside a fact label.
+- An explicitly unconditional norm uses condition.expression={"op":"bool",
+  "bool_value":true}, action and relation=enables. No absent-condition guessing.
+- A record may have a Boolean guard and an exceptions list, each in the same
+  condition format. A rule applies iff guard holds and no exception holds.
+- Unsupported or ambiguous units must have unsupported={text,reason}; no part
+  of such a unit will be asserted. Retain every unsupported unit.
+"""
+ATOM_PROMPT = (
+    "Extract the supplied source unit as structured CAR JSON. Preserve full conditions, "
+    "action identity and normative force. In a split discourse clause, use a condition-only "
+    "record for an antecedent/exception role and an action-only record for a consequent role. "
+    "A self-contained norm needs both sides and an explicit relation. Pure narrative is unsupported.\n"
+    + _STRUCTURED_CAR_CONTRACT
+)
+CAR_LIST_PROMPT = (
+    "Extract the complete supplied policy text as {\"atoms\":[CAR records]}. "
+    "Do not use a scenario, question, answer or desired solver result to construct the policy. "
+    "Preserve each complete normative unit and reuse fact/action labels consistently. "
+    "Use enables for a sufficient condition and necessary for a required condition; "
+    "never add the converse. Preserve all qualifiers, exceptions and Boolean structure.\n"
+    + _STRUCTURED_CAR_CONTRACT
+)
+
+# Repair must preserve the same semantic contract as initial extraction.
+CAR_LIST_REPAIR_PROMPT = (
+    "Repair the candidate CAR JSON against the original policy text. Retain every "
+    "unresolved unit as unsupported. Never guess a relation or modality, discard "
+    "a condition, or invent a grant to make the candidate validate.\n"
+    + _STRUCTURED_CAR_CONTRACT
+)
 
 
 class PolicyUnitFormalizationService:
@@ -770,7 +704,15 @@ class PolicyUnitFormalizationService:
         self.provider = provider
         self.prompt_version = prompt_version
 
-    def propose(
+    def propose(self, *, document: NormalizedDocument, span_ids: list[str],
+                proposal_id: str, proposer_id: str,
+                base_module: PolicyModule | None = None) -> ProviderResult[PolicyUnitEnvelope]:
+        """Paper path: source to CAR, then deterministic Boolean compilation."""
+        return self.propose_via_car_monolithic(
+            document=document, span_ids=span_ids, proposal_id=proposal_id,
+            proposer_id=proposer_id, base_module=base_module)
+
+    def propose_freeform(
         self,
         *,
         document: NormalizedDocument,
@@ -1042,7 +984,7 @@ class PolicyUnitFormalizationService:
             call_count += 1
             atoms = [atom_to_answer_dict(atom) for atom in result.parsed.atoms]
             for atom in atoms:
-                if atom.get("condition") and atom["condition"]["label"] not in known_condition_labels:
+                if atom.get("condition") and atom["condition"].get("label") and atom["condition"]["label"] not in known_condition_labels:
                     known_condition_labels.append(atom["condition"]["label"])
                 if atom.get("action") and atom["action"]["label"] not in known_action_labels:
                     known_action_labels.append(atom["action"]["label"])

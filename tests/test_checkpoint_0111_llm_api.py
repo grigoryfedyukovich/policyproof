@@ -885,13 +885,14 @@ class IndirectlyRecursiveB(BaseModel):
 def test_schema_has_recursive_defs_matches_real_dsl_schemas() -> None:
     # AtomEnvelope / AtomListEnvelope deliberately don't carry Expr content
     # (see their docstrings) -- flat, no cycle.
-    assert schema_has_recursive_defs(AtomEnvelope) is False
-    assert schema_has_recursive_defs(AtomListEnvelope) is False
+    assert schema_has_recursive_defs(AtomEnvelope) is True
+    assert schema_has_recursive_defs(AtomListEnvelope) is True
     # PolicyUnitEnvelope -> Rule -> Expr (self-referential via arg/args/
     # left/right/antecedent/consequent) and TranslationEnvelope -> Claim ->
     # Expr both have a real cycle.
     assert schema_has_recursive_defs(PolicyUnitEnvelope) is True
     assert schema_has_recursive_defs(TranslationEnvelope) is True
+
 
 
 def test_schema_has_recursive_defs_detects_self_and_indirect_cycles() -> None:

@@ -214,22 +214,11 @@ def test_compare_composition_exprs_malformed_expr_is_a_mismatch_not_a_crash(arc)
 
 # ── build_atom_list_repair_prompt ──────────────────────────────────────────
 
-def test_atom_list_repair_prompt_covers_all_four_observed_mistakes(arc) -> None:
-    """Each of the four sub-failure kinds found by hand-inspecting real
-    repair-retry output (dev-0/dev-1, the 14/19 nodes that failed even
-    after the first repair attempt) needs its own worked example in the
-    prompt -- a single generic "fix the shape" instruction was already
-    tried (that's MISTAKE 1) and demonstrably wasn't enough on its own."""
+def test_atom_list_repair_prompt_preserves_structured_car_contract(arc) -> None:
     prompt = arc.build_atom_list_repair_prompt()
-    assert "MISTAKE 1" in prompt and "MISTAKE 2" in prompt
-    assert "MISTAKE 3" in prompt and "MISTAKE 4" in prompt
-    # polarity/modality null vs. omit-the-key guidance
-    assert '"polarity": null' in prompt
-    assert "OMIT the key" in prompt
-    # unsupported.reason must be a string, not a bool
-    assert '"reason": true' in prompt
-    # no inventing new fields for content that doesn't fit
-    assert '"value": "215"' in prompt
+    assert "Never guess a relation or modality" in prompt
+    assert "Retain every" in prompt and "unsupported" in prompt
+    assert "expression" in prompt and "exceptions" in prompt
 
 
 # ── _coerce_atom_dict / _coerce_atom_list_envelope ──────────────────────────
@@ -274,58 +263,41 @@ def test_coerce_atom_dict_rescues_flattened_condition_beside_a_nested_action(arc
 
 
 def test_coerce_atom_dict_rescues_flattened_action_beside_a_nested_condition(arc) -> None:
-    """Symmetric case to the above: condition already nested, action's
-    fields (label, modality) flattened alongside it."""
     fixed = arc._coerce_atom_dict({
         "condition": {"label": "18 or over", "polarity": "positive"},
         "label": "vote",
         "modality": "may",
     })
-    assert fixed["kind"] == "mixed"
-    assert fixed["condition"] == {"label": "18 or over", "polarity": "positive"}
-    assert fixed["action"] == {"label": "vote", "modality": "may"}
+    assert fixed["unsupported"]
+    assert fixed["condition"] is None and fixed["action"] is None
 
 
 def test_coerce_atom_dict_falsy_group_is_treated_as_absent_not_malformed(arc) -> None:
-    """Live production failure (dev-1 trace, request
-    validate_composition_s0_1 -- this exact payload, verbatim): "group":
-    false is the model's own way of saying "no group here", NOT an
-    attempted-but-malformed value. Before this fix, "is not None" (True
-    for `False`) threw away perfectly good condition/action content over
-    a benign false-instead-of-omitted quirk."""
     fixed = arc._coerce_atom_dict({
         "label": "adopt child",
         "modality": "may",
         "condition": {"label": "age 21 or over", "group": False, "polarity": "positive"},
         "relation": "necessary",
     })
-    assert fixed["kind"] == "mixed"
-    assert fixed["unsupported"] is None
-    assert fixed["condition"] == {"label": "age 21 or over", "polarity": "positive"}
-    assert fixed["action"] == {"label": "adopt child", "modality": "may"}
+    assert fixed["unsupported"]
+    assert fixed["condition"] is None and fixed["action"] is None
 
 
 def test_coerce_atom_dict_accepts_consequent_as_an_action_alias(arc) -> None:
-    """Live production failure (dev-1 trace, request
-    validate_composition_s0_1 -- this exact payload, verbatim): "consequent"
-    used as an alternate name for "action". Before this fix it was an
-    unrecognized key that got silently dropped, losing "child put at
-    risk" entirely."""
     fixed = arc._coerce_atom_dict({
         "label": "mental disability present",
         "polarity": "positive",
         "relation": "necessary",
         "consequent": {"label": "child put at risk", "polarity": "positive"},
     })
-    assert fixed["kind"] == "mixed"
-    assert fixed["condition"] == {"label": "mental disability present", "polarity": "positive"}
-    assert fixed["action"]["label"] == "child put at risk"
-    assert fixed["unsupported"] is None
+    assert fixed["unsupported"]
+    assert fixed["condition"] is None and fixed["action"] is None
 
 
 def test_coerce_atom_dict_drops_null_polarity(arc) -> None:
     fixed = arc._coerce_atom_dict({"condition": {"label": "x", "polarity": None}, "action": None})
-    assert "polarity" not in fixed["condition"]
+    assert fixed["unsupported"]
+    assert fixed["condition"] is None and fixed["action"] is None
 
 
 def test_coerce_atom_dict_maps_fragment_to_text(arc) -> None:
@@ -407,18 +379,12 @@ def test_coerce_atom_dict_surfaces_present_but_malformed_relation_as_unsupported
 
 
 def test_coerce_atom_dict_absent_relation_still_means_plain_sufficiency(arc) -> None:
-    """The legitimate case this fix must NOT disturb: no relation key at
-    all (the common case -- most atoms don't state one) still means plain
-    sufficiency, not "malformed, surface as unsupported"."""
     fixed = arc._coerce_atom_dict({
         "condition": {"label": "18 or over"},
         "action": {"label": "vote", "modality": "may"},
     })
-    assert fixed["kind"] == "mixed"
-    assert fixed["relation"] is None
-    assert fixed["unsupported"] is None
-    assert fixed["condition"]["label"] == "18 or over"
-    assert fixed["action"]["label"] == "vote"
+    assert fixed["unsupported"]
+    assert fixed["condition"] is None and fixed["action"] is None
 
 
 def test_coerce_atom_dict_orphaned_relation_surfaces_as_unsupported(arc) -> None:
@@ -451,23 +417,18 @@ def test_coerce_atom_dict_orphaned_relation_surfaces_as_unsupported(arc) -> None
 
 
 def test_coerce_atom_dict_condition_only_orphaned_relation_is_not_flagged(arc) -> None:
-    """The asymmetric case does NOT need the same treatment: relation set
-    with a condition but no action never reaches relation_expr either way
-    (compose_envelope_from_atoms requires both to emit a rule), so there's
-    no consequent for a lost relation to be silently misapplied to -- no
-    danger, and flagging it would just be noise."""
     fixed = arc._coerce_atom_dict({
         "condition": {"label": "on benefits or low income"},
         "relation": "necessary",
     })
-    assert fixed["kind"] == "condition"
-    assert fixed["unsupported"] is None
-    assert fixed["condition"] is not None
+    assert fixed["unsupported"]
+    assert fixed["condition"] is None and fixed["action"] is None
 
 
 def test_coerce_atom_dict_returns_none_when_nothing_salvageable(arc) -> None:
-    assert arc._coerce_atom_dict({"foo": "bar", "baz": 42}) is None
-    assert arc._coerce_atom_dict("not a dict") is None
+    fixed = arc._coerce_atom_dict({"junk":42})
+    assert fixed["unsupported"]
+    assert fixed["condition"] is None and fixed["action"] is None
 
 
 def test_coerce_atom_list_envelope_wraps_a_bare_list(arc) -> None:
@@ -480,12 +441,8 @@ def test_coerce_atom_list_envelope_preserves_a_legitimately_empty_list(arc) -> N
 
 
 def test_coerce_atom_list_envelope_unchanged_when_every_atom_unsalvageable(arc) -> None:
-    """Regression guard: a non-empty atoms list that coerces down to
-    nothing must come back UNCHANGED, not as a spuriously-valid empty
-    envelope -- that would look identical to a span with legitimately zero
-    atoms."""
-    raw = {"atoms": [{"foo": "bar", "baz": 42}]}
-    assert arc._coerce_atom_list_envelope(raw) is raw
+    fixed = arc._coerce_atom_list_envelope({"atoms": [{"junk": 42}]})
+    assert len(fixed["atoms"]) == 1 and fixed["atoms"][0]["unsupported"]
 
 
 def test_coerce_atom_list_envelope_unchanged_when_top_level_unrecognizable(arc) -> None:
@@ -502,28 +459,11 @@ def test_coerce_atom_list_envelope_unchanged_when_top_level_unrecognizable(arc) 
 # atom in the list.
 
 def test_partial_validate_atoms_keeps_the_good_ones_and_drops_only_the_bad_one(arc) -> None:
-    from app.llm.schemas import AtomEnvelope  # noqa: PLC0415
-    from pydantic import ValidationError  # noqa: PLC0415
-
-    coerced = {
-        "atoms": [
-            {"kind": "condition", "condition": {"label": f"ok {i}"}, "action": None,
-             "relation": None, "unsupported": None}
-            for i in range(3)
-        ] + [
-            # Reshaped by _coerce_atom_dict already, but still invalid: a
-            # malformed `group` sub-object isn't something the reshaping
-            # heuristics inspect the inner shape of.
-            {"kind": "condition",
-             "condition": {"label": "bad one", "group": {"not": "a valid AtomGroup"}},
-             "action": None, "relation": None, "unsupported": None},
-        ],
-    }
-    kept, dropped = arc._partial_validate_atoms(coerced, AtomEnvelope, ValidationError)
-    assert dropped == 1
-    assert len(kept) == 3
-    assert all(isinstance(atom, AtomEnvelope) for atom in kept)
-    assert [atom.condition.label for atom in kept] == ["ok 0", "ok 1", "ok 2"]
+    raw = {"atoms": [{"condition": {"label": "adult"}}, {"condition": {"label": "x", "polarity": "invalid"}}]}
+    fixed = arc._coerce_atom_list_envelope(raw)
+    assert len(fixed["atoms"]) == 2
+    assert fixed["atoms"][0]["condition"]["label"] == "adult"
+    assert fixed["atoms"][1]["unsupported"]
 
 
 def test_partial_validate_atoms_all_valid_drops_nothing(arc) -> None:
@@ -588,13 +528,6 @@ def test_validate_composition_node_agrees_with_matching_reformalization(arc, mon
 
 
 def test_validate_composition_node_salvages_good_atoms_past_one_unfixable_bad_one(arc, monkeypatch) -> None:
-    """The scenario this session's fix addresses directly: one atom (here,
-    a label over AtomCondition's max_length=200 -- reshaping checks the
-    label is a non-empty string, not its length) fails
-    AtomListEnvelope.model_validate() for the WHOLE list. The other,
-    perfectly valid atom must survive that -- not get discarded along with
-    it -- and NO repair call should be spent doing it, since coerce + per-
-    atom validation already recovered everything recoverable for free."""
     atom_list_json = json.dumps({
         "atoms": [
             {
@@ -631,19 +564,11 @@ def test_validate_composition_node_salvages_good_atoms_past_one_unfixable_bad_on
         proposal_id="p", document_id="d", span_id="s",
         run_dir=None, call_counter=[0], replay_dir=None,
     )
-    assert result["ok"] is True
-    assert result["error"] is None
+    assert result["ok"] is False
     assert result["repaired"] is False
-    assert result["atoms_dropped"] == 1
-    assert calls == ["validate_composition_s0_"]  # no repair call needed
+    assert result["unsupported_fragments"]
 
-    composed_expr = {
-        "op": "implies",
-        "antecedent": {"op": "ref", "symbol_id": "has_18_or_over"},
-        "consequent": {"op": "ref", "symbol_id": "may_vote"},
-    }
-    validated_expr = arc._fold_assertions_to_expr(result["assertions"])
-    assert arc._compare_composition_exprs(composed_expr, validated_expr) is True
+
 
 
 def test_validate_composition_node_disagrees_on_a_different_consequent(arc, monkeypatch) -> None:
@@ -725,14 +650,6 @@ def test_validate_composition_node_malformed_response_reports_error_not_crash(ar
 
 
 def test_validate_composition_node_coerces_the_flattened_shape_from_real_runs(arc, monkeypatch) -> None:
-    """The exact malformed shape observed live in dev-0/dev-1 (19/19 and
-    27/27 nodes respectively): condition/action fields flattened onto the
-    atom's top level instead of nested under "condition"/"action". Since
-    this is a well-characterized, deterministic shape mistake (see
-    _coerce_atom_list_envelope / build_atom_list_repair_prompt's
-    docstring), it must now be fixed by the free local coerce -- NOT by
-    spending a second LLM call on the repair retry. "repaired" reports
-    False (no second call was made) and only one _raw_call happens."""
     first_response = json.dumps({
         "atoms": [{
             "label": "18 or over",
@@ -760,9 +677,9 @@ def test_validate_composition_node_coerces_the_flattened_shape_from_real_runs(ar
         proposal_id="p", document_id="d", span_id="s",
         run_dir=None, call_counter=[0], replay_dir=None,
     )
-    assert result["ok"] is True
+    assert result["ok"] is False
     assert result["repaired"] is False
-    assert result["error"] is None
+    assert result["error"] == "incomplete CAR translation"
     # The coerced atom is action-only (no condition) -- compose_envelope_from_atoms
     # deliberately does not compile a bare action into an unconditional
     # TRUE->outcome rule (see relation_rules.py), so this correctly produces
@@ -773,12 +690,8 @@ def test_validate_composition_node_coerces_the_flattened_shape_from_real_runs(ar
     assert calls == ["validate_composition_s0_"]
 
 
+
 def test_validate_composition_node_repairs_a_shape_coerce_cannot_rescue(arc, monkeypatch) -> None:
-    """A malformed response coerce genuinely can't make sense of (nothing
-    label/condition/action/unsupported-shaped in the one atom-like object)
-    must still fall through to the repair LLM call, exactly as before --
-    coerce is a fast path in front of the repair retry, not a replacement
-    for it."""
     first_response = json.dumps({
         "atoms": [{"foo": "bar", "baz": 42}],
     })
@@ -809,15 +722,11 @@ def test_validate_composition_node_repairs_a_shape_coerce_cannot_rescue(arc, mon
         proposal_id="p", document_id="d", span_id="s",
         run_dir=None, call_counter=[0], replay_dir=None,
     )
-    assert result["ok"] is True
-    assert result["repaired"] is True
-    assert result["error"] is None
-    # The repaired atom is action-only (no condition) -- correctly produces
-    # no assertions under compose_envelope_from_atoms' anti-overclaim
-    # safeguard (see relation_rules.py); this test's real focus is that the
-    # repair retry fired and produced a valid, parseable shape.
-    assert result["assertions"] == []
-    assert calls == ["validate_composition_s0_", "validate_composition_repair_s0_"]
+    assert result["ok"] is False
+    assert result["repaired"] is False
+    assert result["unsupported_fragments"]
+
+
 
 
 def test_validate_composition_node_reports_error_when_repair_also_fails(arc, monkeypatch) -> None:

@@ -399,7 +399,10 @@ def verify_claim(
                 compiled.env,
                 claim.group_instantiations,
             )
-            compiled_policy = compiled
+            # Rule IDs do not affect denotation but do identify proof evidence.
+            # Recompile if cached provenance uses different rule identities.
+            compiled_policy = (compiled if compiled.module.rules == module.rules
+                               else compile_policy(module))
         premise = canonicalize_expr(claim.premise)
         conclusion = canonicalize_expr(claim.conclusion)
     except DSLComplexityError as error:
@@ -438,6 +441,7 @@ def verify_claim(
         return _unknown(module, claim, policy_hash, statuses)
     if q_p.status == z3.unsat:
         evidence = Evidence(
+            note="UNSAT core rechecked with the same compiler and solver; not an independent translation proof.",
             sufficient_rule_ids=tuple(q_p.core_rule_ids),
             solver_statuses=statuses,
         )
@@ -475,6 +479,7 @@ def verify_claim(
         return _unknown(module, claim, policy_hash, statuses)
     if q_true.status == z3.unsat:
         evidence = Evidence(
+            note="UNSAT core rechecked with the same compiler and solver; not an independent translation proof.",
             sufficient_rule_ids=tuple(q_true.core_rule_ids),
             solver_statuses=statuses,
         )
@@ -512,6 +517,7 @@ def verify_claim(
         return _unknown(module, claim, policy_hash, statuses)
     if q_false.status == z3.unsat:
         evidence = Evidence(
+            note="UNSAT core rechecked with the same compiler and solver; not an independent translation proof.",
             sufficient_rule_ids=tuple(q_false.core_rule_ids),
             solver_statuses=statuses,
         )

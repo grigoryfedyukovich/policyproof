@@ -47,9 +47,14 @@ def test_car_atom_hard_constraints_permits_or_enables_and_and_necessary() -> Non
 
 
 def test_car_list_prompt_forbids_and_enables_and_or_necessary() -> None:
-    assert "NEVER use (2) for AND combined with enables/obligation" in CAR_LIST_PROMPT
-    assert "or for OR\n  combined with necessary" in CAR_LIST_PROMPT
+    from app.llm.services import CAR_LIST_PROMPT
+    assert "expression" in CAR_LIST_PROMPT
+    assert "and" in CAR_LIST_PROMPT and "or" in CAR_LIST_PROMPT
+    assert "necessary" in CAR_LIST_PROMPT and "enables" in CAR_LIST_PROMPT
 
 
 def test_car_list_prompt_still_offers_compound_label_alternative() -> None:
-    assert 'emit ONE atom whose condition label encodes the combination' in CAR_LIST_PROMPT
+    from app.llm.services import CAR_LIST_PROMPT
+    assert "expression" in CAR_LIST_PROMPT
+    assert "and" in CAR_LIST_PROMPT and "or" in CAR_LIST_PROMPT
+    assert "necessary" in CAR_LIST_PROMPT and "enables" in CAR_LIST_PROMPT

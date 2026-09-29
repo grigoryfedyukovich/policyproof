@@ -49,16 +49,21 @@ from app.dsl.deontic import (
 
 def slug_label(label: str) -> str:
     s = (label or "").lower().strip()
+    original = s
     s = s.replace("\u2018", "").replace("\u2019", "")
     s = re.sub(r"[^a-z0-9]+", "_", s)
-    return s.strip("_")
+    slug = s.strip("_")
+    if re.search(r"[^a-z0-9_\s]", original):
+        import hashlib
+        slug += "_" + hashlib.sha256(original.encode()).hexdigest()[:16]
+    return slug
 
 
 def default_condition_id(label: str) -> str:
     slug = slug_label(label)
     if not slug.startswith(("has_", "is_")):
         slug = f"has_{slug}" if slug else "has_condition"
-    return slug[:64]
+    return slug
 
 
 def default_action_id(label: str, modality: str = "may") -> str:
@@ -69,7 +74,7 @@ def default_action_id(label: str, modality: str = "may") -> str:
     ``default_action_id("must vote", "may")`` is ``may_vote``.
     """
     slug = slug_label(label)
-    return apply_deontic_prefix(slug, normalize_modality(modality))[:64]
+    return f"{normalize_modality(modality)}_{slug}"
 
 
 _MODALITY_NAME_PREFIX = {"must": "must ", "must_not": "must not ", "may": "may "}
@@ -111,7 +116,7 @@ def action_display_name(label: str, modality: str) -> str:
     """
     prefix = _MODALITY_NAME_PREFIX.get((modality or "may").lower(), "")
     lab = label.strip()
-    return f"{prefix}{lab}"[:60] if lab else ""
+    return f"{prefix}{lab}" if lab else ""
 
 
 def _strip_action_display_prefix(name: str) -> str:
@@ -123,50 +128,8 @@ def _strip_action_display_prefix(name: str) -> str:
 
 
 def normalize_action_label_modality(label: str, modality: str | None) -> tuple[str, str]:
-    """Force positive action labels; move leading negation into modality=must_not.
-
-    LLMs often emit {"label": "not being paid", "modality": "must"} instead of
-    the preferred {"label": "be paid", "modality": "must_not"}.  That produces
-    awkward symbol_ids (must_not_being_paid) and confuses downstream matching.
-    This normalizer is a deterministic safety net used by both composition paths.
-
-    Leading negation is *always* pushed into ``must_not``, including when the
-    stated modality is ``may``. ``"not vote"`` / ``"cannot vote"`` + ``may``
-    is a prohibition in natural language and must become
-    ``("vote", "must_not")``, never ``("vote", "may")`` (which would mint
-    ``may_vote``, a false-positive permission).
-    """
-    lab = (label or "").strip()
-    mod = normalize_modality(modality)
-    if not lab:
-        return lab, mod
-
-    lower = lab.lower()
-    # "not being X" → "be X" + must_not
-    if lower.startswith("not being "):
-        rest = lab[len("not being "):].strip()
-        if rest:
-            return f"be {rest}", "must_not"
-    # Leading inability / negation phrases → strip and force must_not.
-    # Longest first so "can not " wins over "can " and "cannot " is exact.
-    # "cannot vote" / "can not vote" / "can't vote" with modality=may is
-    # still a prohibition in natural language; leaving them as may_vote
-    # would mint a false-positive permission.
-    for prefix in (
-        "cannot ",
-        "can not ",
-        "can't ",
-        "can’t ",  # curly apostrophe
-        "unable to ",
-        "not ",
-        "no ",
-        "never ",
-    ):
-        if lower.startswith(prefix):
-            stripped = lab[len(prefix):].strip()
-            if stripped:
-                return stripped, "must_not"
-    return lab, mod
+    """Labels identify actions; negation in a label never changes modality."""
+    return (label or "").strip(), normalize_modality(modality)
 
 
 def resolved_action_identity(
@@ -189,19 +152,19 @@ def resolved_action_identity(
     sid = align_action_symbol_id(
         requested, modality, fallback_stem=slug_label(label) or "action"
     )
-    return label, modality, sid[:64]
+    return label, modality, sid
 
 
 def default_group_id(label: str) -> str:
     slug = slug_label(label)
-    return (slug or "group")[:64]
+    return (slug or "group")
 
 
 def default_attribute_id(label: str) -> str:
     slug = slug_label(label)
     if not slug.startswith(("has_", "is_")):
         slug = f"has_{slug}" if slug else "has_attribute"
-    return slug[:64]
+    return slug
 
 
 # ---------------------------------------------------------------------------
@@ -414,7 +377,8 @@ def relation_expr(
         return implies(ant if condition_polarity == "negative" else not_ref(cid), cons)
     if relation == "necessary":
         return necessity_implies(ant, cons)
-    # enables / obligation / None -- sufficiency only
+    if relation not in ("enables", "obligation"):
+        raise ValueError("supported CAR requires an explicit recognized relation")
     return implies(ant, cons)
 
 
@@ -518,7 +482,7 @@ def detect_ambiguous_same_outcome_sufficiency(rules: list[dict]) -> list[dict]:
 def bool_symbol_decl(
     symbol_id: str, name: str, description: str, span_id: str, display: str | None = None,
 ) -> dict:
-    resolved_display = display or (name.strip()[:60] if name else symbol_id)
+    resolved_display = display or (name.strip() if name else symbol_id)
     desc = description
     if display:
         desc = f"Whether: {resolved_display.lower()}."
@@ -536,7 +500,7 @@ def group_decl(group_id: str, name: str, attributes: list[str], description: str
     return {
         "kind": "group",
         "group_id": group_id,
-        "name": name.strip()[:60] or group_id,
+        "name": name.strip() or group_id,
         "attributes": list(attributes),
         "description": description or name,
         "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
@@ -932,7 +896,7 @@ def compose_envelope_from_trees(
         if sid not in decls_by_id:
             decls_by_id[sid] = bool_symbol_decl(
                 sid,
-                name=label.strip()[:60] or sid,
+                name=label.strip() or sid,
                 description=f"Whether {label.strip()}." if label else sid,
                 span_id=span_id,
                 display=_display_for(sid),
@@ -984,6 +948,7 @@ def compose_envelope_from_trees(
 
         if ans.get("unsupported"):
             unsupported.append(ans["unsupported"])
+            return None
 
         cond = ans.get("condition")
         act = ans.get("action")
@@ -995,8 +960,11 @@ def compose_envelope_from_trees(
         if role in ("general", "list_head"):
             return None
         if role in ("antecedent", "exception", "main") and cond:
-            sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
-            return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
+            try:
+                return compile_car_condition(cond, ensure_condition)
+            except (ValueError, TypeError, KeyError) as error:
+                unsupported.append({"text": str(cond)[:2000], "reason": str(error)[:500]})
+                return None
         if role in ("consequent", "example") and act:
             sid = ensure_action(
                 act["label"],
@@ -1007,8 +975,11 @@ def compose_envelope_from_trees(
             )
             return ref(sid)
         if cond and not act:
-            sid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
-            return not_ref(sid) if cond.get("polarity") == "negative" else ref(sid)
+            try:
+                return compile_car_condition(cond, ensure_condition)
+            except (ValueError, TypeError, KeyError) as error:
+                unsupported.append({"text": str(cond)[:2000], "reason": str(error)[:500]})
+                return None
         if act and not cond:
             sid = ensure_action(
                 act["label"],
@@ -1095,37 +1066,6 @@ def compose_envelope_from_trees(
             if ant is None or cons is None:
                 return None
 
-            # Self-negating exception: an "exception" node one level down
-            # in `cons` composes to NOT(exc) IMPLIES main (see the
-            # "exception" branch below) -- if `exc` is the exact same
-            # expression as THIS node's own `ant`, that means the
-            # "exception" leaf's atom reused its own governing condition's
-            # label instead of extracting whatever distinct content the
-            # exception clause actually described. Verified live across
-            # FOUR independent traces/documents (dev-3, dev-5, dev-6,
-            # dev-8), all producing the identical "X IMPLIES NOT X IMPLIES
-            # ..." shape from unrelated source text -- a reproducible
-            # discourse-segmentation/atomization failure mode, not a
-            # one-off. Mathematically, ant IMPLIES (NOT(ant) IMPLIES main)
-            # is a TAUTOLOGY (equivalent to ant IMPLIES (ant OR main),
-            # true for every assignment of ant and main -- verified by
-            # truth table) regardless of what `main` says: it can never be
-            # violated and asserts nothing, which is worse than useless --
-            # it's noise the question-answering phase has to read past
-            # (and, per the dev-3/5/6/8 traces, plausibly does: a clean,
-            # directly relevant sibling rule was visible in the SAME
-            # prompt and still didn't produce a confident match). Simplify
-            # cons down to just `main` -- dropping the broken, self-
-            # cancelling exception wrapper recovers the real content
-            # (main) while removing the tautological noise around it.
-            if (
-                isinstance(cons, dict) and cons.get("op") == "implies"
-                and isinstance(cons.get("antecedent"), dict)
-                and cons["antecedent"].get("op") == "not"
-                and cons["antecedent"].get("arg") == ant
-            ):
-                cons = cons["consequent"]
-
             rel = relation_from_discourse(
                 (node.meta or {}).get("discourse") or (node.connectors[0] if node.connectors else ""),
                 (node.meta or {}).get("pattern") or "",
@@ -1174,6 +1114,9 @@ def compose_envelope_from_trees(
             e = gather_expr(t_idx, ch, child_path(i), child_role)
             if e is not None:
                 child_exprs.append(e)
+            elif node.type in ("conjunction", "disjunction"):
+                unsupported.append({"text": node.surface, "reason": "Boolean operand was not translated"})
+                return None
         if not child_exprs:
             return None
         if node.type == "disjunction":
@@ -1268,7 +1211,7 @@ def compose_envelope_from_trees(
         op = expr.get("op")
         if op == "implies":
             rule_n += 1
-            prefix = NECESSITY_RULE_ID_PREFIX if _assertion_is_necessity_shape(expr) else "r-"
+            prefix = "r-"
             rules.append({
                 "rule_id": f"{prefix}{rule_n:03d}",
                 "name": t.surface[:80],
@@ -1447,23 +1390,33 @@ def compose_envelope_from_trees(
             leaf_path = "0"
         if leaf.is_leaf():
             ans = leaf_answer(t_idx, leaf_path)
-            # NOTE: previously gated on `ans.get("relation")` being truthy,
-            # so a self-contained root leaf that names BOTH a condition and
-            # an action but wasn't also tagged with an explicit relation
-            # (very common -- the prompt only asks for `relation` on fully
-            # self-contained if/then clauses, and models often leave it
-            # null even when condition+action are both clearly present)
-            # fell through to atom_to_expr's generic "cond and act" branch,
-            # which silently DISCARDS the condition and returns a bare
-            # action ref -- turning "if X, [you must] Y" into an
-            # unconditional "Y" that then hit the TRUE->outcome fallback.
-            # Confirmed on dev-26: cond="person appointed you",
-            # act="you are their attorney" (relation=null) collapsed to an
-            # unconditional must_you_are_their_attorney. relation_expr
-            # already treats relation=None as plain sufficiency
-            # (implies(ant, cons)), so simply not requiring `relation` here
-            # is enough to keep the condition without overclaiming
-            # necessity it wasn't told.
+            if ans.get("unsupported"):
+                unsupported.append(ans["unsupported"])
+                continue
+            if tree.type != "quantified" and (ans.get("condition") is not None or ans.get("action") is not None):
+                compiled = compose_envelope_from_atoms(
+                    [ans], proposal_id=proposal_id, document_id=document_id,
+                    span_id=span_id, proposer_id=proposer_id,
+                    canonical_condition_id=canonical_condition_id,
+                    canonical_action_id=canonical_action_id,
+                    canonical_group_id=canonical_group_id,
+                    canonical_attribute_id=canonical_attribute_id,
+                    display_name_lookup=display_name_lookup)
+                for declaration in compiled["declarations"]:
+                    sid = declaration.get("symbol_id") or declaration.get("group_id")
+                    existing = decls_by_id.get(sid)
+                    if existing and existing.get("description") != declaration.get("description"):
+                        raise ValueError(f"conflicting declarations for {sid}")
+                    decls_by_id[sid] = declaration
+                for rule in compiled["rules"]:
+                    rule_n += 1
+                    rules.append({**rule, "rule_id": f"r-{rule_n:03d}"})
+                unsupported.extend(compiled["unsupported_fragments"])
+                continue
+            # Quantified discourse is a separate legacy extension: its explicit
+            # quantifier supplies the relation, never a missing CAR field.
+            if tree.type == "quantified" and not ans.get("relation"):
+                ans = {**ans, "relation": "enables"}
             if ans.get("condition") and ans.get("action"):
                 cid = ensure_condition(ans["condition"]["label"], ans["condition"].get("symbol_id"), ans["condition"].get("group"))
                 aid = ensure_action(
@@ -1602,18 +1555,7 @@ def compose_envelope_from_trees(
         expr = gather_expr(t_idx, tree, "")
         emit_rule_for(tree, expr)
 
-    # Drop unconditional TRUE→outcome rules that collide with a conditional
-    # rule for the same symbol.  Leaving both makes Z3 satisfy VALID by
-    # pinning conditions true — the dominant residual FP after must_list
-    # (e.g. lead "You can claim X" + later "donor must: …").  Prefer the
-    # guarded rules; the unconditional ones are the false-positive engine.
-    override_ids: set[str] = set()
-    for ov in find_unconditional_overrides(rules):
-        for rid in ov.get("unconditional_rule_ids") or []:
-            override_ids.add(str(rid))
-    if override_ids:
-        rules = [r for r in rules if str(r.get("rule_id") or "") not in override_ids]
-
+    unsupported.extend(suppressed)
     clean_uf = []
     for uf in unsupported:
         if not isinstance(uf, dict):
@@ -1652,17 +1594,9 @@ def compose_envelope_from_trees(
     for fact in witness_premise_facts:
         _symbol_ids_in_expr(fact, used_ids)
 
-    # Keep only symbols referenced by a rule (drops junk like
-    # must_make_important_decisions from elaboration heads).
-    dropped_decls = [
-        d for d in decls_by_id.values()
-        if d.get("kind") == "symbol" and d.get("symbol_id") not in used_ids
-    ]
-    live_decls = [
-        d for d in decls_by_id.values()
-        if d.get("kind") != "symbol"
-        or d.get("symbol_id") in used_ids
-    ]
+    # Declared factual vocabulary is queryable even without an asserting rule.
+    dropped_decls: list[dict] = []
+    live_decls = list(decls_by_id.values())
 
     # If the envelope would otherwise end up completely empty -- no live
     # declarations, no rules, nothing already reported via clean_uf --
@@ -1720,12 +1654,41 @@ def compose_envelope_from_trees(
 # ---------------------------------------------------------------------------
 
 
+def compile_car_condition(condition: dict, ensure_condition: Callable[..., str]) -> dict:
+    """Compile an explicit Boolean condition without interpreting its prose."""
+    if not isinstance(condition, dict):
+        raise ValueError("CAR condition must be an object")
+    polarity = condition.get("polarity", "positive")
+    if polarity not in ("positive", "negative"):
+        raise ValueError(f"unsupported condition polarity: {polarity!r}")
+    expression = condition.get("expression")
+    if expression is not None:
+        from app.llm.schemas import ConditionExpression
+        expression = ConditionExpression.model_validate(expression).model_dump(exclude_none=True)
+        def visit(node: dict, depth: int = 0) -> dict:
+            if depth > 64:
+                raise ValueError("condition expression exceeds depth limit")
+            op = node["op"]
+            if op == "fact":
+                return ref(ensure_condition(node["label"], None, None))
+            if op == "bool":
+                return {"op": "bool", "bool_value": node["bool_value"]}
+            if op == "not":
+                return {"op": "not", "arg": visit(node["arg"], depth + 1)}
+            if op in ("and", "or"):
+                return {"op": op, "args": [visit(x, depth + 1) for x in node.get("args", [])]}
+            return implies(visit(node["antecedent"], depth + 1), visit(node["consequent"], depth + 1))
+        out = visit(expression)
+    else:
+        label = condition.get("label")
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("atomic condition requires a nonempty label")
+        out = ref(ensure_condition(label, condition.get("symbol_id"), condition.get("group")))
+    return negate_expr(out) if polarity == "negative" else out
+
+
 def compose_envelope_from_atoms(
-    atoms: list[dict],
-    *,
-    proposal_id: str,
-    document_id: str,
-    span_id: str,
+    atoms: list[dict], *, proposal_id: str, document_id: str, span_id: str,
     proposer_id: str = "policyproof",
     canonical_condition_id: Callable[[str], str] = default_condition_id,
     canonical_action_id: Callable[[str, str], str] = default_action_id,
@@ -1733,257 +1696,115 @@ def compose_envelope_from_atoms(
     canonical_attribute_id: Callable[[str], str] = default_attribute_id,
     display_name_lookup: Callable[[str], str | None] | None = None,
 ) -> dict[str, Any]:
-    """Assemble a PolicyUnitEnvelope from a flat list of self-contained CAR atoms.
+    """Compile supported CAR records, retaining diagnostics and declared facts.
 
-    Companion to compose_envelope_from_trees for "monolithic" formalization:
-    one LLM call covering a whole evidence block, asked to emit a LIST of
-    (condition, action, relation) atoms directly rather than one call per
-    discourse-tree leaf. There is no tree here — no gather_expr, no
-    relation_from_discourse — because each atom already states its own
-    relation; that's the whole point of asking for CAR atoms up front
-    instead of asking the model to author PolicyDSL implications directly
-    (build_policy_unit_prompt's approach, which leaves necessity-vs-
-    sufficiency entirely to the model's judgement on every call, the same
-    trap the "only if" bug came from). relation_expr is the single place
-    both this function and compose_envelope_from_trees turn a relation
-    label into an Expr, so both paths get the same necessity guarantees.
-
-    Each atom: {"condition": {"label", "polarity", "symbol_id", "group"} | None,
-                "action": {"label", "modality", "symbol_id", "group"} | None,
-                "relation": "necessary"|"enables"|"prohibits"|"alternative"
-                            |"exception"|"obligation"|None,
-                "unsupported": {"text", "reason"} | None}
-    matching one atom per discourse-tree-leaf answer in the preprocess path
-    (see app.llm.services._atom_to_answer_dict), so the same atom-shaped
-    output either pipeline produces composes the same way.
+    Conditions/guards/exceptions accept explicit Boolean trees. Unsupported,
+    non-relational, and malformed units never contribute rules. No rule is
+    removed or strengthened based on a guess about the source's intent.
     """
-    decls_by_id: dict[str, dict] = {}
+    import json
+    declarations: dict[str, dict] = {}
+    identities: dict[str, tuple] = {}
     rules: list[dict] = []
     unsupported: list[dict] = []
-    rule_n = 0
 
-    def _display_for(symbol_id: str) -> str | None:
-        return display_name_lookup(symbol_id) if display_name_lookup else None
+    def register(sid: str, identity: tuple, declaration: dict, *, explicit: bool = False) -> str:
+        previous = identities.get(sid)
+        if previous is not None and previous != identity and not explicit:
+            raise ValueError(f"symbol identity collision for {sid!r}")
+        if sid not in declarations:
+            declarations[sid] = declaration
+            identities[sid] = identity
+        return sid
 
     def ensure_group(group: dict | None) -> None:
         if not group:
             return
-        role_label = (group.get("role_label") or "").strip()
-        attribute_label = (group.get("attribute_label") or "").strip()
-        if not role_label or not attribute_label:
-            return
-        gid = group.get("group_id") or canonical_group_id(role_label)
-        attr = group.get("attribute_id") or canonical_attribute_id(attribute_label)
-        existing = decls_by_id.get(gid)
-        if existing and existing.get("kind") == "group":
-            attrs = existing.get("attributes") or []
-            if attr not in attrs:
-                attrs.append(attr)
-            existing["attributes"] = attrs
+        role, attribute = group.get("role_label"), group.get("attribute_label")
+        if not role or not attribute:
+            raise ValueError("group requires role_label and attribute_label")
+        gid = group.get("group_id") or canonical_group_id(role)
+        aid = group.get("attribute_id") or canonical_attribute_id(attribute)
+        if gid in declarations:
+            if declarations[gid].get("kind") != "group":
+                raise ValueError(f"group identity collides with symbol {gid!r}")
+            if aid not in declarations[gid]["attributes"]:
+                declarations[gid]["attributes"].append(aid)
         else:
-            decls_by_id[gid] = group_decl(
-                gid, name=role_label, attributes=[attr],
-                description=f"Everyone who: {role_label}.", span_id=span_id,
-            )
+            declarations[gid] = group_decl(gid, name=role, attributes=[aid],
+                                           description=f"Members of {role}.", span_id=span_id)
 
-    def ensure_condition(label: str, symbol_id: str | None, group: dict | None) -> str:
+    def ensure_condition(label: str, sid: str | None = None, group: dict | None = None) -> str:
         ensure_group(group)
-        sid = symbol_id or canonical_condition_id(label)
-        if sid not in decls_by_id:
-            decls_by_id[sid] = bool_symbol_decl(
-                sid, name=label.strip()[:60] or sid,
-                description=f"Whether {label.strip()}." if label else sid,
-                span_id=span_id, display=_display_for(sid),
-            )
-        return sid
+        explicit = bool(sid) or canonical_condition_id is not default_condition_id
+        sid = sid or canonical_condition_id(label)
+        return register(sid, ("fact", label.casefold().strip()), bool_symbol_decl(
+            sid, name=label, description=f"Whether {label}.", span_id=span_id,
+            display=display_name_lookup(sid) if display_name_lookup else None), explicit=explicit)
 
-    def ensure_action(
-        label: str,
-        modality: str,
-        symbol_id: str | None,
-        group: dict | None,
-        relation: str | None = None,
-    ) -> str:
-        ensure_group(group)
+    def ensure_action(action: dict, relation: str | None) -> str:
+        if not isinstance(action.get("label"), str) or not action["label"].strip():
+            raise ValueError("action requires a nonempty label")
+        modality = action.get("modality")
+        if modality not in ("may", "must", "must_not"):
+            raise ValueError("supported action requires explicit may, must or must_not")
+        ensure_group(action.get("group"))
         label, modality, sid = resolved_action_identity(
-            label,
-            modality,
-            relation=relation,
-            symbol_id=symbol_id,
-            canonical_action_id=canonical_action_id,
-        )
-        if sid not in decls_by_id:
-            decls_by_id[sid] = bool_symbol_decl(
-                sid, name=action_display_name(label, modality) or sid,
-                description=f"Whether the agent may/must: {label.strip()}." if label else sid,
-                span_id=span_id, display=_display_for(sid),
-            )
-        return sid
+            action["label"], modality, relation=relation, symbol_id=action.get("symbol_id"),
+            canonical_action_id=canonical_action_id)
+        declaration = bool_symbol_decl(sid, name=action_display_name(label, modality),
+                                      description=f"Whether {modality} {label}.", span_id=span_id,
+                                      display=display_name_lookup(sid) if display_name_lookup else None)
+        declaration.update(action_id=deontic_split(sid)[1], modality=modality)
+        return register(sid, ("action", label.casefold().strip(), modality), declaration,
+                        explicit=bool(action.get("symbol_id")) or canonical_action_id is not default_action_id)
 
-    for atom in atoms:
-        if not isinstance(atom, dict):
+    for index, atom in enumerate(atoms):
+        if isinstance(atom, dict) and atom.get("unsupported"):
+            fragment = atom["unsupported"]
+            unsupported.append({"text": str(fragment.get("text") or "unsupported CAR record"),
+                                "reason": str(fragment.get("reason") or "unsupported")})
             continue
-        if atom.get("unsupported"):
-            unsupported.append(atom["unsupported"])
-
-        cond = atom.get("condition")
-        act = atom.get("action")
-
-        if cond and act:
-            cid = ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
-            aid = ensure_action(
-                act["label"],
-                act.get("modality") or "may",
-                act.get("symbol_id"),
-                act.get("group"),
-                atom.get("relation"),
-            )
-            ant = not_ref(cid) if cond.get("polarity") == "negative" else ref(cid)
-            cons = ref(aid)
-            resolved_mod = (deontic_split(aid) or (None, None))[0] or (
-                act.get("modality") or "may"
-            )
-            expr = relation_expr(
-                ant, cons, cid, atom.get("relation"), cond.get("polarity") or "positive",
-                action_modality=resolved_mod,
-            )
-            rule_n += 1
-            prefix = (
-                NECESSITY_RULE_ID_PREFIX
-                if (atom.get("relation") or "").strip().lower() == "necessary"
-                or _assertion_is_necessity_shape(expr)
-                else "r-"
-            )
-            rules.append({
-                "rule_id": f"{prefix}{rule_n:03d}",
-                "name": (cond["label"] + " / " + act["label"])[:80],
-                "guard": {"op": "bool", "bool_value": True},
-                "assertion": expr,
-                "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
-            })
-            continue
-
-        if cond and not act:
-            # Standalone input fact (e.g. a DEFINITION clause) — declare it,
-            # no rule to emit on its own.
-            ensure_condition(cond["label"], cond.get("symbol_id"), cond.get("group"))
-            continue
-
-        if act and not cond:
-            # Action-only atoms must NOT become TRUE → outcome rules.
-            # That pattern was the dominant false-positive engine on CAR
-            # monolithic runs (hedged/conditional permissions collapsed to
-            # unconditional grants). Keep the symbol declared only if some
-            # other conditional atom references it; otherwise record as
-            # unsupported so the envelope stays non-empty and honest.
-            aid = ensure_action(
-                act["label"],
-                act.get("modality") or "may",
-                act.get("symbol_id"),
-                act.get("group"),
-                atom.get("relation"),
-            )
-            unsupported.append({
-                "text": (act.get("label") or aid).strip() or aid,
-                "reason": (
-                    "Action-only atom with no governing condition — not "
-                    "compiled as unconditional TRUE→outcome (would over-claim "
-                    "permissions/obligations that are typically conditional "
-                    "in source policy). Re-extract with an explicit if/when "
-                    "guard, or mark kind=procedure if purely narrative."
-                ),
-            })
-            continue
-
-    # Safety net: strip any residual unconditional TRUE→outcome rules.
-    # These force VALID regardless of scenario and dominate residual FPs.
-    def _is_true_implies_outcome(rule: dict) -> bool:
-        assertion = rule.get("assertion") or {}
-        if assertion.get("op") != "implies":
-            return False
-        ant = assertion.get("antecedent") or {}
-        cons = assertion.get("consequent") or {}
-        if not (ant.get("op") == "bool" and ant.get("bool_value") is True):
-            return False
-        # consequent is a bare ref or not(ref) to an outcome-shaped symbol
-        sid = ""
-        if cons.get("op") == "ref":
-            sid = str(cons.get("symbol_id") or "")
-        elif cons.get("op") == "not" and isinstance(cons.get("arg"), dict):
-            sid = str((cons.get("arg") or {}).get("symbol_id") or "")
-        return bool(sid) and looks_like_outcome_symbol(sid)
-
-    dropped_uncond = [r for r in rules if _is_true_implies_outcome(r)]
-    if dropped_uncond:
-        for r in dropped_uncond:
-            unsupported.append({
-                "text": str(r.get("name") or r.get("rule_id") or "unconditional outcome"),
-                "reason": (
-                    "Dropped unconditional TRUE→outcome rule (action-only / "
-                    "ungarded grant) — not entailed without a source condition."
-                ),
-            })
-        rules = [r for r in rules if not _is_true_implies_outcome(r)]
-
-    clean_uf = []
-    for uf in unsupported:
-        if not isinstance(uf, dict):
-            continue
-        text = uf.get("text") or ""
-        reason = uf.get("reason") or "untranslatable"
-        if text:
-            clean_uf.append({"text": text, "reason": reason})
-
-    def _symbol_ids_in_expr(expr: dict | None, out: set[str]) -> None:
-        if not isinstance(expr, dict):
-            return
-        if expr.get("op") == "ref" and expr.get("symbol_id"):
-            out.add(str(expr["symbol_id"]))
-        for v in expr.values():
-            if isinstance(v, dict):
-                _symbol_ids_in_expr(v, out)
-            elif isinstance(v, list):
-                for item in v:
-                    if isinstance(item, dict):
-                        _symbol_ids_in_expr(item, out)
-
-    used_ids: set[str] = set()
-    for rule in rules:
-        _symbol_ids_in_expr(rule.get("assertion"), used_ids)
-
-    dropped_decls = [
-        d for d in decls_by_id.values()
-        if d.get("kind") == "symbol" and d.get("symbol_id") not in used_ids
-    ]
-    live_decls = [
-        d for d in decls_by_id.values()
-        if d.get("kind") != "symbol" or d.get("symbol_id") in used_ids
-    ]
-
-    # See matching comment in compose_envelope_from_trees: don't let a
-    # filtered-to-nothing envelope silently fail PolicyUnitEnvelope's
-    # no_silent_empty_output check with no explanation -- report what was
-    # dropped and why instead.
-    if not live_decls and not rules and not clean_uf and dropped_decls:
-        for d in dropped_decls:
-            label = d.get("name") or d.get("symbol_id") or "extracted fact"
-            clean_uf.append({
-                "text": str(label),
-                "reason": (
-                    "Extracted as a standalone fact/condition, but no rule "
-                    "in this evidence span uses it as a guard or asserts an "
-                    "action/outcome from it -- nothing to verify."
-                ),
-            })
-
-    return {
-        "schema_version": "0.2",
-        "proposal_id": proposal_id,
-        "proposer_id": proposer_id,
-        "document_id": document_id,
-        "span_ids": [span_id],
-        "declarations": live_decls,
-        "rules": rules,
-        "ambiguities": detect_ambiguous_same_outcome_sufficiency(rules),
-        "unsupported_fragments": clean_uf,
-    }
+        # An invalid unit must not leak partially declared symbols or groups.
+        import copy
+        before, before_ids = copy.deepcopy(declarations), dict(identities)
+        try:
+            if not isinstance(atom, dict):
+                raise ValueError("CAR record must be an object")
+            if atom.get("kind") == "procedure":
+                raise ValueError("procedure is not a supported logical record")
+            condition, action, relation = atom.get("condition"), atom.get("action"), atom.get("relation")
+            if condition is not None and action is None and relation is None:
+                compile_car_condition(condition, ensure_condition)
+                continue  # Declared factual vocabulary; not an asserted fact.
+            if condition is None or action is None or relation is None:
+                raise ValueError("supported norm requires condition, action and explicit relation; use bool true for unconditional norms")
+            if relation not in ("enables", "necessary", "prohibits", "obligation", "alternative", "exception"):
+                raise ValueError(f"unsupported relation {relation!r}")
+            ant = compile_car_condition(condition, ensure_condition)
+            aid = ensure_action(action, relation)
+            modality = deontic_split(aid)[0]
+            if relation == "alternative":
+                # Explicit legacy alias: complement of the positive condition.
+                ant = ant if condition.get("polarity") == "negative" else negate_expr(ant)
+                assertion = implies(ant, ref(aid))
+            else:
+                assertion = relation_expr(ant, ref(aid), "", relation,
+                                          condition.get("polarity", "positive"), modality)
+            guard = (compile_car_condition(atom["guard"], ensure_condition)
+                     if atom.get("guard") is not None else {"op": "bool", "bool_value": True})
+            exceptions = [compile_car_condition(e, ensure_condition) for e in atom.get("exceptions", [])]
+            name = str(condition.get("label") or "Boolean condition") + " / " + action["label"]
+            rules.append({"rule_id": f"r-{len(rules)+1:03d}", "name": name,
+                          "source_relation": "necessary" if relation == "necessary" else "enables",
+                          "source_condition": ant, "source_outcome": ref(aid),
+                          "guard": guard, "exceptions": exceptions, "assertion": assertion,
+                          "provenance": [{"span_id": span_id, "start": 0, "end": 0}]})
+        except (ValueError, TypeError, KeyError) as error:
+            declarations, identities = before, before_ids
+            unsupported.append({"text": json.dumps(atom, ensure_ascii=False, default=str)[:2000],
+                                "reason": f"CAR record {index + 1}: {error}"[:500]})
+    return {"schema_version": "0.2", "proposal_id": proposal_id, "proposer_id": proposer_id,
+            "document_id": document_id, "span_ids": [span_id],
+            "declarations": list(declarations.values()), "rules": rules,
+            "ambiguities": [], "unsupported_fragments": unsupported}

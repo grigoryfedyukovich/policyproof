@@ -92,7 +92,14 @@ _EXPECTED = {
 
 @pytest.mark.parametrize(("relation", "cond_polarity"), sorted(_EXPECTED, key=str))
 def test_relation_polarity_shape_table(relation, cond_polarity) -> None:
+    if relation is None:
+        from app.policy_builder.relation_rules import relation_expr
+        with pytest.raises(ValueError):
+            relation_expr({"op":"bool", "bool_value":True}, {"op":"ref", "symbol_id":"may_vote"}, "g", None, cond_polarity)
+        return
     assert _shape(_compiled_assertion(relation, cond_polarity)) == _EXPECTED[(relation, cond_polarity)]
+
+
 
 
 @pytest.mark.parametrize("action_modality", ["may", "must", "must_not"])
@@ -127,9 +134,10 @@ def test_necessity_components_recognizes_both_negated_from_either_gating_relatio
 
 
 def test_necessity_components_never_matches_positive_consequent_relations(arc) -> None:
-    for relation in ("enables", None, "obligation", "exception", "alternative", "prohibits"):
+    for relation in ("enables", "obligation", "exception", "alternative", "prohibits"):
         for cond_polarity in ("positive", "negative"):
             assert arc._necessity_components(_as_expr(_compiled_assertion(relation, cond_polarity))) is None
+
 
 
 def test_known_gap_antecedent_positive_consequent_negated_is_not_recognized(arc) -> None:

@@ -73,7 +73,7 @@ def semantic_hash(value: Expr | Rule | dict) -> str:
         payload = value.model_dump(
             mode="json",
             exclude_none=True,
-            exclude={"name", "provenance", "review_status", "author", "rule_id"},
+            exclude={"name", "provenance", "review_status", "author", "rule_id", "source_relation", "source_condition", "source_outcome"},
         )
     else:
         payload = value

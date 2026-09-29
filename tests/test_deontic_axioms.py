@@ -200,10 +200,7 @@ def test_rule_id_collision_is_avoided():
 # ---- the design invariant that makes this verification-only -----------------
 def test_axioms_must_not_reach_sink_inference():
     base = _ban_and_permission()
-    assert ab.infer_outcome_symbols(base) == ["must_not_apply", "may_apply"]
-    m, _ = augment(base)
-    sinks = ab.infer_outcome_symbols(m)
-    assert "must_not_apply" not in sinks     # would delete the ban from the candidates
+    assert set(ab.infer_outcome_symbols(base)) == {d.symbol_id for d in base.declarations}
     # ...which is exactly why main() keeps `module` and `verify_module` separate.
 
 

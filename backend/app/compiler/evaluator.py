@@ -169,7 +169,9 @@ def get_assignment_failures(
                 failures.append(
                     f"{declaration.symbol_id} is above maximum {declaration.bounds.maximum}"
                 )
-    for rule in module.rules:
+    from app.dsl.deontic import build_deontic_axiom_rules
+    induced_rules = (*module.rules, *build_deontic_axiom_rules(module, rule_cls=Rule, expr_cls=Expr))
+    for rule in induced_rules:
         try:
             if not evaluate_rule(rule, assignment):
                 failures.append(f"rule failed: {rule.rule_id}")

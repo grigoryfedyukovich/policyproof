@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+import json
 from typing import Any
 
 import z3
@@ -19,10 +20,14 @@ from app.dsl.ast import (
 )
 from app.dsl.deontic import (
     build_deontic_axiom_rules,
-    module_already_has_deontic_axioms,
 )
 from app.dsl.hashes import module_semantic_hash
 from app.dsl.typecheck import TypeEnvironment, validate_module
+
+
+def _solver_name(namespace: str, *parts: str) -> str:
+    """Injective names with disjoint namespaces for policy and auxiliaries."""
+    return json.dumps([namespace, *parts], ensure_ascii=True, separators=(",", ":"))
 
 
 @dataclass(frozen=True)
@@ -71,7 +76,7 @@ def compile_policy(
         for enum_id, enum in validated_env.enums.items()
     }
     symbols = {
-        symbol_id: z3.Const(symbol_id, _z3_sort(symbol, enum_values))
+        symbol_id: z3.Const(_solver_name("policy", symbol_id), _z3_sort(symbol, enum_values))
         for symbol_id, symbol in validated_env.symbols.items()
     }
     context = Z3Context(symbols=symbols, enums=enum_values)
@@ -101,7 +106,7 @@ def compile_policy(
     activations: dict[str, z3.BoolRef] = {}
     rules: list[z3.BoolRef] = []
     for rule in module.rules:
-        activation = z3.Bool(f"activate__{rule.rule_id}")
+        activation = z3.Bool(_solver_name("activation", rule.rule_id))
         activations[rule.rule_id] = activation
         guard = compile_expr(rule.guard, context)
         excepted = (
@@ -116,18 +121,10 @@ def compile_policy(
                 z3.Implies(z3.And(guard, z3.Not(excepted)), assertion),
             )
         )
-    # Shared deontic exclusion contract (must_not_X → ¬may_X / ¬must_X).
-    # Verification-time only: not added to the PolicyModule that sink-inference
-    # sees. Skip if the caller already attached axiom rules to the module.
-    if not module_already_has_deontic_axioms(module):
-        for axiom in build_deontic_axiom_rules(module, rule_cls=Rule, expr_cls=Expr):
-            rid = axiom.rule_id
-            if rid in activations:
-                continue
-            activation = z3.Bool(f"activate__{rid}")
-            activations[rid] = activation
-            assertion = compile_expr(axiom.assertion, context)
-            rules.append(z3.Implies(activation, assertion))
+    # Coherence is unconditional background theory. User rule names, guards,
+    # and a partially pre-augmented module cannot suppress required clauses.
+    for axiom in build_deontic_axiom_rules(module, rule_cls=Rule, expr_cls=Expr):
+        base.append(compile_expr(axiom.assertion, context))
     return CompiledPolicy(
         module=module,
         env=validated_env,
@@ -254,7 +251,7 @@ def _compile_quantifier(expr: Expr, gi: Mapping[str, GroupInstantiation]) -> z3.
             # resolve to the identical Z3 variable rather than independent
             # fresh ones.
             member_terms.append(
-                z3.Bool(f"__group__{expr.group_id}__{member.member_id}__{expr.attribute}")
+                z3.Bool(_solver_name("group", expr.group_id, member.member_id, expr.attribute))
             )
 
     if expr.op == ExprOp.FORALL:
@@ -287,7 +284,7 @@ def decode_group_assignments(
                 if attribute in known_attrs:
                     continue
                 key = f"__group__{group_id}__{member.member_id}__{attribute}"
-                value = model.eval(z3.Bool(key), model_completion=True)
+                value = model.eval(z3.Bool(_solver_name("group", group_id, member.member_id, attribute)), model_completion=True)
                 decoded[key] = z3.is_true(value)
     return decoded
 

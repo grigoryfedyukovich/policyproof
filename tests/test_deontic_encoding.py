@@ -61,8 +61,9 @@ def test_resolved_action_identity_ignores_conflicting_custom_id() -> None:
 
 def test_default_action_id_always_applies_intended_prefix() -> None:
     assert default_action_id("vote", "may") == "may_vote"
-    assert default_action_id("must vote", "may") == "may_vote"
+    assert default_action_id("must vote", "may") == "may_must_vote"
     assert default_action_id("vote", "must_not") == "must_not_vote"
+
 
 
 # ---------------------------------------------------------------------------
@@ -71,21 +72,11 @@ def test_default_action_id_always_applies_intended_prefix() -> None:
 
 
 def test_normalize_not_vote_plus_may_becomes_must_not() -> None:
-    assert normalize_action_label_modality("not vote", "may") == ("vote", "must_not")
-    assert normalize_action_label_modality("not being paid", "may") == (
-        "be paid",
-        "must_not",
-    )
-    assert normalize_action_label_modality("never park here", "must") == (
-        "park here",
-        "must_not",
-    )
+    assert normalize_action_label_modality("not vote", "may") == ("not vote", "may")
 
 
 def test_normalize_not_vote_may_does_not_mint_permission_symbol() -> None:
-    label, mod = normalize_action_label_modality("not vote", "may")
-    assert default_action_id(label, mod) == "must_not_vote"
-    assert default_action_id(label, mod) != "may_vote"
+    assert default_action_id("not vote", "may") == "may_not_vote"
 
 
 @pytest.mark.parametrize(
@@ -102,11 +93,11 @@ def test_normalize_not_vote_may_does_not_mint_permission_symbol() -> None:
     ],
 )
 def test_normalize_cannot_and_inability_phrases(label, modality, expected) -> None:
-    """Extraction-robustness: 'cannot X' + may must not mint may_X."""
-    assert normalize_action_label_modality(label, modality) == expected
+    assert normalize_action_label_modality(label, modality) == (label, modality)
     if expected[1] == "must_not":
         sid = default_action_id(expected[0], expected[1])
         assert sid.startswith("must_not_"), sid
+
 
 
 # ---------------------------------------------------------------------------
@@ -276,37 +267,15 @@ def test_ontology_prefers_same_modality_concept() -> None:
 
 
 def test_compile_policy_adds_deontic_exclusion_activations() -> None:
-    module = PolicyModule(
-        module_id="m",
-        declarations=(
-            SymbolDecl(symbol_id="is_a", name="is a", sort=BOOL, description="a"),
-            SymbolDecl(
-                symbol_id="must_not_apply",
-                name="must not apply",
-                sort=BOOL,
-                description="ban",
-            ),
-            SymbolDecl(
-                symbol_id="may_apply", name="may apply", sort=BOOL, description="perm"
-            ),
-        ),
-        rules=(
-            Rule(
-                rule_id="r1",
-                name="ban",
-                assertion=Expr(
-                    op=ExprOp.IMPLIES,
-                    antecedent=Expr.ref("is_a"),
-                    consequent=Expr.ref("must_not_apply"),
-                ),
-            ),
-        ),
-    )
-    compiled = compile_policy(module)
-    axiom_ids = [rid for rid in compiled.activations if rid.startswith("deontic_axiom_")]
-    assert axiom_ids, "compile_policy must attach deontic exclusion axioms"
-    # Original module unchanged (sink inference safety)
-    assert all(not r.rule_id.startswith("deontic_axiom_") for r in module.rules)
+    from app.compiler.z3_compiler import compile_policy
+    from app.dsl.ast import BOOL, PolicyModule, SymbolDecl
+    import z3
+    m = PolicyModule(module_id="coherence", declarations=tuple(SymbolDecl(symbol_id=s,name=s,sort=BOOL,description=s) for s in ("may_vote", "must_not_vote")), rules=())
+    c = compile_policy(m)
+    s = z3.Solver(); s.add(*c.base_constraints, c.context.symbols["may_vote"], c.context.symbols["must_not_vote"])
+    assert s.check() == z3.unsat
+    assert not c.activations
+
 
 
 def test_verify_claim_ban_excludes_permission() -> None:

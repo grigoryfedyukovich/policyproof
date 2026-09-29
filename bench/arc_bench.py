@@ -3,26 +3,16 @@ bench/arc_bench.py
 ==================
 ConditionalQA × PolicyProof — single-item terminal experiment runner.
 
-STRICT EVALUATION REVISION
---------------------------
-This version is intentionally conservative. Its default CLI retains the
-PolicyProof formalization → scenario → question → solver flow, but uses only
-the complete source document; annotator spans and mutable evaluation vocabulary
-are refused. Prompt templates use two invented (non-corpus) match-calibration
-examples plus a proposition-test / topical-neighbor rule (also invented;
-never corpus items). Question mapping matches a declared outcome sink by the
-proposition it asserts (same *claim* — action AND the question's speech act —
-not same polarity as a YES), not shared wording. Claim-restricting qualifiers
-named in the question (time bound, rate/amount, unpaid vs paid, only/solely,
-legal form, means/eligibility) are part of that claim: a generic sink that
-drops them is unmatched. Mapping is backed by a provenance-backed deterministic
-audit (hard gate) plus an LLM semantic-link judgment (also a hard gate on a
-genuine negative result, but not on the audit call itself merely failing to
-run). Phase 1 must declare a prohibition as a first-class ``must_not_*``
-sink; Phase 2b cannot invent one. Leftover unmodeled narrative does not override a completed VALID/INVALID
-proof; Phase-1 ERROR diagnostics and load-bearing ungrounded facts still do.
-The optional sealed-adapter helper near the end is available for external
-isolation experiments.
+PAPER-CONFORMANCE REVISION
+-------------------------
+The default CAR path preserves explicit Boolean conditions and relation direction.
+Queries may use any declared Boolean fact/action, including input facts and constants.
+The solver finding describes the accepted formal theory. Incomplete policy, scenario,
+or question translation blocks a committed natural-language answer, even after a
+conclusive solver result. Live semantic-audit failure is incomplete translation;
+explicit offline skipping is distinct and visible.
+Necessity discharge and conjunction sensitivity are optional advisory diagnostics,
+not extra logical premises or verdict gates. See docs/paper_conformance_audit.md.
 
 Gold labels remain for post-run reporting only.  An abstention is reported as
 an abstention for either gold label; it is never counted as a true negative.
@@ -36,9 +26,9 @@ Pipeline (no server, no database):
   3. FORMALIZE (Phase 1)  — policy text → PolicyModule (Rules).
        Modes (CLI --formalize-mode):
          monolithic      — one LLM call on the whole evidence block, freeform
-                            PolicyDSL (default)
+                            PolicyDSL (legacy opt-in)
          car_monolithic  — one LLM call on the whole evidence block, but asking
-                            for self-contained CAR atoms (condition/action/
+                            for self-contained CAR atoms (default; condition/action/
                             relation) instead of freeform PolicyDSL, composed
                             deterministically like preprocess mode
          preprocess      — NL→logic tree split, one LLM call per atomic clause,
@@ -1107,8 +1097,8 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "You are a question compiler.",
         "Map QUESTION to a proposition over INPUT policy_vocabulary.",
         "INPUT includes outcome_candidates and their provenance-backed rules.",
-        "Select a candidate when its rule ASSERTS the asked claim —",
-        "same action AND the question's speech act (permission vs ban vs",
+        "Select declared symbols that express the asked claim —",
+        "preserving the question's speech act (permission vs ban vs",
         "\"is X not required?\" vs \"must X?\" vs \"may they refuse?\").",
         "Same topic is not enough. Judge by the asserted sink, not",
         "by whether the rule text or symbol_id shares words with the question.",
@@ -1116,9 +1106,10 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "action counts, encoded as not(ref(must_not_X))). Solver YES means",
         "\"the asked permission holds\". A YES to \"Can I X?\" does not have to",
         "affirm the ASSERT as written.",
-        "If no declared candidate is about that action or status, set matched=false and",
+        "Any declared fact or action may be queried, even when it is a rule input or has no governing rule.",
+        "If the declared vocabulary cannot express the question, set matched=false and",
         'conclusion to {"op":"bool","bool_value":false} (placeholder; harness abstains).',
-        "Never invent a symbol. Never use bool true. Never put scenario facts in the conclusion.",
+        "Never invent a symbol. Boolean constants are allowed only when they express the asked proposition.",
         "When uncertain whether sink ≡ question claim, leave unmatched.",
         "A deferred answer is better than a committed yes on a related rule.",
         "",
@@ -3716,7 +3707,9 @@ def _compile_conclusion_atoms(
             pol == "negative"
             and sid.lower().startswith("must_")
             and not _sid_is_must_not(sid)
-            and _question_is_refusal(question_text)
+            and (_question_is_refusal(question_text)
+                 or _question_is_permission(question_text)
+                 or str(question_kind or "").upper() == "YES_NO_PERMISSION")
         ):
             rejected.append(
                 f"{sid}{_CONCLUSION_REJECT_MARK}negative polarity on a must_* symbol for a "
@@ -3852,7 +3845,7 @@ def build_question_atom_prompt() -> str:
     return "\n".join([
         "You are a question compiler.",
         "Select an outcome candidate when its rule ASSERTS the asked claim —",
-        "same action AND the question's speech act (permission vs ban vs",
+        "preserving the question's speech act (permission vs ban vs",
         "\"is X not required?\" vs \"must X?\" vs \"may they refuse?\").",
         "Shared wording is neither required nor sufficient. A topical neighbor",
         "(same subject, different asserted action or status) is not a match;",
@@ -4072,271 +4065,14 @@ def _describe_atom_for_unsupported(raw: dict[str, Any]) -> str:
     return " / ".join(p.strip() for p in parts if p.strip()) or "unlabeled clause"
 
 
-def _coerce_atom_dict(raw: Any) -> dict[str, Any] | None:
-    """Reshape one candidate atom into AtomEnvelope's nested {kind,
-    condition, action, relation, unsupported} shape.
-
-    Handles MISTAKE 1 (build_atom_list_repair_prompt): a condition's or
-    action's own fields (label, polarity/modality, plus a stray "type":
-    "condition"/"action" discriminator) sitting directly on the atom
-    instead of nested under "condition"/"action". Also strips every other
-    unrecognized key anywhere in the atom or its sub-objects (MISTAKE 4 --
-    symbol_id, expr, verb, or any other invented field: an atom must never
-    carry Rule/Expr content, per AtomEnvelope's own docstring).
-
-    Returns None when there's nothing salvageable at all (not a dict, or a
-    dict with no label/condition/action/unsupported content) -- caller
-    drops that atom rather than emitting a hollow placeholder.
-    """
-    if not isinstance(raw, dict):
-        return None
-
-    condition_raw = raw.get("condition")
-    action_raw = raw.get("action")
-    if not isinstance(action_raw, dict) and isinstance(raw.get("consequent"), dict):
-        # "consequent" sometimes shows up as an alternate name for "action":
-        #   {"label": "mental disability present", "relation": "necessary",
-        #    "consequent": {"label": "child put at risk", ...}}
-        # Without this, "consequent" is just an unrecognized key that gets
-        # silently dropped -- the action content isn't malformed, it's
-        # sitting under a synonym this atom never looked for, so the whole
-        # atom fell back to condition-only with its relation orphaned and
-        # the actual consequent content gone entirely.
-        action_raw = raw.get("consequent")
-    label = raw.get("label")
-    atom_type = raw.get("type")
-    has_flattened_label = isinstance(label, str) and bool(label.strip())
-
-    if not isinstance(condition_raw, dict) and not isinstance(action_raw, dict):
-        # Fully flattened: label/polarity/modality/type live at top level
-        # with NEITHER side nested. A stray "type" discriminator settles
-        # which one it is; failing that, presence of "modality"
-        # (action-only field) vs "polarity" (condition-only field) does.
-        if has_flattened_label:
-            wants_action = atom_type == "action" or "modality" in raw
-            wants_condition = atom_type == "condition" or "polarity" in raw
-            if wants_action and not wants_condition:
-                action_raw = raw
-            elif wants_condition and not wants_action:
-                condition_raw = raw
-            elif atom_type == "action":
-                action_raw = raw
-            else:
-                condition_raw = raw
-    elif not isinstance(condition_raw, dict) and isinstance(action_raw, dict):
-        # Partially flattened: action is already nested, but the
-        # CONDITION's own fields (label, polarity) sit on the atom's top
-        # level instead of nested alongside it:
-        #   {"label": "on benefits or low income", "polarity": "positive",
-        #    "relation": "necessary",
-        #    "action": {"label": "get help with court fees", "modality": "may"}}
-        # Without this, the flattened condition was silently dropped and
-        # the compiled rule became an unconditional grant (
-        # `TRUE IMPLIES may_get_help_with_court_fees` instead of
-        # `on_benefits_or_low_income IMPLIES may_get_help_with_court_fees`)
-        # -- exactly the kind of silent, plausible-looking wrongness this
-        # whole coercion layer exists to avoid, not just a lost atom.
-        if has_flattened_label and atom_type != "action" and "modality" not in raw:
-            condition_raw = raw
-    elif not isinstance(action_raw, dict) and isinstance(condition_raw, dict):
-        # Symmetric case: condition already nested, action's own fields
-        # (label, modality) flattened alongside it.
-        if has_flattened_label and atom_type != "condition" and "polarity" not in raw:
-            action_raw = raw
-
-    # A "group" that's PRESENT but not a valid AtomGroup shape (role_label
-    # + attribute_label) is a different kind of mistake than a missing
-    # group -- see _group_is_valid's docstring for why there's no safe
-    # reshaping for it (observed shape: {"roles": ["you", "deceased"],
-    # "quantifier": "both"} instead of {"role_label": ..., "attribute_label":
-    # ...} -- a genuinely different structure, not a renaming). Silently
-    # dropping it and keeping the bare label would lose the multi-actor
-    # quantification the group exists to capture (e.g. "you AND the
-    # deceased jointly", not just "you"), which is exactly the kind of
-    # silent, load-bearing content loss this whole coercion layer exists
-    # to avoid -- so, like a malformed/orphaned relation, this atom is
-    # surfaced as unsupported instead of silently losing the group or
-    # (the pre-fix behavior) passing the bad group through unexamined and
-    # failing AtomListEnvelope validation for the whole list.
-    #
-    # bool(...) here, NOT "is not None" -- a FALSY group (observed:
-    # "group": false) is
-    # the model's own way of saying "no group", same as omitting the key
-    # entirely, not an attempted-but-malformed value. Treating it as
-    # malformed would throw away perfectly good condition/action content
-    # over a benign false-instead-of-omitted quirk.
-    condition_group_bad = (
-        isinstance(condition_raw, dict) and bool(condition_raw.get("group"))
-        and not _group_is_valid(condition_raw.get("group"))
-    )
-    action_group_bad = (
-        isinstance(action_raw, dict) and bool(action_raw.get("group"))
-        and not _group_is_valid(action_raw.get("group"))
-    )
-    if condition_group_bad or action_group_bad:
-        bad_group = condition_raw.get("group") if condition_group_bad else action_raw.get("group")
-        return {
-            "kind": "procedure",
-            "condition": None,
-            "action": None,
-            "relation": None,
-            "unsupported": {
-                "text": _describe_atom_for_unsupported(raw),
-                "reason": f"group field present but not a valid role_label/attribute_label shape: {bad_group!r}"[:500],
-            },
-        }
-
-    # "relation" sometimes arrives as a sub-object (e.g. {"verb": ...,
-    # "action_label": ...}) instead of the plain string literal the schema
-    # wants, or as a valid string with the condition it's supposed to
-    # relate to missing entirely. Whether either is safe to just
-    # drop/ignore depends on what was actually said:
-    #   - relation absent / explicit null: a genuine, common, and CORRECT
-    #     signal for plain sufficiency -- see relation_expr's own
-    #     "enables / obligation / None -- sufficiency only" comment. Fine
-    #     to treat as None.
-    #   - relation present but unparseable, OR present-and-valid but the
-    #     condition it relates to is missing: the model WAS asserting a
-    #     relationship between a condition and this action, and
-    #     compose_envelope_from_atoms only calls relation_expr when BOTH
-    #     condition and action are present -- with no condition, it
-    #     silently falls back to an UNCONDITIONAL `TRUE IMPLIES action`,
-    #     discarding the relation entirely (observed: the model tried to
-    #     express the condition via an invented, non-schema "if": [...]
-    #     cross-reference to an earlier atom instead of nesting it in
-    #     THIS atom -- "ask court's permission to apply" with
-    #     relation="necessary" and no condition compiled to an
-    #     unconditional "must ask court's permission", not the
-    #     conditional obligation the source text describes). And when a
-    #     condition IS present but the relation value itself is
-    #     unparseable, relation_expr compiles "prohibits"/"exception"
-    #     with a NEGATED antecedent or consequent and "necessary" as a
-    #     two-way implication -- all materially different from, and in
-    #     the negated cases literally the LOGICAL OPPOSITE of, the
-    #     plain-sufficiency rule silently defaulting to None would
-    #     produce (same condition/action, relation
-    #     "prohibits" vs None compile to `not X` vs `X` as the
-    #     consequent). Either way we can't tell what was meant, so we
-    #     don't guess -- and we don't drop it silently either, since both
-    #     cases risk compiling a rule that looks perfectly well-formed
-    #     but isn't what the source text said. Surface it as unsupported
-    #     (routed to unsupported_fragments by compose_envelope_from_atoms,
-    #     since condition/action are both cleared) so it's reviewed
-    #     instead of silently miscompiled.
-    relation_raw = raw.get("relation")
-    relation_malformed = relation_raw is not None and (
-        not isinstance(relation_raw, str) or relation_raw not in _ATOM_RELATION_VALUES
-    )
-    condition = _coerce_atom_condition(condition_raw) if condition_raw is not None else None
-    action = _coerce_atom_action(action_raw) if action_raw is not None else None
-    relation_orphaned = (
-        not relation_malformed and relation_raw is not None
-        and condition is None and action is not None
-    )
-    if relation_malformed or relation_orphaned:
-        reason = (
-            f"relation field present but not a recognized value: {relation_raw!r}"
-            if relation_malformed
-            else f"relation {relation_raw!r} set but no condition present to attach it to"
-        )
-        return {
-            "kind": "procedure",
-            "condition": None,
-            "action": None,
-            "relation": None,
-            "unsupported": {
-                "text": _describe_atom_for_unsupported(raw),
-                "reason": reason[:500],
-            },
-        }
-    relation = relation_raw if isinstance(relation_raw, str) else None
-
-    # unsupported flattening: the same disease as the condition/action
-    # flattening above, but for procedure/unsupported atoms -- observed:
-    #   {"kind": "procedure", "unsupported": true, "text": "Fill in..."}
-    # instead of the nested {"unsupported": {"text": "...", "reason":
-    # "..."}}. Detect a non-dict TRUTHY "unsupported" marker (observed:
-    # bare `true`) with "text"/"fragment" sitting as a sibling key on the
-    # atom, and reassemble the nested shape those were meant to form.
-    unsupported_raw = raw.get("unsupported")
-    if not isinstance(unsupported_raw, dict) and unsupported_raw:
-        flattened_text = raw.get("text") if isinstance(raw.get("text"), str) else raw.get("fragment")
-        flattened_reason = raw.get("reason")
-        if not isinstance(flattened_reason, str) and isinstance(unsupported_raw, str):
-            # A bare unsupported STRING (rather than `true`) doubles as a
-            # reason if nothing more specific is given.
-            flattened_reason = unsupported_raw
-        if isinstance(flattened_text, str) and flattened_text.strip():
-            unsupported_raw = {"text": flattened_text, "reason": flattened_reason}
-    unsupported = _coerce_atom_unsupported(unsupported_raw)
-
-    kind = raw.get("kind")
-    if kind not in _ATOM_KIND_VALUES:
-        if condition is not None and action is not None:
-            kind = "mixed"
-        elif action is not None:
-            kind = "action"
-        elif condition is not None:
-            kind = "condition"
-        elif unsupported is not None:
-            kind = "procedure"
-        else:
-            return None
-
-    if condition is None and action is None and unsupported is None:
-        return None
-
-    return {
-        "kind": kind,
-        "condition": condition,
-        "action": action,
-        "relation": relation,
-        "unsupported": unsupported,
-    }
+def _coerce_atom_dict(raw: Any) -> dict[str, Any]:
+    from app.llm.services import _coerce_single_atom_dict
+    return _coerce_single_atom_dict(raw)
 
 
 def _coerce_atom_list_envelope(raw: Any) -> Any:
-    """Deterministic shape repairs for known AtomListEnvelope quirks.
-
-    Handles:
-      1. A bare JSON list instead of {"atoms": [...]}.
-      2. A single bare atom (flattened or not) instead of a one-element list.
-      3. Per-atom MISTAKE 1-4 shape quirks, via _coerce_atom_dict.
-
-    Returns the input UNCHANGED (not a fabricated {"atoms": []}) when the
-    top level isn't recognizable as an atom or a list of atoms at all --
-    e.g. an unrelated dict -- OR when a recognized, non-empty atoms list
-    coerces down to nothing (every candidate atom was individually
-    unsalvageable). Both cases still fail schema validation normally (and
-    can still reach the repair LLM call) instead of silently reporting zero
-    atoms extracted, which would look identical to a span that legitimately
-    contained none.
-    """
-    if isinstance(raw, list):
-        raw = {"atoms": raw}
-    if not isinstance(raw, dict):
-        return raw
-
-    gemma_lists = _coerce_gemma_condition_action_lists(raw)
-    if gemma_lists is not None:
-        raw = gemma_lists
-
-    atoms = raw.get("atoms")
-    if atoms is None and _ATOM_SHAPE_HINT_FIELDS.intersection(raw):
-        atoms = [raw]  # whole response is one atom, not a list of them
-    if not isinstance(atoms, list):
-        return raw
-
-    coerced = [_coerce_atom_dict(atom) for atom in atoms]
-    kept = [atom for atom in coerced if atom is not None]
-    if atoms and not kept:
-        # Every candidate atom was unsalvageable -- report this as an
-        # unrecognized shape (falls through to normal validation failure,
-        # and from there to the repair path) rather than a spuriously-valid
-        # empty envelope, which would look identical to a span that
-        # legitimately contained zero atoms.
-        return raw
-    return {"atoms": kept}
+    from app.llm.services import coerce_atom_list_envelope
+    return coerce_atom_list_envelope(raw)
 
 
 def _partial_validate_atoms(
@@ -4366,13 +4102,19 @@ def _partial_validate_atoms(
     if not isinstance(coerced, dict) or not isinstance(coerced.get("atoms"), list):
         return [], 0
     kept: list[Any] = []
-    dropped = 0
+    failed = 0
     for item in coerced["atoms"]:
         try:
             kept.append(atom_schema.model_validate(item))
-        except validation_error:
-            dropped += 1
-    return kept, dropped
+        except validation_error as exc:
+            failed += 1
+            kept.append(atom_schema.model_validate({
+                "kind": "procedure", "unsupported": {
+                    "text": json.dumps(item, ensure_ascii=False, default=str)[:2000],
+                    "reason": ("CAR validation failed: " + str(exc))[:500],
+                },
+            }))
+    return kept, failed
 
 
 def _filter_vocabulary_for_text(
@@ -4842,39 +4584,18 @@ def conclusion_relevant_to_question(
 
 
 def infer_outcome_symbols(module: Any) -> list[str]:
-    """Find candidate outcome symbols: sinks in the rule dependency graph.
+    """Compatibility name: every declared Boolean atom is queryable.
 
-    A symbol is a sink if it is ever used as a rule's consequent (output) and
-    never used as a guard, exception, or antecedent (input) anywhere in the
-    module. No LLM call — pure structural analysis over the typed AST.
-
-    ``must_not_*`` consequents are first-class sinks. Phase 2b can only write
-    ``not(ref(must_not_X))`` if Wave 1 / Phase 1 actually declared that
-    symbol as a consequent. Encoding a ban as ``NOT may_Y`` leaves ``may_Y``
-    as the only sink and hides the ban from the question compiler.
+    Being a rule input, a member of a cycle, or an unasserted fact does not
+    remove a symbol from the paper's closed query vocabulary.
     """
-    consequent_ids: set[str] = set()
-    input_ids: set[str] = set()
-
-    for rule in module.rules:
-        input_ids |= _collect_symbol_ids(rule.guard)
-        for exc in rule.exceptions:
-            input_ids |= _collect_symbol_ids(exc)
-        if rule.assertion.op.value == "implies":
-            input_ids |= _collect_symbol_ids(rule.assertion.antecedent)
-            consequent_ids |= _collect_symbol_ids(rule.assertion.consequent)
-        else:
-            # No explicit antecedent/consequent split (e.g. a bare "and" or
-            # "ref" assertion) — everything it touches is output, gated only
-            # by the rule's guard, which was already collected above.
-            consequent_ids |= _collect_symbol_ids(rule.assertion)
-
-    sinks = consequent_ids - input_ids
-    # Preserve declaration order for determinism ("the first one" per spec).
-    declared_order = [
-        d.symbol_id for d in module.declarations if getattr(d, "symbol_id", None)
-    ]
-    return [s for s in declared_order if s in sinks]
+    out = []
+    for declaration in module.declarations:
+        sid = getattr(declaration, "symbol_id", None)
+        sort = getattr(getattr(declaration, "sort", None), "kind", "Bool")
+        if sid and str(getattr(sort, "value", sort)) == "Bool":
+            out.append(sid)
+    return out
 
 
 def _dedupe_repeated_rule_text(context: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -5012,12 +4733,18 @@ def _necessity_components_for_rule(rule: Any) -> tuple[Any, Any] | None:
        as (X, Y) — tagged direct encoding only, never untagged.
     """
     assertion = getattr(rule, "assertion", None)
+    relation = getattr(rule, "source_relation", None)
+    if relation == "enables":
+        return None
+    if relation == "necessary" and getattr(rule, "source_condition", None) is not None and getattr(rule, "source_outcome", None) is not None:
+        return rule.source_condition, rule.source_outcome
     components = _necessity_components(assertion)
     if components is not None:
         return components
     rid = str(getattr(rule, "rule_id", "") or "")
-    if _is_necessity_rule_id(rid):
-        return _direct_necessity_components(assertion)
+    if relation == "necessary" or _is_necessity_rule_id(rid):
+        if getattr(getattr(assertion, "op", None), "value", None) == "implies":
+            return assertion.consequent, assertion.antecedent
     return None
 
 
@@ -5074,18 +4801,9 @@ def collect_necessary_guards_for_conclusion(
     (scenario ⊨ ¬guard, or scenario ⊨ some exception). Unknown applicability
     stays conservative: G is still demanded.
 
-    Relies exclusively on `_necessity_components`'s narrow, unambiguous
-    detection (the double-negated implies(not(X), not(Y)) shape that only
-    ever comes out of necessity_implies()). An earlier draft of this
-    function also tried to recognize a *direct*, non-negated
-    implies(ref(C), ref(G)) as necessity -- that shape is indistinguishable
-    from an ordinary sufficiency/obligation rule where C happens to be the
-    antecedent (e.g. "may_vote IMPLIES must_be_recorded", a downstream
-    consequence of C, not a prerequisite for it). Confirmed live: that
-    direct-form detector misfired on exactly this pattern, wrongly forcing
-    an abstain on an otherwise-sound VALID answer whenever some unrelated
-    rule happened to use the conclusion symbol as its antecedent. Only the
-    double-negated form is used here for that reason.
+    Newly composed CAR rules retain source condition/outcome metadata.
+    Legacy rules use the old structural/prefix detector, which is only a
+    diagnostic fallback, never an entailment rule.
     """
     conclusion_sids = set(_conclusion_symbol_ids(conclusion_expr) or [])
     if not conclusion_sids:
@@ -6760,7 +6478,9 @@ def _raw_validate_composition_node(
         if isinstance(r, dict) and r.get("assertion")
     ]
     return {
-        "ok": True, "assertions": assertions, "error": None,
+        "ok": not bool(composed["unsupported_fragments"]), "assertions": assertions,
+        "error": "incomplete CAR translation" if composed["unsupported_fragments"] else None,
+        "unsupported_fragments": composed["unsupported_fragments"],
         "repaired": repaired, "atoms_dropped": atoms_dropped,
     }
 
@@ -7065,106 +6785,9 @@ def build_atom_prompt() -> str:
         "  • Return ONLY the JSON object.",
     ])
 def build_atom_list_repair_prompt() -> str:
-    """Repair pass for a malformed AtomListEnvelope response.
-
-    Purpose-built rather than reusing build_repair_prompt() /
-    build_phase2_repair_prompt(): those are about PolicyUnitEnvelope /
-    premise-envelope *content* (missing rules, inverted polarities, dropped
-    exceptions -- symbol_ids and Rule/Expr concepts that don't exist at the
-    atom-list stage). What actually goes wrong here is narrower and, per
-    two independent live runs (19/19 and 27/27 atom-list
-    calls all failed schema validation this way), remarkably consistent:
-    the model flattens each atom's condition/action into top-level keys
-    (observed shapes include {"label", "modality", "type": "action"} and
-    {"label", "polarity", "type": "condition", "relation": {"verb":...,
-    "action_label":...}}) instead of nesting them under "condition"/
-    "action" as AtomEnvelope requires. So this prompt shows the exact
-    wrong-vs-right shape rather than describing the fix abstractly.
-
-    A second pass at real repair-retry output (still the same two runs, the 14
-    of 19 nodes where even the repair attempt failed) showed the top-level
-    nesting fix above works reliably -- every one of those 14 correctly
-    nested condition/action on the retry -- but a distinct, narrower
-    problem took its place: the model gets the OUTER shape right and then
-    guesses wrong on the CONSTRAINED fields inside it. Four observed
-    variants, all below, all now covered: polarity/modality set to null
-    (neither accepts it -- and both have a default, so omitting the key
-    entirely would have validated fine), unsupported.reason set to a
-    boolean instead of a string, and new fields invented on "action" to
-    hold content (e.g. a fee amount) that doesn't fit AtomAction's schema
-    at all.
-    """
-    return "\n".join([
-        "You are a JSON-shape repairer for one CAR (condition/action/relation)",
-        "atom list. You receive:",
-        "  1. original_text — the source policy text this list was extracted from",
-        "  2. candidate_atoms — a JSON value that FAILED to validate as an",
-        "     AtomListEnvelope (a JSON object: {\"atoms\": [...]})",
-        "  3. validation_error — exactly what's wrong with candidate_atoms",
-        "",
-        "MISTAKE 1 (top-level shape) — putting a condition's or action's own",
-        "fields directly on the atom instead of nesting them under \"condition\" /",
-        "\"action\". WRONG:",
-        '  {"label": "18 or over", "modality": "may", "type": "action"}',
-        "CORRECT:",
-        '  {"kind": "action", "condition": null,',
-        '   "action": {"label": "18 or over", "modality": "may", "group": null},',
-        '   "relation": null, "unsupported": null}',
-        "",
-        "MISTAKE 2 (null instead of a real value, or instead of omitting the key)",
-        "  — condition.polarity only accepts the literal string \"positive\" or",
-        "  \"negative\", never null. action.modality only accepts \"may\", \"must\", or",
-        "  \"must_not\", never null. Both fields default to a sensible value",
-        "  (polarity to \"positive\", modality to \"may\") if you leave the key out",
-        "  entirely — so if you are not sure, OMIT the key, never write null.",
-        '  WRONG:   "condition": {"label": "court excuses", "polarity": null}',
-        '  CORRECT: "condition": {"label": "court excuses", "polarity": "positive"}',
-        "",
-        "MISTAKE 3 (wrong type inside unsupported) — unsupported.reason is always",
-        "a short STRING explaining why the atom couldn't be formalized, never a",
-        "boolean. WRONG:",
-        '  "unsupported": {"text": "apply using form C2", "reason": true}',
-        "CORRECT:",
-        '  "unsupported": {"text": "apply using form C2", "reason": "procedural step, no relation to formalize"}',
-        "",
-        "MISTAKE 4 (inventing new fields for content that doesn't fit) — action",
-        "only has \"label\", \"modality\", \"group\". If the source text has content",
-        "with nowhere to go (a fee amount, a date, a form number), do NOT invent",
-        "new keys to hold it — fold a short mention into the label, or drop it,",
-        "but never add a key that isn't label/modality/group. WRONG:",
-        '  "action": {"label": "court application cost", "value": "215", "unit": "GBP"}',
-        "CORRECT:",
-        '  "action": {"label": "pay the £215 court application fee", "modality": "must", "group": null}',
-        "",
-        "Every atom in the repaired list needs exactly these five top-level keys:",
-        '  "kind" ("condition"|"action"|"procedure"|"mixed"),',
-        '  "condition" (null, or {"label", "polarity", "group"}),',
-        '  "action" (null, or {"label", "modality", "group"}),',
-        '  "relation" (null, or one of "necessary"|"enables"|"prohibits"|',
-        '    "alternative"|"exception"|"obligation"),',
-        '  "unsupported" (null, or {"text", "reason"}).',
-        "No other keys are permitted anywhere in an atom, or inside condition /",
-        "action / unsupported (extra=\"forbid\" everywhere) — delete any stray",
-        "field once its value has been moved into the right slot, or folded into",
-        "a label, per MISTAKE 4 above.",
-        "",
-        "Shape repair first: fix field placement and types so the envelope validates.",
-        "",
-        "Then content prune (allowed and expected):",
-        "  • Drop repeated placeholder atoms, near-duplicates that only change",
-        "    wording trivially, and truncated/malformed fragments (e.g. labels",
-        "    cut mid-phrase, empty meaning, or not grounded in original_text).",
-        "  • Keep or restore only source-supported normative atoms from",
-        "    original_text: conditionals, mandatory requirements, permissions,",
-        "    and prohibitions. Prefer complete policy units over fragments.",
-        "  • Merge near-synonym action labels into one shared wording.",
-        "  • Do not invent requirements absent from original_text.",
-        "",
-        "Return ONLY a valid AtomListEnvelope JSON object — no prose, no markdown.",
-        "",
-        "INPUT is a JSON object with keys original_text, candidate_atoms, and",
-        "validation_error.",
-    ])
+    """Repair against the same closed CAR contract used for extraction."""
+    from app.llm.services import CAR_LIST_REPAIR_PROMPT
+    return CAR_LIST_REPAIR_PROMPT
 
 
 def build_repair_prompt() -> str:
@@ -7313,14 +6936,14 @@ def _match_label_to_concept(
                     return sid
         # Fall back to label index, but never keep a conflicting modality.
         if key in index:
-            return apply_deontic_prefix(index[key], mod)[:64]
+            return apply_deontic_prefix(index[key], mod)
         for alias, sid in index.items():
             if len(alias) < 4:
                 continue
             if alias in key or key in alias:
-                return apply_deontic_prefix(sid, mod)[:64]
+                return apply_deontic_prefix(sid, mod)
         slug = _slug_label(label)
-        return apply_deontic_prefix(slug, mod)[:64]
+        return apply_deontic_prefix(slug, mod)
 
     if key in index:
         return index[key]
@@ -7333,14 +6956,14 @@ def _match_label_to_concept(
     slug = _slug_label(label)
     if not slug.startswith(("has_", "is_")):
         slug = f"has_{slug}" if slug else "has_condition"
-    return slug[:64]
+    return slug
 
 
 def _canonical_group_id(label: str) -> str:
     """Deterministic group_id from a role phrase (e.g. 'people named on the
     permit' -> 'people_named_on_the_permit'). No domain table."""
     slug = _slug_label(label)
-    return (slug or "group")[:64]
+    return (slug or "group")
 
 
 def _canonical_attribute_id(label: str) -> str:
@@ -7349,7 +6972,7 @@ def _canonical_attribute_id(label: str) -> str:
     slug = _slug_label(label)
     if not slug.startswith(("has_", "is_")):
         slug = f"has_{slug}" if slug else "has_attribute"
-    return slug[:64]
+    return slug
 
 
 # Back-compat wrappers used elsewhere in the file
@@ -8976,85 +8599,22 @@ def _compute_force_abstain(
     primary_polarity_abstain: bool,
     narrow_permission_abstain: bool,
 ) -> tuple[bool, list[str]]:
-    """The single force_abstain decision main() commits to, extracted into
-    its own pure, dependency-free function so it can be unit tested
-    directly rather than only via full-pipeline trace replay.
+    """Source-answer validity is independent of a model-relative SAT proof.
 
-    Returns (force_abstain, strict_translation_reasons) -- the reasons
-    list is empty exactly when neither formalization_uncertain nor a
-    still-relevant scenario_unsupported/question_unsupported fired, and is
-    used verbatim for the "Strict benchmark gate: ..." trace message.
-
-    scenario_unsupported / question_unsupported mean the compiler flagged
-    SOME leftover text it didn't map into the premise/conclusion --
-    normal and near-universal for a realistic, under-specified scenario (a
-    vocabulary symbol simply not mentioned is not a translation failure;
-    it's exactly what a partial scenario looks like, and verify_claim
-    already handles that correctly via free variables). Confirmed live:
-    an earlier, unconditional version of this check ("any unsupported
-    fragment at all => abstain") discarded literally every one of the 46
-    items that reached Phase 3 in a 285-item run -- including 4 sound
-    Finding.VALID and 4 sound Finding.INVALID proofs. That's provably
-    needless: a VALID/INVALID finding means Z3 checked every possible
-    assignment of whatever facts weren't captured in the premise and the
-    entailment held (or failed) regardless, so unmapped leftover
-    narrative cannot have been decision-relevant to that specific proof --
-    abstaining on it costs a sound result for no soundness benefit. So
-    these two only count when `finding_already_conclusive` is False,
-    where abstaining costs nothing since the result was inconclusive
-    anyway. `formalization_uncertain` (Phase 1 module-level ERROR
-    diagnostics -- WARNING-severity ones, e.g. a redundant duplicate
-    rule, are visible in the trace but deliberately excluded from this
-    flag by the caller, matching how backend/app/policy_builder/intake.py
-    already treats that same severity split) is NOT given this carve-out
-    either way -- a malformed rule can silently corrupt a verification
-    regardless of which Finding it happens to produce, unlike unmapped
-    narrative.
-
-    Confirmed live, separately: an earlier version of this logic had
-    `question_unsupported` ALSO appearing a second time, unscoped, further
-    down in the force_abstain expression -- entirely defeating the
-    scoping above whenever it mattered, since force_abstain would still
-    fire on the raw flag regardless of finding_already_conclusive. Fully
-    inlining the decision into one function like this, with one
-    parameter per input signal used exactly once, makes that specific
-    class of bug structurally harder to reintroduce.
-
-    `has_ambiguity` gets the same finding_already_conclusive carve-out as
-    scenario_unsupported/question_unsupported, on the same reasoning (an
-    ambiguity note is the encoder parking an unresolved observation, not
-    asserting a specific guessed value -- if that's right, it's the same
-    "couldn't have been decision-relevant to an already-conclusive proof"
-    argument). Weaker evidence base than the other two, flagged
-    honestly: neither build_premise_prompt nor build_question_prompt
-    currently instructs the model to populate `ambiguities` at all (unlike
-    `unsupported_fragments`, which both prompts explicitly define), so
-    this field was never observed non-empty in the batch data this fix
-    was validated against -- there's no confirmed live case pinning
-    "ambiguity" to "left unconstrained" the way there is for the other
-    two. Low risk either way while that's true (an unexercised carve-out
-    can't cause harm), but worth re-examining if a future prompt revision
-    starts asking the model to populate this field.
+    Only explicit translation failures block the answer. Formula shapes and
+    alternative-policy robustness diagnostics never change the logical result.
     """
+    _ = finding_already_conclusive, is_bool_true, primary_polarity_abstain, narrow_permission_abstain
     reasons: list[str] = []
     if formalization_uncertain:
         reasons.append("formalization diagnostics")
-    if scenario_unsupported and not finding_already_conclusive:
+    if scenario_unsupported:
         reasons.append("unsupported scenario fragment")
-    if question_unsupported and not finding_already_conclusive:
+    if question_unsupported:
         reasons.append("unsupported question fragment")
-    strict_translation_abstain = bool(reasons)
-    force_abstain = (
-        strict_translation_abstain
-        or sink_load_bearing
-        or not audit_ok
-        or not question_matched
-        or is_bool_true
-        or (has_ambiguity and not finding_already_conclusive)
-        or primary_polarity_abstain
-        or narrow_permission_abstain
-    )
-    return force_abstain, reasons
+    if has_ambiguity:
+        reasons.append("ambiguous translation")
+    return (bool(reasons) or sink_load_bearing or not audit_ok or not question_matched), reasons
 
 
 def _finding_value(finding: Any) -> str:
@@ -9084,7 +8644,7 @@ def _verdict_from_primary_finding(
     if finding_value == "INVALID":
         return "FAIL", "31", "no"
     if dual_check_refuted and finding_value == "SATISFIABLE_BUT_NOT_ENTAILED":
-        return "FAIL", "31", "no"
+        raise ValueError("inconsistent verification results: a two-model finding cannot also refute the query")
     return "DEFERRED", "33", "abstain"
 
 
@@ -9158,7 +8718,7 @@ def check_fragmented_conjunction_sensitivity(
 
     ok=True  -> the VALID stands (no group involved in the proof, or it also
                 holds under the conjunctive reading).
-    ok=False -> abstain; `reasons` say why. Fails CLOSED: any solver result
+    ok=False -> advisory review warning; `reasons` say why. Any solver result
                 other than VALID under M' (including unknown/timeout) is a fail.
 
     `finding_fn(alt_module) -> str` runs the SAME claim against alt_module and
@@ -9677,23 +9237,12 @@ def _finalize_premise_envelope(
         repair_dict = _coerce_phase2_envelope(repair_dict, kind="premise")
         new_envelope = type(envelope).model_validate(repair_dict)
     except Exception as repair_exc:
-        # consume-bundle has no live LLM — repair hop is intentionally skipped.
-        # To avoid hiding valid FAIL ("no") answers behind sink_load_bearing downgrade,
-        # deterministically strip the unwarranted sink facts instead of flagging them.
-        if _CONSUME_BUNDLE_MODE:
-            try:
-                cleaned_dict = _strip_symbols_from_expr(premise_dict, suspects)
-                from app.dsl.ast import Expr as _RepairExpr  # noqa: PLC0415
-                cleaned_premise = _RepairExpr.model_validate(cleaned_dict)
-                new_env = envelope.model_copy(update={"premise": cleaned_premise, "unwarranted_sink_symbols": []})
-                warn(
-                    f"consume-bundle: sink repair unavailable ({repair_exc}); "
-                    f"deterministically stripped unwarranted sink(s) {', '.join(suspects)} "
-                    "to avoid load-bearing downgrade — FAIL/no can still appear."
-                )
-                return new_env
-            except Exception as strip_exc:
-                warn(f"consume-bundle deterministic strip failed ({strip_exc}); falling back to flagged envelope")
+        # A failed repair must retain the original scenario and uncertainty.
+        # Removing a fact can hide inconsistency or change the asked case.
+        envelope.unsupported_fragments.append({
+            "text": scenario_text,
+            "reason": f"scenario grounding audit unavailable: {type(repair_exc).__name__}",
+        })
         err(f"Premise sink repair pass failed: {repair_exc}")
         envelope.unwarranted_sink_symbols = suspects
         return envelope
@@ -9710,6 +9259,9 @@ def _finalize_premise_envelope(
             "downgraded to abstain rather than accepted."
         )
         new_envelope.unwarranted_sink_symbols = still_suspect
+        new_envelope.unsupported_fragments.append({
+            "text": scenario_text, "reason": "unresolved scenario grounding: " + ", ".join(still_suspect),
+        })
     else:
         ok("Premise sink repair pass resolved the unwarranted fact(s).")
     return new_envelope
@@ -10354,32 +9906,9 @@ def _raw_encode_question(
             semantic check to catch. Still a hard gate on a genuine
             negative judgment (`supported=False`), for that reason.
 
-        Two things this function does NOT do, both confirmed live as real
-        bugs in the prior version:
-          1. Treat an audit-call INFRASTRUCTURE failure (a timeout, a
-             malformed response, any exception from the `_raw_call` below)
-             as if it were a genuine negative judgment. Those are
-             different situations -- one is the auditor saying "no", the
-             other is the auditor not answering at all -- and conflating
-             them let a transient failure of the *audit itself* discard an
-             already-validated deterministic match. An infrastructure
-             failure here now just warns and keeps the deterministic
-             result, the same as if the audit had said "supported".
-          2. Auto-reject a match for being "narrow", "broad", or
-             "ambiguous" via the audit prompt's own instruction to do so.
-             Confirmed live: a conclusion correctly matching a reduce-payments
-             question to `may_apply_to_reduce_payments` -- already passing
-             the deterministic check, gold "yes" -- was vetoed by the LLM
-             auditor as merely "narrower" than the question, not because
-             it expressed a different claim. Being more specific than the
-             question's own wording is not the same failure mode as
-             expressing a different claim, and conflating them in the
-             audit's own instructions was rejecting correct matches for
-             the wrong reason. The audit prompt below still asks whether
-             the conclusion expresses the SAME asserted claim -- that
-             instruction, and the "don't infer equivalence from lexical
-             overlap alone" guard against the opposite mistake, are
-             unchanged; only the auto-reject-on-breadth clause is gone.
+        An audit transport/schema failure leaves translation incomplete.
+        Explicit offline omission is recorded as a skipped secondary audit.
+        Neither audit proves correspondence to the natural-language source.
         """
         det_ok, det_reason = _deterministic_semantic_audit(
             question_text, envelope.conclusion, outcome_candidates, module,
@@ -10407,8 +9936,8 @@ def _raw_encode_question(
         audit_prompt = "\n".join([
             "You are a semantic-link auditor.",
             "Decide whether candidate_conclusion expresses exactly the claim",
-            "asked in question, and whether every referenced outcome candidate",
-            "has governing source rules in outcome_candidate_rules.",
+            "asked in question using the declared policy vocabulary. A factual",
+            "symbol need not have a governing rule to be a valid query.",
             "Do not infer equivalence from topical similarity, token overlap,",
             "or a plausible policy result. A topical neighbor -- same subject,",
             "different asserted action or status -- is not the same claim. Being",
@@ -10437,13 +9966,17 @@ def _raw_encode_question(
                 response_schema=_QuestionSemanticAudit,
             )
             audit = _QuestionSemanticAudit.model_validate_json(content)
-        except Exception as exc:
-            warn(
-                f"question semantic audit unavailable ({type(exc).__name__}: {exc}) -- "
-                "an infrastructure failure of the audit call itself is not a negative "
-                "judgment; keeping the deterministically-validated match."
-            )
+        except OfflineSecondarySkip as exc:
+            warn(f"question semantic audit skipped in offline mode: {exc}")
             return envelope
+        except Exception as exc:
+            return envelope.model_copy(update={
+                "matched": False,
+                "unsupported_fragments": [*envelope.unsupported_fragments, {
+                    "text": question_text,
+                    "reason": f"question semantic audit unavailable: {type(exc).__name__}",
+                }],
+            })
         if audit.supported:
             return envelope
         return envelope.model_copy(update={
@@ -10823,14 +10356,11 @@ def main() -> None:
     parser.add_argument("--item", required=True,
                         help="Item ID to run, e.g. dev-2")
     parser.add_argument(
-        "--fragmentation-gate", choices=("abstain", "off"), default="abstain",
-        help="abstain (default): a 'yes' that depends on 2+ rules granting the same "
-             "outcome from different single conditions must also hold under the "
-             "conjunctive (AND) reading, else abstain -- the compiled rules cannot "
-             "tell a genuine 'A or B' from a mis-fragmented 'A and B'. off: old "
-             "behaviour (non-blocking review flag only); use it to measure the "
-             "recall cost of the gate.",
+        "--fragmentation-gate", choices=("warn", "abstain", "off"), default="off",
+        help="Run conjunction sensitivity as an advisory diagnostic (abstain is a legacy alias for warn).",
     )
+    parser.add_argument("--necessity-diagnostic", action="store_true",
+                        help="Report independent necessity discharge without changing the logical finding.")
     parser.add_argument(
         "--allow-heuristic", action="store_true",
         help="Deprecated no-op. The heuristic sufficiency second pass is permanently "
@@ -10872,10 +10402,10 @@ def main() -> None:
     parser.add_argument(
         "--formalize-mode",
         choices=["monolithic", "car_monolithic", "preprocess"],
-        default="monolithic",
+        default="car_monolithic",
         help=(
             "Phase 1 strategy: 'monolithic' = one LLM call on the whole evidence "
-            "block, freeform PolicyDSL (default); 'car_monolithic' = one LLM call "
+            "block, freeform PolicyDSL (legacy); 'car_monolithic' = default, one LLM call "
             "on the whole evidence block, but asking for self-contained CAR atoms "
             "(condition/action/relation) instead of freeform PolicyDSL, composed "
             "deterministically like preprocess mode; 'preprocess' = NL→logic tree "
@@ -11539,7 +11069,9 @@ def main() -> None:
     # redundancy noise, not a correctness problem -- treating it as equally
     # disqualifying as an ERROR was inconsistent with how the rest of the
     # codebase already defines the severity split.
-    formalization_uncertain = bool(errors)
+    formalization_uncertain = bool(errors) or bool(getattr(envelope_out, "unsupported_fragments", ())) or any(
+        getattr(a, "blocking", True) for a in getattr(envelope_out, "ambiguities", ())
+    )
 
     for d in errors:
         err(f"[{d.code}] {d.message}")
@@ -11622,19 +11154,6 @@ def main() -> None:
     # Outcome candidates: structural sinks from the rule graph. Used as hints
     # for the question compiler (not auto-selected as the conclusion anymore).
     outcome_candidates = infer_outcome_symbols(module)
-    if not outcome_candidates:
-        gt = ""
-        if answers and not item.get("not_answerable"):
-            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
-        _emit_deferred_and_exit(
-            args.item,
-            "No outcome symbol found — no declared symbol is a pure sink "
-            "(used as a rule consequent but never as a guard/antecedent). "
-            "This usually means Phase 1 did not name the action the "
-            "conditions govern.",
-            gt,
-            formalize_mode=args.formalize_mode, model_label=model_label,
-        )
     print()
     field("Outcome candidates", ", ".join(outcome_candidates))
 
@@ -11817,33 +11336,8 @@ def main() -> None:
             formalize_mode=args.formalize_mode, model_label=model_label,
         )
 
-    # Guard: soundness-fix-plan.md Issue 1, generalized past outcome-sink
-    # symbols specifically (see _bare_ref_symbols). A symbol referenced as
-    # a bare ref in BOTH the premise and the conclusion makes the claim
-    # self-referential regardless of what the symbol is named -- flag it
-    # the same way _bare_outcome_sink_refs's matches already get flagged,
-    # feeding the same confirmatory-reverify below.
-    conclusion_self_ref_symbols = _bare_ref_symbols(premise_expr.model_dump()) & _bare_ref_symbols(
-        conclusion_expr.model_dump()
-    )
-    for sid in sorted(conclusion_self_ref_symbols):
-        if sid not in unwarranted_sink_symbols:
-            unwarranted_sink_symbols.append(sid)
-            warn(
-                f"Premise and conclusion both directly reference {sid!r} as a "
-                "bare fact: the premise may be trivially predetermining the "
-                "very conclusion being tested, regardless of whether that "
-                "symbol looks like a permission/obligation sink. Flagging for "
-                "confirmatory re-verify."
-            )
-
-    # P0 guard: never verify a tautological / unmatched conclusion.
-    # bool true is always entailed → false PASS; unmatched means the vocabulary
-    # has no symbol for the asked action (usually a broken Phase 1).
-    #
-    # Also reject conclusions whose symbols share no content tokens with the
-    # question (Phase 2b FP pattern: LLM ORs every outcome_candidate even when
-    # none of them answers e.g. a costs/eligibility question).
+    # Explicit matched Boolean constants are valid paper queries.
+    # Lexical relevance is advisory; translation completeness is separate.
     is_bool_true = _is_tautology_true(conclusion_expr)
     question_matched = bool(getattr(question_envelope, "matched", True))
     relevance_ok, irrelevant_sids = conclusion_relevant_to_question(
@@ -11877,7 +11371,7 @@ def main() -> None:
     # advisory heuristic after tuning it on development examples; the strict
     # benchmark policy chooses abstention rather than a potentially unrelated
     # yes/no commitment.
-    if not question_matched or is_bool_true:  # P0: lexical relevance diagnostic only
+    if not question_matched:
         ground_truth = ""
         if answers and not item.get("not_answerable"):
             ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
@@ -11891,7 +11385,7 @@ def main() -> None:
             "Question encoding produced no usable conclusion "
             f"(matched={question_matched}, tautology_true={is_bool_true}, "
             f"lexically_relevant={relevance_ok}). "
-            "Abstaining — will not treat Rules ⊨ TRUE as a PASS.",
+            "Abstaining because the question could not be translated.",
             ground_truth,
             formalize_mode=args.formalize_mode, model_label=model_label,
         )
@@ -12069,287 +11563,44 @@ def main() -> None:
     if answers and not item.get("not_answerable"):
         ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
 
-    # Two conclusion shapes make the VALID/INVALID finding's surface
-    # polarity an unreliable guide to the plain yes/no word, and a third
-    # makes the choice of *which* candidate symbol was mapped unreliable.
-    # All three used to have their own dev-specific "detect the shape,
-    # guess the correction" branch; per this file's strict-benchmark
-    # policy (abstain over an unsupported affirmative OR negative), all
-    # three now feed the same single invariant -- primary_polarity_abstain
-    # / narrow_permission_abstain below -- rather than each guessing its
-    # own fix:
-    #
-    #   1. Finding.VALID on a bare ref to a must_not_* symbol proves a
-    #      NEGATIVE fact -- reported as "yes" by the branches below unless
-    #      caught here. See _bare_negative_modality_ref's docstring for
-    #      why this match is reliable rather than a guess, and why it's
-    #      gated on the question text having no negation cue of its own
-    #      (a legitimately negatively-phrased question matching a
-    #      must_not_* symbol is already answering "yes" correctly and
-    #      must not be touched). Distinct from the sink_load_bearing guard
-    #      above: that one catches a PREMISE hallucinating a fact; this
-    #      one catches a CONCLUSION that was soundly derived (
-    #      sink_load_bearing is false, the derivation itself is trusted)
-    #      but whose own negative polarity makes the plain yes/no word
-    #      unreliable.
-    #   2. Finding.INVALID on an *explicit* `not(ref(must_X/may_X))` --  a
-    #      literal `not` wrapped around a plain positive-modality symbol,
-    #      as opposed to a bare ref to an inherently-negative symbol name
-    #      -- is the mirror image of (1), and is provably ambiguous: two
-    #      confirmed live items shared this exact shape and needed
-    #      OPPOSITE yes/no answers (one asked "is it ok to skip an
-    #      obligation", the other asked "will I be forced to comply" --
-    #      both compile to `not(ref(<positive-modality-symbol>))`, and no
-    #      discriminator based on the Expr shape, the must_*/may_* prefix,
-    #      or a question-text negation cue was found that separates them
-    #      without curve-fitting to those two examples). See
-    #      _negated_positive_modality_ref's docstring. Not gated on an
-    #      absent negation cue like (1) -- that cue is usually *why*
-    #      Phase 2b reached for this shape in the first place, so
-    #      requiring its absence would make the check dead on arrival.
-    #   3. A conclusion naming exactly one narrowly-qualified `may_*_
-    #      directly_*`-style symbol when a broader same-stem sibling is
-    #      also a declared candidate -- see
-    #      _should_abstain_invalid_narrow_permission's docstring.
-    #
-    # Bare ref to a must_not_* symbol found INVALID (case (1)'s mirror on
-    # the other finding) still has no confirmed real instance to seed a
-    # check from, so it's deliberately left unhandled rather than guessed
-    # at -- same discipline as everything above.
-    #
-    # Primary (sound) and heuristic findings are deliberately handled
-    # differently here, not just checked once and treated the same way:
-    # a primary VALID/INVALID is a sound proof, so a detected polarity or
-    # narrow-permission mismatch can be confidently reclassified to
-    # abstain. A heuristic VALID is explicitly NOT a sound proof to begin
-    # with (see the heuristic pass above -- "never merged into a plain
-    # PASS, never turns abstain into a no") -- it is already excluded from
-    # force_abstain's PASS/FAIL branches below (those only fire on the
-    # PRIMARY result), so no separate heuristic-side check is needed here.
+
+    # The accepted theory has exactly the paper's four-way logical finding.
+    # Legacy robustness helpers remain callable diagnostics, not verdict gates.
     primary_polarity_abstain = False
-    if result.finding in (Finding.VALID, Finding.INVALID) and not sink_load_bearing:
-        negated_positive_sid = _negated_positive_modality_ref(conclusion_expr.model_dump())
-        if negated_positive_sid:
-            primary_polarity_abstain = True
-            warn(
-                f"Conclusion 'not(ref({negated_positive_sid}))' -- an "
-                "explicit negation of a plain must/may fact, not a bare "
-                f"must_not_* symbol -- found {result.finding.value}. This "
-                "Expr shape has been confirmed to need OPPOSITE yes/no "
-                "answers on different live items, in BOTH finding "
-                "directions, with no reliable way to tell them apart, so "
-                "this abstains rather than guessing a direction."
-            )
-    if (
-        not primary_polarity_abstain
-        and result.finding == Finding.VALID
-        and not sink_load_bearing
-    ):
-        negative_sid = _bare_negative_modality_ref(conclusion_expr.model_dump())
-        if negative_sid and not _question_text_has_negation_cue(question_text):
-            primary_polarity_abstain = True
-            warn(
-                f"Conclusion '{negative_sid}' is a negative-modality fact "
-                "(must_not_*) proven VALID -- that means the negative holds, "
-                "not the affirmative, and the question is not itself phrased "
-                "negatively. Abstaining rather than reporting the naive "
-                "PASS/yes a bare VALID finding would otherwise give."
-            )
-
-    narrow_permission_abstain = _should_abstain_invalid_narrow_permission(
-        sids=_conclusion_symbol_ids(conclusion_expr),
-        outcome_candidates=outcome_candidates,
-    )
-    if narrow_permission_abstain:
-        warn(
-            "Conclusion maps to a narrowly-qualified 'may_..._directly_...' "
-            "permission while a broader same-stem candidate is also "
-            "declared -- see _should_abstain_invalid_narrow_permission's "
-            "docstring. Abstaining rather than guessing which one the "
-            "question meant."
-        )
-
-    # See _compute_force_abstain's docstring for the full rationale,
-    # including why scenario_unsupported/question_unsupported only count
-    # against a Finding that isn't already conclusive (confirmed live:
-    # the unscoped version of this gate discarded all 46 Phase-3-reaching
-    # items, including 8 sound VALID/INVALID proofs, in a 285-item run).
+    narrow_permission_abstain = False
     finding_already_conclusive = result.finding in (Finding.VALID, Finding.INVALID)
     dual_check_refuted = False
-    # Unsat core of the dual-check's ¬C proof (a "no" reached via smart
-    # denial); consumed by the core-check audit under --refine-bundle.
     dual_core_rule_ids: tuple[str, ...] = ()
-    # Smart denial (consume-bundle / live only): primary SAT means "not
-    # proved", not "false". Re-verify ¬C; FAIL only if ¬C is entailed
-    # (true refutation). Blind SAT→FAIL caused 31 FN vs 10 TN.
-    # "Must I Y?" with conclusion=ref(must_Y) is obligation polarity, not
-    # PERMISSION vs BAN. SAT on both C and ¬C is open-world → DEFERRED.
-    # Dual-check cannot invent a refutation (exception, "need not", or
-    # necessity half ¬cond → ¬must_Y) that Phase 1 never asserted.
-    # A ban encoding is "Can I X?" → not(ref(must_not_X)); that path
-    # consumes a must_not_* sink, it does not map SAT(must_Y) to no.
-    if (
-        _SMART_DENIAL_DUAL_CHECK
-        and result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED
-        and not sink_load_bearing
-        and question_matched
-        and _audit_ok
-        and not is_bool_true
-        and not primary_polarity_abstain
-        and not narrow_permission_abstain
-        and not formalization_uncertain
-    ):
-        try:
-            neg_dict = _negate_expr_dict(conclusion_expr.model_dump())
-            neg_conclusion = Expr.model_validate(neg_dict)
-            dual_claim = claim.model_copy(update={"conclusion": neg_conclusion})
-            dual_result = verify_claim(
-                claim=dual_claim,
-                module=verify_module,
-                timeout_ms=args.solver_timeout_ms,
-                smt_dump_session=smt_dump_session,
-            )
-            if dual_result.finding == Finding.VALID:
-                dual_check_refuted = True
-                finding_already_conclusive = True
-                dual_core_rule_ids = tuple(dual_result.evidence.sufficient_rule_ids)
-                warn(
-                    "Smart denial dual-check: primary was "
-                    "SATISFIABLE_BUT_NOT_ENTAILED, but Rules ∧ Premise ⊨ ¬Conclusion "
-                    "(VALID). Treating as refutation → FAIL/no."
-                )
-                field("Dual-check (¬C)", dual_result.finding.value)
-            else:
-                field(
-                    "Dual-check (¬C)",
-                    f"{dual_result.finding.value} — not a refutation; keep DEFERRED",
-                )
-        except Exception as dual_exc:  # noqa: BLE001 — never fail the run on dual-check
-            warn(f"Smart denial dual-check skipped ({dual_exc})")
-
-    # SAT decision procedure for permission C (consume / smart-denial only):
-    #   F ∧ ¬C  UNSAT  →  primary VALID  (Rules ∧ Scenario ⊨ C)
-    #   F ∧  C  UNSAT  →  dual VALID     (Rules ∧ Scenario ⊨ ¬C) → no
-    #   both SAT       →  abstain
-    # Plus necessary-guard discharge when primary is VALID: each guard G
-    # with C → G must satisfy F' ∧ Scenario ⊨ G where F' drops C→G rules
-    # (beer: m alone must not prove buy when buy requires age).
     necessary_guard_abstain = False
     guard_failures: list[str] = []
     necessary_guard_rule_ids: tuple[str, ...] = ()
-    # Discharge target: primary C when VALID, or dual ¬C when smart denial
-    # refuted. Both sides are soundness gates — only applying the gate to
-    # yes/PASS left no-side answers unprotected (#2 asymmetry).
-    _discharge_conclusion = None
-    if (
-        _SMART_DENIAL_DUAL_CHECK
-        and not sink_load_bearing
-        and question_matched
-        and _audit_ok
-        and not is_bool_true
-    ):
-        if result.finding == Finding.VALID:
-            _discharge_conclusion = conclusion_expr
-        elif dual_check_refuted:
-            try:
-                _discharge_conclusion = Expr.model_validate(
-                    _negate_expr_dict(conclusion_expr.model_dump())
-                )
-            except Exception:  # noqa: BLE001
-                _discharge_conclusion = None
-                necessary_guard_abstain = True
-                guard_failures = ["dual ¬C reconstruction failed"]
-                warn(
-                    "Necessary-guard discharge: could not rebuild ¬C for "
-                    "dual-side gate; abstaining rather than FAIL/no."
-                )
-    if _discharge_conclusion is not None:
-        try:
-            guard_pairs = collect_necessary_guards_for_conclusion(
-                module, _discharge_conclusion
-            )
-            necessary_guard_rule_ids = tuple(rid for _g, rid in guard_pairs if rid)
-            guards_ok, guard_failures = discharge_necessary_guards_with_scenario(
-                module=verify_module,
-                premise_expr=premise_expr,
-                conclusion_expr=_discharge_conclusion,
-                group_instantiations=group_instantiations,
-                verify_claim_fn=verify_claim,
-                finding_cls=Finding,
-                claim_cls=Claim,
-                expr_cls=Expr,
-                timeout_ms=args.solver_timeout_ms,
-                smt_dump_session=smt_dump_session,
-            )
-            if not guards_ok:
-                necessary_guard_abstain = True
-                side = "¬C" if dual_check_refuted else "C"
-                warn(
-                    f"Necessary-guard discharge failed on {side} — scenario does not "
-                    "establish required condition(s) without using conclusion→G: "
-                    + "; ".join(guard_failures)
-                    + ". Abstaining rather than a definitive answer."
-                )
-                field("Guard discharge", "FAIL: " + "; ".join(guard_failures))
-            else:
-                if guard_pairs:
-                    field(
-                        "Guard discharge",
-                        f"OK ({len(guard_pairs)} necessary guard(s) entailed by scenario)",
-                    )
-        except Exception as guard_exc:  # noqa: BLE001
-            # Fail-closed: inability to run a soundness gate must not
-            # preserve PASS/yes or FAIL/no (#4).
-            necessary_guard_abstain = True
-            guard_failures = [f"discharge error: {guard_exc}"]
-            warn(
-                f"Necessary-guard discharge failed open-prevented ({guard_exc}); "
-                "abstaining rather than a definitive answer."
-            )
-            field("Guard discharge", f"ERROR → abstain ({guard_exc})")
-
-    # Fragmented-conjunction sensitivity gate (see block comment above
-    # find_fragmented_sufficiency_groups). Only ever downgrades a VALID.
     fragmentation_abstain = False
     fragment_rule_ids: tuple[str, ...] = ()
-    if (
-        args.fragmentation_gate == "abstain"
-        and result.finding == Finding.VALID
-        and not sink_load_bearing
-    ):
+    robustness_diagnostics: dict[str, Any] = {}
+    if args.necessity_diagnostic:
         try:
-            frag_groups = find_fragmented_sufficiency_groups(module)
-            if frag_groups:
-                def _conj_reading_finding(alt_module: Any) -> str:
-                    alt_result = verify_claim(
-                        claim=claim,
-                        module=alt_module,
-                        timeout_ms=args.solver_timeout_ms,
-                        smt_dump_session=smt_dump_session,
-                    )
-                    return _finding_value(alt_result.finding)
-
-                frag_ok, frag_reasons, fragment_rule_ids = check_fragmented_conjunction_sensitivity(
-                    verify_module=verify_module,
-                    groups=frag_groups,
-                    core_rule_ids=result.evidence.sufficient_rule_ids,
-                    expr_cls=Expr,
-                    finding_fn=_conj_reading_finding,
-                )
-                if not frag_ok:
-                    fragmentation_abstain = True
-                    warn("Fragmented-conjunction gate: " + "; ".join(frag_reasons)
-                         + ". Abstaining rather than PASS/yes.")
-                    field("Fragmentation gate", "FAIL: " + "; ".join(frag_reasons))
-                else:
-                    field("Fragmentation gate",
-                          f"OK ({len(frag_groups)} outcome(s) with alternative grants; "
-                          "VALID holds under the conjunctive reading too)")
-        except Exception as frag_exc:  # noqa: BLE001
-            # Unlike guard discharge (which fails open), a 'yes' we could not
-            # check for this known false-grant shape is not a 'yes' we report.
-            fragmentation_abstain = True
-            warn(f"Fragmented-conjunction gate errored ({frag_exc}); abstaining.")
+            ok, reasons = discharge_necessary_guards_with_scenario(
+                module=verify_module, premise_expr=premise_expr,
+                conclusion_expr=conclusion_expr, group_instantiations=group_instantiations,
+                verify_claim_fn=verify_claim, finding_cls=Finding, claim_cls=Claim,
+                expr_cls=Expr, timeout_ms=args.solver_timeout_ms,
+                smt_dump_session=smt_dump_session)
+            robustness_diagnostics["necessity"] = {"passed": ok, "reasons": reasons}
+        except Exception as error:
+            robustness_diagnostics["necessity"] = {"error": str(error)}
+    if args.fragmentation_gate != "off" and result.finding == Finding.VALID:
+        try:
+            ok, reasons, ids = check_fragmented_conjunction_sensitivity(
+                verify_module=verify_module, groups=find_fragmented_sufficiency_groups(module),
+                core_rule_ids=result.evidence.sufficient_rule_ids, expr_cls=Expr,
+                finding_fn=lambda alternative: _finding_value(verify_claim(
+                    claim=claim, module=alternative, timeout_ms=args.solver_timeout_ms).finding))
+            robustness_diagnostics["fragmentation"] = {
+                "passed": ok, "reasons": reasons, "rule_ids": list(ids)}
+        except Exception as error:
+            robustness_diagnostics["fragmentation"] = {"error": str(error)}
+    if robustness_diagnostics:
+        field("Extraction diagnostics (advisory)", json.dumps(robustness_diagnostics))
 
     has_ambiguity = bool(getattr(question_envelope, "ambiguities", ())) or bool(getattr(premise_envelope, "ambiguities", ()))
     force_abstain, strict_translation_reasons = _compute_force_abstain(
@@ -12365,8 +11616,6 @@ def main() -> None:
         primary_polarity_abstain=primary_polarity_abstain,
         narrow_permission_abstain=narrow_permission_abstain,
     )
-    if necessary_guard_abstain or fragmentation_abstain:
-        force_abstain = True
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         refine_car_pack = maybe_write_refine_bundle(
             consume_bundle,
@@ -12531,6 +11780,9 @@ def main() -> None:
                 "run_id": artifact_dir.name,
                 "policy_semantic_hash": policy_hash,
                 "finding": result.finding.value,
+                "logical_finding": result.finding.value,
+            "robustness_diagnostics": robustness_diagnostics,
+                "translation_status": "incomplete" if force_abstain else "accepted",
                 "verdict": verdict_str,
                 "gold": ground_truth,
                 "formalize_mode": args.formalize_mode,
@@ -12587,67 +11839,44 @@ def _strict_assert_public(value: Any, path: str = "$") -> None:
 
 
 
+def _negative_obligation_refs(expr: Any, negative: bool = False) -> set[str]:
+    """Find obligation atoms in negative Boolean polarity, including implications."""
+    op = getattr(getattr(expr, "op", None), "value", None)
+    if op == "ref":
+        sid = str(expr.symbol_id)
+        return {sid} if negative and sid.lower().startswith("must_") and not _sid_is_must_not(sid) else set()
+    if op == "not":
+        return _negative_obligation_refs(expr.arg, not negative)
+    if op == "implies":
+        return (_negative_obligation_refs(expr.antecedent, not negative)
+                | _negative_obligation_refs(expr.consequent, negative))
+    if op in ("and", "or"):
+        return set().union(*(_negative_obligation_refs(x, negative) for x in expr.args))
+    return set()
+
+
 def _deterministic_semantic_audit(
-    question_text: str,
-    conclusion_expr: Any,
-    outcome_candidates: list[str] | None,
+    question_text: str, conclusion_expr: Any, outcome_candidates: list[str] | None,
     module: Any,
 ) -> tuple[bool, str]:
-    """Deterministic (non-LLM) support check for question→conclusion mapping.
+    """Validate the closed typed interface, without claiming to judge prose.
 
-    This is the function the Phase 2b hard gate calls. It is *not* the
-    LLM ``question_semantic_audit`` / ``_QuestionSemanticAudit`` hop, and
-    it is *not* the lexical-overlap diagnostic
-    (``conclusion_relevant_to_question``).
-
-    A mapping is deterministically supported iff:
-      1. the conclusion names at least one symbol,
-      2. every named symbol is a declared Phase-1 outcome sink
-         (``outcome_candidates``), and
-      3. every named symbol is actually asserted by at least one compiled
-         rule in ``module``.
-
-    Fail-closed: any exception, empty mapping, undeclared sink, or
-    missing governing rule returns ``(False, reason)``. Reasons are
-    prefixed ``deterministic_semantic_audit:`` so traces cannot be
-    confused with LLM-audit output.
-
-    ``question_text`` is part of the public call contract (callers pass
-    the asked question for tracing) but is not a decision input —
-    guessing the mapping from question tokens is the LLM audit's job.
+    Every well-typed Boolean formula over declared symbols is admissible,
+    including negated modal atoms, input facts, and Boolean constants.
     """
-    _ = question_text  # call-contract only; not used in the decision
+    _ = question_text, outcome_candidates
     try:
-        try:
-            sids = set(_collect_symbol_ids(conclusion_expr))
-        except Exception:
-            sids = set(_conclusion_symbol_ids(conclusion_expr))
-        if not sids:
-            return False, "deterministic_semantic_audit:no_symbol_in_conclusion"
-        candidate_set = set(outcome_candidates or ())
-        not_sinks = sorted(sid for sid in sids if sid not in candidate_set)
-        if not_sinks:
-            return False, (
-                "deterministic_semantic_audit:not_declared_sink:"
-                + ",".join(not_sinks)
-            )
-        ungoverned = sorted(
-            sid for sid in sids
-            if not _symbol_has_governing_rule(module, sid)
-        )
-        if ungoverned:
-            return False, (
-                "deterministic_semantic_audit:no_governing_rule:"
-                + ",".join(ungoverned)
-            )
-        return True, (
-            "deterministic_semantic_audit:pass:"
-            + ",".join(sorted(sids))
-        )
+        from app.dsl.ast import Expr
+        from app.dsl.typecheck import validate_module, validate_claim_expressions
+        conclusion = (Expr.model_validate(conclusion_expr) if isinstance(conclusion_expr, dict)
+                      else conclusion_expr)
+        if (_question_is_refusal(question_text) or _question_is_permission(question_text)) and _negative_obligation_refs(conclusion):
+            return False, "negative obligation cannot express permission or refusal"
+        env = validate_module(module)
+        validate_claim_expressions(Expr.boolean(True), conclusion, env)
+        return True, "deterministic_semantic_audit:typed_declared_vocabulary"
     except Exception as exc:
-        return False, (
-            f"deterministic_semantic_audit:error:{type(exc).__name__}:{exc}"
-        )
+        return False, f"deterministic_semantic_audit:invalid:{type(exc).__name__}:{exc}"
 
 
 def _symbol_has_governing_rule(module: Any, symbol_id: str) -> bool:

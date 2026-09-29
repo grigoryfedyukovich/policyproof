@@ -123,6 +123,18 @@ class SymbolDecl(FrozenModel):
     name: str
     sort: Sort
     description: str
+    action_id: str | None = None
+    modality: Literal["may", "must", "must_not"] | None = None
+
+    @model_validator(mode="after")
+    def action_identity_valid(self) -> SymbolDecl:
+        if (self.action_id is None) != (self.modality is None):
+            raise ValueError("action_id and modality must be declared together")
+        if self.action_id is not None:
+            if not self.action_id.strip() or self.sort.kind != SortKind.BOOL:
+                raise ValueError("deontic action identity requires a nonempty id and Bool sort")
+        return self
+
     bounds: SymbolBounds | None = None
     aliases: tuple[str, ...] = ()
     provenance: tuple[SourceRef, ...] = ()
@@ -265,7 +277,8 @@ class Expr(FrozenModel):
         elif self.op in unary:
             self._require(self.arg is not None, f"{self.op} requires arg")
         elif self.op in variadic:
-            self._require(len(self.args) > 0, f"{self.op} requires non-empty args")
+            if self.op not in (ExprOp.AND, ExprOp.OR):
+                self._require(len(self.args) > 0, f"{self.op} requires non-empty args")
         elif self.op in binary:
             self._require(
                 self.left is not None and self.right is not None,
@@ -353,6 +366,9 @@ class ReviewStatus(StrEnum):
 
 
 class Rule(FrozenModel):
+    source_relation: Literal["enables", "necessary"] | None = None
+    source_condition: Expr | None = None
+    source_outcome: Expr | None = None
     rule_id: str
     name: str
     guard: Expr = Field(default_factory=lambda: Expr.boolean(True))

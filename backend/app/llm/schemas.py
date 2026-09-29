@@ -20,17 +20,59 @@ class AtomGroup(BaseModel):
     attribute_label: str = Field(min_length=1, max_length=200)
 
 
+class ConditionExpression(BaseModel):
+    """Boolean CAR condition; fact labels are interned by the policy compiler."""
+    model_config = ConfigDict(extra="forbid")
+    op: Literal["fact", "bool", "not", "and", "or", "implies"]
+    label: str | None = None
+    bool_value: bool | None = None
+    arg: ConditionExpression | None = None
+    args: list[ConditionExpression] = Field(default_factory=list)
+    antecedent: ConditionExpression | None = None
+    consequent: ConditionExpression | None = None
+
+    @model_validator(mode="after")
+    def shape(self) -> ConditionExpression:
+        fields = {
+            "fact": {"label"}, "bool": {"bool_value"}, "not": {"arg"},
+            "and": {"args"}, "or": {"args"},
+            "implies": {"antecedent", "consequent"},
+        }[self.op]
+        for name in ("label", "bool_value", "arg", "args", "antecedent", "consequent"):
+            value = getattr(self, name)
+            if name not in fields and value is not None and value != []:
+                raise ValueError(f"{self.op} does not accept {name}")
+        if self.op == "fact" and (not self.label or not self.label.strip()):
+            raise ValueError("fact requires a label")
+        if self.op == "bool" and self.bool_value is None:
+            raise ValueError("bool requires bool_value")
+        if self.op == "not" and self.arg is None:
+            raise ValueError("not requires arg")
+        if self.op == "implies" and (self.antecedent is None or self.consequent is None):
+            raise ValueError("implies requires both operands")
+        return self
+
+
 class AtomCondition(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    label: str = Field(min_length=1, max_length=200)
+    label: str | None = Field(default=None, min_length=1, max_length=200)
     polarity: Literal["positive", "negative"] = "positive"
     group: AtomGroup | None = None
+    expression: ConditionExpression | None = None
+
+    @model_validator(mode="after")
+    def content(self) -> AtomCondition:
+        if self.label is None and self.expression is None:
+            raise ValueError("condition requires a fact label or Boolean expression")
+        if self.group is not None and self.expression is not None:
+            raise ValueError("group metadata belongs to an atomic condition")
+        return self
 
 
 class AtomAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str = Field(min_length=1, max_length=200)
-    modality: Literal["may", "must", "must_not"] = "may"
+    modality: Literal["may", "must", "must_not"]
     group: AtomGroup | None = None
 
 
@@ -59,6 +101,22 @@ class AtomEnvelope(BaseModel):
         Literal["necessary", "enables", "prohibits", "alternative", "exception", "obligation"] | None
     ) = None
     unsupported: AtomUnsupported | None = None
+    guard: AtomCondition | None = None
+    exceptions: list[AtomCondition] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def supported_relation(self) -> AtomEnvelope:
+        if self.unsupported is not None:
+            return self  # Diagnostic content is retained, never compiled.
+        if self.kind == "procedure":
+            raise ValueError("procedure records must report unsupported content")
+        if self.condition is not None and self.action is not None and self.relation is None:
+            raise ValueError("a condition/action record requires an explicit relation")
+        if self.relation is not None and (self.condition is None or self.action is None):
+            raise ValueError("a relation requires both condition and action; use bool true for an unconditional norm")
+        if (self.guard is not None or self.exceptions) and self.relation is None:
+            raise ValueError("guard and exceptions require a relation-bearing record")
+        return self
 
 
 class AtomListEnvelope(BaseModel):

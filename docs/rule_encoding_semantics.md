@@ -4,8 +4,9 @@ Formal specification of the compilation from the closed DSL AST
 (`app.dsl.ast`) to Z3 terms and constraints (`app.compiler.z3_compiler`),
 the independent evaluator over the same AST (`app.compiler.evaluator`),
 and the decision procedure built on both (`app.verifier.verification`).
-Source of truth is the code cited at each section; this document adds no
-behavior, it states the existing behavior precisely.
+See [paper_conformance_audit.md](paper_conformance_audit.md) for the current CAR contract,
+assurance boundary, and optional diagnostics. The legacy heuristic discussion below
+is historical motivation, not an additional decision rule.
 
 Scope boundary: this document covers ⟦·⟧ (the Expr → Z3 semantic
 function), the independent evaluator, and the decision procedure built on
@@ -148,7 +149,7 @@ These are `base_constraints`, asserted unconditionally in every query
 ## 4. `Rule` → constraint
 
 (`compile_policy`, one iteration per `rule ∈ module.rules`.) For each
-rule, a fresh Z3 Boolean `activation := Bool("activate__" + rule_id)` is
+rule, a fresh Z3 Boolean `activation := Bool(JSON(["activation", rule_id]))` is
 created, and the constraint asserted is:
 
 ```
@@ -247,7 +248,7 @@ This is the formal counterpart of the informal "F ∧ b" / "F ∧ ¬b" test:
 `F = base_constraints ∧ rule_constraints ∧ p`; "F ∧ b" is Q₂, "F ∧ ¬b" is
 Q₃; VALID/entailed corresponds exactly to Q₃ UNSAT.
 
-### 6.1 Unsat-core independent recheck (`_recheck_unsat_core`)
+### 6.1 Unsat-core replay with the same compiler and solver (`_recheck_unsat_core`)
 
 Every UNSAT verdict (Q₁, Q₂, or Q₃) is rechecked before being trusted:
 re-run `solver.check` restricted to *only* the rules named in
@@ -285,218 +286,27 @@ through an independent solver (`CVC5Rechecker`). `DISAGREED_SAT` or
 short of `CONFIRMED_UNSAT` → `SOLVER_UNKNOWN`. This is the only place a
 *different* solver's semantics enter; it does not change §2/§5.
 
-## 7. Suspect-rule identification and necessary-guard discharge
+## 7. Extraction diagnostics
 
-These operate strictly *after* §6 has produced a
-`SATISFIABLE_BUT_NOT_ENTAILED` (§7.1) or `VALID` (§7.2) finding; both are
-diagnostics over the *existing* compiled `Rule` set and a witness
-assignment, computed with §5, never with a further Z3 query.
+The current benchmark does not override the four-way logical finding with necessity
+or fragmentation diagnostics. `--necessity-diagnostic` and `--fragmentation-gate warn`
+report advisory results. `--fragmentation-gate abstain` is a compatibility alias for
+`warn`. The default is `off`. See the conformance audit for examples and limitations.
 
-### 7.1 `_find_suspect_rules(module, false_assignment, conclusion)` (`verification.py`)
+## 8. Current compiler identity and evidence guarantees
 
-`false_assignment` is the Q₃ witness (§6, table row 3): premise holds,
-conclusion is false. Let `question_refs = symbol_refs(conclusion)`
-(all `ref` symbol_ids transitively reachable in the conclusion Expr, via
-`arg`/`left`/`right`/`antecedent`/`consequent`/`args`). For each
-`rule ∈ module.rules`:
+Policy symbols use JSON-encoded solver names `["policy", symbol_id]`; activation
+names use `["activation", rule_id]`. These namespaces are disjoint. Group terms use
+a third namespace. Semantic hashes include action identity/modality but exclude
+source relation/condition/outcome metadata and rule display identities.
 
-1. Let `consequent = _rule_consequent(rule)` — `assertion.consequent` if
-   `assertion.op = implies`, else `assertion` itself.
-2. **Symbol-overlap gate:** skip unless
-   `symbol_refs(consequent) ∩ question_refs ≠ ∅`.
-3. **Polarity gate** (`_consequent_pin`): if `consequent` is exactly one of
-   `ref(X)`, `not(ref(X))`, or `eq(ref(X), literal)` / `eq(literal,
-   ref(X))`, it *pins* a value `v` for `X` (`True`, `False`, or the
-   literal, respectively). Build `σ' = false_assignment[X ↦ v]` and
-   require `⟦conclusion⟧ₑ(σ') = True`; if this pin can be computed and
-   evaluates to `False`, the rule is **excluded** — firing it could not
-   have made the conclusion true (e.g. it asserts the conclusion's
-   negation), so it is not a "should have fired" candidate regardless of
-   symbol overlap. When `consequent` is not one of these three shapes
-   (a conjunction, disjunction, or a comparison other than `eq`), no pin
-   is computed and this gate does **not** exclude the rule — the
-   conservative default is to fall through to step 4, never to guess.
-4. **Firing gate:** compute `(fires, reason) = _rule_fires_in_witness(rule,
-   false_assignment)` (§4). If `fires = None` (some component could not be
-   evaluated), skip. If `fires = False`, `rule.rule_id` is reported in
-   `Evidence.suspect_rule_ids`, with `reason` in
-   `Evidence.suspect_rule_reasons[rule.rule_id]`.
+Coherence is generated unconditionally from every declared action pair. A rule id
+cannot disable it. Coherence is background theory, so a sufficient core lists source
+rules relative to that background; it need not list generated axiom ids.
 
-A rule is suspect iff it survives all four steps: shares a symbol with the
-conclusion, firing it *would* make the conclusion true (or this cannot be
-determined), and it did not fire in the specific witness where the
-conclusion came out false.
-
-### 7.2 `discharge_necessary_guards_with_scenario` (`bench/arc_bench.py`, gated on `Finding.VALID`)
-
-Motivation restated formally: Q₃ (§6) can be UNSAT — i.e. `Finding.VALID`
-— purely because some rule `r_s` with `assertion(r_s) = implies(X, C)`
-fires from `X` alone, while a *separate*, independently-correct rule
-`r_n` encodes "`G` is necessary for `C`" as
-`implies(not(G), not(C))`. Neither Q₂ nor Q₃ nor §7.1 can detect this: Q₃
-genuinely is UNSAT (the compiled formula, as given, does entail `C`), and
-§7.1 does not run (finding is `VALID`, not
-`SATISFIABLE_BUT_NOT_ENTAILED`). §7.2 is a second, independent entailment
-check with a *modified* rule set, run only when Q₃'s own result cannot be
-trusted to have used a sound `r_s`.
-
-1. `collect_necessary_guards_for_conclusion(module, conclusion)`: for each
-   `rule`, `_necessity_components(rule.assertion)` returns `(G, C')` iff
-   `assertion = implies(not(G), not(C'))` **exactly** (both sides `not(ref(·))`
-   — this is the *only* shape recognized; see the note below), and the
-   rule is kept iff `C' ∈ symbol_refs(conclusion)` via `ref`-equality. This
-   yields a list of `(guard_expr, rule_id)` pairs.
-2. If the list is empty, return `(True, [])` — no necessity rule governs
-   this conclusion, nothing to discharge.
-3. Build `module' = module` with every rule in step 1's `rule_id` set
-   removed (`thin_module`).
-4. For each `(guard_expr, rule_id)`, run `verify_claim` again — a full,
-   independent instance of §6 — with `premise = original premise`,
-   `conclusion = guard_expr`, `module = module'`. `guards_ok` is `True`
-   iff every one of these sub-verifications is itself `VALID`; a failure
-   is reported as `"<guard> (rule <rule_id> → <finding>; scenario does not
-   establish this necessary condition without C→G)"`.
-5. `necessary_guard_abstain := ¬guards_ok`; if `True`, `force_abstain` is
-   set regardless of Q₃'s own `VALID` result.
-
-#### 7.2.1 Which compiled shapes carry gating intent
-
-`relation_expr` (`relation_rules.py`) maps `(relation, condition polarity)`
-to an `implies` shape. `ant` is `ref(X)` for positive and `not(ref(X))` for
-negative polarity; `cons` is always a positive `ref(Y)` (action modality is
-encoded in the symbol id, e.g. `must_not_y`, never as an Expr-level
-negation). Exhaustively enumerated
-(`tests/test_relation_encoding_shapes.py`; notation `A>C`, `+` = `ref`,
-`-` = `not(ref)`, `--` = `not(not(ref))`):
-
-| relation | cond. polarity `+` | cond. polarity `−` | producer of consequent negation |
-|---|---|---|---|
-| `enables`, `None`, `obligation` | `implies(ref X, ref Y)` `+>+` | `implies(not X, ref Y)` `->+` | none |
-| `exception` | `->+` | `-->+` (emitted unsimplified) | none |
-| `alternative` | `->+` | `->+` | none |
-| `necessary` | `->-` | `+>-` | `necessity_implies`: `negate_expr` on both sides |
-| `prohibits` | `+>+` (`must_not_Y`) | `->+` (`must_not_Y`) | Model A: coerce action to `must_not`, never Expr-level `¬may_Y` |
-
-Invariant (asserted by `test_negated_consequent_iff_gating_relation`):
-
-```
-consequent = not(ref(·))   ⟺   relation == necessary
-```
-
-`necessary` is the only relation that encodes a gate via consequent negation.
-`prohibits` is a first-class deontic action (`must_not_Y`); it emits a
-positive `ref(must_not_Y)`. Every other relation also emits a positive
-`ref` consequent. A positive-consequent shape is therefore not unique to
-non-gating relations, but a *negated* consequent is unique to `necessary`.
-
-Since `P → Q ≡ ¬Q → ¬P`, every implication is simultaneously "P suffices
-for Q" and "Q is necessary for P"; the shape-level criterion above decides
-only whether the *composer* intended a gate, which is the information
-§7.2 needs and which the positive-consequent shapes cannot supply.
-
-`_necessity_components` recognizes exactly the both-negated shape:
-
-| compiled shape | producers | recognized | guard returned |
-|---|---|---|---|
-| `implies(not(ref G), not(ref C))` (`->-`) | `necessary`/`+` | yes | `ref G` |
-| `implies(ref G, not(ref C))` (`+>-`) | `necessary`/`−` | **no** | — |
-| positive consequent (`+>+`, `->+`, `-->+`) | `enables`, `obligation`, `None`, `exception`, `alternative`, `prohibits` | no (by design, above) | — |
-
-#### 7.2.2 Known limitation: antecedent-positive, consequent-negated
-
-`implies(ref G, not(ref C))` ("`G` present ⟹ `C` blocked", e.g. "a
-convicted felon may not vote", or `necessary` with a negative-polarity
-condition) is a gating shape by the §7.2.1 criterion but is not matched by
-`_necessity_components`, so `collect_necessary_guards_for_conclusion`
-returns no guard for it and §7.2 performs no check for that guard.
-(`test_known_gap_antecedent_positive_consequent_negated_is_not_recognized`
-pins this behavior.)
-
-Extending recognition to this shape would yield the guard `not(ref G)`.
-Discharge would then require `Rules' ∧ Scenario ⊨ ¬G`, i.e. the scenario
-must establish the *absence* of `G`. Scenario translation asserts only
-explicitly stated facts, and absence facts are rarely stated, so the
-extension trades missed guards for additional abstentions whenever the
-scenario is silent about `G` (an open-world vs closed-world decision on
-negative guards). Neither behavior is presently specified; the current
-implementation takes the conservative-recognition side (no check).
-
-### 7.3 Compilation vs. composition: where each defect class lives
-
-⟦·⟧ (§2) is defined per `Expr` node and has no access to how the `Rule`
-was built. The composer's relation labels (`enables`, `necessary`, …) do
-not survive into `Rule`/`Expr` JSON; only the resulting `implies` shape
-does (§7.2.1), and that shape distinguishes gating from non-gating
-relations only through consequent negation. In particular the number of
-atoms a source clause was split into is not recoverable: `implies(ref A,
-ref C)` is the same JSON, and compiles to the same Z3 term, whether it came
-from a single condition or from one conjunct of a conjunction that should
-have been a single compound-condition atom. Hence:
-
-- (a) AND-fragmentation (`(A→C) ∧ (B→C)` ≡ `(A∨B)→C` built where the source
-  required `(A∧B)→C`) is not a ⟦·⟧ defect: both encodings are well-typed and
-  compiled correctly. It is prevented at extraction (`services.py` guidance,
-  §7.4 condition table) and flagged at composition (§7.4); ⟦·⟧ cannot
-  distinguish the two intents.
-- (b) A resulting over-broad `VALID` is detectable after the fact only when
-  a gating rule for the omitted condition also exists — §7.2 re-derives the
-  guard independently instead of inspecting the offending rule's shape.
-
-### 7.4 `detect_ambiguous_same_outcome_sufficiency` (`relation_rules.py`)
-
-Composer-agnostic structural check over the final `rules: list[dict]`,
-invoked by both `compose_envelope_from_atoms` and
-`compose_envelope_from_trees` immediately before returning; its result
-populates the envelope's `ambiguities`.
-
-Definitions. For a rule with `assertion = implies(a, c)`:
-`out(r) = sid` if `c = ref(sid)`; `cond(r) = sid` if `a` is `ref(sid)` or
-`not(ref(sid))`. A rule is *negation-gated* if both `a` and `c` are
-`not(ref(·))` (the §7.2 shape); such rules are excluded.
-
-Algorithm. Group rules with defined `out` and `cond` by `out(r)`. For each
-outcome `o` whose group has `|{cond(r)}| ≥ 2` (distinct condition symbols),
-emit one `Ambiguity{ambiguity_id: "ambiguous-sufficiency-" + o, blocking:
-False}` naming the conditions and rule ids.
-
-Semantics of a flag. The group compiles to `(A₁→o) ∧ … ∧ (Aₖ→o)`, which is
-model-theoretically `(A₁ ∨ … ∨ Aₖ) → o`. This is correct iff the source
-states the conditions as alternatives; if the source requires them jointly,
-the encoding is over-broad (any single `Aᵢ` grants `o`). Nothing in the JSON
-determines which, so the flag states the ambiguity rather than a verdict.
-
-| source connective | relation | correct encoding | parallel atoms sound? |
-|---|---|---|---|
-| OR | enables / obligation | one atom per disjunct (or one compound atom) | yes |
-| AND | necessary | one atom per conjunct (`(C→A)∧(C→B) ≡ C→(A∧B)`) | yes |
-| AND | enables / obligation | one compound-condition atom | **no** (yields OR) |
-| OR | necessary | one compound-condition atom | **no** (yields AND) |
-
-Non-triggering cases: a single rule per outcome; a compound condition
-(one atom, one opaque condition symbol); necessity-shaped rules; compound or
-negated outcomes.
-
-Non-blocking by design: a genuine disjunction produces the identical
-group, so blocking would force abstention on every correct OR encoding. The
-flag is printed as `[AMBIGUITY:review]` by `main()` and stored in the
-envelope; it does not enter `_compute_force_abstain` or
-`identify_refine_targets`.
-
-Coverage relative to §7.2. If a `necessary` atom exists for the omitted
-condition, §7.2 detects the over-broad `VALID` at verification time. If no
-such atom exists, the §7.4 flag is the only signal.
-
-## 8. `module_semantic_hash` (`app.dsl.hashes`)
-
-Canonicalizes before hashing so presentation-only differences (tuple
-order, `rule_id`/`name`/`provenance`/`review_status`/`author`,
-non-canonical-but-equivalent `Expr` trees via `canonicalize_rule`) hash
-identically: declarations sorted by `(kind, id)` with enum members and
-group attributes sorted (both are name-addressed, never position-addressed,
-per §1.3/§2.1); rules canonicalized (`canonicalize_rule`), stripped of the
-excluded fields above, then sorted by each rule's own `semantic_hash`
-before the whole structure is hashed. This is the value compared,
-end-to-end, as `policy_semantic_hash` across `formalize_car.json` →
-`scenario.json`/`question.json` (identity fields each phase must copy
-forward) — see `docs/refine_mode.md` §4.1 for why a rule revision forces
-scenario/question to be re-derived rather than assumed compatible.
+Empty Boolean AND denotes true and empty OR denotes false. The independent witness
+evaluator checks source rules plus generated coherence. UNSAT core replay uses the
+same compiler and Z3; optional CVC5 replay consumes the same SMT encoding. Result
+`validation_scope` makes this distinction explicit. The legacy
+`independently_validated` flag means an evidence recheck completed, not that natural
+language extraction or the compiler has been independently proved correct.

@@ -19,10 +19,9 @@ as semantically authoritative. This module is the single place that:
 It deliberately does **not** add ``must_X → may_X`` ("ought implies may"):
 that would manufacture permission from obligation.
 
-The axioms are a shared semantic contract of the verifier/compiler, not a
-bench-only wrapper. They must never be mixed into the *policy* module that
-sink-inference / reports see: they use ``must_not_X`` as an antecedent,
-which would demote every ban from a sink to an input.
+Coherence is unconditional background theory generated from declarations.
+Explicit action_id/modality metadata is authoritative; prefixes are the legacy
+fallback. Rule identifiers never suppress theory generation.
 """
 
 from __future__ import annotations
@@ -46,7 +45,9 @@ _DEONTIC_PREFIXES: tuple[tuple[str, str], ...] = (
 
 def normalize_modality(modality: str | None) -> str:
     mod = (modality or "may").lower().strip()
-    return mod if mod in DEONTIC_MODALITIES else "may"
+    if mod not in DEONTIC_MODALITIES:
+        raise ValueError(f"unsupported deontic modality: {modality!r}")
+    return mod
 
 
 def deontic_split(symbol_id: str) -> tuple[str, str] | None:
@@ -54,9 +55,9 @@ def deontic_split(symbol_id: str) -> tuple[str, str] | None:
 
     ``None`` when the id has no deontic prefix or the stem would be empty.
     """
-    sid = str(symbol_id or "").lower()
+    sid = str(symbol_id or "")
     for prefix, kind in _DEONTIC_PREFIXES:
-        if sid.startswith(prefix):
+        if sid.lower().startswith(prefix):
             stem = sid[len(prefix) :]
             return (kind, stem) if stem else None
     return None
@@ -135,7 +136,21 @@ def build_deontic_axiom_rules(module: Any, *, rule_cls: Any, expr_cls: Any) -> l
     Pure; ``rule_cls`` / ``expr_cls`` are injected so this is testable
     without pydantic/Z3. Returns ``[]`` when nothing pairs up.
     """
-    by_stem = collect_deontic_symbols_by_stem(module)
+    # Keep every declared atom, including legacy can_/may_ aliases. A dict
+    # containing one atom per modality silently loses exclusions for aliases.
+    by_stem: dict[str, dict[str, list[str]]] = {}
+    for decl in getattr(module, "declarations", ()) or ():
+        sort = getattr(getattr(decl, "sort", None), "kind", None)
+        if str(getattr(sort, "value", sort)) != "Bool":
+            continue
+        sid = getattr(decl, "symbol_id", None)
+        if not sid:
+            continue
+        action_id = getattr(decl, "action_id", None)
+        modality = getattr(decl, "modality", None)
+        parts = (modality, action_id) if action_id and modality else deontic_split(sid)
+        if parts:
+            by_stem.setdefault(parts[1], {}).setdefault(parts[0], []).append(sid)
     taken = {str(getattr(r, "rule_id", "")) for r in getattr(module, "rules", ()) or ()}
     out: list[Any] = []
 
@@ -155,25 +170,11 @@ def build_deontic_axiom_rules(module: Any, *, rule_cls: Any, expr_cls: Any) -> l
 
     for stem in sorted(by_stem):
         syms = by_stem[stem]
-        ban = syms.get("must_not")
-        if not ban:
-            continue
-        if "may" in syms:
-            _add(
-                stem,
-                "ban_excludes_may",
-                f"[deontic axiom] {ban} excludes {syms['may']}",
-                ban,
-                syms["may"],
-            )
-        if "must" in syms:
-            _add(
-                stem,
-                "ban_excludes_must",
-                f"[deontic axiom] {ban} excludes {syms['must']}",
-                ban,
-                syms["must"],
-            )
+        for ban in syms.get("must_not", ()):
+            for modality in ("may", "must"):
+                for positive in syms.get(modality, ()):
+                    _add(stem, f"ban_excludes_{modality}",
+                         f"[deontic axiom] {ban} excludes {positive}", ban, positive)
     return out
 
 
@@ -181,8 +182,7 @@ def with_deontic_axioms(module: Any, *, rule_cls: Any, expr_cls: Any) -> tuple[A
     """``(module + axioms, [axiom rule ids])``; original module and ``[]``
     when there is nothing to add.
 
-    Callers that use the result for *verification* only must keep the
-    original module for sink inference — see module docstring.
+    This compatibility helper is optional; the compiler adds coherence itself.
     """
     axioms = build_deontic_axiom_rules(module, rule_cls=rule_cls, expr_cls=expr_cls)
     if not axioms:
@@ -192,7 +192,9 @@ def with_deontic_axioms(module: Any, *, rule_cls: Any, expr_cls: Any) -> tuple[A
 
 
 def module_already_has_deontic_axioms(module: Any) -> bool:
-    return any(
-        str(getattr(r, "rule_id", "")).startswith(DEONTIC_AXIOM_PREFIX)
-        for r in getattr(module, "rules", ()) or ()
-    )
+    """Legacy introspection only; compilers always generate the full theory."""
+    from app.dsl.ast import Expr, Rule
+    required = build_deontic_axiom_rules(module, rule_cls=Rule, expr_cls=Expr)
+    present = [r.assertion for r in getattr(module, "rules", ())
+               if r.guard == Expr.boolean(True) and not r.exceptions]
+    return bool(required) and all(r.assertion in present for r in required)
