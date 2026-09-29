@@ -758,7 +758,7 @@ def test_compose_envelope_from_trees_some_atom_does_not_become_a_universal_rule(
 
     assert env["rules"] == []
     assert witness_facts == [
-        {"op": "and", "args": [ref("is_a_licensed_engineer"), ref("must_is_an_inventive_problem_solver_89319b09885612cc")]},
+        {"op": "and", "args": [ref("is_a_licensed_engineer"), ref("must_is_an_inventive_problem_solver")]},
     ]
     # Both symbols the witness fact depends on must still be declared --
     # nothing else references must_is_an_inventive_problem_solver (no rule
@@ -766,7 +766,7 @@ def test_compose_envelope_from_trees_some_atom_does_not_become_a_universal_rule(
     # get silently pruned (see the used_ids fix next to the quantifier
     # branch) despite being the only source of truth for that fact.
     declared = {d["symbol_id"] for d in env["declarations"]}
-    stem = "is_an_inventive_problem_solver_89319b09885612cc"
+    stem = "is_an_inventive_problem_solver"
     assert declared >= {"is_a_licensed_engineer", f"must_{stem}"}
     # ... plus only the modal-closure siblings of that one action, nothing else.
     assert declared - {"is_a_licensed_engineer", f"must_{stem}"} == {f"may_{stem}", f"must_not_{stem}"}
@@ -952,7 +952,7 @@ def test_compose_envelope_from_trees_some_plus_all_proves_darii_syllogism_end_to
         ref("is_a_licensed_engineer"), ref("must_is_a_professional"),
     )
     assert witness_facts == [
-        {"op": "and", "args": [ref("is_a_licensed_engineer"), ref("must_is_an_inventive_problem_solver_89319b09885612cc")]},
+        {"op": "and", "args": [ref("is_a_licensed_engineer"), ref("must_is_an_inventive_problem_solver")]},
     ]
 
     import json as _json  # noqa: PLC0415
@@ -970,7 +970,7 @@ def test_compose_envelope_from_trees_some_plus_all_proves_darii_syllogism_end_to
     premise_expr = Expr(op=ExprOp.AND, args=(Expr.boolean(True), witness_expr))
     conclusion_expr = Expr(
         op=ExprOp.AND,
-        args=(Expr.ref("must_is_a_professional"), Expr.ref("must_is_an_inventive_problem_solver_89319b09885612cc")),
+        args=(Expr.ref("must_is_a_professional"), Expr.ref("must_is_an_inventive_problem_solver")),
     )
     claim = Claim(claim_id="c-001", premise=premise_expr, conclusion=conclusion_expr, source_text=text)
     result = verify_claim(module, claim, timeout_ms=2000)
@@ -1798,8 +1798,18 @@ def test_compose_envelope_from_trees_same_action_different_modality_does_not_col
         *PolicyUnitEnvelope(**env_b).declarations,
     ]
     action_decls = [d for d in all_decls if looks_like_outcome_symbol(d.symbol_id)]
-    assert len(action_decls) == 2
-    assert len({d.name.casefold().strip() for d in action_decls}) == 2  # no collision
+    # Modal closure means each independently composed span carries all three
+    # modalities.  Across the two spans those are the same three stable ids,
+    # rediscovered with span-local provenance; composition merges them by id.
+    assert len(action_decls) == 6
+    assert {d.symbol_id for d in action_decls} == {
+        "may_get_help_with_the_cost_of_accommodation",
+        "must_get_help_with_the_cost_of_accommodation",
+        "must_not_get_help_with_the_cost_of_accommodation",
+    }
+    for env in (env_a, env_b):
+        names = [d.name.casefold().strip() for d in PolicyUnitEnvelope(**env).declarations]
+        assert len(names) == len(set(names))
 
     # Each compose_envelope_from_trees call restarts its own rule numbering
     # (r-001, ...) since it composes one span in isolation -- renumbering
@@ -1894,10 +1904,10 @@ def test_every_time_alone_produces_an_antecedent_gated_rule_not_unconditional() 
     assert assertion["op"] == "implies"
     assert assertion["antecedent"] != {"op": "bool", "bool_value": True}
     assert assertion == implies(
-        ref("has_individual_donates_1_to_charity_aa40c82dae87e3d1"), ref("may_claim_back_donation_credit"),
+        ref(default_condition_id("individual donates £1 to charity")), ref("may_claim_back_donation_credit"),
     )
     decl_ids = {d["symbol_id"] for d in env["declarations"]}
-    assert {"has_individual_donates_1_to_charity_aa40c82dae87e3d1", "may_claim_back_donation_credit"} <= decl_ids
+    assert {default_condition_id("individual donates £1 to charity"), "may_claim_back_donation_credit"} <= decl_ids
     PolicyUnitEnvelope(**env)
 
 

@@ -178,9 +178,19 @@ obligation is rejected by `_compile_conclusion_atoms` and by the deterministic a
 (a modal anywhere, plus the allowed/permitted/entitled family) because an over-match
 costs only an abstain while an under-match lets a bare ban be reported as a "yes".
 Closure is per recognized action, so one `must_not_X` yields two extra atoms and two
-extra generated axioms; it does not relate *different* actions (`must_not_apply_directly`
-and `may_apply` stay unlinked: whether "directly" names a distinct channel is a reading
-of the source, not a string property).
+extra generated axioms. Action identity is carried explicitly by `SymbolDecl.action_id`
+when available; the compiler pairs modalities by that metadata and falls back to the
+deontic symbol-id stem only for legacy declarations. This lets a reviewed vocabulary or
+composer explicitly state that differently named symbols denote the same action without
+making the solver guess from wording. Absent that metadata, genuinely different wording
+(`must_not_apply_directly` vs `may_apply`) stays unlinked: whether "directly" names a
+distinct channel is a reading of the source, not a safe string heuristic.
+
+Default action ids normalize orthographic punctuation before slugging: sentence
+punctuation, quote style, brackets and hyphen variants do not split modal siblings, while
+meaning-bearing characters flattened by ASCII slugging (`>`, `>=`, `%`, currency, `/`,
+`&`, non-ASCII letters, etc.) retain a short hash. Thus `file the return.` and `file the
+return` pair, but `age > 18` and `age >= 18` remain distinct.
 
 ## 4. `Rule` → constraint
 

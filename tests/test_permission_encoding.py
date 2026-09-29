@@ -233,6 +233,116 @@ def test_audit_still_accepts_ban_literals_for_non_permission_questions():
         "Is camping after dark prohibited?", ref("must_not_camp"), ["must_not_camp"], m)
     assert ok
 
+# ---- identity robustness ---------------------------------------------------
+def test_slug_ignores_orthographic_punctuation_but_preserves_meaning_bearing_chars():
+    base = rr.slug_label("file the return")
+    assert rr.slug_label("file the return.") == base
+    assert rr.slug_label("file-the-return") == base
+    assert rr.slug_label("file (the) return") == base
+    assert rr.slug_label("tenant's application") == rr.slug_label("tenant’s application")
+
+    ge = rr.slug_label("age >= 18")
+    gt = rr.slug_label("age > 18")
+    assert ge != gt
+    assert ge.startswith("age_18_") and gt.startswith("age_18_")
+    assert rr.slug_label("age>=18") == ge
+
+
+def test_explicit_symbol_ids_with_duplicate_display_names_are_disambiguated():
+    atoms = [
+        {
+            "condition": {"label": "online", "polarity": "positive"},
+            "action": {"label": "apply", "modality": "may", "symbol_id": "may_apply_online"},
+            "relation": "enables",
+        },
+        {
+            "condition": {"label": "by post", "polarity": "positive"},
+            "action": {"label": "apply", "modality": "may", "symbol_id": "may_apply_by_post"},
+            "relation": "enables",
+        },
+    ]
+    env = _compose(atoms)
+    names = [d["name"].casefold().strip() for d in env["declarations"]]
+    assert len(names) == len(set(names))
+
+    # This is the failure mode the fuzzer exposed: the composed envelope must
+    # survive the same name-uniqueness check used by validate_module.
+    from app.llm.schemas import PolicyUnitEnvelope
+    from app.dsl.ast import PolicyModule
+    from app.dsl.typecheck import validate_module
+    unit = PolicyUnitEnvelope(**env)
+    module = PolicyModule(module_id="duplicate-display-regression",
+                          declarations=tuple(unit.declarations), rules=tuple(unit.rules))
+    validate_module(module)
+
+
+def test_explicit_action_identity_links_different_symbol_stems_without_fuzzy_guessing():
+    atoms = [
+        {
+            "condition": {"label": "direct channel", "polarity": "positive"},
+            "action": {
+                "label": "apply directly", "modality": "must_not",
+                "symbol_id": "must_not_apply_directly", "action_id": "apply",
+            },
+            "relation": "enables",
+        },
+        {
+            "condition": {"label": "eligible", "polarity": "positive"},
+            "action": {
+                "label": "apply", "modality": "may",
+                "symbol_id": "may_apply", "action_id": "apply",
+            },
+            "relation": "enables",
+        },
+    ]
+    env = _compose(atoms)
+    by_id = {d["symbol_id"]: d for d in env["declarations"] if d["kind"] == "symbol"}
+    assert by_id["must_not_apply_directly"]["action_id"] == "apply"
+    assert by_id["may_apply"]["action_id"] == "apply"
+    assert by_id["must_apply"]["action_id"] == "apply"
+
+    from app.llm.schemas import PolicyUnitEnvelope
+    from app.dsl.ast import Expr, PolicyModule, Rule
+    from app.dsl.deontic import build_deontic_axiom_rules
+    unit = PolicyUnitEnvelope(**env)
+    module = PolicyModule(module_id="semantic-action-id-regression",
+                          declarations=tuple(unit.declarations), rules=tuple(unit.rules))
+    axioms = build_deontic_axiom_rules(module, rule_cls=Rule, expr_cls=Expr)
+    assert any(
+        ax.assertion.op.value == "implies"
+        and ax.assertion.antecedent.symbol_id == "must_not_apply_directly"
+        and ax.assertion.consequent.op.value == "not"
+        and ax.assertion.consequent.arg.symbol_id == "may_apply"
+        for ax in axioms
+    )
+
+
+def test_tree_composer_closure_is_end_to_end_and_carries_action_metadata():
+    from app.policy_builder.discourse import process_text, trees_to_llm_jobs
+
+    text = "No philosopher will live forever."
+    trees = process_text(text)
+    jobs = trees_to_llm_jobs(trees)
+    answers = {
+        "s0_0": {
+            "kind": "mixed",
+            "condition": {"label": "is a philosopher", "polarity": "positive", "symbol_id": None, "group": None},
+            "action": {"label": "will live forever", "modality": "must_not", "symbol_id": None, "group": None},
+            "relation": "prohibits", "declarations": [], "expr": None, "unsupported": None,
+        },
+    }
+    env = rr.compose_envelope_from_trees(
+        trees=trees, answers=answers, jobs=jobs,
+        proposal_id="p-tree-close", document_id="d", span_id="s",
+    )
+    by = {d["symbol_id"]: d for d in env["declarations"] if d["kind"] == "symbol"}
+    for sid, modality in (
+        ("may_will_live_forever", "may"),
+        ("must_will_live_forever", "must"),
+        ("must_not_will_live_forever", "must_not"),
+    ):
+        assert sid in by
+        assert (by[sid].get("action_id"), by[sid].get("modality")) == ("will_live_forever", modality)
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
@@ -246,3 +356,4 @@ if __name__ == "__main__":
         else:
             print("ok  ", t.__name__)
     print(f"{len(tests) - skipped} passed, {skipped} skipped")
+

@@ -48,15 +48,29 @@ from app.dsl.deontic import (
 # ---------------------------------------------------------------------------
 
 
+# Punctuation that changes typography but not action identity.  Strip it before
+# deciding whether information was lost by ASCII slugging.  In particular,
+# straight/curly quotes, sentence punctuation, brackets and hyphen variants
+# must not split may_X from must_not_X.  Operators/currency/%/&/slashes and
+# non-ASCII letters remain meaning-bearing and therefore trigger the hash.
+_ORTHOGRAPHIC_APOSTROPHES = str.maketrans("", "", "'‘’")
+_ORTHOGRAPHIC_SEPARATORS = str.maketrans({
+    ch: " " for ch in '.,;:!?\"“”()[]{}-‐‑‒–—'
+})
+
+
 def slug_label(label: str) -> str:
-    s = (label or "").lower().strip()
-    original = s
-    s = s.replace("\u2018", "").replace("\u2019", "")
-    s = re.sub(r"[^a-z0-9]+", "_", s)
-    slug = s.strip("_")
-    if re.search(r"[^a-z0-9_\s]", original):
+    original = (label or "").lower().strip()
+    # Apostrophes join a word (tenant's -> tenants); other orthographic
+    # punctuation is a token boundary (file-the-return -> file the return).
+    folded = original.translate(_ORTHOGRAPHIC_APOSTROPHES).translate(_ORTHOGRAPHIC_SEPARATORS)
+    slug = re.sub(r"[^a-z0-9]+", "_", folded).strip("_")
+    if re.search(r"[^a-z0-9_\s]", folded):
         import hashlib
-        slug += "_" + hashlib.sha256(original.encode()).hexdigest()[:16]
+        # Whitespace around an operator is orthographic too: ``age>=18`` and
+        # ``age >= 18`` denote the same source label for identity purposes.
+        hash_source = re.sub(r"\s+", "", folded)
+        slug += "_" + hashlib.sha256(hash_source.encode()).hexdigest()[:16]
     return slug
 
 
@@ -481,6 +495,47 @@ def bool_symbol_decl(
     }
 
 
+def _declaration_identifier(decl: dict) -> str:
+    for key in ("symbol_id", "group_id", "enum_id", "alias_id"):
+        value = decl.get(key)
+        if value:
+            return str(value)
+    return "declaration"
+
+
+def ensure_unique_declaration_names(declarations: list[dict]) -> list[dict]:
+    """Return declarations with validator-safe, case-insensitively unique names.
+
+    Explicit/custom symbol ids are allowed to distinguish two declarations
+    whose human-facing labels happen to be identical.  ``validate_module``
+    nevertheless requires names to be globally unique, so preserve both
+    semantic ids and disambiguate only the display name.
+    """
+    seen: set[str] = set()
+    out: list[dict] = []
+    for raw in declarations:
+        if not isinstance(raw, dict):
+            out.append(raw)
+            continue
+        decl = raw
+        base = str(decl.get("name") or "").strip()
+        key = base.casefold()
+        if base and key in seen:
+            ident = _declaration_identifier(decl)
+            candidate = f"{base} [{ident}]"
+            n = 2
+            while candidate.casefold() in seen:
+                candidate = f"{base} [{ident} #{n}]"
+                n += 1
+            decl = dict(decl)
+            decl["name"] = candidate
+            key = candidate.casefold()
+        if key:
+            seen.add(key)
+        out.append(decl)
+    return out
+
+
 def close_action_modalities(
     declarations: list[dict],
     *,
@@ -504,15 +559,16 @@ def close_action_modalities(
     * a policy silent about X yields abstain, never a manufactured yes.
 
     Closure adds declarations only -- never rules, guards or facts -- so it
-    cannot change what any existing rule entails.  A sibling whose id or
-    display name is already taken is skipped (nothing is overwritten), and a
-    sibling whose prefixed id would parse back to a different action (stem
+    cannot change what any existing rule entails.  A sibling whose id is
+    already taken is skipped (nothing is overwritten); a colliding display
+    name is deterministically disambiguated. A sibling whose prefixed id
+    would parse back to a different action (stem
     ``not_x`` under ``must_`` reads as ``must_not_x``) is skipped as well.
 
-    ``action_ids`` restricts closure to those symbol ids (used by the
-    discourse-tree composer, whose declarations carry no explicit action
-    metadata); when omitted, a declaration counts as an action iff it carries
-    explicit ``action_id`` and ``modality``.
+    ``action_ids`` restricts closure to those symbol ids (kept for legacy
+    callers). Both composers now attach explicit ``action_id`` / ``modality``
+    metadata; when ``action_ids`` is omitted, only declarations carrying that
+    metadata are treated as actions.
     """
     only = set(action_ids) if action_ids is not None else None
     taken_ids: set[str] = set()
@@ -524,7 +580,7 @@ def close_action_modalities(
             if decl.get(key):
                 taken_ids.add(str(decl[key]))
         if decl.get("name"):
-            taken_names.add(str(decl["name"]))
+            taken_names.add(str(decl["name"]).casefold().strip())
 
     # stem -> {"modalities": set, "explicit": bool}, in first-seen order.
     actions: dict[str, dict[str, Any]] = {}
@@ -561,7 +617,7 @@ def close_action_modalities(
             if sid in taken_ids or deontic_split(sid) != (modality, stem):
                 continue
             name = action_display_name(label, modality) or sid
-            if name in taken_names:
+            if name.casefold().strip() in taken_names:
                 name = f"{name} [{sid}]"
             decl = bool_symbol_decl(
                 sid, name=name, description=f"Whether {modality} {label}.", span_id=span_id,
@@ -570,8 +626,8 @@ def close_action_modalities(
                 decl.update(action_id=stem, modality=modality)
             out.append(decl)
             taken_ids.add(sid)
-            taken_names.add(name)
-    return out
+            taken_names.add(name.casefold().strip())
+    return ensure_unique_declaration_names(out)
 
 
 def group_decl(group_id: str, name: str, attributes: list[str], description: str, span_id: str) -> dict:
@@ -1006,6 +1062,7 @@ def compose_envelope_from_trees(
         symbol_id: str | None = None,
         group: dict | None = None,
         relation: str | None = None,
+        action_id: str | None = None,
     ) -> str:
         ensure_group(group)
         label, modality, sid = resolved_action_identity(
@@ -1016,16 +1073,24 @@ def compose_envelope_from_trees(
             canonical_action_id=canonical_action_id,
         )
         action_symbol_ids.add(sid)
-        if (split := deontic_split(sid)) is not None:
-            action_labels[split[1]] = label
+        split = deontic_split(sid)
+        explicit_action_id = slug_label(str(action_id or "")) if action_id else ""
+        semantic_action_id = (explicit_action_id
+                              or (split[1] if split is not None else (slug_label(label) or "action")))
+        action_labels[semantic_action_id] = label
         if sid not in decls_by_id:
-            decls_by_id[sid] = bool_symbol_decl(
+            decl = bool_symbol_decl(
                 sid,
                 name=action_display_name(label, modality) or sid,
                 description=f"Whether the agent may/must: {label.strip()}." if label else sid,
                 span_id=span_id,
                 display=_display_for(sid),
             )
+            # Keep the tree path on the same explicit action-identity contract
+            # as the flat CAR composer.  The compiler can then pair modalities
+            # from metadata instead of relying on a symbol-id prefix fallback.
+            decl.update(action_id=semantic_action_id, modality=modality)
+            decls_by_id[sid] = decl
         return sid
 
     def leaf_answer(t_idx: int, path: str) -> dict[str, Any]:
@@ -1071,6 +1136,7 @@ def compose_envelope_from_trees(
                 act.get("symbol_id"),
                 act.get("group"),
                 ans.get("relation"),
+                act.get("action_id"),
             )
             return ref(sid)
         if cond and not act:
@@ -1086,6 +1152,7 @@ def compose_envelope_from_trees(
                 act.get("symbol_id"),
                 act.get("group"),
                 ans.get("relation"),
+                act.get("action_id"),
             )
             return ref(sid)
         if cond and act:
@@ -1096,6 +1163,7 @@ def compose_envelope_from_trees(
                 act.get("symbol_id"),
                 act.get("group"),
                 ans.get("relation"),
+                act.get("action_id"),
             )
             return ref(sid)
         return None
@@ -1869,8 +1937,11 @@ def compose_envelope_from_atoms(
         declaration = bool_symbol_decl(sid, name=action_display_name(label, modality),
                                       description=f"Whether {modality} {label}.", span_id=span_id,
                                       display=display_name_lookup(sid) if display_name_lookup else None)
-        declaration.update(action_id=deontic_split(sid)[1], modality=modality)
-        action_labels[deontic_split(sid)[1]] = label
+        explicit_action_id = (slug_label(str(action.get("action_id") or ""))
+                              if action.get("action_id") else "")
+        semantic_action_id = explicit_action_id or deontic_split(sid)[1]
+        declaration.update(action_id=semantic_action_id, modality=modality)
+        action_labels[semantic_action_id] = label
         return register(sid, ("action", label.casefold().strip(), modality), declaration,
                         explicit=bool(action.get("symbol_id")) or canonical_action_id is not default_action_id)
 

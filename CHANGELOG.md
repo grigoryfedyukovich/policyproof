@@ -22,6 +22,13 @@ encoding could manufacture a "yes" that `may_X` would not give.
 - Tests: `tests/test_permission_encoding.py` (new), end-to-end Z3 cases appended to
   `tests/test_paper_conformance.py`; tests that used "symbol not declared" as a proxy for
   "not asserted" now check the rules.
+- Follow-up hardening: tree composition now carries explicit `action_id`/`modality`
+  metadata end to end; punctuation-only label differences no longer split action identity,
+  while meaning-bearing flattened characters remain hash-distinguished. Explicit semantic
+  `action_id` metadata can link different symbol stems without fuzzy solver guesses.
+- Duplicate declaration display names from explicit/custom symbol ids are disambiguated
+  before validation. Cross-span rediscovery of the same closure-generated symbol merges
+  provenance instead of raising a false `DECLARATION_ID_CONFLICT`.
 
 ## Paper-conformance corrections
 
