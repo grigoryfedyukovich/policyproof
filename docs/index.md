@@ -10,6 +10,7 @@
 ## Specifications
 
 - [Rule encoding semantics](rule_encoding_semantics.md) — formal `Expr`/`Rule` → Z3 compilation, decision procedure, suspect-rule and guard-discharge definitions
+- [Appendix A CAR schema replacement](appendix_a_car_schema.md) — drop-in paper schema text matching the executable `AtomListEnvelope` contract
 - [Refine mode](refine_mode.md) — `--refine-bundle` / `--apply-refine` state machine for rules, scenario, and question refinement
 
 ## Research context

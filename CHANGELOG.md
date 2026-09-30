@@ -1,3 +1,8 @@
+## Unreleased
+
+- Hardened the structured-CAR prompt/schema boundary: frontier formalization packs now embed the exact JSON Schema generated from the live `AtomListEnvelope`; empty `and`/`or` condition expressions are rejected in favor of explicit Boolean constants; `implies` is explicitly restricted to implication internal to a condition; whole-policy output wording consistently requires one `{"atoms":[...]}` envelope; and the prompt includes a synthetic nested-condition/exception example.
+- Made unsupported retention observable and explicit in answer validity: CAR extraction reports its unsupported-atom rate, policy unsupported fragments are a conservative verdict-completeness gate, and query-overlapping unsupported text receives a specific diagnostic rather than remaining only a passive module annotation. Added an Appendix-A replacement schema note under `docs/appendix_a_car_schema.md` because the paper source is not stored in this repository.
+
 ## Permission questions ask `may_X`
 
 Fixed: "can I X?" was compiled as `¬must_not_X`, and `apply_permission_ban_encoding`

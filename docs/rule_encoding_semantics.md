@@ -4,9 +4,10 @@ Formal specification of the compilation from the closed DSL AST
 (`app.dsl.ast`) to Z3 terms and constraints (`app.compiler.z3_compiler`),
 the independent evaluator over the same AST (`app.compiler.evaluator`),
 and the decision procedure built on both (`app.verifier.verification`).
-See [paper_conformance_audit.md](paper_conformance_audit.md) for the current CAR contract,
-assurance boundary, and optional diagnostics. The legacy heuristic discussion below
-is historical motivation, not an additional decision rule.
+See [appendix_a_car_schema.md](appendix_a_car_schema.md) for the current CAR extraction
+schema and [../bench/BENCH_SPEC.md](../bench/BENCH_SPEC.md) for the benchmark assurance
+boundary and optional diagnostics. The legacy heuristic discussion below is historical
+motivation, not an additional decision rule.
 
 Scope boundary: this document covers ⟦·⟧ (the Expr → Z3 semantic
 function), the independent evaluator, and the decision procedure built on
@@ -17,6 +18,51 @@ before compilation and emits ordinary `Rule` objects. Composer provenance
 rule arose, but that metadata is excluded from semantic hashing and from SMT
 compilation. The compiler therefore has no notion of "necessity" or
 "sufficiency" and applies the identical ⟦·⟧ to every `implies` node.
+
+## 0. Natural-language CAR extraction contract
+
+The active structured formalization schema is defined by `app.llm.schemas`, not by
+a hand-maintained prompt sketch. Whole-policy extraction returns one
+`AtomListEnvelope` with `atoms: list[AtomEnvelope]`. Each `AtomEnvelope` may carry:
+
+- `condition: AtomCondition | null`, where an atomic condition has
+  `label`/`polarity` and optional `group`, while a compound condition uses a typed
+  `ConditionExpression` tree;
+- `action: AtomAction | null`, with `label`, explicit `modality` (`may`, `must`,
+  `must_not`) and optional `group`;
+- `relation`, plus optional `guard` and `exceptions`; and
+- `unsupported={text,reason}` for retained source content that is not safely
+  representable. Unsupported records are diagnostics and are never compiled as rules.
+
+`ConditionExpression` supports `fact`, `bool`, `not`, `and`, `or`, and `implies`.
+`and`/`or` must be non-empty; constants use explicit `bool` nodes. `implies` is
+reserved for implication *inside a condition stated by the source*. The outer
+condition-to-action relationship is represented only by the CAR `relation` field,
+so a model must not duplicate it inside `condition.expression`.
+
+`guard` scopes the whole relation; every member of `exceptions` disables that rule
+when true. `AtomGroup={role_label,attribute_label}` records an unfixed quantified
+role on an atomic condition/action; it does not replace the condition/action label.
+The live provider receives this exact Pydantic schema as its structured response
+schema. Frontier/offline `formalize_car.prompt.txt` packs embed the exact JSON Schema
+generated from the same `AtomListEnvelope`, preventing the prompt and validator from
+drifting independently.
+
+### 0.1 Unsupported retention and verdicts
+
+Unsupported policy text has no SMT denotation and therefore cannot alter the primary
+model-relative `Finding`. The benchmark answer layer treats any retained policy-level
+unsupported fragment as an incomplete formalization and downgrades an otherwise
+committed PASS/FAIL to DEFERRED. It also reports the CAR unsupported-atom rate and
+marks unsupported fragments whose content tokens overlap the question/conclusion
+action. The overlap is a diagnostic relevance signal only: absence of lexical overlap
+is not evidence that an unsupported prerequisite is irrelevant, so it does not relax
+the conservative verdict gate.
+
+Scenario/question unsupported fragments and blocking translation ambiguities remain
+separate completeness gates. Thus retaining uncertainty is operationally safer than
+silently dropping it, while the reported rate makes the associated coverage cost
+visible.
 
 ## 1. Expr grammar
 

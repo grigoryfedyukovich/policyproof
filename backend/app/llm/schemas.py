@@ -48,6 +48,8 @@ class ConditionExpression(BaseModel):
             raise ValueError("bool requires bool_value")
         if self.op == "not" and self.arg is None:
             raise ValueError("not requires arg")
+        if self.op in ("and", "or") and not self.args:
+            raise ValueError(f"{self.op} requires at least one arg; use an explicit bool node for constants")
         if self.op == "implies" and (self.antecedent is None or self.consequent is None):
             raise ValueError("implies requires both operands")
         return self

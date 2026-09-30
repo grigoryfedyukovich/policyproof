@@ -1487,3 +1487,58 @@ def test_correct_commit_conclusion_shapes_are_unaffected_by_the_dev_85_guard(arc
         bare = {"op": "ref", "symbol_id": sid}
         assert arc._negated_positive_modality_ref(bare) is None
         assert arc._bare_negative_modality_ref(bare) is None
+
+
+def test_policy_unsupported_is_explicit_conservative_gate(arc) -> None:
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+        policy_unsupported=True,
+        policy_unsupported_query_overlap=False,
+    )
+    assert force_abstain is True
+    assert reasons == ["unsupported policy fragment (conservative gate)"]
+
+
+def test_query_overlapping_policy_unsupported_has_specific_reason(arc) -> None:
+    force_abstain, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+        policy_unsupported=True,
+        policy_unsupported_query_overlap=True,
+    )
+    assert force_abstain is True
+    assert reasons == ["unsupported policy fragment overlaps queried action"]
+
+
+def test_unsupported_fragment_overlap_uses_question_and_conclusion_action_tokens(arc) -> None:
+    fragments = [
+        {"text": "Adoptive parents may take bereavement leave only after placement.", "reason": "unparsed"},
+        {"text": "The employer may request bank details for payroll.", "reason": "unparsed"},
+    ]
+    conclusion = {"op": "ref", "symbol_id": "may_take_bereavement_leave"}
+    matches = arc.unsupported_fragments_overlapping_query(
+        fragments,
+        "Are adoptive parents entitled to bereavement leave?",
+        conclusion,
+        name_map={"may_take_bereavement_leave": "may take bereavement leave"},
+    )
+    assert matches == [fragments[0]["text"]]

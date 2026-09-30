@@ -291,6 +291,8 @@ measured without that leakage; learning is explicit and opt-in.
 
 Every LLM call records elapsed wall-clock time in the run trace. Calls over the configured slow-call threshold are marked for inspection. The harness also records aggregate LLM call count, total LLM time, and slowest-call time in the run manifest.
 
+For structured CAR runs, the manifest additionally records the CAR prompt SHA-256, the generated `AtomListEnvelope` schema SHA-256, total extracted CAR atoms, unsupported CAR atom count/rate, retained policy unsupported-fragment count, and query-overlapping unsupported-fragment count. The model identifier is stored separately. When comparing prompt variants, hold the model fixed and compare these fingerprints explicitly; directory names such as `gpt6`/`gpt7` are not evidence that only the prompt changed.
+
 Early `DEFERRED` exits are logged to `experiments/runs.jsonl` before the process exits, so abstentions are not silently omitted from experiment accounting. Pre-verification abstentions do not require a policy hash or HTML report because no validated `PolicyModule` may exist yet.
 
 

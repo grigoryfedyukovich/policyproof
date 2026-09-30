@@ -58,3 +58,21 @@ def test_car_list_prompt_still_offers_compound_label_alternative() -> None:
     assert "expression" in CAR_LIST_PROMPT
     assert "and" in CAR_LIST_PROMPT and "or" in CAR_LIST_PROMPT
     assert "necessary" in CAR_LIST_PROMPT and "enables" in CAR_LIST_PROMPT
+
+
+def test_car_prompt_forbids_empty_boolean_connectives_and_scopes_implies() -> None:
+    assert "and/or must have at least one argument" in CAR_LIST_PROMPT
+    assert "NEVER use it for the record's outer" in CAR_LIST_PROMPT
+    assert "relation=enables" in CAR_LIST_PROMPT and "relation=necessary" in CAR_LIST_PROMPT
+
+
+def test_car_prompt_has_consistent_envelope_output_and_exception_example() -> None:
+    assert 'AtomListEnvelope JSON object' in CAR_LIST_PROMPT
+    assert 'Return the complete AtomListEnvelope JSON object {"atoms":[...]}' in CAR_LIST_PROMPT
+    assert "museum conservator" in CAR_LIST_PROMPT
+    assert 'exceptions=[{"label":"fire alarm active"' in CAR_LIST_PROMPT
+
+
+def test_car_prompt_calibrates_unsupported_as_last_resort() -> None:
+    assert "NOT a convenience escape hatch" in CAR_LIST_PROMPT
+    assert "merely because it is complex" in CAR_LIST_PROMPT

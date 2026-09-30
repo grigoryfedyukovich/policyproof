@@ -32,103 +32,106 @@ Report unresolved interpretations as blocking ambiguities and unrepresentable te
 Return only the structured response required by the schema."""
 
 # Historical compatibility exports; active prompts use _STRUCTURED_CAR_CONTRACT.
-_CAR_ATOM_DEFINITIONS = """Definitions:
-  condition  - a yes/no fact the policy tests (consent obtained, age >= 18, ...).
-               Always write label in POSITIVE form; put negation in polarity.
-               e.g. clause "you cannot get consent" ->
-                 {"label": "consent obtained", "polarity": "negative"}
-  action     - the governed permission / obligation / decision / status outcome.
-               e.g. "renewing the business license" ->
-                 {"label": "renew business license", "modality": "may"}
-               Label MUST be positive wording (no leading "not" / "no").
-               Put prohibition in modality=must_not, never in the label.
-               e.g. "you will not be paid" ->
-                 {"label": "be paid", "modality": "must_not"}
-               e.g. "you can claim expenses" ->
-                 {"label": "claim expenses", "modality": "may"}
-               e.g. "you will be given equipment" ->
-                 {"label": "receive equipment", "modality": "must"}
-  group      - ONLY set when the condition/action is about an UNFIXED NUMBER of
-               people by role ("everyone who has parental responsibility", "all
-               directors", "any joint tenant"), not a single fixed party ("the
-               applicant", "the landlord" stay plain, no group). The label you
-               give still describes the AGGREGATE fact; group is extra structure
-               attached to it, not a replacement. Set it on whichever side
-               (condition or action) the quantified role appears.
-  relation   - "necessary" = X is required for Y but may not be enough on its
-               own (need X before Y, Y only if X). Does NOT license the
-               converse "X is sufficient for Y" - there may be other unstated
-               requirements besides X.
-               "enables" = X is being treated as sufficient for Y (if X then Y,
-               Y provided that X, Y as long as X, Y because X).
-               Do not use "necessary" for a plain if-clause - that overclaims;
-               do not use "enables" for a "need...before"/"only if" clause -
-               that underclaims what's actually required.
-  procedure  - forms, URLs, filing steps: kind=procedure, set unsupported."""
+_CAR_ATOM_DEFINITIONS = """Definitions and normative force:
+- condition: a yes/no fact tested by the policy. Prefer a stable positive fact
+  label and express negation with polarity or an expression not node.
+  For example, "approval has not been obtained" becomes
+  {"label":"approval obtained","polarity":"negative"}.
+  Preserve the actual predicate: inability to obtain approval is not always
+  identical to approval not yet having been obtained.
+- action: the governed act, decision or status outcome. Use concise verb
+  wording and an explicit modality: may for permission, must for obligation,
+  must_not for prohibition. For example, "may submit a request" becomes
+  {"label":"submit request","modality":"may"}; "must not disclose records"
+  becomes {"label":"disclose records","modality":"must_not"}.
+- Preserve scope of negation. Permission to decline X is not absence of an
+  obligation to do X. "Not required to X" is not a prohibition of X or an
+  automatic permission to refuse X. Never choose a different modality merely
+  to fit the schema; retain unsupported if the intended claim cannot be encoded.
+- Negation inside an action and its modality are independent. Prefer positive
+  wording for the action governed by a genuine prohibition, but do not rewrite
+  permission to refrain into prohibition of the underlying action.
+- Do not automatically interpret factual predictions ("will receive a parcel")
+  as obligations, or negative factual statements as prohibitions. Determine
+  normative force from context; uncertain force is unsupported.
+- relation necessary: the condition is required for the modal outcome, but
+  need not be sufficient. "Y only if X" means Y implies X, not X implies Y.
+- relation enables: the condition is sufficient for the modal outcome.
+  "If X, Y" means X implies Y; do not add the converse. Interpret "before",
+  "provided that" and similar phrases in context rather than by keyword alone.
+Stable labels and groups:
+- Use short, grammatical, self-contained English labels (typically 2-7 words).
+  Keep extra words when needed to preserve actor, object, timing or meaning.
+  Do not invent jargon, snake_case identifiers or malformed sentence fragments.
+- Reuse known_labels EXACTLY for the same fact, action or role. Within this
+  extraction, choose one wording for true synonyms and reuse it everywhere.
+  Keep different acts, actors, recipients, durations and thresholds distinct.
+- Relate eligibility and the corresponding permission consistently when the
+  source identifies the same outcome. Do not collapse eligibility to apply,
+  permission to apply and approval of an application into one action.
+- Set group ONLY for an unfixed number of people described by a role, such as
+  "all committee members"; not a single fixed party such as "the applicant".
+  Attach it to the condition or action where the quantified role occurs.
+- Group metadata has role_label and attribute_label. The condition/action label
+  still describes the aggregate fact; metadata does not replace that label.
+  For an atomic condition "all committee members consent", use that aggregate
+  label and group={"role_label":"committee members","attribute_label":"consent"}.
+  Do not invent individual members, cardinalities or quantifier bridges. If the
+  supported representation cannot preserve a relevant quantified distinction,
+  retain the unit as unsupported rather than silently weakening it.
 
-_CAR_ATOM_HARD_CONSTRAINTS = """Hard constraints:
-  - Complete policy units only: every atom must be a full, source-grounded
-    normative unit (a complete condition, action, or condition→action pair
-    that the policy actually states). NEVER emit truncated sentence
-    fragments, mid-phrase cutoffs, or incomplete labels (bad examples:
-    "take rule", "have happened on or after 6 April", "take your leave and
-    pay and how", "applicant child dies before they turn 18,"). If a clause
-    is partial or purely narrative, skip it or mark kind=procedure with
-    unsupported — do not invent a broken atom from a fragment.
-  - Labels are SHORT (2-7 words), stable English, not snake_case ids. A
-    condition label MAY be longer only when it must encode a Boolean
-    combination that belongs in one atom (see Boolean combinations below).
-    Labels must be grammatical and self-contained so a reader can understand
-    the fact without the surrounding sentence.
-  - Action labels are always POSITIVE phrasing; use modality must_not for
-    prohibitions / "will not be X" / "are not paid". Never put "not" in label.
-  - CRITICAL label reuse: if known_labels already lists a prior label for the
-    same fact, action, role, or permission, you MUST reuse that exact wording.
-    Do not invent a synonym (e.g. do not emit both "take Parental Bereavement
-    Leave" and "take Parental Bereavement time off work" for the same
-    permission). Eligibility and the corresponding leave/pay permission must
-    share consistent action wording so they can be related downstream.
-  - Boolean combinations: when one action is governed by a disjunction or
-    conjunction of conditions in the source text (e.g. "if A or B", "if A and
-    B"), prefer ONE atom whose condition label states the combination
-    ("child dies before 18 or stillbirth after 24 weeks") with relation
-    enables/necessary as appropriate.
-    Alternatively, you may emit multiple atoms that share the EXACT same
-    action label, but ONLY in the two combinations where splitting into
-    separate atoms preserves the source's logic:
-      * OR combined with relation enables/obligation ("A or B" each grant
-        the same permission) — each atom independently sufficient is
-        correct disjunction semantics.
-      * AND combined with relation necessary ("A and B" are each required)
-        — each atom independently required is correct conjunction
-        semantics ((C→A) and (C→B) together equal C→(A and B)).
-    Do NOT split into multiple same-action atoms for the other two
-    combinations — doing so silently inverts the source's logic:
-      * AND combined with relation enables/obligation: splitting "A and B
-        together grant X" into a separate "A enables X" atom and a
-        separate "B enables X" atom asserts that EITHER ALONE suffices
-        (X entailed by A∨B), not that BOTH are required (X entailed only
-        by A∧B). This is a real, over-broad-permission bug, not a stylistic
-        choice — use ONE compound-label atom instead.
-      * OR combined with relation necessary: splitting "A or B is required
-        for X" into a separate "A necessary for X" atom and a separate "B
-        necessary for X" atom asserts that BOTH are independently required
-        (X requires A∧B), not that either alone suffices (X requires A∨B).
-        Use ONE compound-label atom instead.
-    Never invent independent near-synonym action labels for the same
-    underlying permission.
-  - Do not invent domain-specific jargon; paraphrase the clause tightly while
-    preserving the full normative meaning of the source.
-  - After drafting, prune repeated placeholders, malformed fragments, and
-    atoms not supported by the source; keep only complete conditional,
-    mandatory, permission, or prohibition atoms.
-  - NEVER emit an action-only must/may/must_not atom unless the source is
-    explicitly unconditional (no if/when/unless/eligibility in scope). If the
-    source is conditional, the condition MUST appear on the same atom.
-    Bare unconditional grants are forbidden — they over-claim and cause
-    false approvals.
-  - No Expr, no declarations, no symbol_id, no implies nodes.
-  - Return only the structured response required by the schema."""
+"""
+
+_CAR_ATOM_HARD_CONSTRAINTS = """Boolean structure:
+- Prefer ONE condition.expression tree for a compound condition. Do not hide
+  conjunction, disjunction or implication inside an opaque fact label.
+  "If registered and trained, a person may enter" has condition
+  {"expression":{"op":"and","args":[{"op":"fact","label":"registered"},
+  {"op":"fact","label":"trained"}]}} and action
+  {"label":"enter","modality":"may"}, relation=enables.
+- Preserve nesting, negation and scope. Keep atomic labels identical whenever
+  they refer to the same fact, including inside different expression trees.
+- Splitting a compound rule into same-action records is permissible ONLY when
+  logically equivalent, with identical modality and all guards/exceptions kept:
+    OR + enables: (A or B) implies Y equals A implies Y AND B implies Y.
+    AND + necessary: Y implies (A and B) equals Y implies A AND Y implies B.
+  Prefer the single tree even in these cases.
+- NEVER split AND + enables into independent grants: A and B together being
+  sufficient does not mean either alone suffices.
+- NEVER split OR + necessary into independent requirements: requiring at least
+  one of A or B does not require both. Use a single or expression.
+- Do not manufacture near-synonym action labels to avoid representing a compound
+  condition. Do not merge separately scoped rules just because labels match.
+- A guard scopes the entire relation; exceptions disable that rule when they
+  hold. An exception to a grant does not by itself create a prohibition, and
+  an exception to an obligation does not by itself create a permission.
+  Encode a separate contrary rule only when the source actually states it.
+- Synthetic nested-tree + exception example (not from the evaluation corpus):
+  "If a museum conservator is trained and assigned, they may enter the storage
+  room unless a fire alarm is active" becomes one record with
+  condition={"expression":{"op":"and","args":[
+    {"op":"fact","label":"conservator trained"},
+    {"op":"fact","label":"conservator assigned"}]}},
+  action={"label":"enter storage room","modality":"may"}, relation="enables",
+  exceptions=[{"label":"fire alarm active","polarity":"positive"}].
+  Do not turn the exception into a must_not action unless the source separately
+  states a prohibition.
+
+
+Hard constraints:
+- Complete source-grounded content only; preserve qualifiers and inherited scope.
+- Never invent a condition, grant, modality, converse or missing group member.
+- Retain unresolved content as unsupported, with source text and a string reason.
+- No raw DSL Expr/Rule, declarations or symbol_id fields; typed condition trees
+  are allowed. Return only the requested JSON object.
+- OR combined with relation enables/obligation can be split equivalently;
+  AND combined with relation necessary can be split equivalently.
+  Here obligation refers to the modality must, not a new relation to emit.
+- AND combined with relation enables and OR combined with relation necessary
+  must remain compound: splitting silently inverts the source's logic.
+  NEVER split AND+enables or OR+necessary: this silently swaps AND for OR
+  (or OR for AND). Preserve the same action, modality and scope in safe splits.
+"""
 
 ANSWER_REVISION_PROMPT = """You revise an answer using only solver-grounded feedback and supplied policy excerpts.
 Do not invent facts, assumptions, exceptions, eligibility conditions, dates, amounts, or policy rules.
@@ -664,37 +667,291 @@ STRUCTURED BOOLEAN CAR (authoritative):
   {"op":"fact","label":"adult"},{"op":"fact","label":"funded"}]}}.
 - Expression operators: fact(label), bool(bool_value), not(arg), and(args),
   or(args), implies(antecedent,consequent). Reuse identical fact labels.
-- Empty and is true; empty or is false. Do not hide AND/OR inside a fact label.
+- and/or must have at least one argument. Do NOT use empty and/or as Boolean
+  constants; use an explicit bool node only when the source genuinely states
+  or structurally requires a constant truth value.
+- implies inside condition.expression is ONLY for an implication that is itself
+  part of the source condition. NEVER use it for the record's outer
+  condition→action relation; encode that exclusively with relation=enables or
+  relation=necessary. Do not hide AND/OR inside a fact label.
 - An explicitly unconditional norm uses condition.expression={"op":"bool",
   "bool_value":true}, action and relation=enables. No absent-condition guessing.
 - A record may have a Boolean guard and an exceptions list, each in the same
   condition format. A rule applies iff guard holds and no exception holds.
 - Unsupported or ambiguous units must have unsupported={text,reason}; no part
-  of such a unit will be asserted. Retain every unsupported unit.
+  of such a unit will be asserted. Retain every unsupported unit. Unsupported is
+  NOT a convenience escape hatch for difficult but representable text: first use
+  the available Boolean tree, guard, exception, group and modality structure. Use
+  unsupported only for a concrete unresolved ambiguity or schema limitation, and
+  state that specific reason.
 """
-ATOM_PROMPT = (
-    "Extract the supplied source unit as structured CAR JSON. Preserve full conditions, "
-    "action identity and normative force. In a split discourse clause, use a condition-only "
-    "record for an antecedent/exception role and an action-only record for a consequent role. "
-    "A self-contained norm needs both sides and an explicit relation. Pure narrative is unsupported.\n"
-    + _STRUCTURED_CAR_CONTRACT
-)
-CAR_LIST_PROMPT = (
-    "Extract the complete supplied policy text as {\"atoms\":[CAR records]}. "
-    "Do not use a scenario, question, answer or desired solver result to construct the policy. "
-    "Preserve each complete normative unit and reuse fact/action labels consistently. "
-    "Use enables for a sufficient condition and necessary for a required condition; "
-    "never add the converse. Preserve all qualifiers, exceptions and Boolean structure.\n"
-    + _STRUCTURED_CAR_CONTRACT
-)
+
+
+def render_car_atom_list_json_schema() -> str:
+    """Exact offline schema card generated from the live Pydantic contract."""
+    import json
+    return (
+        "OUTPUT JSON SCHEMA (generated from the live AtomListEnvelope; authoritative):\n"
+        + json.dumps(AtomListEnvelope.model_json_schema(), ensure_ascii=False, indent=2)
+    )
+
+
+ATOM_PROMPT = """You extract structured POLICY ATOMS from ONE English clause.
+Return one AtomEnvelope JSON object, not an atoms list. INPUT includes clause,
+role, parent_type, parent_connectors, discourse and known_labels. Use those
+fields to resolve scope; do not invent missing text or consult a desired answer.
+A later deterministic pass assembles policy rules from the discourse tree.
+
+Role (honour strictly):
+- antecedent / exception: condition only, kind=condition, relation null.
+  Preserve Boolean structure. Do not copy the parent's consequent into this leaf.
+- consequent / example: action only, kind=action, relation null. This is a
+  discourse leaf, not an unconditional grant; the parent supplies its condition.
+  Resolve modality from supplied context; unsupported if it cannot be determined.
+- general / list_head: these heads are normally skipped by the caller. If one
+  reaches you, do not mint a broad action from a heading or "for example".
+  Return kind=procedure with unsupported explaining the structural-only fragment.
+- scope: distinguish a full category-to-predicate claim from an aggregate role
+  fact. A complete normative claim needs both sides; an aggregate fact needs its
+  role and attribute metadata. Do not discard a category restriction or guess
+  a universal/existential reading. If the representation cannot preserve the
+  source's quantified meaning, retain unsupported.
+- root / list_item / conjunct / disjunct / child / unfamiliar role: judge from
+  the clause and supplied context. A self-contained norm has condition, action
+  and explicit enables/necessary relation. Do not guess from the role name alone.
+- An explicitly unconditional root norm uses bool true and enables. A bare
+  action-only root is not a substitute for such a norm. Do not mistake a
+  detached consequent for an unconditional requirement.
+
+Worked error checks (synthetic examples):
+1. WRONG TYPE: "All certified operators may enter" is certified -> may enter,
+   relation: "enables", not necessary. In ordinary propositional logic,
+   "All men are mortal" is man -> mortal; reversing it claims only men are mortal.
+   That logical illustration does NOT authorize encoding factual mortality as
+   a must/may action. Non-normative content needs its own supported representation
+   or an unsupported record, never an invented modality.
+2. WRONG ROLE: "you satisfy the entry requirements" (role=antecedent) has
+   relation: null and condition only. The surrounding tree supplies the rule;
+   do not assign necessary just because requirements are mentioned.
+3. SCOPE MISSING HALF: "certified operators may enter" under a universal scope
+   must retain the certified-operator restriction AND the permission. Returning
+   just "enter" loses the restriction. Distinguish this from the aggregate fact
+   "all committee members consent", where group metadata describes the role.
+   Never turn a factual predicate such as "have fur" into a must action.
+4. PURPOSE CLAUSE MISREAD AS AN UNCONDITIONAL RULE:
+   "The induction session helps new keepers settle an animal safely during
+   the first fortnight" explains what the session accomplishes, not an obligation.
+   WRONG: inventing must attend induction session. CORRECT: {"kind": "procedure",
+   "unsupported":{"text":"The induction session helps new keepers settle an
+   animal safely during the first fortnight.","reason":"explains what the session
+   accomplishes; states no obligation of its own"}}.
+   An actual attendance mandate elsewhere remains a separate source unit.
+
+Before returning, check role, source coverage, relation direction, normative
+force, scope of negation, exact label reuse and group meaning. Repair partial
+labels from context; retain unsupported when unresolved. Return JSON only.
+""" + "\n\n" + _CAR_ATOM_DEFINITIONS + "\n\n" + _CAR_ATOM_HARD_CONSTRAINTS + _STRUCTURED_CAR_CONTRACT
+CAR_LIST_PROMPT = """
+You extract a LIST of structured POLICY ATOMS covering an ENTIRE policy
+text in one pass. Return one AtomListEnvelope JSON object
+{"atoms":[CAR records]} in the supplied schema.
+Do not use a scenario, question, answer or desired solver result to construct
+the policy. Ground every record in the supplied policy text.
+
+Segmentation and coverage:
+- Segment at complete normative units: sentences, semicolons, numbered or
+  bulleted items, and clear if/when/unless boundaries. Resolve references and
+  inherited scope before splitting. A heading or list introduction may govern
+  several later items; retain its conditions on every affected rule.
+- Each unit must be a full source-supported claim, not a truncated phrase.
+  Keep every distinct condition, qualifier, deadline and exception attached
+  to a permission or obligation. Prefer fewer synonym labels, not fewer guards.
+- Determine whether list items are alternatives or cumulative requirements
+  from the source. Bullet formatting alone does not establish AND or OR.
+- Navigation and purely explanatory boilerplate may be skipped. Do not skip
+  policy-relevant procedural requirements merely because they concern forms
+  or filing. Encode them when representable; otherwise retain their source
+  text and reason as unsupported (kind=procedure for procedural content).
+- Retain ambiguous or unrepresentable policy units with unsupported={text,reason}.
+  Do not drop an unresolved unit to produce an apparently complete policy, but do
+  not mark a unit unsupported merely because it is complex: if the supplied schema
+  can represent it faithfully, encode it. Every unsupported reason must identify
+  the specific ambiguity or missing representational capability.
+
+Definitions and normative force:
+- condition: a yes/no fact tested by the policy. Prefer a stable positive fact
+  label and express negation with polarity or an expression not node.
+  For example, "approval has not been obtained" becomes
+  {"label":"approval obtained","polarity":"negative"}.
+  Preserve the actual predicate: inability to obtain approval is not always
+  identical to approval not yet having been obtained.
+- action: the governed act, decision or status outcome. Use concise verb
+  wording and an explicit modality: may for permission, must for obligation,
+  must_not for prohibition. For example, "may submit a request" becomes
+  {"label":"submit request","modality":"may"}; "must not disclose records"
+  becomes {"label":"disclose records","modality":"must_not"}.
+- Preserve scope of negation. Permission to decline X is not absence of an
+  obligation to do X. "Not required to X" is not a prohibition of X or an
+  automatic permission to refuse X. Never choose a different modality merely
+  to fit the schema; retain unsupported if the intended claim cannot be encoded.
+- Negation inside an action and its modality are independent. Prefer positive
+  wording for the action governed by a genuine prohibition, but do not rewrite
+  permission to refrain into prohibition of the underlying action.
+- Do not automatically interpret factual predictions ("will receive a parcel")
+  as obligations, or negative factual statements as prohibitions. Determine
+  normative force from context; uncertain force is unsupported.
+- relation necessary: the condition is required for the modal outcome, but
+  need not be sufficient. "Y only if X" means Y implies X, not X implies Y.
+- relation enables: the condition is sufficient for the modal outcome.
+  "If X, Y" means X implies Y; do not add the converse. Interpret "before",
+  "provided that" and similar phrases in context rather than by keyword alone.
+- Every complete conditional must put condition, action and its explicit
+  enables/necessary relation in the SAME record. There is no external discourse
+  tree to supply omitted scope in this whole-policy extraction.
+- An explicitly unconditional norm uses a bool true condition and enables.
+  Never infer unconditionality from a detached consequent, heading or list item.
+  A condition-only record does not assert that its fact is true; do not use one
+  as a substitute for an otherwise unrepresentable factual assertion.
+
+Boolean structure:
+- Prefer ONE condition.expression tree for a compound condition. Do not hide
+  conjunction, disjunction or implication inside an opaque fact label.
+  "If registered and trained, a person may enter" has condition
+  {"expression":{"op":"and","args":[{"op":"fact","label":"registered"},
+  {"op":"fact","label":"trained"}]}} and action
+  {"label":"enter","modality":"may"}, relation=enables.
+- Preserve nesting, negation and scope. Keep atomic labels identical whenever
+  they refer to the same fact, including inside different expression trees.
+- Splitting a compound rule into same-action records is permissible ONLY when
+  logically equivalent, with identical modality and all guards/exceptions kept:
+    OR + enables: (A or B) implies Y equals A implies Y AND B implies Y.
+    AND + necessary: Y implies (A and B) equals Y implies A AND Y implies B.
+  Prefer the single tree even in these cases.
+- NEVER split AND + enables into independent grants: A and B together being
+  sufficient does not mean either alone suffices.
+- NEVER split OR + necessary into independent requirements: requiring at least
+  one of A or B does not require both. Use a single or expression.
+- Do not manufacture near-synonym action labels to avoid representing a compound
+  condition. Do not merge separately scoped rules just because labels match.
+- A guard scopes the entire relation; exceptions disable that rule when they
+  hold. An exception to a grant does not by itself create a prohibition, and
+  an exception to an obligation does not by itself create a permission.
+  Encode a separate contrary rule only when the source actually states it.
+- Synthetic nested-tree + exception example (not from the evaluation corpus):
+  "If a museum conservator is trained and assigned, they may enter the storage
+  room unless a fire alarm is active" becomes one record with
+  condition={"expression":{"op":"and","args":[
+    {"op":"fact","label":"conservator trained"},
+    {"op":"fact","label":"conservator assigned"}]}},
+  action={"label":"enter storage room","modality":"may"}, relation="enables",
+  exceptions=[{"label":"fire alarm active","polarity":"positive"}].
+  Do not turn the exception into a must_not action unless the source separately
+  states a prohibition.
+
+Stable labels and groups:
+- Use short, grammatical, self-contained English labels (typically 2-7 words).
+  Keep extra words when needed to preserve actor, object, timing or meaning.
+  Do not invent jargon, snake_case identifiers or malformed sentence fragments.
+- Reuse known_labels EXACTLY for the same fact, action or role. Within this
+  extraction, choose one wording for true synonyms and reuse it everywhere.
+  Keep different acts, actors, recipients, durations and thresholds distinct.
+- Relate eligibility and the corresponding permission consistently when the
+  source identifies the same outcome. Do not collapse eligibility to apply,
+  permission to apply and approval of an application into one action.
+- Set group ONLY for an unfixed number of people described by a role, such as
+  "all committee members"; not a single fixed party such as "the applicant".
+  Attach it to the condition or action where the quantified role occurs.
+- Group metadata has role_label and attribute_label. The condition/action label
+  still describes the aggregate fact; metadata does not replace that label.
+  For an atomic condition "all committee members consent", use that aggregate
+  label and group={"role_label":"committee members","attribute_label":"consent"}.
+  Do not invent individual members, cardinalities or quantifier bridges. If the
+  supported representation cannot preserve a relevant quantified distinction,
+  retain the unit as unsupported rather than silently weakening it.
+
+Output and mandatory second pass:
+1. Check the entire source, including headings, list introductions and later
+   exceptions. Every policy-relevant unit must be encoded or retained as
+   unsupported. Do not stop after the first few rules.
+2. Check each rule's condition, modality, relation direction, Boolean nesting,
+   actor, qualifiers and exceptions against the source. No converse, inferred
+   grant or missing prerequisite may be introduced.
+3. Check every apparent unconditional norm: restore any inherited condition;
+   use explicit bool true only if the source really is unconditional.
+4. Recheck label reuse. Merge genuine synonyms without merging different
+   meanings or deleting distinct guards. Remove duplicate records only when
+   their full meaning and scope match.
+5. Repair incomplete labels from the source. If unresolved, retain unsupported;
+   do not silently prune uncertain claims. Remove invented claims and placeholders.
+6. Return the complete AtomListEnvelope JSON object {"atoms":[...]} only, with
+   no commentary or markdown. Emit no DSL declarations, symbol_id fields or raw
+   Expr/Rule objects. The typed condition.expression nodes described below ARE
+   allowed; implies is allowed only for implication internal to the condition,
+   never for the record's outer condition→action relation.
+""" + _STRUCTURED_CAR_CONTRACT
 
 # Repair must preserve the same semantic contract as initial extraction.
-CAR_LIST_REPAIR_PROMPT = (
-    "Repair the candidate CAR JSON against the original policy text. Retain every "
-    "unresolved unit as unsupported. Never guess a relation or modality, discard "
-    "a condition, or invent a grant to make the candidate validate.\n"
-    + _STRUCTURED_CAR_CONTRACT
-)
+CAR_LIST_REPAIR_PROMPT = """You are a JSON-shape and source-preserving repairer for a CAR atom list.
+INPUT contains original_text, candidate_atoms and validation_error. Return one
+AtomListEnvelope object {"atoms":[...]} with no prose or markdown.
+Retain every unresolved source unit as unsupported. Never guess a relation or modality,
+discard a governing condition, or invent a grant to make the candidate validate.
+
+MISTAKE 1 — flattened condition/action fields:
+WRONG: {"label":"submit request","modality":"may","type":"action"}.
+Nest label/modality under action and label/polarity under condition. For source
+"If registered, you may submit a request", CORRECT:
+{"kind":"mixed","condition":{"label":"registered","polarity":"positive"},
+ "action":{"label":"submit request","modality":"may"},"relation":"enables"}.
+Do not use an action-only repair for a full conditional. Recover its actual
+condition from original_text; if recovery is uncertain retain unsupported.
+
+MISTAKE 2 — null or missing constrained fields:
+condition.polarity accepts positive or negative, never null. Only restore
+positive when the source tests the positive fact; do not erase source negation.
+action.modality MUST explicitly be may, must or must_not. There is no safe
+missing-modality default. Unknown modality means unsupported, not automatic may.
+An absent optional field may be omitted; that does not justify omitting a
+required field or changing meaning. Resolve all nulls against the schema/source.
+
+MISTAKE 3 — wrong unsupported types:
+WRONG: {"unsupported":{"text":"unclear source clause","reason":true}}.
+CORRECT: {"unsupported":{"text":"unclear source clause",
+ "reason":"The clause's normative force cannot be determined"}}.
+Both text and reason must be nonempty strings. Keep the original source text
+and explain the actual unresolved issue; do not pretend a repair succeeded.
+
+MISTAKE 4 — invented content fields:
+action permits label, modality and group, not value, unit, date or form_number.
+WRONG: {"action":{"label":"application cost","value":"50","unit":"USD"}}.
+If source says "You must pay the $50 fee", encode an explicitly unconditional
+norm with bool true condition, action={"label":"pay $50 fee","modality":"must"}
+and relation=enables. If it only states a price, do not invent a duty to pay it.
+Preserve relevant amounts/dates in meaningful labels when faithful; otherwise
+retain unsupported. Never drop a qualification to eliminate an extra field.
+
+Allowed record structure:
+- kind: condition, action, procedure or mixed.
+- condition: null or an atomic label/polarity/group or typed expression.
+- action: null or label/modality/group. group has role_label/attribute_label.
+- relation: enables/necessary for supported complete condition/action pairs.
+- guard: optional condition; exceptions: list of conditions.
+- unsupported: null or text/reason strings; procedure requires unsupported.
+Do not add raw Expr/Rule nodes, symbol_id, declarations or arbitrary fields.
+Use the supplied schema for exact types and the contract below for expressions.
+
+Repair sequence:
+1. Fix envelope nesting and field placement, then field types.
+2. Re-read original_text for each candidate. Preserve conditions, actors,
+   modality, relation direction, guards, exceptions and Boolean nesting.
+3. Restore missing source units. Remove invented claims and exact duplicates,
+   but preserve distinct scopes and unresolved units as unsupported.
+4. Reuse exact labels for the same meaning; do not merge distinct outcomes.
+5. Check full source coverage and validate the complete JSON object before
+   returning. Passing schema validation alone does not establish faithful meaning.
+
+The following extraction guidance also governs the repaired whole-policy list:
+""" + CAR_LIST_PROMPT
 
 
 class PolicyUnitFormalizationService:

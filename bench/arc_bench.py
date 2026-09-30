@@ -285,6 +285,12 @@ _LLM_CALL_TIMINGS: list[float] = []
 # from character length (~4 chars/token). Aggregate printed at end of run.
 _LLM_TOKEN_STATS: list[dict[str, int | bool]] = []
 
+# Per-item structured-CAR extraction quality metrics. Populated by
+# _report_unsupported_atom_rate for car_monolithic/frontier paths and persisted
+# in experiments/runs.jsonl so prompt variants can be compared without scraping
+# terminal output.
+_CAR_EXTRACTION_STATS: dict[str, int | float] = {}
+
 # A single call slower than this gets a visible ⚠ marker next to its
 # elapsed-time field, so an anomaly is scannable without doing arithmetic
 # on timestamps. Not a timeout — purely a display threshold. Chosen well
@@ -1939,6 +1945,15 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _car_contract_metadata() -> dict[str, str]:
+    """Fingerprints that separate prompt/schema changes from model changes."""
+    from app.llm.services import CAR_LIST_PROMPT, render_car_atom_list_json_schema  # noqa: PLC0415
+    return {
+        "car_prompt_sha256": _sha256_text(CAR_LIST_PROMPT),
+        "car_schema_sha256": _sha256_text(render_car_atom_list_json_schema()),
+    }
+
+
 def _combined_live_message(system_prompt: str, user_payload: dict[str, Any]) -> str:
     return f"{system_prompt}\n\nINPUT:\n{json.dumps(user_payload, ensure_ascii=False)}"
 
@@ -2165,7 +2180,7 @@ def emit_formalize_bundle(
     proposal_id: str,
 ) -> Path:
     """Wave 1: write formalize_car pack only. No scenario/question prompts."""
-    from app.llm.services import CAR_LIST_PROMPT  # noqa: PLC0415
+    from app.llm.services import CAR_LIST_PROMPT, render_car_atom_list_json_schema  # noqa: PLC0415
 
     _require_car_monolithic(formalize_mode, "--emit-bundle")
     bundle_dir = Path(bundle_dir)
@@ -2187,7 +2202,7 @@ def emit_formalize_bundle(
     pack = _write_isolated_phase_pack(
         bundle_dir,
         phase="formalize_car",
-        system_prompt=CAR_LIST_PROMPT,
+        system_prompt=CAR_LIST_PROMPT + "\n\n" + render_car_atom_list_json_schema(),
         user_payload=payload,
         previous_prompt_sha256=prev_sha,
     )
@@ -2199,6 +2214,7 @@ def emit_formalize_bundle(
         "document_title": document_title,
         "document_url": document_url,
         "llm_audit": "skipped_on_consume",
+        "car_contract": _car_contract_metadata(),
         "phases": {"formalize_car": pack},
     }
     _save_manifest(bundle_dir, manifest)
@@ -2216,7 +2232,8 @@ def emit_formalize_bundle(
             "- Write **JSON only** into `formalize_car.json` (replace placeholder).\n"
             "- **No markdown fences, no commentary.**\n"
             "- Expected shape: `{\"atoms\": [{\"condition\": ..., \"action\": ..., \"relation\": ...}, ...]}`\n"
-            "- Atoms must be self-contained CAR atoms: condition/action/relation with grounded symbol_ids from policy text.\n"
+            "- The prompt contains the exact live AtomListEnvelope JSON Schema; follow it exactly.\n"
+            "- Atoms must be self-contained CAR atoms: condition/action/relation grounded in policy text. Do not emit symbol_id fields.\n"
             "- A prohibition ('must not', 'may not', 'cannot', 'is not allowed') is an ACTION atom with `modality=must_not` as a first-class sink. Do not drop it as procedure/unsupported and do not rewrite it as NOT may_*. Phase 2b cannot invent a ban symbol Wave 1 never emitted.\n"
             "- Keep `known_labels` as in INPUT (empty), do not invent.\n"
             "- Copy no gold answer, keep policy text as-is.\n\n"
@@ -2263,6 +2280,22 @@ def _parse_formalize_car_payload(raw: Any) -> Any:
         "formalize_car.json could not be parsed as {\"atoms\": [...]} "
         "even after coerce. Re-fill it with a JSON object, no markdown."
     )
+
+
+def _report_unsupported_atom_rate(atom_list: Any) -> tuple[int, int, float]:
+    """Print, persist, and return the CAR extraction unsupported rate."""
+    atoms = list(getattr(atom_list, "atoms", ()) or ())
+    total = len(atoms)
+    unsupported = sum(1 for atom in atoms if getattr(atom, "unsupported", None) is not None)
+    rate = (unsupported / total) if total else 0.0
+    _CAR_EXTRACTION_STATS.clear()
+    _CAR_EXTRACTION_STATS.update({
+        "car_atom_count": total,
+        "car_unsupported_atom_count": unsupported,
+        "car_unsupported_atom_rate": rate,
+    })
+    field("Unsupported CAR atoms", f"{unsupported}/{total} ({rate:.1%})")
+    return unsupported, total, rate
 
 
 def _compose_module_from_atoms(
@@ -2352,6 +2385,7 @@ def advance_frontier_bundle(
 
     raw = _read_json_maybe_fenced(fc_path)
     atom_list = _parse_formalize_car_payload(raw)
+    _report_unsupported_atom_rate(atom_list)
     stored_pid = str(manifest.get("proposal_id") or proposal_id)
     envelope, module = _compose_module_from_atoms(
         atom_list,
@@ -4560,6 +4594,39 @@ def conclusion_relevant_to_question(
     return (len(irrelevant) == 0), irrelevant
 
 
+def unsupported_fragments_overlapping_query(
+    fragments: Any,
+    question_text: str,
+    conclusion_expr: Any,
+    *,
+    name_map: dict[str, str] | None = None,
+) -> list[str]:
+    """Return unsupported policy texts sharing content with the queried action.
+
+    This is a diagnostic relevance signal, not a proof of independence: the
+    benchmark remains conservative and abstains on any retained policy-level
+    unsupported fragment. The overlap exists to make query-adjacent gaps
+    explicit in traces and to measure whether unsupported retention is likely
+    load-bearing for a committed-looking primary finding.
+    """
+    name_map = name_map or {}
+    query_tokens = set(_expand_question_tokens(question_text))
+    for sid in _conclusion_symbol_ids(conclusion_expr):
+        query_tokens.update(_symbol_tokens(sid, name_map.get(sid)))
+    if not query_tokens:
+        return []
+    matches: list[str] = []
+    for fragment in fragments or ():
+        if isinstance(fragment, dict):
+            text_value = fragment.get("text", "")
+        else:
+            text_value = getattr(fragment, "text", "")
+        text_value = str(text_value or "").strip()
+        if text_value and (set(_label_tokens(text_value)) & query_tokens):
+            matches.append(text_value)
+    return matches
+
+
 def infer_outcome_symbols(module: Any) -> list[str]:
     """Compatibility name: every declared Boolean atom is queryable.
 
@@ -6125,6 +6192,7 @@ def _raw_formalize_car_monolithic(
             print("    → recovered via deterministic coerce (see _coerce_atom_list_envelope)")
 
     print(f"    → {len(atom_list.atoms)} atom(s) extracted in one call")
+    _report_unsupported_atom_rate(atom_list)
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
     composed = compose_envelope_from_atoms(
         atoms, proposal_id=proposal_id, document_id=document_id,
@@ -6454,199 +6522,9 @@ def _compare_composition_exprs(composed: dict | None, validated: dict | None) ->
 
 
 def build_atom_prompt() -> str:
-    """Prompt: English clause → Condition / Action / Relation (NOT full Expr rules).
-
-    The LLM only names the *what*. The preprocessor tree already encodes the
-    discourse relation (if / before / unless / …). A later deterministic pass
-    turns Condition + Action + Relation into PolicyUnit rules and symbol_ids,
-    which eliminates synonym loops (got_consent vs has_consent) and nested
-    implies on antecedent leaves.
-    """
-    return "\n".join([
-        "You extract structured POLICY ATOMS from ONE English clause.",
-        "Do NOT write rules, Expr trees, or symbol_id values.",
-        "Do NOT invent implications — the discourse relation is supplied by INPUT.",
-        "",
-        "Return exactly this JSON shape:",
-        "{",
-        '  "kind": "condition" | "action" | "procedure" | "mixed",',
-        '  "condition": null | {',
-        '    "label": "<short English fact, positive form>",',
-        '    "polarity": "positive" | "negative",',
-        '    "group": null | {',
-        '      "role_label": "<e.g. \'people named on the expedition permit\', \'crew leads\'>",',
-        '      "attribute_label": "<short Bool fact per member, e.g. \'has consented\'>"',
-        "    }",
-        "  },",
-        '  "action": null | {',
-        '    "label": "<short English action/outcome>",',
-        '    "modality": "may" | "must" | "must_not",',
-        '    "group": null | { ...same shape as above... }',
-        "  },",
-        '  "relation": null | "necessary" | "enables" | "prohibits"',
-        '            | "alternative" | "exception" | "obligation",',
-        '  "unsupported": null | {"text": "<clause>", "reason": "<why>"}',
-        "}",
-        "",
-        "Definitions:",
-        "  condition — a yes/no fact the policy tests (consent obtained, age ≥ 18, …).",
-        "    Always positive label, negation goes in polarity.",
-        '    "you cannot obtain a sponsor" → {"label": "sponsor obtained", "polarity": "negative"}',
-        "  action — the governed permission/obligation/decision/status outcome.",
-        "    Label is always positive; put prohibition in modality=must_not, never in the label.",
-        '    "you can reclaim travel costs" → {"label": "reclaim travel costs", "modality": "may"}',
-        '    "no stipend is payable to you" → {"label": "receive a stipend", "modality": "must_not"}',
-        '    "you will be issued a kit" → {"label": "receive a kit", "modality": "must"}',
-        "  group — ONLY for an UNFIXED NUMBER of people by role (\"everyone named on",
-        "    the permit\", \"any co-signer\"), not a single fixed party (\"the applicant\"",
-        "    stays plain). label/polarity/modality still describe the AGGREGATE fact",
-        "    (\"everyone named on the permit has signed\"); group is attached",
-        "    structure, not a replacement. Set on whichever side the quantified role appears.",
-        "  relation — ONLY when role=root AND the clause states a full conditional (if X",
-        "    then Y) or a bare universal categorical (All X are Y, Every X is Y, All",
-        "    employees must …). Otherwise null. necessary = X required for Y but maybe not",
-        "    sufficient (need X before Y, Y only if X). enables = X sufficient for Y (if X",
-        "    then Y, Y provided/because X, All X are Y). A bare \"All X are Y\" is enables,",
-        "    not necessary, even though X is loosely \"required\" — necessary needs its own",
-        "    cue (\"X only if Y\", \"need Y before X\"). \"No exceptions to All X are Y\" stays",
-        "    null (the categorical already covers it), not necessary.",
-        "",
-        "  Three mistakes seen in practice, worth contrasting directly:",
-        "",
-        "  (1) WRONG TYPE on an otherwise-correct root atom — same sentence shape,",
-        "    sampling variance flips enables and necessary:",
-        '    "All men are mortal." (role=root)',
-        '    WRONG:   relation: "necessary"   ← composes to NOT man IMPLIES NOT mortal —',
-        "             affirms the converse (i.e. implies only men are mortal), a",
-        "             fallacy the source never states.",
-        '    CORRECT: relation: "enables"      ← man IMPLIES mortal, the actual claim.',
-        "    Cue: a bare All X are Y is sufficiency, not necessity, even though X is",
-        "    loosely \"required\" for Y. Necessity needs its OWN cue in the text.",
-        "",
-        "  (2) WRONG ROLE — filling relation on a non-root atom because the clause still",
-        "    sounds conditional, ignoring what INPUT.role says:",
-        '    "you satisfy the entry requirements" (role=antecedent)',
-        '    WRONG:   relation: "necessary"   ← role is antecedent, not root; not yours',
-        "             to fill here no matter how the clause reads.",
-        "    CORRECT: relation: null           ← the parent already carries the",
-        "             conditional; your job here is kind=condition only.",
-        "",
-        "  (3) SCOPE ATOM MISSING HALF ITS CONTENT — role=scope categorical (see Role →",
-        "    scope (a) below) extracted as only a condition or only an action, silently",
-        "    dropping the entire rule — the single most common of these three:",
-        '    "reptiles have fur." (role=scope, parent_connectors=["No"])',
-        '    WRONG:   {"condition": {"label": "has fur", "polarity": "negative"},',
-        '              "action": null, "relation": null}',
-        '             ← loses "is a reptile" completely; nothing links "has fur" to',
-        "             reptiles at all, so this composes to zero rules.",
-        '    CORRECT: {"condition": {"label": "is a reptile", "polarity": "positive"},',
-        '              "action": {"label": "have fur", "modality": "must"},',
-        '              "relation": "enables"}',
-        '             ← composes to "is a reptile IMPLIES NOT have fur"; the point is',
-        "             that BOTH sides must be present, not the exact polarity placement.",
-        "",
-        "  (4) PURPOSE CLAUSE MISREAD AS AN UNCONDITIONAL RULE — a clause that explains WHY",
-        "    a requirement exists, or what a thing already established elsewhere",
-        "    accomplishes, extracted as if it were itself a fresh, unconditional",
-        "    obligation. A document's actual mandate can sit in one sentence while a",
-        "    later sentence only explains that mandate's purpose (synthetic example,",
-        "    not from any real policy):",
-        '    "The induction session helps new keepers settle an animal safely during',
-        '    the first fortnight." (role=root)',
-        '    WRONG:   {"kind": "action", "condition": null,',
-        '              "action": {"label": "attend induction session", "modality": "must"},',
-        '              "relation": "enables"}',
-        '             ← composes to "TRUE IMPLIES must attend induction session": an',
-        "             obligation true for EVERY reader regardless of any exemption stated",
-        "             elsewhere in the same document, because nothing about THIS sentence",
-        "             was ever conditional to begin with — the antecedent was invented,",
-        "             not read.",
-        '    CORRECT: {"kind": "procedure", "condition": null, "action": null,',
-        '              "relation": null,',
-        '              "unsupported": {"text": "The induction session helps new keepers',
-        '             settle an animal safely during the first fortnight.",',
-        '              "reason": "explains what the session accomplishes; states no',
-        '             obligation of its own"}}',
-        '             ← the real "you must attend an induction session" mandate, if it',
-        "             appears as its own clause elsewhere in the document, still gets its",
-        "             own atom from that clause — this fix is about not ALSO minting a",
-        "             second, spurious, unconditional copy of it from a sentence that",
-        "             was only ever describing the first one.",
-        "    Cue: does the clause itself tell the reader what they must/may/must not do,",
-        "    or does it describe what an already-established requirement is FOR, or",
-        "    ensures, or is designed to do? \"Makes sure\", \"ensures\", \"is designed to\",",
-        "    \"is there so that\" introduce purpose, not obligation.",
-        "",
-        "  procedure — forms, URLs, filing steps, OR a clause that only explains why a",
-        "    rule exists / what it accomplishes rather than stating one itself (see mistake",
-        "    4 above) → kind=procedure, condition/action/relation all null, unsupported set.",
-        "",
-        "Role (from INPUT) — honour strictly; treat an unfamiliar role like \"root\" (judge",
-        "from the clause) rather than guessing condition/action:",
-        "  antecedent / exception → condition only.",
-        "  consequent / example → action only.",
-        "  general → for-example/list heads: emit NOTHING (the example leaf carries the",
-        "    real action — don\'t turn \"make important decisions\" into must_*).",
-        "  scope → the BODY a quantifier ranges over (parent started with all/every/",
-        "    any/no(body) …). Two shapes hide behind this one role — default to (a) unless",
-        "    the clause is clearly a role-group\'s own stated action/status:",
-        "    (a) CATEGORICAL IMPLICATION — quantified target is a plain category (men,",
-        "    reptiles, snakes, …); the clause states what\'s true of every member — really",
-        "    \"if [category] then [predicate]\" with the category itself omitted because",
-        "    the quantifier word already named it (see mistake 3 above for the full",
-        "    worked example). Extract a FULL condition+action PAIR: condition = the",
-        "    category itself, action = the predicate, relation = enables for a bare",
-        "    All/No (negate the condition\'s polarity for \"No\"). NEVER return only one",
-        "    side — confirmed: half these clauses compose to zero rules today from",
-        "    single-side extraction.",
-        "    (b) GROUP-QUANTIFIED FACT — quantified target is a per-scenario role, not a",
-        "    category (\"everyone named on the expedition permit\", \"any co-signer\"), and",
-        "    the clause states something members DO or HOLD, not what membership entails",
-        "    (\"everyone named on the permit has signed\") — single",
-        "    condition/action WITH group set (see Definitions → group), same as before.",
-        "    If unsure which shape applies, prefer (a) — an omitted rule is worse than an",
-        "    unnecessary group attribute.",
-        "  list_item / conjunct / disjunct / child / root → judge from the clause itself,",
-        "    like root; relation only applies to root if self-contained.",
-        "",
-        "Hard constraints:",
-        "  • Complete policy units only: every atom must be a full, source-grounded",
-        "    normative unit. NEVER emit truncated sentence fragments or mid-phrase",
-        "    cutoffs (bad: \"take rule\", \"have happened on or after 6 April\",",
-        "    \"applicant child dies before they turn 18,\"). Skip or mark",
-        "    kind=procedure+unsupported instead of inventing a broken atom.",
-        "  • Labels are SHORT (2–7 words), stable English — NOT snake_case ids. A",
-        "    condition label MAY be longer only when encoding a Boolean combination",
-        "    (disjunction/conjunction) that belongs in one atom. Labels must be",
-        "    grammatical and self-contained.",
-        "  • Action labels always positive; never put \"not\" in a label.",
-        "  • CRITICAL label reuse: reuse INPUT.known_labels wording exactly",
-        "    (conditions/actions/groups). Do NOT invent a synonym for the same",
-        "    fact or permission (e.g. do not emit both \"take Parental Bereavement",
-        "    Leave\" and \"take Parental Bereavement time off work\"). Eligibility",
-        "    and the corresponding leave/pay permission must share consistent",
-        "    action wording so they can be related downstream.",
-        "  • Boolean combinations: when one action is governed by OR/AND of",
-        "    conditions (\"if A or B\", \"if A and B\"), prefer ONE atom whose",
-        "    condition label states the combination. Alternatively, multiple atoms",
-        "    sharing the EXACT same action label are correct ONLY for OR combined",
-        "    with relation enables/obligation, or AND combined with relation",
-        "    necessary (each atom independently sufficient/required matches the",
-        "    connective there). NEVER split AND+enables or OR+necessary into",
-        "    separate same-action atoms — that silently swaps AND for OR (or OR",
-        "    for AND) in the compiled logic; use ONE compound-label atom instead.",
-        "    Never invent independent near-synonym action labels for the same",
-        "    underlying permission.",
-        "  • No domain jargon; paraphrase tightly while keeping full normative meaning.",
-        "  • After drafting, prune repeated placeholders, malformed fragments, and",
-        "    atoms not supported by the source; keep only complete conditional,",
-        "    mandatory, permission, or prohibition atoms.",
-        "  • NEVER emit action-only must/may/must_not unless the source is",
-        "    explicitly unconditional. Conditional source → condition MUST be on",
-        "    the same atom. Bare unconditional grants are forbidden.",
-        "  • No Expr, no declarations, no symbol_id, no implies nodes.",
-        "  • Return ONLY the JSON object.",
-    ])
+    """Use the detailed single-clause CAR prompt shared with the service."""
+    from app.llm.services import ATOM_PROMPT
+    return ATOM_PROMPT
 def build_atom_list_repair_prompt() -> str:
     """Repair against the same closed CAR contract used for extraction."""
     from app.llm.services import CAR_LIST_REPAIR_PROMPT
@@ -8463,6 +8341,8 @@ def _compute_force_abstain(
     has_ambiguity: bool,
     primary_polarity_abstain: bool,
     narrow_permission_abstain: bool,
+    policy_unsupported: bool = False,
+    policy_unsupported_query_overlap: bool = False,
 ) -> tuple[bool, list[str]]:
     """Source-answer validity is independent of a model-relative SAT proof.
 
@@ -8473,6 +8353,10 @@ def _compute_force_abstain(
     reasons: list[str] = []
     if formalization_uncertain:
         reasons.append("formalization diagnostics")
+    if policy_unsupported_query_overlap:
+        reasons.append("unsupported policy fragment overlaps queried action")
+    elif policy_unsupported:
+        reasons.append("unsupported policy fragment (conservative gate)")
     if scenario_unsupported:
         reasons.append("unsupported scenario fragment")
     if question_unsupported:
@@ -10169,6 +10053,8 @@ def _emit_deferred_and_exit(
             "gold": ground_truth,
             "formalize_mode": formalize_mode,
             "model": model_label,
+            **_car_contract_metadata(),
+            **_CAR_EXTRACTION_STATS,
             "abort_reason": reason,
             "report_path": None,
             "trace_dir": None,
@@ -10653,6 +10539,7 @@ def main() -> None:
     # hypothetical multi-item in-process call.
     _LLM_CALL_TIMINGS.clear()
     _LLM_TOKEN_STATS.clear()
+    _CAR_EXTRACTION_STATS.clear()
     _HELD_OUT_LEAK_STRINGS.clear()
     _HELD_OUT_LEAK_STRINGS.extend(
         collect_held_out_leak_strings(item, args.answer_index)
@@ -10898,9 +10785,15 @@ def main() -> None:
     # redundancy noise, not a correctness problem -- treating it as equally
     # disqualifying as an ERROR was inconsistent with how the rest of the
     # codebase already defines the severity split.
-    formalization_uncertain = bool(errors) or bool(getattr(envelope_out, "unsupported_fragments", ())) or any(
+    policy_unsupported_fragments = tuple(getattr(envelope_out, "unsupported_fragments", ()) or ())
+    formalization_uncertain = bool(errors) or any(
         getattr(a, "blocking", True) for a in getattr(envelope_out, "ambiguities", ())
     )
+    if policy_unsupported_fragments:
+        field(
+            "Unsupported policy fragments",
+            f"{len(policy_unsupported_fragments)} (conservative verdict gate)",
+        )
 
     for d in errors:
         err(f"[{d.code}] {d.message}")
@@ -11149,6 +11042,16 @@ def main() -> None:
     field("Question kind", getattr(question_envelope, "question_kind", "?"))
     field("Matched", str(getattr(question_envelope, "matched", True)))
     field("Conclusion", render_expr(conclusion_expr, name_map=name_map))
+
+    policy_unsupported_query_matches = unsupported_fragments_overlapping_query(
+        policy_unsupported_fragments, question_text, conclusion_expr, name_map=name_map
+    )
+    if policy_unsupported_query_matches:
+        warn(
+            "Unsupported policy text overlaps the queried action; any otherwise "
+            "conclusive primary finding will be downgraded to abstain. Matching "
+            "fragment(s): " + " | ".join(policy_unsupported_query_matches[:3])
+        )
 
     # Guard: a forall/exists conclusion referencing a group_id that was never
     # declared in this module (see _undeclared_group_reference).
@@ -11439,6 +11342,8 @@ def main() -> None:
         has_ambiguity=has_ambiguity,
         primary_polarity_abstain=primary_polarity_abstain,
         narrow_permission_abstain=narrow_permission_abstain,
+        policy_unsupported=bool(policy_unsupported_fragments),
+        policy_unsupported_query_overlap=bool(policy_unsupported_query_matches),
     )
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         refine_car_pack = maybe_write_refine_bundle(
@@ -11584,9 +11489,13 @@ def main() -> None:
             extra={
                 "formalize_mode": args.formalize_mode,
                 "model": model_label,
+                **_car_contract_metadata(),
                 "policy_semantic_hash": policy_hash,
                 "llm_call_count": len(_LLM_CALL_TIMINGS),
                 "llm_time_seconds": round(sum(_LLM_CALL_TIMINGS), 3),
+                **_CAR_EXTRACTION_STATS,
+                "policy_unsupported_fragment_count": len(policy_unsupported_fragments),
+                "policy_unsupported_query_overlap_count": len(policy_unsupported_query_matches),
                 **_RUN_LEAK_META,
             },
         )
@@ -11603,6 +11512,7 @@ def main() -> None:
                 "gold": ground_truth,
                 "formalize_mode": args.formalize_mode,
                 "model": model_label,
+                **_car_contract_metadata(),
                 "report_path": str(report_path),
                 "trace_dir": str(artifact_dir),
                 "llm_call_count": len(_LLM_CALL_TIMINGS),
@@ -11612,6 +11522,9 @@ def main() -> None:
                 "llm_completion_tokens": sum(int(s["completion_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
                 "llm_total_tokens": sum(int(s["total_tokens"]) for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else 0,
                 "llm_token_stats_estimated": any(s.get("estimated") for s in _LLM_TOKEN_STATS) if _LLM_TOKEN_STATS else False,
+                **_CAR_EXTRACTION_STATS,
+                "policy_unsupported_fragment_count": len(policy_unsupported_fragments),
+                "policy_unsupported_query_overlap_count": len(policy_unsupported_query_matches),
                 **_RUN_LEAK_META,
             }
         )

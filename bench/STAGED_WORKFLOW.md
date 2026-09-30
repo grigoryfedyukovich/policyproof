@@ -28,7 +28,7 @@ python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \
 
 | Zip | Prompt | Fill |
 |-----|--------|------|
-| `work/dev-0_formalize_car.zip` | policy text + CAR schema | `formalize_car.json` |
+| `work/dev-0_formalize_car.zip` | policy text + CAR prompt + exact JSON Schema generated from live `AtomListEnvelope` | `formalize_car.json` |
 | `work/dev-0_scenario.zip` | scenario + compiled vocabulary | `scenario.json` |
 | `work/dev-0_question.zip` | question + outcome sinks/rules | `question.json` |
 

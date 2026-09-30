@@ -122,6 +122,16 @@ class TestComputeForceAbstain(unittest.TestCase):
         self.assertTrue(force)
         self.assertEqual(reasons, ["formalization diagnostics"])
 
+    def test_policy_unsupported_vetoes_conclusive_and_marks_query_overlap(self):
+        force, reasons = self._call(policy_unsupported=True)
+        self.assertTrue(force)
+        self.assertEqual(reasons, ["unsupported policy fragment (conservative gate)"])
+        force, reasons = self._call(
+            policy_unsupported=True, policy_unsupported_query_overlap=True
+        )
+        self.assertTrue(force)
+        self.assertEqual(reasons, ["unsupported policy fragment overlaps queried action"])
+
     def test_sink_load_bearing_vetoes_conclusive(self):
         force, _ = self._call(sink_load_bearing=True)
         self.assertTrue(force)
@@ -188,7 +198,8 @@ class TestMergeSourceInvariants(unittest.TestCase):
 
     def test_formalization_uncertain_is_errors_only(self):
         self.assertIn("formalization_uncertain = bool(errors)", self.src)
-        self.assertIn('bool(getattr(envelope_out, "unsupported_fragments", ()))', self.src)
+        self.assertIn("policy_unsupported_fragments = tuple", self.src)
+        self.assertIn("policy_unsupported=bool(policy_unsupported_fragments)", self.src)
         self.assertNotIn("formalization_uncertain = bool(errors or warnings)", self.src)
 
     def test_llm_semantic_audit_is_advisory(self):
