@@ -243,26 +243,52 @@ _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
 # above (_withheld_key_path / _FORBIDDEN_GOLD_PAYLOAD_KEYS), which this
 # does not touch at all.
 _DOCUMENT_DERIVED_PAYLOAD_KEYS = frozenset({
+    "outcome_candidates",
     "outcome_candidate_rules",
     "outcome_modal_families",
     "policy_vocabulary",
 })
 
+# Secondary scenario/question calls may resend the output of the immediately
+# preceding isolated translator plus its local schema-validation diagnostics.
+# Those values are derived only from already-permitted scenario/question text
+# and document-derived vocabulary; they have no benchmark-gold input channel.
+# Re-scanning them for literal gold overlap creates false positives when the
+# model echoes a source phrase into an enum member, unsupported fragment, or
+# validation error.  Keep this exemption scoped to audit/repair trace labels;
+# initial scenario/question payloads do not get it.
+_SECONDARY_DERIVED_PAYLOAD_KEYS = frozenset({
+    "candidate_conclusion",
+    "candidate_envelope",
+    "candidate_premise",
+    "existing_question",
+    "existing_scenario",
+    "refine_diagnostics",
+    "refine_targets",
+    "validation_error",
+})
 
-def _blob_for_leak_scan(payload: Any) -> Any:
-    """Copy of `payload` with any _DOCUMENT_DERIVED_PAYLOAD_KEYS-named
-    sub-tree (at any depth) dropped, for building the substring-scan blob
-    in assert_no_benchmark_leak. Never mutates `payload` itself, and the
-    real payload sent to the model is never touched by this -- it only
-    affects what the SCAN sees."""
+
+def _blob_for_leak_scan(payload: Any, *, trace_label: str = "") -> Any:
+    """Return the payload view used only for held-out-value substring scans.
+
+    Deterministic Phase-1/source-derived fields are always omitted.  On
+    scenario/question semantic-audit and repair hops, prior-model/validator
+    artifacts are omitted as well.  Withheld-key checks still inspect the full
+    original payload before this function is called.
+    """
+    label = (trace_label or "").lower()
+    omitted = set(_DOCUMENT_DERIVED_PAYLOAD_KEYS)
+    if "repair" in label or "semantic_audit" in label or label.startswith("refine_"):
+        omitted.update(_SECONDARY_DERIVED_PAYLOAD_KEYS)
     if isinstance(payload, dict):
         return {
-            k: _blob_for_leak_scan(v)
+            k: _blob_for_leak_scan(v, trace_label=trace_label)
             for k, v in payload.items()
-            if str(k).lower() not in _DOCUMENT_DERIVED_PAYLOAD_KEYS
+            if str(k).lower() not in omitted
         }
     if isinstance(payload, list):
-        return [_blob_for_leak_scan(v) for v in payload]
+        return [_blob_for_leak_scan(v, trace_label=trace_label) for v in payload]
     return payload
 
 # Per-run isolation context. Set at the start of main() so _raw_call can
@@ -1052,8 +1078,11 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         ]
     return chr(10).join([
         "You compile QUESTION into the proposition it asks about.",
-        "Choose the asked outcome from INPUT outcome_candidates (plus declared groups when applicable).",
+        "Choose ONE asked proposition from INPUT outcome_candidates (plus declared groups when applicable).",
         "outcome_candidates contains only source-backed rule outputs; do not search unrelated condition facts.",
+        "For ordinary yes/no questions, never combine distinct outcome sinks with top-level OR or AND.",
+        "If the wording genuinely appears to ask an explicit disjunction/conjunction of different outcomes,",
+        "set matched=false and retain that ambiguity for question-local refinement instead of weakening or strengthening the query.",
         "For a modal action, INPUT outcome_modal_families gives the declared query symbol for",
         "permission / obligation / prohibition of that SAME action. It does not add a policy rule.",
         "Match meaning, actor, governed action/status, and speech act — not token overlap.",
@@ -1440,7 +1469,7 @@ def assert_no_benchmark_leak(
     label = (trace_label or "").lower()
     if "scenario" not in label and "question" not in label:
         return
-    blob = json.dumps(_blob_for_leak_scan(payload), ensure_ascii=False).lower()
+    blob = json.dumps(_blob_for_leak_scan(payload, trace_label=trace_label), ensure_ascii=False).lower()
     strings = leak_strings if leak_strings is not None else _HELD_OUT_LEAK_STRINGS
     for raw in strings:
         text = (raw or "").strip()
@@ -3565,11 +3594,12 @@ def _compile_conclusion_atoms(
     question_text: str = "",
 ) -> tuple[dict[str, Any], bool, list[str]]:
     """Deterministically compile a flat selection of outcome_candidates into
-    a conclusion Expr, mirroring build_question_prompt's own STAGE 3 rule:
-    none selected -> matched=false + bool false (abstain sentinel, same as
-    today — the harness never runs a real entailment check against it);
-    one -> ref or not(ref); several -> or(args) of those literals
-    (alternative paths to the same asked-about outcome).
+    a conclusion Expr. Initial question translation must resolve ONE queried
+    proposition: none selected -> matched=false + bool false (abstain sentinel);
+    one -> ref or not(ref); several distinct selections -> matched=false + bool
+    false so a question-local refinement can resolve the ambiguity. Combining
+    distinct sinks with OR would answer a weaker question than any one selected
+    sink and can create false VALID/"yes" results.
 
     Polarity: a dict item with polarity="negative" compiles to not(ref(id)).
     A bare string stays a positive ref, so historical fills keep working.
@@ -3672,7 +3702,19 @@ def _compile_conclusion_atoms(
         return {"op": "bool", "bool_value": False}, False, dropped
     if len(literals) == 1:
         return literals[0], True, dropped
-    return {"op": "or", "args": literals}, True, dropped
+    # Multiple distinct outcome propositions are not interchangeable paths to
+    # one proposition.  OR-ing them weakens the query (proving Y would answer
+    # a question about X); AND-ing them would strengthen it.  Preserve the
+    # initial artifact as ambiguous and let refine_question resolve the target.
+    selected_ids = ", ".join(sorted({s for s, _p in seen}))
+    return (
+        {"op": "bool", "bool_value": False},
+        False,
+        dropped + [
+            f"(selection){_CONCLUSION_REJECT_MARK}multiple distinct outcome candidates "
+            f"selected ({selected_ids}); resolve one queried proposition in question refinement"
+        ],
+    )
 
 
 # Top-level fields allowed on the flat CAR-atom Phase-2 envelopes.
@@ -3755,8 +3797,9 @@ def build_question_atom_prompt() -> str:
     the premise side matches against). No Expr authoring — see the module
     comment above _resolve_atom_symbol_id. Same STAGE 1-3 reasoning as
     build_question_prompt, stopping before that prompt's Expr-assembly step;
-    _compile_conclusion_atoms builds the ref / not(ref) / or(args) /
-    bool-false shape deterministically instead; it rejects (abstains on) a
+    _compile_conclusion_atoms builds a single ref / not(ref), or the
+    bool-false abstention sentinel when none/multiple distinct sinks are selected;
+    it rejects (abstains on) a
     ban literal chosen for a permission question rather than rewriting it.
     Includes the same synthetic camping MATCH as build_question_prompt so
     the atom shortcut does not silently drop that calibration (the shortcut
@@ -3780,6 +3823,8 @@ def build_question_atom_prompt() -> str:
         "If no declared candidate is about that action or status, select none",
         "and record the question as unsupported.",
         "When uncertain whether sink ≡ question claim, select none.",
+        "Select AT MOST ONE distinct outcome proposition. Multiple selections are ambiguous and",
+        "are deterministically converted to matched=false for question-local refinement; they are never ORed.",
         "Never invent a symbol.",
         "Each matched_outcome_candidates item is a symbol_id string (positive",
         "ref) or {\"symbol_id\": \"<id>\", \"polarity\": \"positive\"|\"negative\"}.",
@@ -5219,8 +5264,9 @@ def discharge_necessary_guards_with_scenario(
 # --refine-bundle DIR does everything --consume-bundle DIR does, then ALSO
 # uses verifier-attributed Evidence.suspect_rule_ids / suspect_rule_reasons
 # (SAT-counterexample analysis in app.verifier.verification._find_suspect_rules)
-# to identify rules worth re-checking. Necessity/fragmentation checks are
-# advisory extraction diagnostics and do not create refine targets.
+# to identify rules worth re-checking. Necessity remains advisory. A failed
+# load-bearing fragmentation check in --fragmentation-gate abstain mode creates
+# policy-local refine_car targets for exactly the implicated rule group.
 
 
 def build_refine_car_prompt() -> str:
@@ -5247,7 +5293,14 @@ def build_refine_car_prompt() -> str:
         "For a rule target, find the atom(s) responsible for that deterministic "
         "rule_id and inspect condition, guard, exceptions, relation direction, "
         "actor, and modality. SAT-countermodel targets often mean a condition was "
-        "encoded too narrowly or a prerequisite was attached to the wrong outcome.\n\n"
+        "encoded too narrowly or a prerequisite was attached to the wrong outcome. "
+        "A fragmentation target means several single-condition rules share one "
+        "outcome and a load-bearing proof changes if those conditions are read "
+        "conjunctively. Re-read the shared source/list scope and canonicalize the "
+        "group into ONE compound-condition CAR atom for that outcome: use OR when "
+        "the source gives genuine alternatives/independent routes, and AND when all "
+        "conditions are jointly required. This removes the structural ambiguity "
+        "instead of leaving several indistinguishable single-condition grants.\n\n"
         "For an unsupported_fragment target, find the exact unsupported atom. "
         "Re-read its source wording represented by text. If the CAR schema CAN "
         "faithfully express it, replace that unsupported atom with supported CAR "
@@ -5327,6 +5380,30 @@ def identify_unsupported_fragment_refine_targets(
             ),
         })
     return out
+
+
+def identify_fragmentation_refine_targets(
+    rule_ids: tuple[str, ...] | list[str],
+    reasons: list[str] | tuple[str, ...] = (),
+) -> list[dict[str, str]]:
+    """Policy-only targets for a load-bearing fragmented-sufficiency group."""
+    detail = " | ".join(str(r) for r in reasons if r)
+    suffix = f" Diagnostic: {detail}" if detail else ""
+    return [
+        {
+            "target_type": "rule",
+            "rule_id": str(rid),
+            "reason": (
+                "Load-bearing VALID proof is sensitive to whether multiple "
+                "single-condition rules for the same outcome are genuine "
+                "alternatives or a conjunction fragmented during CAR extraction. "
+                "Re-read their shared source scope and preserve AND versus OR "
+                "faithfully." + suffix
+            ),
+        }
+        for rid in dict.fromkeys(rule_ids)
+        if rid
+    ]
 
 
 def write_refine_bundle(
@@ -8891,6 +8968,39 @@ def _conclusion_symbol_ids(conclusion: Any) -> list[str]:
     return out
 
 
+def _multi_sink_question_conclusion_issue(
+    conclusion: Any,
+    outcome_candidates: list[str] | tuple[str, ...] | None,
+) -> str | None:
+    """Return a deterministic diagnostic for an ambiguous compound target.
+
+    The initial question pass is supposed to identify one queried proposition.
+    A top-level OR/AND over two or more distinct source-backed outcome sinks is
+    not a safe approximation: OR is weaker than each sink and AND is stronger.
+    Keep quantified/other compound expressions untouched; those require their
+    own explicit semantics rather than this yes/no sink guard.
+    """
+    if conclusion is None:
+        return None
+    if not isinstance(conclusion, dict):
+        try:
+            conclusion = conclusion.model_dump()
+        except Exception:
+            return None
+    op = conclusion.get("op")
+    op = getattr(op, "value", op)
+    if op not in {"or", "and"}:
+        return None
+    allowed = {str(s) for s in (outcome_candidates or ()) if s}
+    sids = [sid for sid in _conclusion_symbol_ids(conclusion) if sid in allowed]
+    distinct = list(dict.fromkeys(sids))
+    if len(distinct) < 2:
+        return None
+    return (
+        f"top-level {str(op).upper()} combines {len(distinct)} distinct outcome sinks "
+        f"({', '.join(distinct)}); initial question translation must resolve one "
+        "queried proposition before verification can authorize a yes/no answer"
+    )
 
 
 def _should_abstain_invalid_narrow_permission(
@@ -8977,6 +9087,7 @@ def _compute_force_abstain(
     policy_unsupported_query_overlap: bool = False,
     scenario_structural_issue: bool = False,
     question_structural_issue: bool = False,
+    fragmentation_abstain: bool = False,
 ) -> tuple[bool, list[str]]:
     """Source-answer validity is independent of a model-relative SAT proof.
 
@@ -9009,6 +9120,8 @@ def _compute_force_abstain(
         reasons.append("unsupported question fragment")
     if question_structural_issue:
         reasons.append("question structural validation issue")
+    if fragmentation_abstain:
+        reasons.append("load-bearing fragmented-sufficiency ambiguity")
     if has_ambiguity:
         reasons.append("ambiguous translation")
     return (bool(reasons) or sink_load_bearing or not audit_ok or not question_matched), reasons
@@ -9114,15 +9227,24 @@ def check_fragmented_conjunction_sensitivity(
 
     `finding_fn(alt_module) -> str` runs the SAME claim against alt_module and
     returns the finding value (injected so this is testable without Z3)."""
-    fragment_ids = tuple(
+    all_fragment_ids = tuple(
         rid for entries in groups.values() for rid, _c, _n in entries if rid
+    )
+    if not all_fragment_ids:
+        return True, [], ()
+    core_ids = {str(r) for r in (core_rule_ids or ())}
+    # Only groups touched by the actual VALID proof are actionable.  Unrelated
+    # same-outcome groups must not trigger broad CAR refinement.
+    active_groups = {
+        outcome: entries
+        for outcome, entries in groups.items()
+        if any(rid and rid in core_ids for rid, _c, _n in entries)
+    }
+    fragment_ids = tuple(
+        rid for entries in active_groups.values() for rid, _c, _n in entries if rid
     )
     if not fragment_ids:
         return True, [], ()
-    # A proof whose unsat core avoids every fragment rule survives the rewrite
-    # unchanged (the core rules are all still present in M'), so skip the call.
-    if not (set(fragment_ids) & {str(r) for r in (core_rule_ids or ())}):
-        return True, [], fragment_ids
 
     def _lit(cond_sid: str, negated: bool) -> dict[str, Any]:
         node: dict[str, Any] = {"op": "ref", "symbol_id": cond_sid}
@@ -9130,7 +9252,7 @@ def check_fragmented_conjunction_sensitivity(
 
     new_ant: dict[str, dict[str, Any]] = {}   # rule_id -> conjunction dict
     outcome_of: dict[str, str] = {}
-    for outcome, entries in groups.items():
+    for outcome, entries in active_groups.items():
         lits: list[dict[str, Any]] = []
         seen_lit: set[tuple[str, bool]] = set()
         for _rid, cond, neg in entries:
@@ -10795,8 +10917,10 @@ def main() -> None:
     parser.add_argument("--item", required=True,
                         help="Item ID to run, e.g. dev-N")
     parser.add_argument(
-        "--fragmentation-gate", choices=("warn", "abstain", "off"), default="off",
-        help="Run conjunction sensitivity as an advisory diagnostic (abstain is a legacy alias for warn).",
+        "--fragmentation-gate", choices=("warn", "abstain", "off"), default="abstain",
+        help=("On VALID results, re-check load-bearing same-outcome single-condition groups "
+              "under a conjunctive reading. Default 'abstain' defers/refines when the proof "
+              "is sensitive; 'warn' is diagnostic-only; 'off' disables the check."),
     )
     parser.add_argument("--necessity-diagnostic", action="store_true",
                         help="Report independent necessity discharge without changing the logical finding.")
@@ -11773,6 +11897,17 @@ def main() -> None:
     # Guard: a forall/exists conclusion referencing a group_id that was never
     # declared in this module (see _undeclared_group_reference).
     question_structural_reasons: list[str] = []
+    multi_sink_question_issue = _multi_sink_question_conclusion_issue(
+        conclusion_expr, outcome_candidates
+    )
+    if multi_sink_question_issue is not None:
+        question_structural_reasons.append(multi_sink_question_issue)
+        warn(
+            multi_sink_question_issue
+            + "; the existing question.json is retained, Phase 3 may run for "
+              "diagnostics, but the verdict will DEFER and refinement will target "
+              "the question translation rather than CAR."
+        )
     undeclared_gid = _undeclared_group_reference(conclusion_expr, module)
     if undeclared_gid is not None:
         reason = (
@@ -12016,7 +12151,8 @@ def main() -> None:
 
 
     # The accepted theory has exactly the paper's four-way logical finding.
-    # Legacy robustness helpers remain callable diagnostics, not verdict gates.
+    # Robustness checks are normally diagnostic; the explicit fragmentation
+    # 'abstain' mode is a strict answer/refinement gate for load-bearing ambiguity.
     primary_polarity_abstain = False
     narrow_permission_abstain = False
     finding_already_conclusive = result.finding in (Finding.VALID, Finding.INVALID)
@@ -12034,6 +12170,7 @@ def main() -> None:
             robustness_diagnostics["necessity"] = {"passed": necessity_ok, "reasons": reasons}
         except Exception as error:
             robustness_diagnostics["necessity"] = {"error": str(error)}
+    fragmentation_reasons: list[str] = []
     if args.fragmentation_gate != "off" and result.finding == Finding.VALID:
         try:
             fragmentation_ok, reasons, ids = check_fragmented_conjunction_sensitivity(
@@ -12041,12 +12178,21 @@ def main() -> None:
                 core_rule_ids=result.evidence.sufficient_rule_ids, expr_cls=Expr,
                 finding_fn=lambda alternative: _finding_value(verify_claim(
                     claim=claim, module=alternative, timeout_ms=args.solver_timeout_ms).finding))
+            fragment_rule_ids = tuple(ids)
+            fragmentation_reasons = list(reasons)
             robustness_diagnostics["fragmentation"] = {
                 "passed": fragmentation_ok, "reasons": reasons, "rule_ids": list(ids)}
+            if not fragmentation_ok and args.fragmentation_gate == "abstain":
+                fragmentation_abstain = True
         except Exception as error:
             robustness_diagnostics["fragmentation"] = {"error": str(error)}
+            if args.fragmentation_gate == "abstain":
+                fragmentation_abstain = True
+                fragmentation_reasons = [
+                    f"fragmentation sensitivity check failed closed: {type(error).__name__}: {error}"
+                ]
     if robustness_diagnostics:
-        field("Extraction diagnostics (advisory)", json.dumps(robustness_diagnostics))
+        field("Extraction diagnostics", json.dumps(robustness_diagnostics))
 
     relevant_scenario_symbol_ids = verification_relevant_symbol_ids(
         module, result, conclusion_expr
@@ -12081,6 +12227,7 @@ def main() -> None:
         policy_unsupported_query_overlap=bool(policy_unsupported_query_matches),
         scenario_structural_issue=bool(scenario_structural_reasons),
         question_structural_issue=bool(question_structural_reasons),
+        fragmentation_abstain=fragmentation_abstain,
     )
     phase2_refine_diagnostics = collect_phase2_refinement_diagnostics(
         scenario_unsupported=scenario_unsupported,
@@ -12108,19 +12255,49 @@ def main() -> None:
                 policy_unsupported_fragments, question_text
             )
 
-        refine_car_pack = maybe_write_refine_bundle(
-            consume_bundle,
-            proposal_id=proposal_id,
-            suspect_rule_ids=tuple(
-                rid for rid in result.evidence.suspect_rule_ids
-                if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
-            ),
-            suspect_rule_reasons=dict(result.evidence.suspect_rule_reasons),
-            policy_text=evidence_text,
-        )
+        # A malformed multi-sink question is a question-local problem.  Do not
+        # let the solver result from that weaker/stronger formula spuriously
+        # blame CAR; preserve the existing initial JSONs and refine question only.
+        skip_policy_refinement_for_question_shape = multi_sink_question_issue is not None
+        if skip_policy_refinement_for_question_shape:
+            refine_car_pack = None
+        elif fragmentation_abstain and fragment_rule_ids:
+            frag_targets = identify_fragmentation_refine_targets(
+                fragment_rule_ids, fragmentation_reasons
+            )
+            fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
+            refine_car_pack = write_refine_bundle(
+                Path(consume_bundle),
+                existing_atoms_payload=fc_payload,
+                targets=frag_targets,
+                proposal_id=proposal_id,
+                policy_text=evidence_text,
+            )
+            print(
+                f"  Refine bundle: {len(frag_targets)} load-bearing fragmentation "
+                "target(s) flagged"
+            )
+            for target in frag_targets:
+                print(f"    - {target.get('rule_id')}: {target.get('reason')}")
+            print(f"  Refine zip:      {refine_car_pack['zip']}")
+            print("  Fill:            refine_car.json (full corrected atom list)")
+        else:
+            refine_car_pack = maybe_write_refine_bundle(
+                consume_bundle,
+                proposal_id=proposal_id,
+                suspect_rule_ids=tuple(
+                    rid for rid in result.evidence.suspect_rule_ids
+                    if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
+                ),
+                suspect_rule_reasons=dict(result.evidence.suspect_rule_reasons),
+                policy_text=evidence_text,
+            )
         solver_refine_car_pack = refine_car_pack
         core_check_pack: dict[str, Any] | None = None
-        if not getattr(args, "no_core_check", False):
+        if (
+            not skip_policy_refinement_for_question_shape
+            and not getattr(args, "no_core_check", False)
+        ):
             # Never let the audit take the verdict down with it (e.g. a leak
             # check or IO failure): warn and carry on.
             try:
@@ -12144,7 +12321,7 @@ def main() -> None:
         # core audit gets first look; when one exists, preserve this target in
         # the manifest so --apply-refine advances here if that higher-priority
         # review keeps the atoms unchanged. Otherwise emit it immediately.
-        if unsupported_policy_refine_matches:
+        if unsupported_policy_refine_matches and not skip_policy_refinement_for_question_shape:
             if solver_refine_car_pack is not None or core_check_pack is not None:
                 _store_pending_policy_refinement(
                     Path(consume_bundle), unsupported_policy_refine_matches
@@ -12172,10 +12349,18 @@ def main() -> None:
         phase2_packs: dict[str, dict[str, Any]] = {}
         # Policy evidence has priority. Only when the verifier cannot localize
         # any policy rule do we directly revisit the translation phase(s) that
-        # already reported a concrete problem. This prevents a DEFERRED item
-        # from turning into a broad "refine everything" request.
-        if refine_car_pack is None and core_check_pack is None and phase2_refine_diagnostics:
-            for phase, diagnostics in phase2_refine_diagnostics.items():
+        # already reported a concrete problem. A known multi-sink question-shape
+        # error is different: its solver formula is itself untrustworthy, so only
+        # refine_question is actionable even if the scenario has other diagnostics.
+        phase2_diagnostics_to_emit = phase2_refine_diagnostics
+        if skip_policy_refinement_for_question_shape:
+            phase2_diagnostics_to_emit = (
+                {"question": phase2_refine_diagnostics.get("question", [])}
+                if phase2_refine_diagnostics.get("question")
+                else {}
+            )
+        if refine_car_pack is None and core_check_pack is None and phase2_diagnostics_to_emit:
+            for phase, diagnostics in phase2_diagnostics_to_emit.items():
                 try:
                     pack = write_direct_phase2_refine_bundle(
                         Path(consume_bundle), phase=phase, diagnostics=diagnostics,

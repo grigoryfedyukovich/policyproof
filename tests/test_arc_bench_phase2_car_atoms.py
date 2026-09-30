@@ -221,20 +221,15 @@ def test_compile_conclusion_atoms_one_selected_is_bare_ref(arc) -> None:
     assert dropped == []
 
 
-def test_compile_conclusion_atoms_several_selected_is_or(arc) -> None:
+def test_compile_conclusion_atoms_several_selected_abstains_for_refinement(arc) -> None:
     expr, matched, dropped = arc._compile_conclusion_atoms(
         ["may_change_surname", "may_apply_to_court"],
         outcome_candidates=["may_change_surname", "may_apply_to_court"],
     )
-    assert expr == {
-        "op": "or",
-        "args": [
-            {"op": "ref", "symbol_id": "may_change_surname"},
-            {"op": "ref", "symbol_id": "may_apply_to_court"},
-        ],
-    }
-    assert matched is True
-    assert dropped == []
+    assert expr == {"op": "bool", "bool_value": False}
+    assert matched is False
+    assert len(dropped) == 1
+    assert "multiple distinct outcome candidates" in dropped[0]
 
 
 def test_compile_conclusion_atoms_never_invents_a_candidate(arc) -> None:
@@ -336,3 +331,33 @@ def test_atom_repair_prompt_covers_both_kinds(arc) -> None:
     assert "facts" in premise_prompt
     assert "matched_outcome_candidates" in question_prompt
     assert premise_prompt != question_prompt
+
+
+def test_multi_sink_top_level_or_is_structural_issue(arc) -> None:
+    issue = arc._multi_sink_question_conclusion_issue(
+        {
+            "op": "or",
+            "args": [
+                {"op": "ref", "symbol_id": "may_change_surname"},
+                {"op": "ref", "symbol_id": "may_apply_to_court"},
+            ],
+        },
+        ["may_change_surname", "may_apply_to_court"],
+    )
+    assert issue is not None
+    assert "top-level OR" in issue
+    assert "2 distinct outcome sinks" in issue
+
+
+def test_single_sink_or_duplicate_does_not_trigger_multi_sink_guard(arc) -> None:
+    issue = arc._multi_sink_question_conclusion_issue(
+        {
+            "op": "or",
+            "args": [
+                {"op": "ref", "symbol_id": "may_change_surname"},
+                {"op": "ref", "symbol_id": "may_change_surname"},
+            ],
+        },
+        ["may_change_surname"],
+    )
+    assert issue is None

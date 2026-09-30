@@ -193,6 +193,59 @@ def test_conjunctive_module_is_entailed_by_original_random():
         assert captured["alt"].rules[-1].assertion is rules[-1].assertion
 
 
+def test_only_load_bearing_fragment_group_is_returned_and_rewritten():
+    m = M([
+        R("r1", IMP(ref("a"), ref("may_x"))),
+        R("r2", IMP(ref("b"), ref("may_x"))),
+        R("r3", IMP(ref("c"), ref("may_y"))),
+        R("r4", IMP(ref("d"), ref("may_y"))),
+    ], "a", "b", "c", "d", "may_x", "may_y")
+    seen = {}
+
+    def spy(alt):
+        seen.update({r.rule_id: r for r in alt.rules})
+        return "SATISFIABLE_BUT_NOT_ENTAILED"
+
+    ok, reasons, ids = ab.check_fragmented_conjunction_sensitivity(
+        verify_module=m, groups=ab.find_fragmented_sufficiency_groups(m),
+        core_rule_ids=["r1"], expr_cls=E2, finding_fn=spy)
+    assert not ok
+    assert ids == ("r1", "r2")
+    assert seen["r1"].assertion.antecedent.op.value == "and"
+    assert seen["r2"].assertion.antecedent.op.value == "and"
+    assert seen["r3"].assertion.antecedent.op.value == "ref"
+    assert seen["r4"].assertion.antecedent.op.value == "ref"
+    assert reasons
+
+
+def test_fragmentation_abstain_is_a_real_strict_gate():
+    force, reasons = ab._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+        fragmentation_abstain=True,
+    )
+    assert force is True
+    assert "load-bearing fragmented-sufficiency ambiguity" in reasons
+
+
+def test_fragmentation_refine_targets_are_policy_local():
+    targets = ab.identify_fragmentation_refine_targets(
+        ["r1", "r2"], ["may_x changes under conjunctive reading"]
+    )
+    assert [t["rule_id"] for t in targets] == ["r1", "r2"]
+    assert all(t["target_type"] == "rule" for t in targets)
+    assert all("AND versus OR" in t["reason"] for t in targets)
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

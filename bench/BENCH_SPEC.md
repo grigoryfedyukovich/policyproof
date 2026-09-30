@@ -229,9 +229,10 @@ After the PolicyModule is built, **no LLM and no question**:
 2. Drop any symbol that also appears in a guard or antecedent.
 3. Remaining **sinks** are governed outcomes.
 
-If there is exactly one sink, it is the claim conclusion. Multiple sinks may
-be combined (e.g. disjunction of alternative paths) or the first kept with a
-warning — implementation choice should stay explicit in logs.
+If there is exactly one sink, it is an unambiguous claim candidate. With multiple
+sinks, Phase 2b must resolve one asked proposition. It must not silently OR/AND
+distinct outcomes: an OR is weaker than "can I X?" and an AND is stronger. An
+unresolved multi-sink question is deferred and receives question-local refinement.
 
 This is the engineering payoff of typed rules (`guard` / assertion with
 `implies`) over flat SMT strings.

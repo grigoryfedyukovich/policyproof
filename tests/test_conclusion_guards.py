@@ -157,8 +157,9 @@ def test_compiler_valid_shapes_unchanged():
     assert _compile(["must_not_claim"], q=q)[:2] == (ref("must_not_claim"), True)
     assert _compile([{"symbol_id": "must_not_claim", "polarity": "negative"}], q=q)[:2] == (
         NOT(ref("must_not_claim")), True)
-    c, m, _ = _compile(["may_claim", "must_register"])
-    assert (c, m) == (OR(ref("may_claim"), ref("must_register")), True)
+    c, m, dropped = _compile(["may_claim", "must_register"])
+    assert (c, m) == ({"op": "bool", "bool_value": False}, False)
+    assert any("multiple distinct outcome candidates" in item for item in dropped)
     assert _compile([])[:2] == ABSTAIN
     # unknown ids are still just dropped, with no reject marker
     c, m, d = _compile(["may_claim", "made_up"])

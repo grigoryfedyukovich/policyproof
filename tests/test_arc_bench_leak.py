@@ -346,6 +346,95 @@ def test_wh_value_gold_in_outcome_modal_families_is_allowed(arc) -> None:
     )
 
 
+
+def test_wh_value_gold_in_outcome_candidates_is_allowed(arc) -> None:
+    """Outcome ids are deterministic Phase-1/source-derived metadata too."""
+    arc.assert_no_benchmark_leak(
+        {
+            "question": "What is required?",
+            "outcome_candidates": ["must_supercalifragilisticexpialidocious"],
+        },
+        trace_label="question",
+        leak_strings=["supercalifragilisticexpialidocious"],
+    )
+
+
+def test_gold_overlap_in_secondary_candidate_artifacts_is_allowed(arc) -> None:
+    gold = "pay after deductions"
+    arc.assert_no_benchmark_leak(
+        {
+            "scenario": "I am paid hourly.",
+            "candidate_premise": {"op": "enum", "enum_member": gold},
+            "policy_vocabulary": {},
+        },
+        trace_label="scenario_semantic_audit",
+        leak_strings=[gold],
+    )
+    arc.assert_no_benchmark_leak(
+        {
+            "question": "What else must the payslip show?",
+            "candidate_conclusion": {"op": "enum", "enum_member": gold},
+            "outcome_candidate_rules": {},
+        },
+        trace_label="question_semantic_audit",
+        leak_strings=[gold],
+    )
+    arc.assert_no_benchmark_leak(
+        {
+            "original_text": "I am paid hourly.",
+            "candidate_envelope": {
+                "unsupported_fragments": [{"text": gold, "reason": "source wording"}]
+            },
+            "validation_error": [{"msg": f"invalid source value {gold}"}],
+        },
+        trace_label="scenario_repair",
+        leak_strings=[gold],
+    )
+
+
+def test_gold_overlap_in_refine_phase_derived_fields_is_allowed(arc) -> None:
+    gold = "pay after deductions"
+    arc.assert_no_benchmark_leak(
+        {
+            "question": "What else must the payslip show?",
+            "outcome_candidate_rules": {},
+            "existing_question": {
+                "unsupported_fragments": [{"text": gold, "reason": "source-backed"}]
+            },
+            "refine_targets": [{"text": gold, "reason": "re-check source unit"}],
+        },
+        trace_label="refine_question",
+        leak_strings=[gold],
+    )
+    arc.assert_no_benchmark_leak(
+        {
+            "scenario": "I am paid hourly.",
+            "policy_vocabulary": {},
+            "existing_scenario": {
+                "unsupported_fragments": [{"text": gold, "reason": "source-backed"}]
+            },
+            "refine_diagnostics": [{"reason": gold}],
+        },
+        trace_label="refine_scenario",
+        leak_strings=[gold],
+    )
+
+
+def test_secondary_exemption_does_not_hide_gold_in_original_text(arc) -> None:
+    gold = "pay after deductions"
+    _raises(
+        arc.BenchmarkLeakError,
+        "gold string",
+        lambda: arc.assert_no_benchmark_leak(
+            {
+                "original_text": f"The answer is {gold}",
+                "candidate_envelope": {"unsupported_fragments": []},
+            },
+            trace_label="question_repair",
+            leak_strings=[gold],
+        ),
+    )
+
 def test_gold_string_pasted_directly_into_question_is_still_rejected(arc) -> None:
     """The outcome_candidate_rules/policy_vocabulary exemption must NOT
     weaken protection for a genuine leak sitting anywhere ELSE in the same
