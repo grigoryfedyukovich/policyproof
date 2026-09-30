@@ -4662,6 +4662,52 @@ def _unsupported_fragments_overlapping_symbol_ids(
     return matches
 
 
+_HARD_POLICY_CUE_RE = re.compile(
+    r"\b(?:must(?:\s+not)?|may(?:\s+not)?|can(?:not|'t)?|cannot|"
+    r"required|requirement|required\s+to|need\s+to|needs\s+to|"
+    r"have\s+to|has\s+to|only\s+if|unless|except(?:ion)?|"
+    r"eligible|eligibility|entitled|allowed|prohibited|forbidden|"
+    r"right\s+to)\b",
+    re.I,
+)
+
+_CLEARLY_NONBINDING_UNSUPPORTED_REASON_MARKERS = (
+    "descriptive",
+    "future factual",
+    "advisory",
+    "absence-of-obligation",
+    "absence of obligation",
+    "procedural",
+    "procedure",
+    "pure narrative",
+    "narrative",
+    "informational",
+)
+
+
+def _unsupported_fragment_clearly_nonbinding(fragment: Any) -> bool:
+    """Return True for source retained *because* it is non-binding narrative.
+
+    The initial CAR pass deliberately keeps descriptive/future/advisory units as
+    unsupported rather than inventing deontic force.  Once a matched deontic sink
+    exists, those units should not veto it merely because they share topic words.
+    Unknown reasons remain fail-closed, and any explicit hard policy cue in the
+    source text overrides this filter.
+    """
+    if isinstance(fragment, dict):
+        text_value = str(fragment.get("text", "") or "")
+        reason = str(fragment.get("reason", "") or "")
+    else:
+        text_value = str(getattr(fragment, "text", "") or "")
+        reason = str(getattr(fragment, "reason", "") or "")
+    if not reason:
+        return False
+    if _HARD_POLICY_CUE_RE.search(text_value):
+        return False
+    reason_low = reason.lower()
+    return any(marker in reason_low for marker in _CLEARLY_NONBINDING_UNSUPPORTED_REASON_MARKERS)
+
+
 def unsupported_fragments_overlapping_query(
     fragments: Any,
     question_text: str,
@@ -4669,16 +4715,30 @@ def unsupported_fragments_overlapping_query(
     *,
     name_map: dict[str, str] | None = None,
 ) -> list[str]:
-    """Return unsupported policy texts strongly overlapping the resolved action.
+    """Return unsupported policy texts that can materially affect the resolved action.
 
     The answer-layer gate is anchored to declared conclusion symbols, never to
-    arbitrary question words. Question text stays in the API for tracing and for
-    symmetry with the refinement-only fallback below.
+    arbitrary question words. For deontic sinks, source units explicitly retained
+    as descriptive/future/advisory narrative are excluded unless their text carries
+    a hard policy cue. This preserves fail-closed behavior for genuine restrictions
+    while avoiding topic-only vetoes from material the first pass intentionally
+    classified as non-binding.
     """
     _ = question_text
+    symbol_ids = _conclusion_symbol_ids(conclusion_expr)
+    deontic_target = any(
+        _deontic_action_anchor(str(sid), (name_map or {}).get(str(sid)))
+        for sid in symbol_ids
+    )
+    effective_fragments = list(fragments or ())
+    if deontic_target:
+        effective_fragments = [
+            fragment for fragment in effective_fragments
+            if not _unsupported_fragment_clearly_nonbinding(fragment)
+        ]
     return _unsupported_fragments_overlapping_symbol_ids(
-        fragments,
-        _conclusion_symbol_ids(conclusion_expr),
+        effective_fragments,
+        symbol_ids,
         name_map=name_map,
     )
 
@@ -6143,6 +6203,74 @@ def write_core_check_bundle(
     return pack
 
 
+def core_check_risk_reasons(
+    *,
+    core_rules: list[dict[str, Any]],
+    conclusion_expr: Any,
+    source_candidates: Any = (),
+) -> list[str]:
+    """Return deterministic reasons a definite-answer core deserves LLM audit.
+
+    Refinement is intentionally selective: a plain, mapped ``enables`` CAR
+    rule with one ordinary condition and a directly source-backed query target
+    is treated as low risk.  We audit shapes that have historically been more
+    error-prone (necessity/other relation force, guards/exceptions, missing
+    atom mapping, condition text leaking into the action, or a question that
+    reached the action through a generated modal sibling).  This changes only
+    whether a core-check *pack* is emitted; it never changes the solver result.
+    """
+    reasons: list[str] = []
+
+    source_set = {str(x) for x in (source_candidates or ()) if x}
+    for sid in _conclusion_symbol_ids(conclusion_expr):
+        if sid in source_set:
+            continue
+        split = _deontic_split(sid)
+        if split is None:
+            continue
+        _modality, stem = split
+        if any(
+            (candidate_split := _deontic_split(candidate)) is not None
+            and candidate_split[1] == stem
+            for candidate in source_set
+        ):
+            reasons.append(f"query target {sid} is a modal sibling, not a source-backed sink")
+
+    suspicious_action = re.compile(
+        r"\b(?:if|when|unless|only\s+if|provided\s+that|because|"
+        r"usually|normally|generally|typically)\b",
+        re.I,
+    )
+    for entry in core_rules:
+        rid = str(entry.get("rule_id") or "?")
+        atom = entry.get("atom")
+        if not isinstance(atom, dict):
+            reasons.append(f"{rid}: core rule cannot be mapped back to its CAR atom")
+            continue
+
+        relation = atom.get("relation")
+        if relation != "enables":
+            reasons.append(f"{rid}: relation {relation!r} is not a plain enables rule")
+
+        if atom.get("guard"):
+            reasons.append(f"{rid}: rule has an explicit guard")
+        if atom.get("exceptions"):
+            reasons.append(f"{rid}: rule has explicit exception(s)")
+
+        action = atom.get("action") or {}
+        label = str(action.get("label") or "") if isinstance(action, dict) else ""
+        if label and suspicious_action.search(label):
+            reasons.append(f"{rid}: action text still contains condition/default language")
+
+        condition = atom.get("condition") or {}
+        if isinstance(condition, dict):
+            expr = condition.get("expression")
+            if isinstance(expr, dict) and expr.get("op") == "implies":
+                reasons.append(f"{rid}: condition itself is an implication")
+
+    return list(dict.fromkeys(reasons))
+
+
 def maybe_write_core_check_bundle(
     bundle_dir: Path,
     *,
@@ -6155,6 +6283,8 @@ def maybe_write_core_check_bundle(
     finding_value: str,
     core_rule_ids: tuple[str, ...] | list[str] = (),
     refine_car_written: bool = False,
+    source_candidates: Any = (),
+    audit_all: bool = False,
 ) -> dict[str, Any] | None:
     """Entry point main() calls under --refine-bundle, after the verdict's
     solver work is done. Writes the core_check pack when the solver reached a
@@ -6202,6 +6332,24 @@ def maybe_write_core_check_bundle(
     if not core_rules:
         print("  Core check: no core rule could be resolved in the composed module — skipped.")
         return None
+
+    risk_reasons = core_check_risk_reasons(
+        core_rules=core_rules,
+        conclusion_expr=conclusion_expr,
+        source_candidates=source_candidates,
+    )
+    if not audit_all and not risk_reasons:
+        print(
+            "  Core check: skipped — definite answer rests only on low-risk, "
+            "direct source-backed enables rule(s)."
+        )
+        return None
+    if risk_reasons:
+        print("  Core-check risk:")
+        for reason in risk_reasons:
+            print(f"    - {reason}")
+    elif audit_all:
+        print("  Core-check risk: none; auditing because --core-check-all was requested.")
 
     axiom_by_id = {rule.rule_id: rule for rule in getattr(verify_module, "rules", ()) or ()}
     background_axioms = [
@@ -11560,13 +11708,18 @@ def main() -> None:
         "--no-core-check",
         action="store_true",
         help=(
-            "With --refine-bundle: skip the core-check audit. By default, when "
-            "the solver reaches a definite yes/no (an UNSAT query), the rules in "
-            "its unsat core are mapped back to their CAR atoms and "
-            "core_check.prompt.txt + core_check.json + <item>_core_check.zip are "
-            "written, asking a model to audit those atoms against the policy "
-            "text and fix any that are unfaithful. Fill core_check.json, then "
-            "--apply-refine."
+            "With --refine-bundle: skip all core-check audits. By default, a "
+            "definite yes/no emits core_check only when deterministic risk features "
+            "mark its load-bearing CAR core as worth review."
+        ),
+    )
+    parser.add_argument(
+        "--core-check-all",
+        action="store_true",
+        help=(
+            "With --refine-bundle: restore the legacy behavior and audit every "
+            "definite yes/no with a non-empty policy-rule core, even when the "
+            "deterministic core-risk screen is empty."
         ),
     )
     args = parser.parse_args()
@@ -12717,6 +12870,8 @@ def main() -> None:
                     finding_value=_finding_value(result.finding),
                     core_rule_ids=tuple(result.evidence.sufficient_rule_ids),
                     refine_car_written=refine_car_pack is not None,
+                    source_candidates=outcome_candidates,
+                    audit_all=bool(getattr(args, "core_check_all", False)),
                 )
             except Exception as core_exc:  # noqa: BLE001
                 warn(f"Core check skipped ({type(core_exc).__name__}: {core_exc})")

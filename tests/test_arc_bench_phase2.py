@@ -1698,3 +1698,49 @@ def test_phase2_blocking_ambiguity_still_creates_refinement_diagnostic(arc) -> N
             "reason": "question translation contains unresolved ambiguity",
         }]
     }
+
+# ── Progressive refinement selectivity: non-binding policy remainders ─────────
+
+def test_query_overlap_ignores_descriptive_future_text_for_deontic_sink(arc) -> None:
+    fragments = [{
+        "text": "The awarding organisation will send you a final report after they have reviewed the result.",
+        "reason": "Descriptive/future factual wording has no faithful may/must/must_not force here; preserved unsupported rather than strengthening it to must.",
+    }]
+    sid = "may_request_a_review"
+    matches = arc.unsupported_fragments_overlapping_query(
+        fragments,
+        "Can I request a review?",
+        {"op": "ref", "symbol_id": sid},
+        name_map={sid: "may request a review"},
+    )
+    assert matches == []
+
+
+def test_query_overlap_ignores_advisory_procedure_for_deontic_sink(arc) -> None:
+    fragments = [{
+        "text": "Your employer should have a written grievance procedure that tells you what happens at each stage.",
+        "reason": "The source uses advisory wording that cannot be faithfully mapped to may/must/must_not without changing its force.",
+    }]
+    sid = "may_make_a_formal_grievance_complaint_in_writing"
+    matches = arc.unsupported_fragments_overlapping_query(
+        fragments,
+        "Can I make a formal grievance complaint in writing?",
+        {"op": "ref", "symbol_id": sid},
+        name_map={sid: "may make a formal grievance complaint in writing"},
+    )
+    assert matches == []
+
+
+def test_query_overlap_keeps_hard_restriction_even_if_reason_mentions_procedure(arc) -> None:
+    fragment = {
+        "text": "You cannot request a review yourself unless you are a private candidate.",
+        "reason": "Procedural restriction was not cleanly representable in the initial pass.",
+    }
+    sid = "may_request_a_review"
+    matches = arc.unsupported_fragments_overlapping_query(
+        [fragment],
+        "Can I request a review myself?",
+        {"op": "ref", "symbol_id": sid},
+        name_map={sid: "may request a review"},
+    )
+    assert matches == [fragment["text"]]

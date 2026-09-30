@@ -221,6 +221,7 @@ def test_solver_core_yields_a_pack_for_exactly_those_rules(arc, tmp_path) -> Non
         conclusion_expr=claim.conclusion, name_map=None,
         evidence_text=PARK_TEXT, proposal_id="prop-1",
         finding_value=result.finding.value, core_rule_ids=result.evidence.sufficient_rule_ids,
+        audit_all=True,
     )
     assert pack is not None
     _, payload = arc._split_phase_prompt_file(bundle_dir, "core_check")
@@ -238,6 +239,56 @@ def test_solver_core_yields_a_pack_for_exactly_those_rules(arc, tmp_path) -> Non
     manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["phases"]["core_check"]["decision"] == "yes"
     assert manifest["phases"]["core_check"]["core_rule_ids"] == ["r-001"]
+
+
+def test_low_risk_definite_core_is_skipped_by_default(arc, tmp_path) -> None:
+    from app.dsl.ast import Expr
+
+    module = _compose(arc, PARK_ATOMS)
+    bundle_dir = _seed_bundle(tmp_path, PARK_ATOMS)
+    pack = arc.maybe_write_core_check_bundle(
+        bundle_dir, module=module, verify_module=module,
+        conclusion_expr=Expr.ref("may_enter_park"), name_map=None,
+        evidence_text=PARK_TEXT, proposal_id="prop-1",
+        finding_value="VALID", core_rule_ids=("r-001",),
+        source_candidates=["may_enter_park"],
+    )
+    assert pack is None
+    assert not (bundle_dir / "core_check.prompt.txt").exists()
+
+
+def test_necessary_core_rule_is_risky_and_still_audited(arc, tmp_path) -> None:
+    from app.dsl.ast import Expr
+
+    module = _compose(arc, PARK_ATOMS)
+    bundle_dir = _seed_bundle(tmp_path, PARK_ATOMS)
+    pack = arc.maybe_write_core_check_bundle(
+        bundle_dir, module=module, verify_module=module,
+        conclusion_expr=Expr.ref("may_buy_beer"), name_map=None,
+        evidence_text=PARK_TEXT, proposal_id="prop-1",
+        finding_value="INVALID", core_rule_ids=("r-003",),
+        source_candidates=["may_buy_beer"],
+    )
+    assert pack is not None
+    _, payload = arc._split_phase_prompt_file(bundle_dir, "core_check")
+    assert [e["rule_id"] for e in payload["core_rules"]] == ["r-003"]
+
+
+def test_modal_sibling_query_marks_simple_core_risky(arc) -> None:
+    from app.dsl.ast import Expr
+
+    module = _compose(arc, PARK_ATOMS)
+    rules_by_id = {r.rule_id: r for r in module.rules}
+    entries = arc.build_core_rule_entries(
+        core_rule_ids=["r-001"], rules_by_id=rules_by_id,
+        raw_atoms=PARK_ATOMS, name_map=None,
+    )
+    reasons = arc.core_check_risk_reasons(
+        core_rules=entries,
+        conclusion_expr=Expr.ref("must_enter_park"),
+        source_candidates=["may_enter_park"],
+    )
+    assert any("modal sibling" in reason for reason in reasons)
 
 
 def test_no_pack_without_a_definite_answer(arc, tmp_path) -> None:
