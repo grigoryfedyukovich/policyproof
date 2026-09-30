@@ -51,18 +51,23 @@ drifting independently.
 ### 0.1 Unsupported retention and verdicts
 
 Unsupported policy text has no SMT denotation and therefore cannot alter the primary
-model-relative `Finding`. The benchmark answer layer treats any retained policy-level
-unsupported fragment as an incomplete formalization and downgrades an otherwise
-committed PASS/FAIL to DEFERRED. It also reports the CAR unsupported-atom rate and
-marks unsupported fragments whose content tokens overlap the question/conclusion
-action. The overlap is a diagnostic relevance signal only: absence of lexical overlap
-is not evidence that an unsupported prerequisite is irrelevant, so it does not relax
-the conservative verdict gate.
+model-relative `Finding`. The benchmark answer layer reports the CAR unsupported-atom
+rate and retains every policy unsupported fragment in traces. A retained fragment
+downgrades an otherwise committed PASS/FAIL to DEFERRED only when it strongly overlaps
+the resolved conclusion action. The overlap gate is anchored to conclusion symbols,
+not arbitrary question words, and ignores a single generic topical token such as
+`child`, `court`, or `hearing`. This reduces document-wide abstention from unrelated
+unsupported material while still blocking query-adjacent omissions.
 
-Scenario/question unsupported fragments and blocking translation ambiguities remain
-separate completeness gates. Thus retaining uncertainty is operationally safer than
-silently dropping it, while the reported rate makes the associated coverage cost
-visible.
+Lexical non-overlap is not a theorem of semantic independence: nonmatching fragments
+remain visible diagnostics and metrics. As a deterministic coverage backstop, the
+CAR-monolithic path also scans for omitted currency amounts, explicit numeric
+durations/deadlines, and percentages; a source unit containing such a quantity is
+retained as unsupported if that quantitative signature disappeared from all extracted
+CAR records. This adds no logical rule. Scenario/question unsupported fragments and
+blocking translation ambiguities remain separate completeness gates. Thus unsupported
+retention remains auditable without making every unrelated representational gap a
+global veto.
 
 ## 1. Expr grammar
 

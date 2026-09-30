@@ -104,10 +104,9 @@ def action_display_name(label: str, modality: str) -> str:
     different facts. But validate_module additionally requires every
     declaration's *name* to be globally unique too (typecheck.py's
     TypeEnvironment.from_module: "duplicate declaration name"), and a bare,
-    modality-free name collides across exactly this case. Confirmed live on
-    dev-166 (bench trace archive): may_get_help_with_accommodation_cost and
-    must_get_help_with_accommodation_cost both rendered as the identical
-    bare name "get help with accommodation cost" (label alone, no
+    modality-free name collides across exactly this case. For example,
+    may_submit_archive_request and must_submit_archive_request could otherwise
+    render as the identical bare name "submit archive request" (label alone, no
     modality), which made the whole compiled PolicyModule invalid
     downstream (POLICY_MODEL_INVALID) purely from the naming collision --
     both rules were themselves correct.
@@ -285,7 +284,7 @@ def necessity_implies(ant: dict, cons: dict) -> dict:
     would be an invented, unsupported claim. Equivalent by contrapositive to
     "cons -> ant" (the outcome being permitted implies the condition held).
 
-    Guard against re-wrapping an already-necessity-shaped `ant` (dev-166):
+    Guard against re-wrapping an already-necessity-shaped `ant`:
     when a nested "implication" node's antecedent slot is itself another
     necessity relation for this SAME cons -- e.g. gather_expr recursing
     into "need X before (Y only if Z)" -- `ant` arrives here as
@@ -982,8 +981,7 @@ def compose_envelope_from_trees(
     # would otherwise end up completely empty -- PolicyUnitEnvelope
     # requires a non-empty policy unit to explicitly report ambiguity or
     # unsupported content, and a suppression is exactly that: content that
-    # existed but wasn't confident enough to assert. Confirmed on dev-125/
-    # dev-216 (bench trace archive): once the false-positive-causing
+    # existed but wasn't confident enough to assert. Once a false-positive-causing
     # unconditional grant is correctly suppressed and nothing else in the
     # (very short, single/few-sentence) evidence span survives, the item
     # hard-crashed at schema validation instead of composing to a safe,
@@ -1307,9 +1305,9 @@ def compose_envelope_from_trees(
             # inside a real antecedent/consequent pair), almost always
             # encodes an implicit "if X, you Y" that nothing upstream
             # marked as antecedent/consequent -- the clauses only share a
-            # parent "and" (dev-216: "...check it is not banned or
-            # restricted and you pay the right tax..." -> flattening keeps
-            # must_pay_tax's ref in the AND, and emit_rule_for's per-arg
+            # parent "and" (for example, an implicit prerequisite paired with
+            # a separate obligation); flattening keeps the obligation ref in
+            # the AND, and emit_rule_for's per-arg
             # recursion then treats it exactly like a bare, unconditional
             # standalone action leaf and grants it no matter what -- a
             # verified false positive). Restricting to role_hint == "root"
@@ -1319,8 +1317,7 @@ def compose_envelope_from_trees(
             # dismissal AND may go to tribunal" -- both conjuncts are
             # correctly gated by the real antecedent already; dropping the
             # action ref there was a regression this restriction avoids --
-            # confirmed against dev-111/144/162/176/188/194/209 in the
-            # bench trace archive, which all rely on exactly this shape).
+            # this restriction preserves the common guarded-action shape).
             #
             # We don't have enough information to know the sibling
             # condition is really *this* action's guard (and a weak/near-
@@ -1363,10 +1360,9 @@ def compose_envelope_from_trees(
             # The general claim is the primary FOL content -- an example
             # doesn't add or replace a requirement, so it must not be what
             # survives composition. Using [-1] here silently discarded the
-            # real rule and kept only the trailing example (verified false
-            # negative on dev-164: "meet conditions -> must register to
-            # vote" was dropped entirely, leaving an empty module, because
-            # only the "e.g. 16 or over and British..." example clause
+            # real rule and kept only a trailing illustrative clause, which
+            # can turn a valid conditional rule into an empty module if only
+            # the example survives.
             # composed). [0] is correct.
             return child_exprs[0]
         if node.type == "quantified":
@@ -1426,9 +1422,8 @@ def compose_envelope_from_trees(
             # id. That correction is right, but with nothing downstream
             # consuming it, the correcting fact vanished -- exactly the
             # kind of silent gap this whole function exists to avoid.
-            # Confirmed on dev-125 (bench trace archive): "Customers do
-            # not pay duty..." collapsed onto operators' must_pay_
-            # gambling_duties symbol as not_ref(...) and was dropped
+            # For example, a negative fact about one actor must not collapse
+            # onto another actor's positive obligation symbol and then be dropped
             # entirely, leaving the module with zero rules (a hard
             # "empty policy unit" schema-validation crash) once the
             # operators' own unconditional grant was correctly suppressed
@@ -1483,10 +1478,9 @@ def compose_envelope_from_trees(
                 # "every time" alone is too broad too -- it's ordinary
                 # per-occurrence phrasing ("you get 25p every time someone
                 # donates £1") far more often than it's a hedge ("every
-                # time you apply, if you meet the criteria..."). Confirmed
-                # live (dev-40): "You can claim back 25p every time an
-                # individual donates £1... This is called Gift Aid" was
-                # wrongly suppressed on "every time" alone, silently
+                # time you submit, if you meet the criteria..."). Frequency
+                # phrases such as "every time" can describe the governed event
+                # itself, so treating them as hedges can silently suppress
                 # dropping the one rule most directly relevant to the
                 # question asked, cascading into a Phase 2b match failure
                 # and an avoidable abstain. Same treatment as " must "
@@ -1501,9 +1495,7 @@ def compose_envelope_from_trees(
                     surface_l,
                 ):
                     # Bare declarative "SUBJECT must/should/shall VERB." with
-                    # no if/when/colon-list at all (dev-104: "Passenger
-                    # vessels operating on inland waters ... must follow
-                    # safety standards and requirements." -> the restrictive
+                    # no if/when/colon-list at all: the restrictive
                     # subject NP *is* the condition -- "IF a vessel is a
                     # passenger vessel operating on inland waters THEN it
                     # must follow standards" -- but nothing upstream
@@ -1516,9 +1508,8 @@ def compose_envelope_from_trees(
                     # more likely restrictive/definitional than a blanket
                     # grant, so treat it the same as an explicit hedge cue.
                     # "have to"/"has to"/"had to" are the same deontic
-                    # obligation as "must" (dev-125: "Gambling operators
-                    # ... have to pay gambling duties" was missed by the
-                    # must|should|shall|need-to alternation and slipped
+                    # obligation as "must"; otherwise "have to" can be missed
+                    # by the must|should|shall|need-to alternation and slip
                     # through as an unconditional TRUE->must_pay_gambling_
                     # duties rule -- a verified false positive).
                     subject_is_reader = bool(
@@ -1788,9 +1779,8 @@ def compose_envelope_from_trees(
     #     negated-ref hedge scrutiny).
     #   - `dropped_decls`: a condition-only atom that was captured but
     #     never used as a guard/antecedent by anything else in the span
-    #     (bench archive: dev-232/253/256/257/258/260/268/273/281, all a
-    #     lone standalone fact/colon-list item with no governing rule
-    #     anywhere else in the same evidence span).
+    #     (for example, a lone standalone fact or colon-list item with no
+    #     governing rule anywhere else in the same evidence span).
     # `suppressed` already carries a more specific, sentence-level
     # explanation (see above) and takes priority when both are present --
     # dropped_decls is only surfaced when suppressed has nothing to say,
@@ -1835,8 +1825,34 @@ def compose_envelope_from_trees(
 # ---------------------------------------------------------------------------
 
 
+_SIMPLE_FACT_NEGATION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    # Restrict normalization to auxiliaries where deleting ``not`` preserves
+    # the same atomic predicate without any verb-inflection guess.  Do not add
+    # ``cannot``/``can't`` or ``does not`` here: inability and lexical verb
+    # negation need semantic interpretation rather than text surgery.
+    (re.compile(r"\b(is|are|was|were)\s+not\s+", re.IGNORECASE), r"\1 "),
+    (re.compile(r"\b(has|have|had)\s+not\s+", re.IGNORECASE), r"\1 "),
+)
+
+
+def _normalize_simple_negative_fact_label(label: str) -> tuple[str, bool]:
+    """Return a positive-form fact label and whether one simple negation was removed.
+
+    CAR fact identity should not split ``X is Y`` from ``X is not Y`` into two
+    unrelated Boolean symbols.  Only syntactically safe auxiliary-negation
+    forms are normalized here; everything else is left untouched for the
+    extractor/unsupported path rather than guessed deterministically.
+    """
+    text = re.sub(r"\s+", " ", (label or "").strip())
+    for pattern, replacement in _SIMPLE_FACT_NEGATION_PATTERNS:
+        normalized, count = pattern.subn(replacement, text, count=1)
+        if count:
+            return re.sub(r"\s+", " ", normalized).strip(), True
+    return text, False
+
+
 def compile_car_condition(condition: dict, ensure_condition: Callable[..., str]) -> dict:
-    """Compile an explicit Boolean condition without interpreting its prose."""
+    """Compile an explicit Boolean condition, normalizing only safe lexical negation."""
     if not isinstance(condition, dict):
         raise ValueError("CAR condition must be an object")
     polarity = condition.get("polarity", "positive")
@@ -1851,7 +1867,9 @@ def compile_car_condition(condition: dict, ensure_condition: Callable[..., str])
                 raise ValueError("condition expression exceeds depth limit")
             op = node["op"]
             if op == "fact":
-                return ref(ensure_condition(node["label"], None, None))
+                label, lexically_negative = _normalize_simple_negative_fact_label(node["label"])
+                atom = ref(ensure_condition(label, None, None))
+                return negate_expr(atom) if lexically_negative else atom
             if op == "bool":
                 return {"op": "bool", "bool_value": node["bool_value"]}
             if op == "not":
@@ -1864,7 +1882,12 @@ def compile_car_condition(condition: dict, ensure_condition: Callable[..., str])
         label = condition.get("label")
         if not isinstance(label, str) or not label.strip():
             raise ValueError("atomic condition requires a nonempty label")
-        out = ref(ensure_condition(label, condition.get("symbol_id"), condition.get("group")))
+        normalized_label, lexically_negative = _normalize_simple_negative_fact_label(label)
+        out = ref(ensure_condition(
+            normalized_label, condition.get("symbol_id"), condition.get("group")
+        ))
+        if lexically_negative:
+            out = negate_expr(out)
     return negate_expr(out) if polarity == "negative" else out
 
 
@@ -1957,8 +1980,9 @@ def compose_envelope_from_atoms(
         try:
             if not isinstance(atom, dict):
                 raise ValueError("CAR record must be an object")
-            if atom.get("kind") == "procedure":
-                raise ValueError("procedure is not a supported logical record")
+            # ``kind=procedure`` describes the source unit; it is not a reason
+            # to discard a complete CAR norm. Diagnostic-only procedures arrive
+            # above with an explicit ``unsupported`` object and are never compiled.
             condition, action, relation = atom.get("condition"), atom.get("action"), atom.get("relation")
             if condition is not None and action is None and relation is None:
                 compile_car_condition(condition, ensure_condition)

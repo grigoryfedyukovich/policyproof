@@ -76,3 +76,27 @@ def test_car_prompt_has_consistent_envelope_output_and_exception_example() -> No
 def test_car_prompt_calibrates_unsupported_as_last_resort() -> None:
     assert "NOT a convenience escape hatch" in CAR_LIST_PROMPT
     assert "merely because it is complex" in CAR_LIST_PROMPT
+
+
+def test_car_prompt_preserves_procedural_norms_and_inherited_scope() -> None:
+    assert '``kind=procedure`` is only a source classification' in CAR_LIST_PROMPT
+    assert 'MUST still be encoded' in CAR_LIST_PROMPT and 'as a normal logical CAR record' in CAR_LIST_PROMPT
+    assert 'mentally prepend its governing heading/introduction' in CAR_LIST_PROMPT
+    assert '"Once registration is filed, ..."' in CAR_LIST_PROMPT
+
+
+def test_car_prompt_requires_quantitative_and_response_time_coverage() -> None:
+    assert 'amounts, fees, dates, deadlines, durations, waiting' in CAR_LIST_PROMPT
+    assert 'response-time statements' in CAR_LIST_PROMPT
+    assert 'none may disappear during normalization' in CAR_LIST_PROMPT
+
+
+def test_car_prompt_does_not_turn_epistemic_possibility_into_permission() -> None:
+    assert '"could perhaps qualify for X" is not automatically' in CAR_LIST_PROMPT
+
+
+def test_car_prompt_warns_against_vacuous_implication_inside_or() -> None:
+    prompt = CAR_LIST_PROMPT
+    assert "implication is true whenever A is false" in prompt
+    assert "encode A AND B" in prompt
+    assert "Inspect every implies nested under an OR" in prompt

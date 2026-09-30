@@ -20,7 +20,7 @@ Usage
   python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --filter unanswerable
 
   # a single item by ID
-  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --item dev-2
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --item dev-N
 
   # use the train split instead
   python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --split train
@@ -29,7 +29,7 @@ Usage
   python extract_conditionalqa.py --base ../ConditionalQA/v1_0 | less
 
   # later: pipe a single item into your tool
-  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --item dev-42 | your_tool verify
+  python extract_conditionalqa.py --base ../ConditionalQA/v1_0 --item dev-N | your_tool verify
 """
 
 import argparse
@@ -185,7 +185,7 @@ def main():
         "--item",
         metavar="ID",
         default=None,
-        help="Print a single item by its ID (e.g. dev-2). Ignores --filter.",
+        help="Print a single item by its ID (e.g. dev-N). Ignores --filter.",
     )
     parser.add_argument(
         "--no-docs",

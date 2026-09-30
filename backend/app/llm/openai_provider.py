@@ -70,7 +70,7 @@ def _is_transient(error: Exception) -> bool:
         return True
     # The openai SDK's own timeout/connection exceptions (APITimeoutError,
     # APIConnectionError) are NOT subclasses of the builtins above --
-    # confirmed live (dev-5 trace): a plain 180s httpx.ReadTimeout surfaces
+    # observed in provider testing: a plain httpx.ReadTimeout can surface
     # here as openai.APITimeoutError with no status_code at all, so without
     # this check it fell through to "not transient" and never got retried,
     # even though a request timeout is about as transient as errors get.

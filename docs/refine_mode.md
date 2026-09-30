@@ -1,5 +1,14 @@
 # Refine mode
 
+> **Benchmark-isolation status (current runner): disabled.** The historical
+> `--refine-bundle` / `--apply-refine` design below selects suspect/core rules
+> using the downstream question and verifier result. Feeding those signals back
+> into policy formalization is query-guided adaptation, so `bench/arc_bench.py`
+> now rejects both flags for comparable benchmark runs. Use `--consume-bundle`
+> for scoring. The specification below is retained only to document the legacy
+> diagnostic machinery; it must not be used to produce benchmark scores.
+
+
 Specification of `--refine-bundle` and `--apply-refine` (`bench/arc_bench.py`).
 Stage 1 has two independent producers: the refine_car signals (§2.1–2.2, for a
 verdict that looks wrong) and the core check (§2.4, for a definite yes/no).

@@ -77,12 +77,9 @@ def arc():
 
 @pytest.fixture(scope="module")
 def live_prompts(arc) -> dict[str, str]:
-    """Every prompt string that is actually transmitted to a model.
+    """Every benchmark/production prompt string that can reach a model."""
+    from app.llm import services
 
-    Docstrings and source comments are deliberately NOT included: those
-    never reach the model, so citing a real example in one is fine. Only
-    the returned prompt text matters here.
-    """
     return {
         "build_question_prompt": arc.build_question_prompt(),
         "build_question_prompt(has_groups=False)": arc.build_question_prompt(has_groups=False),
@@ -94,6 +91,14 @@ def live_prompts(arc) -> dict[str, str]:
         "build_phase2_repair_prompt(premise)": arc.build_phase2_repair_prompt(kind="premise"),
         "build_phase2_repair_prompt(question)": arc.build_phase2_repair_prompt(kind="question"),
         "build_atom_list_repair_prompt": arc.build_atom_list_repair_prompt(),
+        "build_refine_car_prompt": arc.build_refine_car_prompt(),
+        "build_core_check_prompt": arc.build_core_check_prompt(),
+        "services.CLAIM_TRANSLATOR_PROMPT": services.CLAIM_TRANSLATOR_PROMPT,
+        "services.POLICY_UNIT_PROMPT": services.POLICY_UNIT_PROMPT,
+        "services.ATOM_PROMPT": services.ATOM_PROMPT,
+        "services.CAR_LIST_PROMPT": services.CAR_LIST_PROMPT,
+        "services.CAR_LIST_REPAIR_PROMPT": services.CAR_LIST_REPAIR_PROMPT,
+        "services.ANSWER_REVISION_PROMPT": services.ANSWER_REVISION_PROMPT,
     }
 
 
@@ -138,6 +143,28 @@ def test_no_known_corpus_phrases_in_any_live_prompt(live_prompts) -> None:
         + "\n\nReplace with synthetic wording in an unrelated invented domain. "
         "Citing the real example in a DOCSTRING or COMMENT is fine (never sent "
         "to the model); only the returned prompt string is restricted."
+    )
+
+
+def test_no_known_corpus_phrases_in_runtime_source() -> None:
+    """Production source itself stays benchmark-agnostic, not just prompts.
+
+    This is stricter than the payload firewall: comments/docstrings are not sent
+    to the model, but keeping corpus-derived examples out of runtime source avoids
+    accidental future promotion into a prompt and makes contamination auditable.
+    """
+    offenders: list[str] = []
+    for path in (
+        _REPO_ROOT / "bench" / "arc_bench.py",
+        _REPO_ROOT / "backend" / "app" / "llm" / "services.py",
+    ):
+        low = path.read_text(encoding="utf-8").lower()
+        for phrase in _KNOWN_CORPUS_PHRASES:
+            if phrase.lower() in low:
+                offenders.append(f"{path.relative_to(_REPO_ROOT)}: {phrase!r}")
+    assert not offenders, (
+        "Benchmark-derived text found in runtime source:\n  "
+        + "\n  ".join(offenders)
     )
 
 

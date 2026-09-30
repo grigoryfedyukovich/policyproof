@@ -162,7 +162,7 @@ class GroupDecl(FrozenModel):
     """A scenario-bounded collection of individuals sharing boolean attributes.
 
     Formalization declares *that* a policy quantifies over some role (e.g.
-    "everyone who has parental responsibility") without knowing how many such
+    "all licensed operators") without knowing how many such
     people exist in any given scenario -- that count, and each member's
     attribute values, are supplied later and separately, per scenario, via
     GroupInstantiation (see Claim.group_instantiations). This keeps forall/

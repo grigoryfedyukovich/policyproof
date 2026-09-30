@@ -1489,7 +1489,7 @@ def test_correct_commit_conclusion_shapes_are_unaffected_by_the_dev_85_guard(arc
         assert arc._bare_negative_modality_ref(bare) is None
 
 
-def test_policy_unsupported_is_explicit_conservative_gate(arc) -> None:
+def test_nonoverlapping_policy_unsupported_is_diagnostic_not_global_gate(arc) -> None:
     force_abstain, reasons = arc._compute_force_abstain(
         finding_already_conclusive=True,
         formalization_uncertain=False,
@@ -1505,8 +1505,8 @@ def test_policy_unsupported_is_explicit_conservative_gate(arc) -> None:
         policy_unsupported=True,
         policy_unsupported_query_overlap=False,
     )
-    assert force_abstain is True
-    assert reasons == ["unsupported policy fragment (conservative gate)"]
+    assert force_abstain is False
+    assert reasons == []
 
 
 def test_query_overlapping_policy_unsupported_has_specific_reason(arc) -> None:
@@ -1529,6 +1529,37 @@ def test_query_overlapping_policy_unsupported_has_specific_reason(arc) -> None:
     assert reasons == ["unsupported policy fragment overlaps queried action"]
 
 
+
+
+def test_unsupported_overlap_ignores_single_generic_topic_word(arc) -> None:
+    fragments = [
+        {"text": "A care order about the child remains in force.", "reason": "unparsed"},
+        {"text": "The court lists a separate hearing for another matter.", "reason": "unparsed"},
+    ]
+    conclusion = {"op": "ref", "symbol_id": "may_change_child_surname"}
+    matches = arc.unsupported_fragments_overlapping_query(
+        fragments,
+        "Can I change my child's surname?",
+        conclusion,
+        name_map={"may_change_child_surname": "may change child surname"},
+    )
+    assert matches == []
+
+
+def test_unsupported_overlap_anchors_on_resolved_action_not_question_topic(arc) -> None:
+    fragments = [
+        {"text": "The court may request information about the child.", "reason": "unparsed"},
+        {"text": "A special guardian may change the child's surname with permission.", "reason": "unparsed"},
+    ]
+    conclusion = {"op": "ref", "symbol_id": "may_change_child_surname"}
+    matches = arc.unsupported_fragments_overlapping_query(
+        fragments,
+        "Can a special guardian ask the court to change a child's surname?",
+        conclusion,
+        name_map={"may_change_child_surname": "may change child surname"},
+    )
+    assert matches == [fragments[1]["text"]]
+
 def test_unsupported_fragment_overlap_uses_question_and_conclusion_action_tokens(arc) -> None:
     fragments = [
         {"text": "Adoptive parents may take bereavement leave only after placement.", "reason": "unparsed"},
@@ -1542,3 +1573,95 @@ def test_unsupported_fragment_overlap_uses_question_and_conclusion_action_tokens
         name_map={"may_take_bereavement_leave": "may take bereavement leave"},
     )
     assert matches == [fragments[0]["text"]]
+
+
+@pytest.mark.parametrize(
+    ("question", "sid", "display"),
+    [
+        ("Can I apply to be a special guardian?", "may_apply_special_guardian", "may apply special guardian"),
+        ("Can I change the child's surname?", "may_change_child_surname", "may change child surname"),
+        ("Can I attend the hearing?", "may_attend_hearing", "may attend hearing"),
+        ("Can I get help with court fees?", "may_get_help_with_court_fees", "may get help with court fees"),
+    ],
+)
+def test_unsupported_overlap_does_not_fire_on_shared_policy_topic_alone(arc, question, sid, display) -> None:
+    fragments = [{
+        "text": (
+            "If there is a current care order about the child, you should also send "
+            "details of the hearing and copies of your application to the "
+            "court-appointed Cafcass children's guardian."
+        ),
+        "reason": "advisory should",
+    }]
+    matches = arc.unsupported_fragments_overlapping_query(
+        fragments, question, {"op": "ref", "symbol_id": sid}, name_map={sid: display}
+    )
+    assert matches == []
+
+
+def test_unsupported_overlap_still_catches_specific_application_action(arc) -> None:
+    fragment = {
+        "text": "You may apply to be a special guardian only after the required notice period.",
+        "reason": "unparsed",
+    }
+    sid = "may_apply_special_guardian"
+    matches = arc.unsupported_fragments_overlapping_query(
+        [fragment],
+        "Can I apply to be a special guardian?",
+        {"op": "ref", "symbol_id": sid},
+        name_map={sid: "may apply special guardian"},
+    )
+    assert matches == [fragment["text"]]
+
+
+def test_unsupported_overlap_real_special_guardian_false_positives_do_not_gate(arc) -> None:
+    fragments = [
+        {
+            "text": (
+                "The court will decide if a special guardianship order is in the best "
+                "interests of the child after looking at all the evidence."
+            ),
+            "reason": "descriptive court decision",
+        },
+        {
+            "text": (
+                "If there is a current care order about the child, you should also send "
+                "details of the hearing and copies of your application to the "
+                "court-appointed Cafcass children's guardian."
+            ),
+            "reason": "different application-related procedure",
+        },
+        {
+            "text": (
+                "You might be able to get a special guardian allowance from the "
+                "children's services department of your local council."
+            ),
+            "reason": "epistemic availability",
+        },
+    ]
+    sid = "may_apply_to_be_childs_special_guardian"
+    matches = arc.unsupported_fragments_overlapping_query(
+        fragments,
+        "Can I apply to be a special guardian?",
+        {"op": "ref", "symbol_id": sid},
+        name_map={sid: "apply to be child's special guardian"},
+    )
+    assert matches == []
+
+
+def test_unsupported_overlap_non_deontic_quantitative_target_can_match_without_summary_noun(arc) -> None:
+    fragment = {
+        "text": (
+            "Within 10 days of receiving your application the court will send you "
+            "a case number and a date for a meeting."
+        ),
+        "reason": "descriptive response time",
+    }
+    sid = "court_response_within_10_days"
+    matches = arc.unsupported_fragments_overlapping_query(
+        [fragment],
+        "How long will it be before I hear back from the court?",
+        {"op": "ref", "symbol_id": sid},
+        name_map={sid: "court response within 10 days"},
+    )
+    assert matches == [fragment["text"]]

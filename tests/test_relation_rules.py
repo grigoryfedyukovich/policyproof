@@ -2145,3 +2145,77 @@ def test_compose_envelope_from_atoms_no_ambiguity_for_compound_label_option() ->
     env = compose_envelope_from_atoms(atoms, proposal_id="p", document_id="d", span_id="s")
     assert env["ambiguities"] == []
     PolicyUnitEnvelope(**env)
+
+
+def test_compose_envelope_from_atoms_compiles_supported_procedure_norm() -> None:
+    atoms = [{
+        "kind": "procedure",
+        "condition": {"label": "applicant has applied", "polarity": "positive", "symbol_id": None, "group": None},
+        "action": {"label": "send form C1", "modality": "must", "symbol_id": None, "group": None},
+        "relation": "enables",
+        "guard": None, "exceptions": [], "unsupported": None,
+    }]
+    env = compose_envelope_from_atoms(atoms, proposal_id="p-proc", document_id="d-proc", span_id="s-proc")
+    assert len(env["rules"]) == 1
+    assert env["unsupported_fragments"] == []
+    PolicyUnitEnvelope(**env)
+
+
+def test_car_condition_normalizes_simple_copular_negation_to_positive_fact_identity() -> None:
+    atoms = [{
+        "kind": "mixed",
+        "condition": {"label": "applicant is not the child's parent", "polarity": "positive"},
+        "action": {"label": "apply", "modality": "may"},
+        "relation": "enables",
+    }]
+    env = compose_envelope_from_atoms(
+        atoms, proposal_id="p-neg", document_id="d-neg", span_id="s-neg"
+    )
+    sid = default_condition_id("applicant is the child's parent")
+    rule = env["rules"][0]
+    assert rule["assertion"]["antecedent"] == {
+        "op": "not", "arg": {"op": "ref", "symbol_id": sid}
+    }
+    decl = next(d for d in env["declarations"] if d.get("symbol_id") == sid)
+    assert decl["name"] == "applicant is the child's parent"
+
+
+def test_car_condition_normalizes_simple_negation_inside_expression_tree() -> None:
+    atoms = [{
+        "kind": "mixed",
+        "condition": {
+            "expression": {
+                "op": "and",
+                "args": [
+                    {"op": "fact", "label": "adoption is not right for the child"},
+                    {"op": "fact", "label": "placement is stable"},
+                ],
+            },
+            "polarity": "positive",
+        },
+        "action": {"label": "make special guardianship order", "modality": "may"},
+        "relation": "enables",
+    }]
+    env = compose_envelope_from_atoms(
+        atoms, proposal_id="p-neg-tree", document_id="d-neg-tree", span_id="s-neg-tree"
+    )
+    sid = default_condition_id("adoption is right for the child")
+    antecedent = env["rules"][0]["assertion"]["antecedent"]
+    assert antecedent["op"] == "and"
+    assert {"op": "not", "arg": {"op": "ref", "symbol_id": sid}} in antecedent["args"]
+
+
+def test_car_condition_does_not_guess_inability_as_boolean_negation() -> None:
+    label = "applicant cannot obtain consent"
+    atoms = [{
+        "kind": "mixed",
+        "condition": {"label": label, "polarity": "positive"},
+        "action": {"label": "apply", "modality": "may"},
+        "relation": "enables",
+    }]
+    env = compose_envelope_from_atoms(
+        atoms, proposal_id="p-cannot", document_id="d-cannot", span_id="s-cannot"
+    )
+    assert env["rules"][0]["assertion"]["antecedent"] == {
+        "op": "ref", "symbol_id": default_condition_id(label)
+    }

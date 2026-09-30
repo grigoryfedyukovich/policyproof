@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import json
+import re
+
 from pydantic import ValidationError
 
 from app.documents.models import NormalizedDocument
@@ -52,8 +55,10 @@ _CAR_ATOM_DEFINITIONS = """Definitions and normative force:
   wording for the action governed by a genuine prohibition, but do not rewrite
   permission to refrain into prohibition of the underlying action.
 - Do not automatically interpret factual predictions ("will receive a parcel")
-  as obligations, or negative factual statements as prohibitions. Determine
-  normative force from context; uncertain force is unsupported.
+  as obligations, or negative factual statements as prohibitions. Epistemic or
+  conditional possibility such as "could perhaps qualify for X" is not automatically
+  a permission to receive X. Determine normative force from context; uncertain force
+  is unsupported.
 - relation necessary: the condition is required for the modal outcome, but
   need not be sufficient. "Y only if X" means Y implies X, not X implies Y.
 - relation enables: the condition is sufficient for the modal outcome.
@@ -67,8 +72,8 @@ Stable labels and groups:
   extraction, choose one wording for true synonyms and reuse it everywhere.
   Keep different acts, actors, recipients, durations and thresholds distinct.
 - Relate eligibility and the corresponding permission consistently when the
-  source identifies the same outcome. Do not collapse eligibility to apply,
-  permission to apply and approval of an application into one action.
+  source identifies the same outcome. Do not collapse eligibility to register,
+  permission to register and approval of registration into one action.
 - Set group ONLY for an unfixed number of people described by a role, such as
   "all committee members"; not a single fixed party such as "the applicant".
   Attach it to the condition or action where the quantified role occurs.
@@ -100,6 +105,13 @@ _CAR_ATOM_HARD_CONSTRAINTS = """Boolean structure:
   sufficient does not mean either alone suffices.
 - NEVER split OR + necessary into independent requirements: requiring at least
   one of A or B does not require both. Use a single or expression.
+- Beware implication inside an OR alternative. If a list says an outcome is
+  available when one of several descriptions holds, and one description is
+  qualified like "B, if A", do NOT encode that alternative as A implies B:
+  implication is true whenever A is false and would make the outer OR hold
+  vacuously. When A states when that alternative applies, encode A AND B.
+  Use implies only when the source actually makes the implication itself a
+  proposition whose truth is being tested.
 - Do not manufacture near-synonym action labels to avoid representing a compound
   condition. Do not merge separately scoped rules just because labels match.
 - A guard scopes the entire relation; exceptions disable that rule when they
@@ -303,8 +315,8 @@ _ATOM_SHAPE_HINT_FIELDS = frozenset(
 
 def _group_is_valid(group: Any) -> bool:
     """True iff `group` matches AtomGroup's actual (role_label,
-    attribute_label) shape. Anything else -- e.g. the observed live
-    invention {"roles": ["you", "deceased"], "quantifier": "both"} -- is
+    attribute_label) shape. Anything else -- e.g. an invented multi-role
+    object such as {"roles": ["operator", "reviewer"], "quantifier": "both"} -- is
     NOT a group we can safely repair: there's no reliable mapping from a
     role LIST plus a quantifier keyword to the single role_label/
     attribute_label pair the schema wants, so guessing one risks
@@ -383,9 +395,9 @@ def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     action_raw = raw.get("action")
     if not isinstance(action_raw, dict) and isinstance(raw.get("consequent"), dict):
         # "consequent" sometimes shows up as an alternate name for "action"
-        # -- verified live (dev-1 trace, request validate_composition_s0_1):
-        #   {"label": "mental disability present", "relation": "necessary",
-        #    "consequent": {"label": "child put at risk", ...}}
+        # in provider output, e.g.
+        #   {"label": "license active", "relation": "necessary",
+        #    "consequent": {"label": "enter restricted area", ...}}
         # Without this, "consequent" is just an unrecognized key that gets
         # silently dropped -- the action content isn't malformed, it's
         # sitting under a synonym this atom never looked for, so the whole
@@ -413,15 +425,12 @@ def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     elif not isinstance(condition_raw, dict) and isinstance(action_raw, dict):
         # Partially flattened: action is already nested, but the
         # CONDITION's own fields (label, polarity) sit on the atom's top
-        # level instead of nested alongside it -- verified live (dev-0
-        # trace, request validate_composition_s11_):
-        #   {"label": "on benefits or low income", "polarity": "positive",
+        # level instead of nested alongside it, e.g.
+        #   {"label": "permit active", "polarity": "positive",
         #    "relation": "necessary",
-        #    "action": {"label": "get help with court fees", "modality": "may"}}
-        # Without this, the flattened condition was silently dropped and
-        # the compiled rule became an unconditional grant (confirmed live:
-        # `TRUE IMPLIES may_get_help_with_court_fees` instead of
-        # `on_benefits_or_low_income IMPLIES may_get_help_with_court_fees`)
+        #    "action": {"label": "request archive access", "modality": "may"}}
+        # Without this, the flattened condition would be silently dropped and
+        # the compiled rule could become an unconditional grant.
         # -- exactly the kind of silent, plausible-looking wrongness this
         # whole coercion layer exists to avoid, not just a lost atom.
         if has_flattened_label and atom_type != "action" and "modality" not in raw:
@@ -435,9 +444,9 @@ def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     # A "group" that's PRESENT but not a valid AtomGroup shape (role_label
     # + attribute_label) is a different kind of mistake than a missing
     # group -- see _group_is_valid's docstring for why there's no safe
-    # reshaping for it (verified live, dev-4 trace, request
-    # validate_composition_s27_: {"roles": ["you", "deceased"],
-    # "quantifier": "both"} instead of {"role_label": ..., "attribute_label":
+    # reshaping for it (for example an invented {"roles": ["operator",
+    # "reviewer"], "quantifier": "both"} instead of
+    # {"role_label": ..., "attribute_label":
     # ...} -- a genuinely different structure, not a renaming). Silently
     # dropping it and keeping the bare label would lose the multi-actor
     # quantification the group exists to capture (e.g. "you AND the
@@ -448,8 +457,8 @@ def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     # (the pre-fix behavior) passing the bad group through unexamined and
     # failing AtomListEnvelope validation for the whole list.
     #
-    # bool(...) here, NOT "is not None" -- a FALSY group (observed live,
-    # dev-1 trace, request validate_composition_s0_1: "group": false) is
+    # bool(...) here, NOT "is not None" -- a FALSY group such as
+    # "group": false is
     # the model's own way of saying "no group", same as omitting the key
     # entirely, not an attempted-but-malformed value. Treating it as
     # malformed would throw away perfectly good condition/action content
@@ -490,14 +499,11 @@ def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     #     compose_envelope_from_atoms only calls relation_expr when BOTH
     #     condition and action are present -- with no condition, it
     #     silently falls back to an UNCONDITIONAL `TRUE IMPLIES action`,
-    #     discarding the relation entirely (confirmed live, dev-0 trace,
-    #     request validate_composition_s8_0: the model tried to express
-    #     the condition via an invented, non-schema "if": [...]
-    #     cross-reference to an earlier atom instead of nesting it in
-    #     THIS atom -- "ask court's permission to apply" with
-    #     relation="necessary" and no condition compiled to an
-    #     unconditional "must ask court's permission", not the
-    #     conditional obligation the source text describes). And when a
+    #     discarding the relation entirely. A common malformed shape tries
+    #     to express the condition via an invented, non-schema "if": [...]
+    #     cross-reference to an earlier atom instead of nesting it in THIS
+    #     atom; accepting that shape would turn a conditional requirement
+    #     into an unconditional one. And when a
     #     condition IS present but the relation value itself is
     #     unparseable, relation_expr compiles "prohibits"/"exception"
     #     with a NEGATED antecedent or consequent and "necessary" as a
@@ -540,8 +546,7 @@ def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
     relation = relation_raw if isinstance(relation_raw, str) else None
 
     # unsupported flattening: the same disease as the condition/action
-    # flattening above, but for procedure/unsupported atoms -- verified
-    # live (dev-0 trace, request validate_composition_s18_):
+    # flattening above, but for procedure/unsupported atoms, e.g.
     #   {"kind": "procedure", "unsupported": true, "text": "Fill in..."}
     # instead of the nested {"unsupported": {"text": "...", "reason":
     # "..."}}. Detect a non-dict TRUTHY "unsupported" marker (observed:
@@ -770,8 +775,16 @@ Segmentation and coverage:
   from the source. Bullet formatting alone does not establish AND or OR.
 - Navigation and purely explanatory boilerplate may be skipped. Do not skip
   policy-relevant procedural requirements merely because they concern forms
-  or filing. Encode them when representable; otherwise retain their source
-  text and reason as unsupported (kind=procedure for procedural content).
+  or filing. ``kind=procedure`` is only a source classification: a procedural
+  unit that has a representable condition/action/relation MUST still be encoded
+  as a normal logical CAR record. Use ``unsupported`` only when the procedure's
+  policy meaning cannot be represented faithfully.
+- Treat policy-relevant amounts, fees, dates, deadlines, durations, waiting
+  periods and stated response times as coverage-bearing source units even when
+  they are descriptive rather than normative. Encode them faithfully when the
+  CAR schema can express the claim; otherwise retain the exact source statement
+  as unsupported. NEVER silently omit such a unit merely because it is not a
+  permission, obligation or prohibition.
 - Retain ambiguous or unrepresentable policy units with unsupported={text,reason}.
   Do not drop an unresolved unit to produce an apparently complete policy, but do
   not mark a unit unsupported merely because it is complex: if the supplied schema
@@ -798,8 +811,10 @@ Definitions and normative force:
   wording for the action governed by a genuine prohibition, but do not rewrite
   permission to refrain into prohibition of the underlying action.
 - Do not automatically interpret factual predictions ("will receive a parcel")
-  as obligations, or negative factual statements as prohibitions. Determine
-  normative force from context; uncertain force is unsupported.
+  as obligations, or negative factual statements as prohibitions. Epistemic or
+  conditional possibility such as "could perhaps qualify for X" is not automatically
+  a permission to receive X. Determine normative force from context; uncertain force
+  is unsupported.
 - relation necessary: the condition is required for the modal outcome, but
   need not be sufficient. "Y only if X" means Y implies X, not X implies Y.
 - relation enables: the condition is sufficient for the modal outcome.
@@ -831,6 +846,13 @@ Boolean structure:
   sufficient does not mean either alone suffices.
 - NEVER split OR + necessary into independent requirements: requiring at least
   one of A or B does not require both. Use a single or expression.
+- Beware implication inside an OR alternative. If a list says an outcome is
+  available when one of several descriptions holds, and one description is
+  qualified like "B, if A", do NOT encode that alternative as A implies B:
+  implication is true whenever A is false and would make the outer OR hold
+  vacuously. When A states when that alternative applies, encode A AND B.
+  Use implies only when the source actually makes the implication itself a
+  proposition whose truth is being tested.
 - Do not manufacture near-synonym action labels to avoid representing a compound
   condition. Do not merge separately scoped rules just because labels match.
 - A guard scopes the entire relation; exceptions disable that rule when they
@@ -856,8 +878,8 @@ Stable labels and groups:
   extraction, choose one wording for true synonyms and reuse it everywhere.
   Keep different acts, actors, recipients, durations and thresholds distinct.
 - Relate eligibility and the corresponding permission consistently when the
-  source identifies the same outcome. Do not collapse eligibility to apply,
-  permission to apply and approval of an application into one action.
+  source identifies the same outcome. Do not collapse eligibility to register,
+  permission to register and approval of registration into one action.
 - Set group ONLY for an unfixed number of people described by a role, such as
   "all committee members"; not a single fixed party such as "the applicant".
   Attach it to the condition or action where the quantified role occurs.
@@ -877,13 +899,25 @@ Output and mandatory second pass:
    actor, qualifiers and exceptions against the source. No converse, inferred
    grant or missing prerequisite may be introduced.
 3. Check every apparent unconditional norm: restore any inherited condition;
-   use explicit bool true only if the source really is unconditional.
+   use explicit bool true only if the source really is unconditional. For every
+   list item, mentally prepend its governing heading/introduction (for example
+   "Once registration is filed, ...") and preserve that scope in the condition instead of
+   compiling the item as an unconditional rule.
 4. Recheck label reuse. Merge genuine synonyms without merging different
    meanings or deleting distinct guards. Remove duplicate records only when
    their full meaning and scope match.
-5. Repair incomplete labels from the source. If unresolved, retain unsupported;
-   do not silently prune uncertain claims. Remove invented claims and placeholders.
-6. Return the complete AtomListEnvelope JSON object {"atoms":[...]} only, with
+5. Repair incomplete labels from the source. Prefer positive stable fact labels
+   plus polarity/not structure over burying negation inside a fact label whenever
+   the positive predicate is meaningful (for example, "is not the parent" should
+   normally be NOT "is the parent"). If unresolved, retain unsupported; do not
+   silently prune uncertain claims. Remove invented claims and placeholders.
+6. Re-scan specifically for amounts, fees, dates, deadlines, durations, waiting
+   periods and response-time statements. Every policy-relevant one must be encoded
+   or retained verbatim as unsupported; none may disappear during normalization.
+7. Inspect every implies nested under an OR. Reject vacuous encodings where an
+   alternative A implies B would become true merely because A is false; if A is
+   the applicability qualifier for that alternative, preserve it as A AND B.
+8. Return the complete AtomListEnvelope JSON object {"atoms":[...]} only, with
    no commentary or markdown. Emit no DSL declarations, symbol_id fields or raw
    Expr/Rule objects. The typed condition.expression nodes described below ARE
    allowed; implies is allowed only for implication internal to the condition,
@@ -936,7 +970,9 @@ Allowed record structure:
 - action: null or label/modality/group. group has role_label/attribute_label.
 - relation: enables/necessary for supported complete condition/action pairs.
 - guard: optional condition; exceptions: list of conditions.
-- unsupported: null or text/reason strings; procedure requires unsupported.
+- unsupported: null or text/reason strings. A procedure may be a supported
+  logical record when it has a faithful condition/action/relation; structural or
+  unrepresentable procedures carry unsupported and are diagnostic-only.
 Do not add raw Expr/Rule nodes, symbol_id, declarations or arbitrary fields.
 Use the supplied schema for exact types and the contract below for expressions.
 
@@ -952,6 +988,77 @@ Repair sequence:
 
 The following extraction guidance also governs the repaired whole-policy list:
 """ + CAR_LIST_PROMPT
+
+
+_QUANTITATIVE_CURRENCY_RE = re.compile(r"(?<!\w)([£$€])\s*(\d[\d,]*(?:\.\d+)?)")
+_QUANTITATIVE_DURATION_RE = re.compile(
+    r"\b(\d+)\s+(?:(business|working)\s+)?(hours?|days?|weeks?|months?|years?)\b",
+    re.IGNORECASE,
+)
+_QUANTITATIVE_PERCENT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*%")
+
+
+def _quantitative_signatures(text: str) -> set[str]:
+    """Canonical quantitative facts that are easy to lose during CAR extraction.
+
+    The detector is deliberately narrow: currency amounts, explicit numeric
+    durations/deadlines, and percentages. It ignores bare numbers/form IDs so a
+    document full of C1/C2 references or section numbers does not become noisy.
+    """
+    value = text or ""
+    out: set[str] = set()
+    for symbol, amount in _QUANTITATIVE_CURRENCY_RE.findall(value):
+        out.add(f"{symbol}{amount.replace(',', '')}")
+    for number, qualifier, unit in _QUANTITATIVE_DURATION_RE.findall(value):
+        unit = unit.lower().rstrip("s")
+        qualifier = qualifier.lower() if qualifier else ""
+        out.add(" ".join(part for part in (number, qualifier, unit) if part))
+    for number in _QUANTITATIVE_PERCENT_RE.findall(value):
+        out.add(f"{number}%")
+    return out
+
+
+def retain_quantitative_coverage_gaps(
+    atom_list: AtomListEnvelope, source_text: str,
+) -> tuple[AtomListEnvelope, list[str]]:
+    """Retain omitted quantitative source units as unsupported diagnostics.
+
+    Whole-policy extraction can silently drop a fee/deadline/response-time
+    sentence because it is descriptive rather than deontic. Prompt guidance is
+    not a sufficient backstop, so after schema validation we compare a narrow
+    set of quantitative signatures in the source against the complete serialized
+    atom list. A source unit whose signature is absent becomes an explicit
+    unsupported atom. This never invents a rule or atom identity.
+    """
+    rendered = json.dumps(atom_list.model_dump(mode="json", exclude_none=True), ensure_ascii=False)
+    represented = _quantitative_signatures(rendered)
+    if not _quantitative_signatures(source_text) - represented:
+        return atom_list, []
+
+    units = [u.strip(" \t•*-\r") for u in re.split(r"(?<=[.!?])\s+|\n+", source_text or "") if u.strip()]
+    added: list[AtomEnvelope] = []
+    gaps: list[str] = []
+    seen: set[str] = set()
+    for unit in units:
+        signatures = _quantitative_signatures(unit)
+        missing = sorted(signatures - represented)
+        if not missing or unit in seen:
+            continue
+        seen.add(unit)
+        gaps.append(unit)
+        added.append(AtomEnvelope.model_validate({
+            "kind": "mixed",
+            "unsupported": {
+                "text": unit[:2000],
+                "reason": (
+                    "quantitative policy statement not represented by extracted CAR atoms; "
+                    "missing " + ", ".join(missing)
+                )[:500],
+            },
+        }))
+    if not added:
+        return atom_list, []
+    return atom_list.model_copy(update={"atoms": [*atom_list.atoms, *added]}), gaps
 
 
 class PolicyUnitFormalizationService:
@@ -1224,6 +1331,7 @@ class PolicyUnitFormalizationService:
         all_unsupported: list[dict] = []
         rule_n = 0
         call_count = 0
+        quantitative_gap_count = 0
 
         for span_id in span_ids:
             span = span_map[span_id]
@@ -1239,7 +1347,11 @@ class PolicyUnitFormalizationService:
                 coerce=coerce_atom_list_envelope,
             )
             call_count += 1
-            atoms = [atom_to_answer_dict(atom) for atom in result.parsed.atoms]
+            parsed_atoms, quantitative_gaps = retain_quantitative_coverage_gaps(
+                result.parsed, span.text
+            )
+            quantitative_gap_count += len(quantitative_gaps)
+            atoms = [atom_to_answer_dict(atom) for atom in parsed_atoms.atoms]
             for atom in atoms:
                 if atom.get("condition") and atom["condition"].get("label") and atom["condition"]["label"] not in known_condition_labels:
                     known_condition_labels.append(atom["condition"]["label"])
@@ -1278,7 +1390,12 @@ class PolicyUnitFormalizationService:
             parsed=parsed,
             provider=getattr(self.provider, "provider_name", "unknown"),
             model_name=getattr(self.provider, "model_name", "unknown"),
-            metadata={"strategy": "car_monolithic", "atom_calls": call_count, "spans": len(span_ids)},
+            metadata={
+                "strategy": "car_monolithic",
+                "atom_calls": call_count,
+                "spans": len(span_ids),
+                "quantitative_gap_count": quantitative_gap_count,
+            },
         )
 
 

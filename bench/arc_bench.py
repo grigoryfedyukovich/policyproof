@@ -56,7 +56,8 @@ providers: ``gemini`` (Google Gemini API — no OpenAI package), ``ollama``
 
 CLI overrides on top of .env:
 
-  --model NAME        sets GEMINI_MODEL / OLLAMA_MODEL / OPENAI_MODEL
+  --model NAME        sets GEMINI_MODEL / OLLAMA_MODEL / OPENAI_MODEL; in
+                      offline bundle mode records the external model id
   --llm-timeout N     sets OPENAI_TIMEOUT_SECONDS  (seconds, int; shared name)
 
 Minimum .env for Gemini (recommended lightweight cloud path):
@@ -83,46 +84,46 @@ Minimum .env for Ollama:
 Usage
 -----
   # Use whatever is in .env:
-  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-N
 
   # Override model and timeout on top of .env:
-  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-N \\
       --model gemini-2.5-flash --llm-timeout 300
 
   # Train split:
-  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item train-10 \\
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item train-N \\
       --split train
 
   # Different answer branch for a multi-answer item:
-  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-88 \\
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-N \\
       --answer-index 1
 
   # Honest full-document formalization (default):
-  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-N \\
       --evidence-source document
 
   # `oracle-spans` is intentionally rejected by this revision.
-  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-2 \\
+  python bench/arc_bench.py --base ../ConditionalQA/v1_0 --item dev-N \\
       --evidence-source document
 
 Isolated frontier protocol (car_monolithic only — never one zip of three prompts)
 ---------------------------------------------------------------------------------
   # Wave 1: emit formalize_car pack ONLY (no scenario/question files in the zip)
-  python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
-      --emit-phase formalize_car --bundle-dir work/dev-0
-  #   equivalent: --emit-bundle work/dev-0
-  #   send ONLY work/dev-0_formalize_car.zip  →  fill formalize_car.json
+  python bench/arc_bench.py --item dev-N --formalize-mode car_monolithic \\
+      --emit-phase formalize_car --bundle-dir work/dev-N
+  #   equivalent: --emit-bundle work/dev-N
+  #   send ONLY work/dev-N_formalize_car.zip  →  fill formalize_car.json
 
   # Compose atoms → write isolated scenario + question packs with REAL vocab
-  python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
-      --advance-bundle work/dev-0
+  python bench/arc_bench.py --item dev-N --formalize-mode car_monolithic \\
+      --advance-bundle work/dev-N
   #   two isolated sessions (no shared context):
-  #     work/dev-0_scenario.zip  →  scenario.json
-  #     work/dev-0_question.zip  →  question.json
+  #     work/dev-N_scenario.zip  →  scenario.json
+  #     work/dev-N_question.zip  →  question.json
 
   # Wave 3: parse + deterministic gates + SMT (no live LLM; llm_audit=skipped)
-  python bench/arc_bench.py --item dev-0 --formalize-mode car_monolithic \\
-      --consume-bundle work/dev-0
+  python bench/arc_bench.py --item dev-N --formalize-mode car_monolithic \\
+      --consume-bundle work/dev-N
   #   SATISFIABLE_BUT_NOT_ENTAILED stays DEFERRED (no closed-world).
   #   A definite "no" is the primary INVALID finding.
 
@@ -199,13 +200,24 @@ EVIDENCE_SOURCE_CHOICES = (EVIDENCE_SOURCE_DOCUMENT,)
 # "oracle-spans" would already fail the recognized-value check first.
 _EVIDENCE_SOURCE_KNOWN = (EVIDENCE_SOURCE_DOCUMENT, EVIDENCE_SOURCE_ORACLE_SPANS)
 
-# Gold / eval fields that must never appear as keys in an LLM payload.
+# Benchmark/evaluator fields that must never appear as keys in an LLM payload.
+# This is deliberately broader than just the answer label: annotator-selected
+# evidence, dataset identifiers and source URLs can reveal benchmark structure
+# or enable lookup/memorisation even when they do not literally contain gold.
 _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
     "answers",
+    "answer_index",
     "gold",
     "gold_answer",
     "ground_truth",
     "not_answerable",
+    "evidences",
+    "oracle",
+    "oracle_evidence",
+    "item_id",
+    "document_title",
+    "document_url",
+    "url",
 })
 
 # Fields whose content is HONESTLY derived from the source document via
@@ -813,7 +825,7 @@ def build_policy_unit_prompt() -> str:
         "  • CONDITION    — if / when / provided that / before / unless / except",
         "  • ALTERNATIVE  — otherwise / if you cannot / failing that",
         "  • DEFINITION   — means / refers to / includes",
-        "  • PROCEDURE    — use form X / apply online / send to / steps",
+        "  • PROCEDURE    — submit through a portal / file a form / send to / steps",
         "  • OTHER        — narrative, examples, non-normative guidance",
         "PROCEDURE and pure narrative usually become unsupported_fragments later,",
         "not rules.",
@@ -945,7 +957,7 @@ def build_policy_unit_prompt() -> str:
         "  • At least one OUTPUT symbol must exist and appear as a consequent.",
         "    A ban-only policy still needs that must_not_* output — do not drop",
         "    a prohibition as PROCEDURE / unsupported_fragments.",
-        "  • Procedural residue (form names, URLs, 'apply online', filing steps)",
+        "  • Procedural residue (form names, URLs, portal submission, filing steps)",
         "    → unsupported_fragments with reason.",
         "  • Genuinely unclear normative text → ambiguities (rare; prefer a rule).",
         "  • Attach provenance {span_id, start, end} on each declaration and rule.",
@@ -1057,15 +1069,11 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
     "can I X?" question asks the proposition may_X, which composition always
     declares (modal closure), so it is answered with ref(may_X) -- never with
     a ban literal.
-    A fully example-free version of this prompt was tried first, as part
-    of the same pass that removed real-document worked examples elsewhere
-    for leakage reasons; confirmed live on a 285-item run, it collapsed
-    the match rate catastrophically (matched=false on 217/285 items, most
-    with a plausible candidate present and a clearly-answerable yes/no
-    question) -- with no calibration at all for what counts as a genuine
-    match, the model defaulted to matching almost nothing. These two
-    examples restore that calibration without reusing real document
-    content: both are fully invented, cover both failure directions (a
+    A fully example-free version leaves the semantic-fit criterion too
+    underspecified for many models, which can over-abstain even when a
+    faithful paraphrase exists. These two examples provide that calibration
+    without reusing benchmark content: both are fully invented, cover both
+    failure directions (a
     real match despite wording difference; a real non-match despite
     lexical overlap), and are clearly labeled as synthetic so they can't
     be mistaken for actual source material.
@@ -1086,9 +1094,8 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
     the chosen sink's symbol, ASSERT, or governing WHEN, otherwise
     unmatched. Who the applicant is, and "in this case", remain scenario
     conditions. A more general or more specific *name* of the same
-    asserted claim is not a near-miss -- confirmed live as a false-negative
-    when the auditor auto-rejected may_apply_to_reduce_payments as merely
-    "narrower". A permission question "can I X?" is the proposition may_X:
+    asserted claim is not a near-miss merely because its wording is more
+    general or specific. A permission question "can I X?" is the proposition may_X:
     conclusion is ref(may_X). Bare ref(must_not_X), not(ref(must_not_X)) and
     not(ref(may_X)) are all the wrong shapes for it (a ban literal asserts or
     denies the ban, not the permission; the last is underdetermined).
@@ -2094,6 +2101,17 @@ def _require_car_monolithic(mode: str, flag: str) -> None:
         )
 
 
+def _reject_query_guided_refinement(*, refine_bundle: Any = None, apply_refine: Any = None) -> None:
+    """Keep benchmark translation independent of downstream query/verifier signals."""
+    if refine_bundle or apply_refine:
+        raise BenchConfigError(
+            "Query-guided refinement is disabled in the benchmark runner: "
+            "verifier-selected suspect/core rules depend on the downstream "
+            "question/outcome and would leak benchmark information back into "
+            "translation. Use --consume-bundle for comparable evaluation."
+        )
+
+
 def _resolve_frontier_bundle_args(
     args: argparse.Namespace,
 ) -> tuple[str | None, Path | None]:
@@ -2178,6 +2196,7 @@ def emit_formalize_bundle(
     evidence_text: str,
     formalize_mode: str,
     proposal_id: str,
+    external_model: str | None = None,
 ) -> Path:
     """Wave 1: write formalize_car pack only. No scenario/question prompts."""
     from app.llm.services import CAR_LIST_PROMPT, render_car_atom_list_json_schema  # noqa: PLC0415
@@ -2215,6 +2234,8 @@ def emit_formalize_bundle(
         "document_url": document_url,
         "llm_audit": "skipped_on_consume",
         "car_contract": _car_contract_metadata(),
+        "external_model": external_model,
+        "external_model_recorded": bool(external_model),
         "phases": {"formalize_car": pack},
     }
     _save_manifest(bundle_dir, manifest)
@@ -2233,6 +2254,7 @@ def emit_formalize_bundle(
             "- **No markdown fences, no commentary.**\n"
             "- Expected shape: `{\"atoms\": [{\"condition\": ..., \"action\": ..., \"relation\": ...}, ...]}`\n"
             "- The prompt contains the exact live AtomListEnvelope JSON Schema; follow it exactly.\n"
+            "- For comparable experiments, pass `--model <external-model-id>` when emitting the bundle; the manifest records it separately from prompt/schema hashes.\n"
             "- Atoms must be self-contained CAR atoms: condition/action/relation grounded in policy text. Do not emit symbol_id fields.\n"
             "- A prohibition ('must not', 'may not', 'cannot', 'is not allowed') is an ACTION atom with `modality=must_not` as a first-class sink. Do not drop it as procedure/unsupported and do not rewrite it as NOT may_*. Phase 2b cannot invent a ban symbol Wave 1 never emitted.\n"
             "- Keep `known_labels` as in INPUT (empty), do not invent.\n"
@@ -2358,7 +2380,9 @@ def advance_frontier_bundle(
 ) -> Path:
     """Wave 2: compose filled formalize_car.json, then emit isolated Phase 2 packs."""
     from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
-    from app.llm.services import policy_vocabulary  # noqa: PLC0415
+    from app.llm.services import (  # noqa: PLC0415
+        policy_vocabulary, retain_quantitative_coverage_gaps,
+    )
 
     _require_car_monolithic(formalize_mode, "--advance-bundle")
     bundle_dir = Path(bundle_dir)
@@ -2385,7 +2409,17 @@ def advance_frontier_bundle(
 
     raw = _read_json_maybe_fenced(fc_path)
     atom_list = _parse_formalize_car_payload(raw)
+    source_span = norm_doc.span_map().get(span_id)
+    atom_list, quantitative_gaps = retain_quantitative_coverage_gaps(
+        atom_list, getattr(source_span, "text", "")
+    )
     _report_unsupported_atom_rate(atom_list)
+    _CAR_EXTRACTION_STATS["car_quantitative_gap_count"] = len(quantitative_gaps)
+    if quantitative_gaps:
+        warn(
+            f"Retained {len(quantitative_gaps)} omitted quantitative source unit(s) "
+            "as unsupported diagnostics before composition."
+        )
     stored_pid = str(manifest.get("proposal_id") or proposal_id)
     envelope, module = _compose_module_from_atoms(
         atom_list,
@@ -2444,6 +2478,10 @@ def advance_frontier_bundle(
     manifest["proposal_id"] = stored_pid
     manifest["policy_semantic_hash"] = policy_hash
     manifest["outcome_candidates"] = list(outcome_candidates)
+    manifest["car_extraction"] = {
+        **_CAR_EXTRACTION_STATS,
+        "policy_unsupported_fragment_count": len(getattr(envelope, "unsupported_fragments", ()) or ()),
+    }
     manifest["phases"] = {
         "formalize_car": fc_pack,
         "scenario": scenario_pack,
@@ -3173,13 +3211,9 @@ def _raw_call(
             except Exception as error:
                 if not _is_transient_error(error):
                     raise
-                # Confirmed live twice (dev-261, dev-117): a sustained
-                # Gemini rate limit outlived the plain 3-attempt/30s-ceiling
-                # budget below even after _is_transient_error started
-                # recognizing ProviderCallError.retryable and retrying at
-                # all -- the retries were real, just too few and too short
-                # to span a rate-limit window (often ~60s for a per-minute
-                # quota). A rate limit is qualitatively different from a
+                # A sustained provider rate limit can outlive the short retry
+                # budget used for generic transient failures. A rate limit is
+                # qualitatively different from a
                 # generic dropped connection: it reliably clears if you
                 # wait long enough, rather than possibly reflecting a
                 # genuinely broken environment where more attempts just
@@ -3986,8 +4020,8 @@ _ATOM_SHAPE_HINT_FIELDS = frozenset(
 
 def _group_is_valid(group: Any) -> bool:
     """True iff `group` matches AtomGroup's actual (role_label,
-    attribute_label) shape. Anything else -- e.g. the observed live
-    invention {"roles": ["you", "deceased"], "quantifier": "both"} -- is
+    attribute_label) shape. Anything else -- e.g. an invented multi-role
+    object {"roles": ["operator", "reviewer"], "quantifier": "both"} -- is
     NOT a group we can safely repair: there's no reliable mapping from a
     role LIST plus a quantifier keyword to the single role_label/
     attribute_label pair the schema wants, so guessing one risks
@@ -4594,6 +4628,52 @@ def conclusion_relevant_to_question(
     return (len(irrelevant) == 0), irrelevant
 
 
+_UNSUPPORTED_OVERLAP_GENERIC_TOKENS = frozenset({
+    # Topic/context nouns that recur throughout one policy and are too weak on
+    # their own to make an unsupported fragment relevant to the queried action.
+    "child", "children", "court", "courts", "hearing", "hearings",
+    "parent", "parents", "person", "people", "applicant", "applicants",
+    "order", "orders", "form", "forms", "case", "cases",
+    "guardian", "guardians",
+    "apply", "application", "applications", "claim", "claims",
+    "request", "requests",
+})
+
+
+def _expand_overlap_aliases(tokens: set[str]) -> set[str]:
+    expanded = set(tokens)
+    for token in list(tokens):
+        expanded.update(_QUESTION_TOKEN_ALIASES.get(token, frozenset()))
+    return expanded
+
+
+def _deontic_action_anchor(symbol_id: str, display_name: str | None = None) -> str | None:
+    """Return the governed-action head for a deontic symbol when recoverable.
+
+    This intentionally preserves common verbs such as ``get`` that the broader
+    label tokenizer drops as stopwords.  For ``may_apply_special_guardian`` the
+    anchor is ``apply``; for ``must_not_disclose_records`` it is ``disclose``.
+    Non-deontic symbols return ``None`` because their first token is not
+    necessarily an action head.
+    """
+    sid = (symbol_id or "").lower()
+    if sid.startswith("must_not_"):
+        raw = sid[len("must_not_"):]
+    elif sid.startswith("must_"):
+        raw = sid[len("must_"):]
+    elif sid.startswith("may_"):
+        raw = sid[len("may_"):]
+    else:
+        return None
+
+    words = re.findall(r"[a-z0-9]+", raw.replace("_", " "))
+    if not words and display_name:
+        words = re.findall(r"[a-z0-9]+", display_name.lower())
+        while words and words[0] in {"may", "must", "not", "can", "shall", "should"}:
+            words.pop(0)
+    return words[0] if words else None
+
+
 def unsupported_fragments_overlapping_query(
     fragments: Any,
     question_text: str,
@@ -4601,20 +4681,35 @@ def unsupported_fragments_overlapping_query(
     *,
     name_map: dict[str, str] | None = None,
 ) -> list[str]:
-    """Return unsupported policy texts sharing content with the queried action.
+    """Return unsupported policy texts strongly overlapping the resolved action.
 
-    This is a diagnostic relevance signal, not a proof of independence: the
-    benchmark remains conservative and abstains on any retained policy-level
-    unsupported fragment. The overlap exists to make query-adjacent gaps
-    explicit in traces and to measure whether unsupported retention is likely
-    load-bearing for a committed-looking primary finding.
+    The gate is anchored to the conclusion's declared symbol(s), not arbitrary
+    question words. A single shared content word is deliberately insufficient:
+    policy documents repeat nouns such as ``guardian``, ``allowance``, ``court``
+    and ``application`` across unrelated rules.  For deontic conclusions we
+    require either (a) the governed-action head plus another target token, or
+    (b) at least two non-generic target tokens.  For non-deontic conclusions,
+    at least two non-generic target tokens are required.  An exact/full target
+    token match remains sufficient for targets composed mostly of generic terms.
+
+    This remains a lexical relevance heuristic.  A non-match therefore means
+    only "no strong lexical evidence of relevance"; unsupported fragments stay
+    visible in diagnostics and coverage metrics.
     """
+    _ = question_text  # Kept in the API for callers/traces; not used as a gate.
     name_map = name_map or {}
-    query_tokens = set(_expand_question_tokens(question_text))
+    targets: list[tuple[set[str], set[str], str | None]] = []
     for sid in _conclusion_symbol_ids(conclusion_expr):
-        query_tokens.update(_symbol_tokens(sid, name_map.get(sid)))
-    if not query_tokens:
+        base = set(_symbol_tokens(sid, name_map.get(sid)))
+        if base:
+            targets.append((
+                base,
+                _expand_overlap_aliases(base),
+                _deontic_action_anchor(sid, name_map.get(sid)),
+            ))
+    if not targets:
         return []
+
     matches: list[str] = []
     for fragment in fragments or ():
         if isinstance(fragment, dict):
@@ -4622,8 +4717,71 @@ def unsupported_fragments_overlapping_query(
         else:
             text_value = getattr(fragment, "text", "")
         text_value = str(text_value or "").strip()
-        if text_value and (set(_label_tokens(text_value)) & query_tokens):
-            matches.append(text_value)
+        if not text_value:
+            continue
+        fragment_base = set(_label_tokens(text_value))
+        fragment_expanded = _expand_overlap_aliases(fragment_base)
+        # Preserve common action verbs (notably "get") that _label_tokens
+        # intentionally removes as general-purpose stopwords.
+        fragment_words = set(re.findall(r"[a-z0-9]+", text_value.lower()))
+
+        for target_base, target_expanded, action_anchor in targets:
+            # Count matched TARGET CONCEPTS, not expanded alias strings.  A
+            # single fragment token such as "cost" expands to fee/fees/charge/
+            # price; counting those expansions as separate evidence caused one
+            # cost sentence to look like several independent matches for a
+            # target action with one synonym-heavy object phrase.
+            fragment_vocab = fragment_expanded | fragment_words
+            matched_concepts = {
+                token
+                for token in target_base
+                if _expand_overlap_aliases({token}) & fragment_vocab
+            }
+            distinctive_concepts = {
+                token
+                for token in matched_concepts
+                if token not in _UNSUPPORTED_OVERLAP_GENERIC_TOKENS
+                and len(token) > 1  # ignore possessive/tokenization debris such as "s"
+            }
+
+            anchor_match = False
+            anchor_forms: set[str] = set()
+            if action_anchor:
+                anchor_forms = _expand_overlap_aliases({action_anchor})
+                anchor_match = bool(anchor_forms & fragment_vocab)
+
+            # Strong action match: same governed verb plus at least one OTHER
+            # informative target concept.  Do not let the verb itself satisfy
+            # both halves of the test.
+            informative_other = set(distinctive_concepts)
+            informative_other.discard(action_anchor or "")
+            action_plus_object = anchor_match and len(informative_other) >= 1
+
+            # Strong object/qualifier match: two independently informative
+            # target concepts.  This also catches non-deontic quantitative
+            # targets such as "within 10 days" even when the fragment uses
+            # "send" rather than the summary noun "response".
+            multi_distinctive = len(distinctive_concepts) >= 2
+
+            # Full target-concept coverage remains useful for short targets
+            # whose vocabulary is mostly generic (e.g. attend + hearing).
+            full_target = len(target_base) >= 2 and matched_concepts >= target_base
+
+            # A deontic target is about a governed ACTION, not merely its
+            # topic/object.  Object overlap such as "special guardian" must
+            # not make an allowance or care-order fragment relevant to a
+            # question about APPLYING.  Require the action anchor for deontic
+            # symbols (or exact/full target coverage for short forms such as
+            # "attend hearing").  Non-deontic targets have no action anchor,
+            # so two independent distinctive concepts remain the threshold.
+            strong_match = (
+                (action_plus_object or full_target)
+                if action_anchor
+                else (multi_distinctive or full_target)
+            )
+            if strong_match:
+                matches.append(text_value)
+                break
     return matches
 
 
@@ -5391,7 +5549,7 @@ def write_core_check_bundle(
     decision: str,
 ) -> dict[str, Any]:
     """Write core_check.prompt.txt + placeholder core_check.json + an isolated
-    dev-*_core_check.zip and record it in manifest.json."""
+    <item>_core_check.zip and record it in manifest.json."""
     bundle_dir = Path(bundle_dir)
     manifest = _load_manifest(bundle_dir)
     payload = {
@@ -6089,7 +6247,9 @@ def _raw_formalize_car_monolithic(
     this mode can't drift from what production actually runs.
     """
     from app.llm.schemas import AtomEnvelope, AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
-    from app.llm.services import CAR_LIST_PROMPT, atom_to_answer_dict  # noqa: PLC0415
+    from app.llm.services import (  # noqa: PLC0415
+        CAR_LIST_PROMPT, atom_to_answer_dict, retain_quantitative_coverage_gaps,
+    )
     from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
 
@@ -6191,8 +6351,17 @@ def _raw_formalize_car_monolithic(
         else:
             print("    → recovered via deterministic coerce (see _coerce_atom_list_envelope)")
 
-    print(f"    → {len(atom_list.atoms)} atom(s) extracted in one call")
+    atom_list, quantitative_gaps = retain_quantitative_coverage_gaps(
+        atom_list, evidence_text
+    )
+    print(f"    → {len(atom_list.atoms)} atom(s) extracted/retained in one call")
     _report_unsupported_atom_rate(atom_list)
+    _CAR_EXTRACTION_STATS["car_quantitative_gap_count"] = len(quantitative_gaps)
+    if quantitative_gaps:
+        warn(
+            f"CAR extraction omitted {len(quantitative_gaps)} quantitative source "
+            "unit(s); retaining them as unsupported diagnostics."
+        )
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
     composed = compose_envelope_from_atoms(
         atoms, proposal_id=proposal_id, document_id=document_id,
@@ -8355,8 +8524,11 @@ def _compute_force_abstain(
         reasons.append("formalization diagnostics")
     if policy_unsupported_query_overlap:
         reasons.append("unsupported policy fragment overlaps queried action")
-    elif policy_unsupported:
-        reasons.append("unsupported policy fragment (conservative gate)")
+    # Non-overlapping unsupported policy text remains visible in metrics/traces
+    # but does not by itself veto a committed answer. Lexical non-overlap is not
+    # a proof of independence; this is an answer-layer coverage policy, not a
+    # change to the solver's model-relative logical finding.
+    _ = policy_unsupported
     if scenario_unsupported:
         reasons.append("unsupported scenario fragment")
     if question_unsupported:
@@ -10087,7 +10259,7 @@ def main() -> None:
                         help="Path to ConditionalQA v1_0/ directory")
     parser.add_argument("--split", choices=["dev", "train"], default="dev")
     parser.add_argument("--item", required=True,
-                        help="Item ID to run, e.g. dev-2")
+                        help="Item ID to run, e.g. dev-N")
     parser.add_argument(
         "--fragmentation-gate", choices=("warn", "abstain", "off"), default="off",
         help="Run conjunction sensitivity as an advisory diagnostic (abstain is a legacy alias for warn).",
@@ -10116,8 +10288,13 @@ def main() -> None:
     )
     parser.add_argument("--solver-timeout-ms", type=int, default=3_000,
                         help="Z3 solver timeout per claim in milliseconds")
-    parser.add_argument("--model", default=None,
-                        help="Override model from .env (GEMINI_MODEL / OLLAMA_MODEL / OPENAI_MODEL)")
+    parser.add_argument(
+        "--model", default=None,
+        help=(
+            "Override model from .env (GEMINI_MODEL / OLLAMA_MODEL / OPENAI_MODEL); "
+            "in offline bundle mode, record the external model identifier in the manifest"
+        ),
+    )
     parser.add_argument("--llm-timeout", type=int, default=None,
                         help="Override OPENAI_TIMEOUT_SECONDS from .env (seconds)")
     parser.add_argument("--trace-dir", default=DEFAULT_TRACE_DIR,
@@ -10285,17 +10462,10 @@ def main() -> None:
         default=None,
         metavar="DIR",
         help=(
-            "Wave 4 (optional): everything --consume-bundle DIR does, PLUS: "
-            "if the run found a suspect rule (Evidence.suspect_rule_ids), write "
-            "refine_car.prompt.txt + a placeholder refine_car.json + an "
-            "isolated dev-*_refine_car.zip. The prompt carries the EXISTING "
-            "formalize_car.json atoms plus the specific rule_id(s)/reason(s) "
-            "flagged, and asks the model to revise only those atom(s) while "
-            "leaving everything else unchanged (unless it finds another "
-            "clear error). Also, when the solver reached a definite yes/no, "
-            "writes a core_check pack auditing the rules behind it (see "
-            "--no-core-check). A no-op — prints a message, writes nothing — "
-            "when the run found nothing to refine."
+            "Reserved legacy/debug option. Disabled in the benchmark runner: "
+            "its verifier-selected rule targets are derived from the downstream "
+            "question/outcome and would feed benchmark information back into "
+            "policy formalization. Use --consume-bundle for leak-free scoring."
         ),
     )
     parser.add_argument(
@@ -10303,17 +10473,9 @@ def main() -> None:
         default=None,
         metavar="DIR",
         help=(
-            "Run once refine_car.json (from --refine-bundle) has been "
-            "filled. Rules are checked first: if the filled atoms differ "
-            "from formalize_car.json, applies them (backing up the "
-            "previous file to formalize_car.prev.json) and UNCONDITIONALLY "
-            "resets + regenerates scenario.json/question.json (vocabulary "
-            "may have changed) -- refill those, then re-run "
-            "--consume-bundle/--refine-bundle. If the atoms are identical "
-            "(rules were not the problem), instead writes symmetric "
-            "refine_scenario.prompt.txt + refine_question.prompt.txt "
-            "carrying the same diagnostic, so scenario/question can each "
-            "be reconsidered as the actual source of the problem."
+            "Reserved legacy/debug option. Disabled in the benchmark runner "
+            "because applying query-guided refinement would make the run "
+            "non-comparable."
         ),
     )
     parser.add_argument(
@@ -10352,7 +10514,7 @@ def main() -> None:
             "With --refine-bundle: skip the core-check audit. By default, when "
             "the solver reaches a definite yes/no (an UNSAT query), the rules in "
             "its unsat core are mapped back to their CAR atoms and "
-            "core_check.prompt.txt + core_check.json + dev-*_core_check.zip are "
+            "core_check.prompt.txt + core_check.json + <item>_core_check.zip are "
             "written, asking a model to audit those atoms against the policy "
             "text and fix any that are unfaithful. Fill core_check.json, then "
             "--apply-refine."
@@ -10391,6 +10553,10 @@ def main() -> None:
     consume_bundle = bundle_dir if bundle_action == "consume" else None
     apply_refine_bundle_arg = bundle_dir if bundle_action == "apply_refine" else None
     _REFINE_BUNDLE_MODE = bool(getattr(args, "refine_bundle", None))
+    _reject_query_guided_refinement(
+        refine_bundle=getattr(args, "refine_bundle", None),
+        apply_refine=apply_refine_bundle_arg,
+    )
     if work_dir is not None and replay_dir is not None:
         sys.exit("ERROR: use either --work-dir (staged emit/fill) or --replay-dir, not both")
     if work_dir is not None and bundle_action is not None:
@@ -10609,6 +10775,7 @@ def main() -> None:
             evidence_text=evidence_text,
             formalize_mode=args.formalize_mode,
             proposal_id=proposal_id,
+            external_model=args.model,
         )
         print()
         ok(
@@ -10672,7 +10839,7 @@ def main() -> None:
         _WORK_DIR = Path(consume_bundle)
         _CONSUME_BUNDLE_MODE = True
         work_dir = Path(consume_bundle)
-        model_label = args.model or "(consume-bundle)"
+        model_label = args.model or str(consume_manifest.get("external_model") or "(consume-bundle)")
         timeout_value = 0.0
         _RUN_LEAK_META["llm_audit"] = "skipped"
         field("llm_audit", "skipped (deterministic semantic audit still runs)")
@@ -10792,7 +10959,7 @@ def main() -> None:
     if policy_unsupported_fragments:
         field(
             "Unsupported policy fragments",
-            f"{len(policy_unsupported_fragments)} (conservative verdict gate)",
+            f"{len(policy_unsupported_fragments)} (diagnostic; query-relevant verdict gate)",
         )
 
     for d in errors:
@@ -11048,10 +11215,17 @@ def main() -> None:
     )
     if policy_unsupported_query_matches:
         warn(
-            "Unsupported policy text overlaps the queried action; any otherwise "
-            "conclusive primary finding will be downgraded to abstain. Matching "
+            "Unsupported policy text strongly overlaps the resolved queried action; "
+            "any otherwise conclusive primary finding will be downgraded to abstain. Matching "
             "fragment(s): " + " | ".join(policy_unsupported_query_matches[:3])
         )
+    if consume_bundle is not None and consume_manifest:
+        consume_manifest["car_extraction"] = {
+            **_CAR_EXTRACTION_STATS,
+            "policy_unsupported_fragment_count": len(policy_unsupported_fragments),
+            "policy_unsupported_query_overlap_count": len(policy_unsupported_query_matches),
+        }
+        _save_manifest(Path(consume_bundle), consume_manifest)
 
     # Guard: a forall/exists conclusion referencing a group_id that was never
     # declared in this module (see _undeclared_group_reference).
@@ -11078,15 +11252,8 @@ def main() -> None:
     if question_matched and not is_bool_true and not relevance_ok:
         # NOTE: intentionally advisory only -- do NOT set question_matched
         # here. conclusion_relevant_to_question is a lexical token-overlap
-        # heuristic and produces a high false-reject rate on genuine
-        # matches: validated against a held-out sample of 13 confirmed
-        # true positives, it wrongly flagged 6 of them as "irrelevant"
-        # purely because the compiled symbol's wording doesn't literally
-        # share a token with the question (e.g. may_get_tax_free_payment
-        # for a compensation question, or may_take_time_off_work for a
-        # leave entitlement question). Forcing matched=false on that
-        # signal would have traded one fixed false positive for six newly
-        # broken true positives -- a net regression. Surface it as a
+        # heuristic and can false-reject genuine paraphrases whenever the
+        # compiled symbol and question use different vocabulary. Surface it as a
         # warning so a human reviewing the trace can see the candidate
         # sinks looked topically unrelated, without silently overriding
         # a verdict the heuristic isn't reliable enough to override.

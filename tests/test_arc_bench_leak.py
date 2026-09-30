@@ -496,3 +496,46 @@ if __name__ == "__main__":
             failed += 1
             print(f"FAIL {name}: {exc}")
     raise SystemExit(failed)
+
+
+def test_payload_rejects_annotator_evidence_key(arc) -> None:
+    _raises(
+        arc.BenchmarkLeakError,
+        "held-out field",
+        lambda: arc.assert_no_benchmark_leak(
+            {"text": "policy", "evidences": ["annotator-selected support span"]},
+            trace_label="formalize_car",
+            leak_strings=[],
+        ),
+    )
+
+
+def test_payload_rejects_dataset_identity_metadata(arc) -> None:
+    for key, value in (
+        ("item_id", "dev-17"),
+        ("document_url", "https://benchmark.example/item"),
+        ("url", "https://benchmark.example/item"),
+        ("document_title", "Benchmark document title"),
+    ):
+        _raises(
+            arc.BenchmarkLeakError,
+            "held-out field",
+            lambda key=key, value=value: arc.assert_no_benchmark_leak(
+                {"text": "policy", key: value},
+                trace_label="formalize_car",
+                leak_strings=[],
+            ),
+        )
+
+
+def test_query_guided_refinement_is_disabled_for_benchmark_runs(arc) -> None:
+    for kwargs in (
+        {"refine_bundle": "work/item", "apply_refine": None},
+        {"refine_bundle": None, "apply_refine": "work/item"},
+    ):
+        _raises(
+            arc.BenchConfigError,
+            "would leak benchmark information back into translation",
+            lambda kwargs=kwargs: arc._reject_query_guided_refinement(**kwargs),
+        )
+    arc._reject_query_guided_refinement(refine_bundle=None, apply_refine=None)

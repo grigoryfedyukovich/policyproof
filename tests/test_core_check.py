@@ -450,3 +450,32 @@ def test_retire_keeps_fills_of_packs_written_this_round(arc, tmp_path) -> None:
 def test_no_core_check_flag_is_declared(arc) -> None:
     src = (_REPO_ROOT / "bench" / "arc_bench.py").read_text(encoding="utf-8")
     assert '"--no-core-check"' in src
+
+
+def test_emit_formalize_bundle_records_external_model_separately(arc, tmp_path: Path) -> None:
+    bundle_dir = tmp_path / "bundle-model-meta"
+    arc.emit_formalize_bundle(
+        bundle_dir,
+        item_id="dev-x",
+        document_title="Synthetic",
+        document_url="https://example.org/policy",
+        evidence_text="A resident may enter.",
+        formalize_mode="car_monolithic",
+        proposal_id="p-model",
+        external_model="gpt-test-1",
+    )
+    manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["external_model"] == "gpt-test-1"
+    assert manifest["external_model_recorded"] is True
+    assert "car_prompt_sha256" in manifest["car_contract"]
+    assert "car_schema_sha256" in manifest["car_contract"]
+
+
+def test_advance_bundle_persists_car_extraction_stats(arc, tmp_path: Path) -> None:
+    ctx = _advanced_bundle(arc, tmp_path)
+    manifest = json.loads((ctx["bundle_dir"] / "manifest.json").read_text(encoding="utf-8"))
+    stats = manifest["car_extraction"]
+    assert stats["car_atom_count"] == 1
+    assert stats["car_unsupported_atom_count"] == 0
+    assert stats["car_quantitative_gap_count"] == 0
+    assert stats["policy_unsupported_fragment_count"] == 0

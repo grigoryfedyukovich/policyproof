@@ -11,8 +11,8 @@ class AtomGroup(BaseModel):
     """A quantified role a condition/action attribute is being asserted over.
 
     Only set when the fact concerns an unfixed number of people by role
-    ("everyone with parental responsibility", "all directors"), not a single
-    fixed party ("the applicant") — see ATOM_PROMPT in app.llm.services.
+    ("all licensed operators", "every committee member"), not a single
+    fixed party ("the requester") — see ATOM_PROMPT in app.llm.services.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -110,8 +110,13 @@ class AtomEnvelope(BaseModel):
     def supported_relation(self) -> AtomEnvelope:
         if self.unsupported is not None:
             return self  # Diagnostic content is retained, never compiled.
-        if self.kind == "procedure":
-            raise ValueError("procedure records must report unsupported content")
+        # ``kind`` is descriptive provenance, not a semantic veto. A procedural
+        # source unit may still express a fully representable norm (for example,
+        # "after you apply, send form C1"). Only records carrying ``unsupported``
+        # are diagnostic-only; otherwise the ordinary condition/action/relation
+        # invariants below decide whether the record is compilable.
+        if self.kind == "procedure" and self.condition is None and self.action is None:
+            raise ValueError("procedure without logical content must report unsupported content")
         if self.condition is not None and self.action is not None and self.relation is None:
             raise ValueError("a condition/action record requires an explicit relation")
         if self.relation is not None and (self.condition is None or self.action is None):

@@ -122,10 +122,10 @@ class TestComputeForceAbstain(unittest.TestCase):
         self.assertTrue(force)
         self.assertEqual(reasons, ["formalization diagnostics"])
 
-    def test_policy_unsupported_vetoes_conclusive_and_marks_query_overlap(self):
+    def test_policy_unsupported_is_diagnostic_unless_query_relevant(self):
         force, reasons = self._call(policy_unsupported=True)
-        self.assertTrue(force)
-        self.assertEqual(reasons, ["unsupported policy fragment (conservative gate)"])
+        self.assertFalse(force)
+        self.assertEqual(reasons, [])
         force, reasons = self._call(
             policy_unsupported=True, policy_unsupported_query_overlap=True
         )

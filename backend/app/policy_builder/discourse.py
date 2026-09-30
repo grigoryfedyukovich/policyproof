@@ -102,7 +102,7 @@ def _join_soft_linebreaks(para: str) -> str:
         return para.replace("\n", " ")
     out = [lines[0]]
     # True once a colon has introduced a list/definition — sticky for the
-    # rest of the paragraph (dev-13): GOV.UK eligibility bullets are
+    # rest of the paragraph: source-document eligibility bullets are
     # routinely sentence fragments with no trailing punctuation of their
     # own ("were getting Housing Benefit", "had reached State Pension
     # age") — exactly what the general soft-wrap heuristic below (no
@@ -127,7 +127,7 @@ def _join_soft_linebreaks(para: str) -> str:
             seps.append(" ")
             in_list = True
             continue
-        # Two consecutive complete, properly-punctuated sentences (dev-0)
+        # Two consecutive complete, properly-punctuated sentences
         # mean we've left the bulleted list and are back in ordinary
         # prose: a real list's own items are typically bare fragments
         # (that's exactly what the stickiness above protects), so seeing
@@ -213,8 +213,8 @@ def split_sentences(text: str) -> list[str]:
 def _split_mid_conditionals(sentences: list[str]) -> list[str]:
     """Further cut sentences that glued a new conditional onto a prior clause.
 
-    Common in evidence-span joins, e.g.
-      "... changing the child's surname If you cannot get consent, you can..."
+    Common in joined source spans, e.g.
+      "... retain the archive copy When the permit expires, you must..."
     Also splits a trailing independent sentence after a period that the
     primary splitter missed.
     """
@@ -390,7 +390,7 @@ def build_modal_only_if(m: re.Match, surface: str, depth: int) -> Node:
     for the permission/obligation, not a sufficient one.  Without this
     pattern, modal_if's negative lookbehind only blocks the consecutive
     token pair 'only if', so 'can only … if …' was misclassified as enables
-    and produced TRUE←condition false positives (dev-19).
+    and can produce TRUE←condition false positives.
     """
     action, condition = _clean(m.group(1)), _clean(m.group(2))
     return Node(
@@ -423,7 +423,7 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
     # "and" here (via the comma/and fallback below, or via analyse()'s own
     # top-level conjunction split once this bails) would sever the "and"
     # that belongs to the nested if-clause's own antecedent from its "if"
-    # (dev-16/dev-21: this used to get caught upstream by a hardcoded
+    # (This used to get caught upstream by a hardcoded
     # "how much you get depends on" head pattern that misrouted the whole
     # sentence into reverse-implication and double-wrapped it; removing
     # that surfaced this as the next failure point). Hand the tail to
@@ -713,7 +713,7 @@ def build_when_reverse(m: re.Match, surface: str, depth: int) -> Node:
     through to the atomic fallback as one unsplit clause, and the
     formalizer had no antecedent to attach — producing an unconditional
     "TRUE IMPLIES may_claim_back_25p" rule instead of the actual
-    conditional (confirmed root cause of a false-positive PASS, dev-39).
+    conditional (a known false-positive pattern).
     """
     cons, ant = _clean(m.group(1)), _clean(m.group(2))
     raw = m.group(0).lower()
@@ -959,8 +959,8 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     #
     # "if,?\s+" (not "if\s+"): a comma commonly follows "if" when a
     # parenthetical/temporal clause is inserted before the antecedent's main
-    # content ("… will not be affected if, before 15 May 2019, you: …",
-    # dev-13). Without the optional comma, \bif\b\s+ fails to match at that
+    # content (for example, a temporal parenthetical inserted immediately
+    # after "if"). Without the optional comma, \bif\b\s+ fails to match at that
     # first "if" (the very next character is "," not whitespace) and the
     # engine keeps extending the lazy X-group past it looking for a later
     # "if" that IS followed directly by whitespace — silently matching the
@@ -991,7 +991,7 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
     # The generic .{10,120}? head excludes bare subject pronouns/role-nouns
     # ("you:", "we:", "they:", "the donor:") -- anything under 10 chars.
     # That's the dominant shape for "X if you: [branch A]; [branch B]"
-    # eligibility-exemption text (dev-72): the outer "if" pattern correctly
+    # eligibility-exemption text: the outer "if" pattern correctly
     # peels off "you: ..." as the antecedent, but analyse() had no pattern
     # that would split ITS content further, so the whole multi-branch
     # antecedent became one opaque, unparseable atomic clause handed to
@@ -1085,10 +1085,8 @@ def analyse(text: str, depth: int = 0) -> Node:
     # which is exactly right here -- a promised-but-missing list body must
     # not be treated as a self-contained, unconditional action/fact. Without
     # this tag it was falling through as a bare root clause and compiling
-    # to "WHEN TRUE ASSERT TRUE IMPLIES <action>" -- a soundness bug, verified
-    # against the dev-119 bench trace (root cause of that item's false
-    # positive). NOTE: dev-125 and dev-216 hit the same "TRUE IMPLIES action"
-    # symptom via different paths (an implicit-subject sentence with no
+    # to "WHEN TRUE ASSERT TRUE IMPLIES <action>" -- a soundness bug.
+    # The same symptom can arise through different paths (an implicit-subject sentence with no
     # discourse marker at all, and an action-only conjunct that isn't tied
     # back to its conjunction's guard) -- this fix does not cover those; they
     # need separate patches.
@@ -1212,13 +1210,13 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                     # never captured (common in ConditionalQA evidence spans
                     # that truncate mid-list). Pure list intros ("To set out:",
                     # "The court will send you:") must stay list_head so they
-                    # are not compiled as unconditional TRUE→action (dev-119).
+                    # are not compiled as unconditional TRUE→action.
                     # Substantive clauses that already state a complete fact
                     # before the colon ("Within 10 days ... the court will
                     # send you a case number and a date for a meeting to set
                     # out:") must still reach the LLM as root -- skipping
                     # them yields an empty policy unit and a silent
-                    # DEFERRED with zero LLM calls (dev-0 regression).
+                    # DEFERRED with zero LLM calls.
                     role = inherited_role or (
                         "list_head"
                         if _is_pure_list_intro(node.surface)

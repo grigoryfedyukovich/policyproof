@@ -65,7 +65,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_ARC_BENCH = Path(__file__).resolve().parent / "arc_bench.py"
 
 # Matches arc_bench.py's exact verdict line, e.g.:
-#   "  PASS  verdict: yes  —  item dev-26"
+#   "  PASS  verdict: yes  —  item dev-N"
 #   "  DEFERRED  verdict: abstain  —  item syllo-8"
 # _c() only adds ANSI color codes when stdout.isatty(); a piped subprocess
 # never is, so the captured text is always plain -- no ANSI stripping needed.
