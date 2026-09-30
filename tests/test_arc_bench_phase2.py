@@ -1656,3 +1656,45 @@ def test_unsupported_overlap_non_deontic_quantitative_target_can_match_without_s
         name_map={sid: "court response within 10 days"},
     )
     assert matches == [fragment["text"]]
+
+
+# ── Progressive refinement selectivity: ambiguity blocking ───────────────────
+
+def test_phase2_ambiguity_requires_explicit_blocking_true(arc) -> None:
+    from types import SimpleNamespace
+
+    # Legacy/explanatory Phase-2 notes often have no blocking field at all.
+    assert not arc._has_explicit_blocking_ambiguity(
+        SimpleNamespace(ambiguities=[{"text": "review note", "reason": "informational"}])
+    )
+    assert not arc._has_explicit_blocking_ambiguity(
+        SimpleNamespace(ambiguities=[{"message": "review note", "blocking": False}])
+    )
+    assert arc._has_explicit_blocking_ambiguity(
+        SimpleNamespace(ambiguities=[{"message": "cannot choose interpretation", "blocking": True}])
+    )
+
+
+def test_phase2_nonblocking_ambiguity_does_not_create_refinement_diagnostic(arc) -> None:
+    from types import SimpleNamespace
+
+    env = SimpleNamespace(ambiguities=[{"message": "review note", "blocking": False}])
+    diagnostics = arc.collect_phase2_refinement_diagnostics(
+        question_has_ambiguity=arc._has_explicit_blocking_ambiguity(env),
+    )
+    assert diagnostics == {}
+
+
+def test_phase2_blocking_ambiguity_still_creates_refinement_diagnostic(arc) -> None:
+    from types import SimpleNamespace
+
+    env = SimpleNamespace(ambiguities=[{"message": "cannot choose interpretation", "blocking": True}])
+    diagnostics = arc.collect_phase2_refinement_diagnostics(
+        question_has_ambiguity=arc._has_explicit_blocking_ambiguity(env),
+    )
+    assert diagnostics == {
+        "question": [{
+            "source": "translation",
+            "reason": "question translation contains unresolved ambiguity",
+        }]
+    }

@@ -603,3 +603,84 @@ def test_unchanged_solver_target_advances_to_pending_unsupported_policy_before_p
     # Phase-2 diagnostics remain pending for the next step if the policy fallback
     # is also kept unchanged.
     assert "question" in arc._load_pending_phase2_refinement(ctx["bundle_dir"])
+
+# ---------------------------------------------------------------------------
+# SAT suspect information-gap filtering (step 2 progressive selectivity)
+# ---------------------------------------------------------------------------
+
+
+def _expr_ref(symbol_id: str):
+    from app.dsl.ast import Expr
+    return Expr.ref(symbol_id)
+
+
+def _implies_rule(rule_id: str, antecedent_sid: str, consequent_sid: str):
+    from types import SimpleNamespace
+    from app.dsl.ast import Expr, ExprOp
+
+    return SimpleNamespace(
+        rule_id=rule_id,
+        guard=Expr.boolean(True),
+        exceptions=(),
+        assertion=Expr(
+            op=ExprOp.IMPLIES,
+            antecedent=Expr.ref(antecedent_sid),
+            consequent=Expr.ref(consequent_sid),
+        ),
+    )
+
+
+def test_sat_suspect_filter_suppresses_unmentioned_open_world_input(arc) -> None:
+    from types import SimpleNamespace
+
+    module = SimpleNamespace(rules=(
+        _implies_rule("r-target", "has_required_certificate", "may_apply"),
+    ))
+    kept, suppressed = arc._sat_suspect_refinement_filter(
+        module,
+        _expr_ref("is_adult"),
+        "I am an adult and would like to apply.",
+        ("r-target",),
+        name_map={
+            "has_required_certificate": "has required certificate",
+            "may_apply": "may apply",
+        },
+    )
+    assert kept == ()
+    assert "r-target" in suppressed
+    assert "has_required_certificate" in suppressed["r-target"]
+
+
+def test_sat_suspect_filter_keeps_scenario_text_near_miss(arc) -> None:
+    from types import SimpleNamespace
+
+    module = SimpleNamespace(rules=(
+        _implies_rule("r-target", "has_paid_fee", "may_apply"),
+    ))
+    kept, suppressed = arc._sat_suspect_refinement_filter(
+        module,
+        _expr_ref("is_adult"),
+        "I am an adult and I have paid the fee already.",
+        ("r-target",),
+        name_map={"has_paid_fee": "has paid fee", "may_apply": "may apply"},
+    )
+    assert kept == ("r-target",)
+    assert suppressed == {}
+
+
+def test_sat_suspect_filter_keeps_policy_derived_intermediate(arc) -> None:
+    from types import SimpleNamespace
+
+    module = SimpleNamespace(rules=(
+        _implies_rule("r-upstream", "is_adult", "is_eligible"),
+        _implies_rule("r-target", "is_eligible", "may_apply"),
+    ))
+    kept, suppressed = arc._sat_suspect_refinement_filter(
+        module,
+        _expr_ref("is_adult"),
+        "I am an adult.",
+        ("r-target",),
+        name_map={"is_eligible": "is eligible", "may_apply": "may apply"},
+    )
+    assert kept == ("r-target",)
+    assert suppressed == {}

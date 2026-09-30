@@ -4735,6 +4735,121 @@ def unsupported_fragments_relevant_to_unmatched_question(
     return list(dict.fromkeys(selected))[:max_targets]
 
 
+def _sat_suspect_refinement_filter(
+    module: Any,
+    premise_expr: Any,
+    scenario_text: str,
+    suspect_rule_ids: Any,
+    *,
+    name_map: dict[str, str] | None = None,
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Keep only SAT suspects with evidence beyond an ordinary information gap.
+
+    A SAT countermodel can make any scenario-unmentioned input atom false (or make
+    an unmentioned exception true), so "this supporting rule did not fire" is not
+    by itself evidence that CAR is mistranslated.  Treat a suspect as actionable only
+    when either:
+
+      * every symbol controlling whether the rule fires is already grounded by the
+        scenario premise or is produced by another policy rule; or
+      * an otherwise-open input atom has strong lexical support in the original
+        scenario text, which is a deterministic near-miss signal that Phase 2 may
+        have failed to map a stated fact.
+
+    This filter changes refinement targeting only.  It does not alter the verifier
+    finding or the already-filled CAR/scenario/question JSONs.
+    """
+    name_map = name_map or {}
+    wanted = {str(rid) for rid in (suspect_rule_ids or ()) if rid}
+    if not wanted:
+        return (), {}
+
+    premise_symbols = set(_collect_symbol_ids(premise_expr))
+
+    # Symbols asserted by policy rules are not raw open-world scenario inputs.
+    # A missing intermediate can indicate a broken upstream chain, so keep such
+    # rules eligible for refinement rather than classifying them as information gaps.
+    produced_symbols: set[str] = set()
+    for rule in getattr(module, "rules", ()) or ():
+        assertion = getattr(rule, "assertion", None)
+        if assertion is None:
+            continue
+        op_value = str(
+            getattr(
+                getattr(assertion, "op", None),
+                "value",
+                getattr(assertion, "op", ""),
+            )
+        )
+        consequent = getattr(assertion, "consequent", None) if op_value == "implies" else assertion
+        if consequent is not None:
+            produced_symbols.update(_collect_symbol_ids(consequent))
+
+    by_id = {
+        str(getattr(rule, "rule_id", "")): rule
+        for rule in (getattr(module, "rules", ()) or ())
+    }
+    kept: list[str] = []
+    suppressed: dict[str, str] = {}
+
+    for rid in suspect_rule_ids or ():
+        rid = str(rid)
+        if rid not in wanted:
+            continue
+        rule = by_id.get(rid)
+        if rule is None:
+            kept.append(rid)
+            continue
+
+        dependency_symbols: set[str] = set()
+        guard = getattr(rule, "guard", None)
+        if guard is not None:
+            dependency_symbols.update(_collect_symbol_ids(guard))
+        for exc in getattr(rule, "exceptions", ()) or ():
+            dependency_symbols.update(_collect_symbol_ids(exc))
+        assertion = getattr(rule, "assertion", None)
+        if assertion is not None:
+            op_value = str(
+                getattr(
+                    getattr(assertion, "op", None),
+                    "value",
+                    getattr(assertion, "op", ""),
+                )
+            )
+            if op_value == "implies":
+                antecedent = getattr(assertion, "antecedent", None)
+                if antecedent is not None:
+                    dependency_symbols.update(_collect_symbol_ids(antecedent))
+
+        open_inputs = sorted(
+            sid for sid in dependency_symbols
+            if sid not in premise_symbols and sid not in produced_symbols
+        )
+        if not open_inputs:
+            kept.append(rid)
+            continue
+
+        # Near-miss exception: the scenario text itself strongly resembles one of
+        # the missing inputs, suggesting a scenario-mapping failure rather than
+        # genuine silence.  Reuse the same conservative overlap kernel already
+        # used for verifier-localized unsupported fragments.
+        near_miss = _unsupported_fragments_overlapping_symbol_ids(
+            ({"text": scenario_text},),
+            open_inputs,
+            name_map=name_map,
+        )
+        if near_miss:
+            kept.append(rid)
+            continue
+
+        suppressed[rid] = (
+            "countermodel non-firing is explained by scenario-unmentioned open "
+            "input(s): " + ", ".join(open_inputs)
+        )
+
+    return tuple(kept), suppressed
+
+
 def verification_relevant_symbol_ids(
     module: Any,
     result: Any,
@@ -5505,6 +5620,25 @@ def maybe_write_refine_bundle(
     print(f"  Refine zip:      {pack['zip']}")
     print("  Fill:            refine_car.json (full corrected atom list)")
     return pack
+
+
+def _has_explicit_blocking_ambiguity(envelope: Any) -> bool:
+    """Return True only for Phase-2 ambiguities explicitly marked blocking.
+
+    Scenario/question ``ambiguities`` are intentionally loose dictionaries so
+    older filled bundles remain consumable.  Historically any non-empty list
+    was treated as a veto/refinement trigger, which promoted explanatory review
+    notes to correctness failures.  For Phase 2, absence of ``blocking`` is
+    therefore non-blocking; only a literal boolean ``True`` is authoritative.
+    """
+    for ambiguity in getattr(envelope, "ambiguities", ()) or ():
+        if isinstance(ambiguity, dict):
+            if ambiguity.get("blocking") is True:
+                return True
+            continue
+        if getattr(ambiguity, "blocking", None) is True:
+            return True
+    return False
 
 
 def collect_phase2_refinement_diagnostics(
@@ -12287,8 +12421,25 @@ def main() -> None:
         elif result.finding == Finding.IMPOSSIBLE_PREMISES:
             field("Proof query", "Rules ∧ Scenario = UNSAT")
 
+    actionable_sat_suspect_ids: tuple[str, ...] = ()
+    suppressed_sat_suspects: dict[str, str] = {}
     if result.evidence:
         ev = result.evidence
+        actionable_sat_suspect_ids, suppressed_sat_suspects = _sat_suspect_refinement_filter(
+            module,
+            premise_expr,
+            scenario_text,
+            tuple(
+                rid for rid in (getattr(ev, "suspect_rule_ids", ()) or ())
+                if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
+            ),
+            name_map=name_map,
+        )
+        if suppressed_sat_suspects:
+            field(
+                "SAT information-gap suspects suppressed",
+                str(len(suppressed_sat_suspects)),
+            )
         if ev.sufficient_rule_ids:
             field("Rules", ", ".join(ev.sufficient_rule_ids))
         if ev.supports_conclusion:
@@ -12299,11 +12450,11 @@ def main() -> None:
             field("Counter-ex", "")
             for k, v in ev.refutes_conclusion.items():
                 print(f"    {k} = {v}")
-        if ev.suspect_rule_ids:
+        if actionable_sat_suspect_ids:
             print()
             warn("Possibly wrong rule encodings suggested by the SAT counterexample model:")
             rules_by_id = {rule.rule_id: rule for rule in verify_module.rules}
-            for rule_id in ev.suspect_rule_ids:
+            for rule_id in actionable_sat_suspect_ids:
                 rule = rules_by_id.get(rule_id)
                 if rule is None:
                     print(f"    {rule_id}")
@@ -12461,8 +12612,12 @@ def main() -> None:
             str(len(scenario_unsupported_relevant_matches)),
         )
 
-    scenario_has_ambiguity = bool(getattr(premise_envelope, "ambiguities", ()))
-    question_has_ambiguity = bool(getattr(question_envelope, "ambiguities", ()))
+    # Phase-2 ambiguity notes are advisory unless the translator explicitly
+    # marks one as blocking.  Older fills often carry explanatory ambiguity
+    # comments without a blocking flag; those must not veto a valid translation
+    # or force an otherwise unnecessary refinement pack.
+    scenario_has_ambiguity = _has_explicit_blocking_ambiguity(premise_envelope)
+    question_has_ambiguity = _has_explicit_blocking_ambiguity(question_envelope)
     has_ambiguity = scenario_has_ambiguity or question_has_ambiguity
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
@@ -12538,10 +12693,7 @@ def main() -> None:
             refine_car_pack = maybe_write_refine_bundle(
                 consume_bundle,
                 proposal_id=proposal_id,
-                suspect_rule_ids=tuple(
-                    rid for rid in result.evidence.suspect_rule_ids
-                    if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
-                ),
+                suspect_rule_ids=actionable_sat_suspect_ids,
                 suspect_rule_reasons=dict(result.evidence.suspect_rule_reasons),
                 policy_text=evidence_text,
             )
