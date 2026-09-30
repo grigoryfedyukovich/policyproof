@@ -833,8 +833,11 @@ Keep the first pass simple and source-faithful:
   In particular, descriptive "will ...", "usually ...", "normally ...",
   "should take ...", expected-time, processing-time, and outcome-prediction
   statements are NOT `must` rules unless the SAME governed clause states an actual
-  obligation. A `must`/`required` cue in another conjunct or nearby sentence does
-  not license upgrading a separate `will`/`should`/usual-event clause. Preserve
+  obligation. Frequency qualifiers do not cancel explicit hard force: phrases such
+  as "must normally X", "normally must X", or "is normally required to X" remain
+  obligations, with the qualifier/scope preserved faithfully. A `must`/`required`
+  cue in another conjunct or nearby sentence does not license upgrading a separate
+  `will`/`should`/usual-event clause. Preserve
   such policy-relevant statements as unsupported when CAR
   has no faithful factual representation. Never upgrade descriptive force to
   `must` merely to keep the statement in the logical theory.
@@ -1030,6 +1033,10 @@ _CAR_DESCRIPTIVE_FORCE_RE = re.compile(
     r"(?:it\s+)?takes?\b)" ,
     re.IGNORECASE,
 )
+_CAR_FREQUENCY_QUALIFIER_RE = re.compile(
+    r"\b(?:usually|normally|typically)\b",
+    re.IGNORECASE,
+)
 _CAR_HARD_OBLIGATION_RE = re.compile(
     r"\b(?:must|shall|(?:is|are|was|were|be)\s+required\s+to|required\s+to|"
     r"need(?:s)?\s+to|have\s+to|has\s+to|(?:is|are|was|were)\s+obliged\s+to|"
@@ -1098,6 +1105,36 @@ def _car_nearest_force_kind(atom: AtomEnvelope, source_unit: str) -> str:
 
     hard_distance = nearest(_CAR_HARD_OBLIGATION_RE)
     descriptive_distance = nearest(_CAR_DESCRIPTIVE_FORCE_RE)
+
+    # Frequency qualifiers such as "normally" describe how often a hard rule
+    # applies; they do not erase an explicit obligation that governs the same
+    # clause.  In phrases such as "must normally X" or "normally must X", the
+    # lightweight first-pass safeguard must preserve the source-backed `must`
+    # rather than misclassifying the whole clause as merely descriptive.
+    # Keep this override deliberately local so an obligation in one conjunct
+    # cannot license a different descriptive conjunct (for example,
+    # "must send notice and will keep a copy").
+    hard_matches = list(_CAR_HARD_OBLIGATION_RE.finditer(source_unit))
+    frequency_matches = list(_CAR_FREQUENCY_QUALIFIER_RE.finditer(source_unit))
+    for hard in hard_matches:
+        for frequency in frequency_matches:
+            if hard.end() <= frequency.start():
+                between = source_unit[hard.end():frequency.start()]
+            elif frequency.end() <= hard.start():
+                between = source_unit[frequency.end():hard.start()]
+            else:
+                between = ""
+            # Adjacent punctuation/negation is still the same modal phrase.
+            if re.fullmatch(r"[\s,;:()\-]*(?:not[\s,;:()\-]*)?", between, re.IGNORECASE) is None:
+                continue
+            frequency_midpoint = (frequency.start() + frequency.end()) / 2
+            frequency_distance = min(abs(frequency_midpoint - pos) for pos in token_positions)
+            # The frequency qualifier itself must be the descriptive cue nearest
+            # the governed action.  This prevents a distant ``must normally``
+            # phrase from overriding a separate local ``will``/``should`` clause.
+            if frequency_distance <= descriptive_distance + 1:
+                return "hard"
+
     if hard_distance == descriptive_distance == float("inf"):
         return "none"
     if hard_distance <= descriptive_distance:

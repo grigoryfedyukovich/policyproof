@@ -265,16 +265,18 @@ def test_filter_vocabulary_falls_back_to_unfiltered_if_nothing_matches(arc) -> N
     assert out is vocab or out["symbols"] == vocab["symbols"]
 
 
-def test_scenario_translate_bypasses_vocabulary_filtering_entirely(arc) -> None:
-    """The deliberate, permanent design decision -- scenario encoding uses
-    the full vocabulary, unfiltered -- now lives in exactly one place: the
-    _raw_translate_scenario call site. Source-level check since exercising
-    the function itself needs a live LLM client / PolicyModule fixture.
+def test_scenario_translate_uses_question_blind_structural_vocabulary(arc) -> None:
+    """The progressive scenario pass uses the structural, question-blind
+    vocabulary projection rather than the old full modal universe.
+
+    Source-level check since exercising the function itself needs a live LLM
+    client / PolicyModule fixture.
     """
     src = Path(arc.__file__).read_text(encoding="utf-8")
     start = src.index("def _raw_translate_scenario(")
     body = src[start:start + 4000]
-    assert "filtered_vocab = full_vocab" in body
+    assert "filtered_vocab = initial_scenario_vocabulary(module, full_vocab)" in body
+    assert "filtered_vocab = full_vocab" not in body
 
 
 # ── 5. --item path-traversal check ───────────────────────────────────────────

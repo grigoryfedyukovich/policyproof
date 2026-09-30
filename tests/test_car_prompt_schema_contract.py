@@ -269,3 +269,109 @@ def test_car_safeguard_advisory_should_promoted_to_must_is_rejected() -> None:
     checked, diagnostics = apply_initial_car_safeguards(atoms, source)
     assert diagnostics
     assert checked.atoms[0].unsupported is not None
+
+
+def test_car_safeguard_keeps_must_normally_obligation_with_exceptions() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {
+                "label": "You normally have been vaccinated before your 18th birthday",
+                "modality": "must",
+            },
+            "relation": "enables",
+            "exceptions": [
+                {
+                    "expression": {
+                        "op": "fact",
+                        "label": "the vaccination was against coronavirus (COVID-19)",
+                    }
+                }
+            ],
+        }]
+    })
+    source = (
+        "You must normally have been vaccinated before your 18th birthday, unless "
+        "the vaccination was against coronavirus (COVID-19)."
+    )
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics == []
+    assert checked.atoms[0].unsupported is None
+    assert checked.atoms[0].action is not None
+    assert checked.atoms[0].action.modality == "must"
+    dumped = checked.atoms[0].model_dump(mode="json", exclude_none=True)
+    assert "coronavirus (COVID-19)" in str(dumped)
+
+
+def test_car_safeguard_keeps_normally_must_obligation() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "procedure",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "submit the form", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    checked, diagnostics = apply_initial_car_safeguards(
+        atoms, "Applicants normally must submit the form by Friday."
+    )
+    assert diagnostics == []
+    assert checked.atoms[0].unsupported is None
+
+
+def test_car_safeguard_does_not_let_distant_must_override_normally_descriptive_conjunct() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "procedure",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "review takes three weeks", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    source = "The office must acknowledge receipt, and the review normally takes three weeks."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None
+
+
+def test_car_safeguard_preserves_exception_fact_for_phase2_vocabulary() -> None:
+    from app.llm.services import atom_to_answer_dict
+    from app.policy_builder.relation_rules import compose_envelope_from_atoms
+
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {
+                "label": "You normally have been vaccinated before your 18th birthday",
+                "modality": "must",
+            },
+            "relation": "enables",
+            "exceptions": [
+                {
+                    "expression": {
+                        "op": "fact",
+                        "label": "the vaccination was against coronavirus (COVID-19)",
+                    }
+                }
+            ],
+        }]
+    })
+    source = (
+        "You must normally have been vaccinated before your 18th birthday, unless "
+        "the vaccination was against coronavirus (COVID-19)."
+    )
+    checked, _ = apply_initial_car_safeguards(atoms, source)
+    envelope = compose_envelope_from_atoms(
+        [atom_to_answer_dict(atom) for atom in checked.atoms],
+        proposal_id="p",
+        document_id="d",
+        span_id="s",
+    )
+    declaration_ids = {d.get("symbol_id") for d in envelope["declarations"]}
+    assert "has_the_vaccination_was_against_coronavirus_covid_19" in declaration_ids
+    assert any(
+        "has_the_vaccination_was_against_coronavirus_covid_19" in json.dumps(rule)
+        for rule in envelope["rules"]
+    )

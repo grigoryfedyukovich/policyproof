@@ -118,7 +118,7 @@ def test_scenario_fill_survives_identity_change_and_unused_vocab_removal(tmp_pat
     assert rebound["premise"]["symbol_id"] == "fact_kept"
 
 
-def test_scenario_fill_rejected_when_current_vocab_adds_new_mapping_option(tmp_path: Path) -> None:
+def test_scenario_fill_survives_unused_vocab_addition(tmp_path: Path) -> None:
     old = _scenario_payload("old-hash", "fact_kept")
     current = _scenario_payload("new-hash", "fact_kept", "new_possible_fact")
     _write_prompt(tmp_path / "scenario.prompt.txt", "scenario", old)
@@ -133,7 +133,32 @@ def test_scenario_fill_rejected_when_current_vocab_adds_new_mapping_option(tmp_p
         "unsupported_fragments": [],
     }
 
-    with pytest.raises(arc.BenchConfigError, match="semantically different scenario INPUT"):
+    rebound = json.loads(arc._assert_phase2_fill_compatible(
+        tmp_path,
+        phase="scenario",
+        current_payload=current,
+        response_content=json.dumps(response),
+    ))
+    assert rebound["premise"]["symbol_id"] == "fact_kept"
+    assert rebound["policy_semantic_hash"] == "new-hash"
+
+
+def test_scenario_fill_rejected_when_used_symbol_disappears(tmp_path: Path) -> None:
+    old = _scenario_payload("old-hash", "fact_kept")
+    current = _scenario_payload("new-hash", "other_fact")
+    _write_prompt(tmp_path / "scenario.prompt.txt", "scenario", old)
+    response = {
+        "schema_version": "0.2",
+        "translator_id": "arc_bench_t0",
+        "policy_model_id": "m",
+        "policy_semantic_hash": "old-hash",
+        "premise": {"op": "ref", "symbol_id": "fact_kept"},
+        "group_instantiations": [],
+        "ambiguities": [],
+        "unsupported_fragments": [],
+    }
+
+    with pytest.raises(arc.BenchConfigError, match="fact_kept"):
         arc._assert_phase2_fill_compatible(
             tmp_path,
             phase="scenario",
@@ -188,3 +213,87 @@ def test_question_fill_survives_prompt_wording_and_identity_change(tmp_path: Pat
     ))
     assert rebound["policy_semantic_hash"] == "new-hash"
     assert rebound["conclusion"]["symbol_id"] == "may_apply"
+
+
+def test_question_fill_survives_unrelated_candidate_addition_and_rule_changes(tmp_path: Path) -> None:
+    old = _question_payload("old-hash")
+    current = _question_payload("new-hash")
+    current["outcome_candidates"].append("may_new_unrelated")
+    current["outcome_candidate_rules"]["may_new_unrelated"] = ["RULE new"]
+    current["outcome_candidate_rules"]["may_apply"] = ["RULE r1 with changed antecedent"]
+    current["policy_vocabulary"] = _vocab("may_apply", "may_new_unrelated")
+    _write_prompt(tmp_path / "question.prompt.txt", "question", old)
+    response = {
+        "schema_version": "0.2",
+        "translator_id": "arc_bench_t0",
+        "policy_model_id": "m",
+        "policy_semantic_hash": "old-hash",
+        "question_kind": "YES_NO_PERMISSION",
+        "matched": True,
+        "conclusion": {"op": "ref", "symbol_id": "may_apply"},
+        "ambiguities": [],
+        "unsupported_fragments": [],
+    }
+
+    rebound = json.loads(arc._assert_phase2_fill_compatible(
+        tmp_path,
+        phase="question",
+        current_payload=current,
+        response_content=json.dumps(response),
+    ))
+    assert rebound["conclusion"]["symbol_id"] == "may_apply"
+    assert rebound["policy_semantic_hash"] == "new-hash"
+
+
+def test_question_fill_rejected_when_used_target_disappears(tmp_path: Path) -> None:
+    old = _question_payload("old-hash")
+    current = _question_payload("new-hash")
+    current["outcome_candidates"] = ["may_other"]
+    current["outcome_modal_families"] = []
+    current["outcome_candidate_rules"] = {"may_other": ["RULE other"]}
+    current["policy_vocabulary"] = _vocab("may_other")
+    _write_prompt(tmp_path / "question.prompt.txt", "question", old)
+    response = {
+        "schema_version": "0.2",
+        "translator_id": "arc_bench_t0",
+        "policy_model_id": "m",
+        "policy_semantic_hash": "old-hash",
+        "question_kind": "YES_NO_PERMISSION",
+        "matched": True,
+        "conclusion": {"op": "ref", "symbol_id": "may_apply"},
+        "ambiguities": [],
+        "unsupported_fragments": [],
+    }
+
+    with pytest.raises(arc.BenchConfigError, match="may_apply"):
+        arc._assert_phase2_fill_compatible(
+            tmp_path,
+            phase="question",
+            current_payload=current,
+            response_content=json.dumps(response),
+        )
+
+
+def test_unmatched_question_requires_same_policy_identity(tmp_path: Path) -> None:
+    old = _question_payload("old-hash")
+    current = _question_payload("new-hash")
+    _write_prompt(tmp_path / "question.prompt.txt", "question", old)
+    response = {
+        "schema_version": "0.2",
+        "translator_id": "arc_bench_t0",
+        "policy_model_id": "m",
+        "policy_semantic_hash": "old-hash",
+        "question_kind": "YES_NO_PERMISSION",
+        "matched": False,
+        "conclusion": {"op": "bool", "value": False},
+        "ambiguities": [],
+        "unsupported_fragments": ["No suitable sink."],
+    }
+
+    with pytest.raises(arc.BenchConfigError, match="semantically different question INPUT"):
+        arc._assert_phase2_fill_compatible(
+            tmp_path,
+            phase="question",
+            current_payload=current,
+            response_content=json.dumps(response),
+        )
