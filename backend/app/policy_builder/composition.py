@@ -231,6 +231,38 @@ def _symbol_rank(symbol: SymbolDecl) -> tuple[int, str]:
     return rank, symbol.symbol_id
 
 
+def _merge_same_id_symbols(left: SymbolDecl, right: SymbolDecl) -> SymbolDecl | None:
+    """Merge two declarations that already assert the same stable symbol id.
+
+    Span-local composition legitimately rediscovers the same symbol with
+    different provenance (and sometimes punctuation-only display spelling).
+    Those are not ID conflicts.  Semantic fields must still agree; human-facing
+    names become aliases and provenance is unioned.
+    """
+    if (
+        left.symbol_id != right.symbol_id
+        or left.sort != right.sort
+        or left.bounds != right.bounds
+        or left.action_id != right.action_id
+        or left.modality != right.modality
+    ):
+        return None
+    target = min((left, right), key=_symbol_rank)
+    aliases = {
+        alias
+        for symbol in (left, right)
+        for alias in (*symbol.aliases, symbol.name)
+        if alias.casefold().strip() != target.name.casefold().strip()
+    }
+    provenance = tuple(dict.fromkeys((*left.provenance, *right.provenance)))
+    return target.model_copy(
+        update={
+            "aliases": tuple(sorted(aliases, key=str.casefold)),
+            "provenance": provenance,
+        }
+    )
+
+
 def compose_policy_units(
     *,
     module_id: str,
@@ -272,6 +304,15 @@ def compose_policy_units(
             by_id[identifier] = declaration
             unique_declarations.append(declaration)
         elif previous != declaration:
+            merged = (
+                _merge_same_id_symbols(previous, declaration)
+                if isinstance(previous, SymbolDecl) and isinstance(declaration, SymbolDecl)
+                else None
+            )
+            if merged is not None:
+                unique_declarations[unique_declarations.index(previous)] = merged
+                by_id[identifier] = merged
+                continue
             conflicts.append(
                 CompositionConflict(
                     code="DECLARATION_ID_CONFLICT",

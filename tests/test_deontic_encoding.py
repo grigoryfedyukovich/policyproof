@@ -314,3 +314,36 @@ def test_verify_claim_ban_excludes_permission() -> None:
     result = verify_claim(module, claim)
     # Without axioms this would be SATISFIABLE_BUT_NOT_ENTAILED; with them, INVALID
     assert result.finding == Finding.INVALID
+
+
+def test_composition_merges_modal_closure_redeclarations_across_spans() -> None:
+    """Closure is per span, so the same three modal declarations are expected
+    to be rediscovered with different provenance.  That must merge provenance,
+    not become a DECLARATION_ID_CONFLICT.  Punctuation-only spelling variants
+    are retained as aliases on the same stable symbol ids.
+    """
+    env_a = compose_envelope_from_atoms(
+        [{
+            "condition": {"label": "online", "polarity": "positive"},
+            "action": {"label": "file the return.", "modality": "may"},
+            "relation": "enables",
+        }],
+        proposal_id="a", document_id="d", span_id="s-a",
+    )
+    env_b = compose_envelope_from_atoms(
+        [{
+            "condition": {"label": "late", "polarity": "positive"},
+            "action": {"label": "file the return", "modality": "must_not"},
+            "relation": "enables",
+        }],
+        proposal_id="b", document_id="d", span_id="s-b",
+    )
+    unit_a = PolicyUnitEnvelope(**env_a).model_copy(update={"rules": []})
+    unit_b = PolicyUnitEnvelope(**env_b).model_copy(update={"rules": []})
+    result = compose_policy_units(module_id="m-close", document_ids=["d"], units=[unit_a, unit_b])
+    assert not any(c.code == "DECLARATION_ID_CONFLICT" for c in result.conflicts)
+    actions = [d for d in result.module.declarations if isinstance(d, SymbolDecl) and d.action_id]
+    assert {d.symbol_id for d in actions} == {
+        "may_file_the_return", "must_file_the_return", "must_not_file_the_return",
+    }
+    assert all(len(d.provenance) == 2 for d in actions)
