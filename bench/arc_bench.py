@@ -2065,7 +2065,11 @@ def _resolve_frontier_bundle_args(
 
 
 def prepare_consume_bundle(bundle_dir: Path, *, formalize_mode: str) -> dict[str, Any]:
-    """Hard-gate consume: filled JSON, prompt hashes, car_monolithic only."""
+    """Hard-gate consume: filled JSON, CAR prompt integrity, car_monolithic only.
+
+    Scenario/question prompt-byte drift is checked semantically later, once the
+    current composed module and Phase-2 payloads are available.
+    """
     _require_car_monolithic(formalize_mode, "--consume-bundle")
     assert_consume_ready(bundle_dir)
     return _load_manifest(bundle_dir)
@@ -2458,6 +2462,14 @@ def _verify_prompt_hash(bundle_dir: Path, phase: str, manifest: dict[str, Any]) 
         )
     actual = _sha256_text(path.read_text(encoding="utf-8"))
     if actual != expected:
+        if phase in {"scenario", "question"}:
+            warn(
+                f"{path.name} differs from the manifest hash. This is not by itself "
+                "proof that the filled JSON is stale: Phase-2 prompts may change when "
+                "prompt wording or non-load-bearing policy vocabulary changes. Consume "
+                "will validate the saved fill against the current semantic phase input."
+            )
+            return
         raise BenchConfigError(
             f"ERROR: {path.name} hash mismatch (prompt edited after emit). "
             "Re-run --emit-bundle / --advance-bundle; do not reuse a stale fill."
@@ -2992,6 +3004,13 @@ def _raw_call(
                 f"  then re-run the same command with --work-dir {work_dir}"
             )
         else:
+            if _CONSUME_BUNDLE_MODE and trace_label in {"scenario", "question"}:
+                content = _assert_phase2_fill_compatible(
+                    Path(work_dir),
+                    phase=trace_label,
+                    current_payload=user_payload,
+                    response_content=content,
+                )
             field("Model", f"{model}  [WORK-DIR]")
     elif replay_dir is not None:
         content = _load_replay_response(replay_dir, trace_label)
@@ -6223,6 +6242,216 @@ def _split_phase_prompt_file(bundle_dir: Path, phase: str) -> tuple[str, dict[st
     except json.JSONDecodeError as exc:
         raise BenchConfigError(f"ERROR: could not parse INPUT JSON in {path}: {exc}") from exc
     return system_prompt, payload
+
+
+_PHASE2_IDENTITY_KEYS = frozenset({
+    "translator_id", "policy_model_id", "policy_semantic_hash",
+})
+
+
+def _phase2_vocab_is_narrowing(
+    previous: dict[str, Any], current: dict[str, Any],
+) -> bool:
+    """True when ``current`` only removes unchanged vocabulary entries.
+
+    Reusing an old Phase-2 translation is sound under a pure narrowing: every
+    option the current translator could choose already existed with identical
+    semantics in the old prompt. Adding or changing an entry is different --
+    the old model may have made another mapping had that option been present.
+    """
+
+    def _indexed_subset(key: str, id_key: str) -> bool:
+        old_items = previous.get(key) or []
+        new_items = current.get(key) or []
+        old_by_id = {
+            str(item.get(id_key)): item
+            for item in old_items
+            if isinstance(item, dict) and item.get(id_key) is not None
+        }
+        for item in new_items:
+            if not isinstance(item, dict) or item.get(id_key) is None:
+                return False
+            if old_by_id.get(str(item[id_key])) != item:
+                return False
+        return True
+
+    if not _indexed_subset("symbols", "symbol_id"):
+        return False
+    if not _indexed_subset("enums", "enum_id"):
+        return False
+    if not _indexed_subset("groups", "group_id"):
+        return False
+
+    old_aliases = {
+        json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        for item in (previous.get("aliases") or [])
+    }
+    new_aliases = {
+        json.dumps(item, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        for item in (current.get("aliases") or [])
+    }
+    return new_aliases <= old_aliases
+
+
+def _phase2_list_entries_are_narrowing(
+    previous: list[Any], current: list[Any], *, id_key: str,
+) -> bool:
+    old_by_id = {
+        str(item.get(id_key)): item
+        for item in previous
+        if isinstance(item, dict) and item.get(id_key) is not None
+    }
+    for item in current:
+        if not isinstance(item, dict) or item.get(id_key) is None:
+            return False
+        if old_by_id.get(str(item[id_key])) != item:
+            return False
+    return True
+
+
+def _collect_named_values(value: Any, field: str) -> set[str]:
+    found: set[str] = set()
+    if isinstance(value, dict):
+        raw = value.get(field)
+        if isinstance(raw, str):
+            found.add(raw)
+        for child in value.values():
+            found.update(_collect_named_values(child, field))
+    elif isinstance(value, list):
+        for child in value:
+            found.update(_collect_named_values(child, field))
+    return found
+
+
+def _assert_phase2_fill_compatible(
+    bundle_dir: Path,
+    *,
+    phase: str,
+    current_payload: dict[str, Any],
+    response_content: str,
+) -> str:
+    """Validate a saved scenario/question fill semantically, not by prompt bytes.
+
+    System-prompt wording and policy identity hashes can change without making
+    an already-generated translation stale.  We therefore compare the original
+    phase INPUT embedded in ``*.prompt.txt`` with the payload the current code
+    would send.  Exact equality is accepted after dropping identity metadata;
+    a pure vocabulary/candidate narrowing is also accepted.  Additions or
+    semantic changes still fail closed and require a new Phase-2 translation.
+
+    On success the response identity is rebound in-memory to the current module;
+    the user's saved JSON file is left untouched.
+    """
+    if phase not in {"scenario", "question"}:
+        return response_content
+
+    _old_system, previous_payload = _split_phase_prompt_file(bundle_dir, phase)
+    previous_core = {
+        key: value for key, value in previous_payload.items()
+        if key not in _PHASE2_IDENTITY_KEYS
+    }
+    current_core = {
+        key: value for key, value in current_payload.items()
+        if key not in _PHASE2_IDENTITY_KEYS
+    }
+
+    compatible = previous_core == current_core
+    reason = "same semantic Phase-2 input"
+
+    if not compatible and phase == "scenario":
+        compatible = (
+            previous_payload.get("scenario") == current_payload.get("scenario")
+            and _phase2_vocab_is_narrowing(
+                previous_payload.get("policy_vocabulary") or {},
+                current_payload.get("policy_vocabulary") or {},
+            )
+        )
+        reason = "current scenario vocabulary is a pure narrowing of the original"
+
+    if not compatible and phase == "question":
+        old_candidates = set(previous_payload.get("outcome_candidates") or [])
+        new_candidates = set(current_payload.get("outcome_candidates") or [])
+        old_rules = previous_payload.get("outcome_candidate_rules") or {}
+        new_rules = current_payload.get("outcome_candidate_rules") or {}
+        rules_narrow = set(new_rules) <= set(old_rules) and all(
+            old_rules.get(key) == value for key, value in new_rules.items()
+        )
+        compatible = (
+            previous_payload.get("question") == current_payload.get("question")
+            and new_candidates <= old_candidates
+            and rules_narrow
+            and _phase2_list_entries_are_narrowing(
+                previous_payload.get("outcome_modal_families") or [],
+                current_payload.get("outcome_modal_families") or [],
+                id_key="action_stem",
+            )
+            and _phase2_vocab_is_narrowing(
+                previous_payload.get("policy_vocabulary") or {},
+                current_payload.get("policy_vocabulary") or {},
+            )
+        )
+        reason = "current question candidates/vocabulary are a pure narrowing of the original"
+
+    if not compatible:
+        raise BenchConfigError(
+            f"ERROR: filled {phase}.json was produced from a semantically different "
+            f"{phase} INPUT. Prompt text/hash differences alone are allowed, but the "
+            "scenario/question or its available vocabulary/candidate semantics changed. "
+            f"Re-run --advance-bundle and refill only {phase}.json."
+        )
+
+    try:
+        raw_response = json.loads(response_content)
+    except json.JSONDecodeError as exc:
+        raise BenchConfigError(
+            f"ERROR: filled {phase}.json is not valid JSON: {exc}"
+        ) from exc
+    if not isinstance(raw_response, dict):
+        # Let the normal schema/repair path report the shape problem.
+        return response_content
+
+    current_vocab = current_payload.get("policy_vocabulary") or {}
+    allowed_symbols = {
+        str(item.get("symbol_id"))
+        for item in (current_vocab.get("symbols") or [])
+        if isinstance(item, dict) and item.get("symbol_id")
+    }
+    if phase == "question":
+        allowed_symbols.update(str(x) for x in (current_payload.get("outcome_candidates") or []))
+        for family in current_payload.get("outcome_modal_families") or []:
+            if not isinstance(family, dict):
+                continue
+            allowed_symbols.update(
+                str(value)
+                for value in (family.get("query_symbols") or {}).values()
+                if isinstance(value, str) and value
+            )
+    used_symbols = _collect_named_values(raw_response, "symbol_id")
+    missing_symbols = sorted(used_symbols - allowed_symbols)
+    if missing_symbols:
+        raise BenchConfigError(
+            f"ERROR: filled {phase}.json references symbol(s) no longer available in "
+            f"the current phase input: {', '.join(missing_symbols)}. Refill only {phase}.json."
+        )
+
+    allowed_groups = {
+        str(item.get("group_id"))
+        for item in (current_vocab.get("groups") or [])
+        if isinstance(item, dict) and item.get("group_id")
+    }
+    used_groups = _collect_named_values(raw_response, "group_id")
+    missing_groups = sorted(used_groups - allowed_groups)
+    if missing_groups:
+        raise BenchConfigError(
+            f"ERROR: filled {phase}.json references group(s) no longer available in "
+            f"the current phase input: {', '.join(missing_groups)}. Refill only {phase}.json."
+        )
+
+    for key in _PHASE2_IDENTITY_KEYS:
+        if key in current_payload:
+            raw_response[key] = current_payload[key]
+    warn(f"Reusing filled {phase}.json: {reason}; rebound to current policy identity.")
+    return json.dumps(raw_response, ensure_ascii=False)
 
 
 def build_refine_addendum(phase: str) -> str:
