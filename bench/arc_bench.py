@@ -1009,40 +1009,23 @@ def build_policy_unit_prompt() -> str:
 
 
 def build_premise_prompt(*, has_groups: bool = True) -> str:
-    """Scenario compiler: facts only -> premise Expr. Truly example-free."""
-    stage_4b: list[str] = []
+    """Initial scenario compiler: simple, explicit facts only."""
+    group_lines: list[str] = []
     if has_groups:
-        stage_4b = [
-            "STAGE 4B - GROUP MEMBERSHIP",
-            "If the scenario states facts about the members of a declared GROUP",
-            "(policy_vocabulary.groups), emit one group_instantiations entry per",
-            "group the scenario actually describes:",
-            '  {"group_id": "<group_id>", "members": [',
-            '     {"member_id": "m1", "values": [["attr", true]]}',
-            "  ]}",
-            "  - One GroupMember per distinct person.",
-            "  - values holds only attributes explicitly stated.",
-            "  - If scenario states group has NO members, emit members: [] (meaningful zero).",
-            "  - If scenario says nothing about a group, OMIT it entirely.",
-            "",
-            "TYING THE AGGREGATE SYMBOL TO THE GROUP:",
-            "Find the Bool symbol matching this group+attribute, then fold EQ into premise.",
-            "",
+        group_lines = [
+            "For a declared group, instantiate only members/attributes explicitly described",
+            "by the scenario. Omit groups the scenario does not describe.",
         ]
-
     return chr(10).join([
-        "You are a conservative scenario compiler.",
-        "Translate only facts explicitly stated in SCENARIO into INPUT policy_vocabulary.",
-        "A lexical match, intent, relationship, request, or plausible inference is not an explicit fact.",
-        "Never assert an outcome/permission symbol unless scenario explicitly states permission holds/denied.",
-        "Do not invent symbols, conditions, negations, or implicit opposites.",
-        "",
-        "STAGE 1 - SEGMENT, STAGE 2 - CLASSIFY FACT_EXPLICIT vs OTHER, STAGE 3 - MATCH exact symbol_id,",
-        "STAGE 4 - BIND zero->bool true, one->ref/not, several->and,",
-        *stage_4b,
-        "STAGE 5 - RESIDUALS -> unsupported_fragments",
-        "HARD CONSTRAINTS: Assert only explicitly established facts.",
-        "",
+        "You compile SCENARIO facts into a premise over INPUT policy_vocabulary.",
+        "Use only facts explicitly stated in the scenario; do not infer eligibility,",
+        "permission, obligation, intent, causation, or an unstated opposite.",
+        "Match stable real-world facts to declared symbols and combine multiple facts with AND.",
+        "A negative explicit fact becomes not(ref(symbol)). Zero matched facts gives bool true.",
+        "Do not assert may_*/must_*/must_not_* merely because the scenario requests an outcome.",
+        "Clearly irrelevant narrative may be ignored. Put text in unsupported_fragments only",
+        "when it appears policy-relevant but the supplied vocabulary cannot represent it faithfully.",
+        *group_lines,
         "Return only this JSON object, copying identity fields from INPUT:",
         '{"schema_version":"0.2","translator_id":"<copy>",',
         '"policy_model_id":"<copy>","policy_semantic_hash":"<copy>",',
@@ -1055,212 +1038,41 @@ def build_premise_prompt(*, has_groups: bool = True) -> str:
 
 
 
-
 def build_question_prompt(*, has_groups: bool = True) -> str:
-    """Question compiler: question -> conclusion Expr.
-
-    Uses two synthetic (invented, non-ConditionalQA) worked examples for
-    match-judgment calibration -- see the two QUESTION/MATCH blocks below --
-    plus a proposition-test / topical-neighbor rule that does not add a
-    third full unmatched example (a 1-yes/2-no tilt reintroduced unmatched
-    collapse), and a permission rule with one synthetic example: a
-    "can I X?" question asks the proposition may_X, which composition always
-    declares (modal closure), so it is answered with ref(may_X) -- never with
-    a ban literal.
-    A fully example-free version leaves the semantic-fit criterion too
-    underspecified for many models, which can over-abstain even when a
-    faithful paraphrase exists. These two examples provide that calibration
-    without reusing benchmark content: both are fully invented, cover both
-    failure directions (a
-    real match despite wording difference; a real non-match despite
-    lexical overlap), and are clearly labeled as synthetic so they can't
-    be mistaken for actual source material.
-
-    The proposition test restates the opening rule so paraphrase (same
-    action, different wording) stays a match and a topical neighbor
-    (same subject, different action) does not. Match is the same *claim*,
-    including the question's speech act (permission vs ban vs "is X not
-    required?" vs "must X?" vs "may they refuse?"). A ban of the asked
-    action is NOT a match for a permission question by itself: the asked
-    proposition is may_X, and the exclusion axiom lets a fired ban answer NO
-    through it. One-line invented contrasts only -- not items from the
-    evaluation corpus.
-
-    Claim-restricting qualifiers in the question (time bound, numeric
-    rate/amount, "only/solely", unpaid vs paid, type of legal person,
-    means/eligibility) are part of the asked claim: they must appear in
-    the chosen sink's symbol, ASSERT, or governing WHEN, otherwise
-    unmatched. Who the applicant is, and "in this case", remain scenario
-    conditions. A more general or more specific *name* of the same
-    asserted claim is not a near-miss merely because its wording is more
-    general or specific. A permission question "can I X?" is the proposition may_X:
-    conclusion is ref(may_X). Bare ref(must_not_X), not(ref(must_not_X)) and
-    not(ref(may_X)) are all the wrong shapes for it (a ban literal asserts or
-    denies the ban, not the permission; the last is underdetermined).
-    """
-    group_match_bullet: list[str] = []
+    """Initial question compiler with a small source-backed candidate set."""
+    group_lines: list[str] = []
     if has_groups:
-        group_match_bullet = [
-            "  - If question asks about all/any members of a role and no candidate matches,",
-            "    check groups and build forall/exists over group_id+attribute.",
+        group_lines = [
+            "If the question itself quantifies over a declared group and no symbol expresses",
+            "the claim, you may build forall/exists over the supplied group and attribute.",
         ]
-
     return chr(10).join([
-        "You are a question compiler.",
-        "Map QUESTION to a proposition over INPUT policy_vocabulary.",
-        "INPUT includes outcome_candidates and their provenance-backed rules.",
-        "Select declared symbols that express the asked claim —",
-        "preserving the question's speech act (permission vs ban vs",
-        "\"is X not required?\" vs \"must X?\" vs \"may they refuse?\").",
-        "Same topic is not enough. Judge by the asserted sink, not",
-        "by whether the rule text or symbol_id shares words with the question.",
-        "Match YES means \"this sink is about the asked action and the asked",
-        "modality\". Every action X is declared with all three modalities",
-        "(may_X, must_X, must_not_X), so \"Can I X?\" is always ref(may_X): a fired",
-        "ban still answers NO through the harness's exclusion axiom, and a",
-        "policy silent about X abstains.",
-        "Any declared fact or action may be queried, even when it is a rule input or has no governing rule.",
-        "If the declared vocabulary cannot express the question, set matched=false and",
-        'conclusion to {"op":"bool","bool_value":false} (placeholder; answer layer abstains; verifier may still run diagnostically).',
-        "Never invent a symbol. Boolean constants are allowed only when they express the asked proposition.",
-        "Use matched=false only when the vocabulary lacks the asked proposition, not",
-        "when you are merely uncertain whether the scenario satisfies eligibility or",
-        "applicability conditions. MATCH THE ACTION/OUTCOME FIRST; the solver decides",
-        "whether its governing conditions hold. If a declared action/status clearly",
-        "denotes the same real-world outcome, mark it matched even when its WHEN clause",
-        "contains conditions not repeated in the question.",
-        "A deferred answer is better than a committed yes on a related action, but an",
-        "unresolved eligibility condition is not a reason to declare the action unmatched.",
-        "",
-        "SEMANTIC FIT IS REQUIRED, JUDGED BY MEANING, NOT WORDING -- both",
-        "directions of mismatch below are equally real; two synthetic",
-        "examples (not from any real policy -- illustrate the judgment,",
-        "not a template to copy):",
-        '  QUESTION: "Can I get money back for my child\'s swimming lessons?"',
-        "  outcome_candidates includes may_claim_activity_subsidy, governed by:",
-        "    WHEN child_enrolled_in_approved_activity",
-        "    ASSERT may_claim_activity_subsidy",
-        '  MATCH: "get money back" and "claim a subsidy" are the same real-world',
-        "  claim even though the wording differs -- matched=true,",
-        "  conclusion=ref(may_claim_activity_subsidy).",
-        "",
-        '  QUESTION: "What is the annual permit fee?"',
-        "  outcome_candidates includes may_renew_permit_without_inspection, governed by:",
-        "    WHEN has_valid_prior_permit ASSERT may_renew_permit_without_inspection",
-        '  NO MATCH: shares the word "permit" but answers a different claim (a',
-        "  renewal exemption, not the cost) -- lexical overlap alone is not",
-        "  semantic fit -- matched=false.",
-        "",
-        "PROPOSITION TEST: a candidate matches iff its ASSERT is about the same",
-        "action or status the question asks, with the question's speech act —",
-        "not iff a YES would affirm that ASSERT's polarity. Applicant",
-        "circumstances belong to the scenario, not the claim identity. A question",
-        "like 'Can I X if/because/even though C?' still asks about X; C is normally",
-        "evidence for the solver. Do NOT require C to appear in the sink name or",
-        "governing WHEN merely to mark the asked action as matched.",
-        "Claim-restricting qualifiers are restrictions ON THE OUTCOME ITSELF: a",
-        "time bound or duration of X, numeric rate/amount of X, paid vs unpaid X,",
-        "only/solely, or a materially different type/object of X. Those must be",
-        "preserved by the chosen sink/rule. Age, relationship, income, residence,",
-        "employment status, medical status, or other eligibility circumstances",
-        "usually belong to the scenario unless the question literally asks whether",
-        "the applicant has that status. Do not answer with a sink for a different",
-        "outcome merely because its eligibility conditions resemble the scenario.",
-        "Paraphrase is a match (swimming / subsidy above). A topical",
-        "neighbor is not. A ban of the asked action is a match for a permission",
-        "question (PERMISSION vs BAN); a ban of a different action is a neighbor.",
-        "NEAR-MISS (unmatched even if it is the only sink, even if words overlap):",
-        "two outcome-like statuses can share a subject and still be different",
-        "propositions. Invented contrasts, not templates and not from any real",
-        "policy:",
-        '  "Will they send my expedition kit back after the review?"',
-        "      is not must_notify_review_outcome",
-        "      (return of property is not notice of the decision)",
-        '  "Can I get the activity subsidy?"',
-        "      is not may_receive_enrolment_confirmation",
-        "      (the claim itself is not being told enrolment was processed)",
-        "If no declared sink asserts the asked action or status, set matched=false",
-        "rather than taking the closest neighbor or OR-ing related sinks. Do not",
-        "treat a more generally or more specifically worded name of the SAME",
-        "asserted claim as a near-miss.",
-        "",
-        "STAGE 1 - QUESTION KIND, STAGE 2 - ASKED ACTION, STAGE 3 - MAP exact symbol_id,",
-        *group_match_bullet,
-        "  - \"Can I / May I / Am I allowed to X?\" is YES_NO_PERMISSION.",
-        "  - \"Can I X if/even though/because C?\" still asks may_X; C belongs to",
-        "    scenario evaluation unless C changes the identity of X itself.",
-        "  - Eligibility wording about outcome X still asks for X itself. If the",
-        "    vocabulary represents that entitlement as may_receive_X, may_take_X,",
-        "    may_claim_X, or a clearly equivalent may_* sink, use it rather than",
-        "    returning unmatched solely because the word eligible is absent.",
-        "  - Future-tense liability questions can still ask an obligation: for example,",
-        "    an invented policy question \"Will I pay the permit charge?\" may map to",
-        "    must_pay_permit_charge when the policy treats payment as a duty. Do not",
-        "    invent must for a mere factual prediction such as shipment arrival.",
-        "  - If several sinks are alternative paths to EXACT SAME direct action, DISJUNCTION as or(ref).",
-        "  - DO NOT OR direct permission with procedural fallback unless question mentions fallback.",
-        "  - If exactly one sink matches: ref(may_*/must_*/must_not_*) with the",
-        "    modality the question asks (permission -> may_, obligation -> must_,",
-        "    prohibition -> must_not_).",
-        "PERMISSION vs BAN: a permission question asks may_X for the asked action X:",
-        "  - conclusion=ref(may_X). The symbol exists even when the policy only",
-        "    states a ban of X: the harness's exclusion axiom (must_not_X excludes",
-        "    may_X) makes a fired ban answer NO, and silence abstains.",
-        "  - Never encode a permission question with a ban literal: not bare",
-        "    ref(must_not_X) (asserts the ban, the opposite of \"is it allowed?\")",
-        "    and not not(ref(must_not_X)) (\"no ban applies\" is not \"permitted\":",
-        "    nothing derives permission from the absence of a ban).",
-        "  - Never encode a permission question as not(ref(may_*)) or",
-        "    not(ref(must_*)) -- that shape is underdetermined and the harness",
-        "    abstains.",
-        "  - A ban of a DIFFERENT action is a topical neighbor -- matched=false.",
-        "  Synthetic (not from any real policy -- modality, not a template):",
-        '    QUESTION: "Can I camp on the ridge after dark?"',
-        "    outcome_candidates includes may_camp_after_dark, must_camp_after_dark",
-        "    and must_not_camp_after_dark; the only rule is",
-        "      WHEN after_dark ASSERT must_not_camp_after_dark",
-        "    MATCH: the asked action is camping after dark and the asked modality",
-        "    is permission -- matched=true, conclusion=ref(may_camp_after_dark).",
-        "    (After dark the ban fires and the axiom makes this NO; in daylight the",
-        "    policy is silent and the answer abstains.)",
-        "DO NOT INVERT VIA A DIFFERENT SPEECH ACT",
-        "  - \"Is X not required / not needed?\" must not be answered by proving",
-        "    must_X. Encode as not(ref(must_X)) only when that duty (and any",
-        "    named condition such as a licence) is the asked exemption; else",
-        "    unmatched.",
-        "  - \"Is only one Y OK?\" must not be answered by proving must_two_Y as a yes.",
-        "  - \"May they refuse Z?\" must not be answered by proving must_Z as a yes,",
-        "    and not(ref(must_Z)) is NOT a sound encoding of it either: \"not",
-        "    obligated to Z\" and \"permitted to refuse Z\" are different",
-        "    propositions here (no axiom connects them; must_X -> may_X is",
-        "    deliberately not assumed). Encode as ref(may_refuse_Z) only if that",
-        "    exact sink exists; else unmatched.",
-        "CLAIM QUALIFIERS vs SCENARIO CIRCUMSTANCES",
-        "  - Who the applicant is, and facts introduced by if/when/because/although/",
-        "    even though, stay scenario conditions (STAGE 4) unless the question",
-        "    explicitly asks whether that status itself holds. They are not a reason",
-        "    to unmatch an otherwise-identical action/outcome.",
-        "  - A restriction ON THE OUTCOME narrows the claim: duration, numeric",
-        "    rate/amount, paid vs unpaid form, only/solely, or materially different",
-        "    object/type. If the sink drops that restriction, matched=false.",
-        "    Invented contrasts, not corpus items:",
-        '      "Can I claim benefit B for goods with no payment?" is not',
-        "      may_claim_benefit_b (generic claim omits unpaid/non-cash)",
-        '      "Can I get support for 5 years?" is not',
-        "      may_get_support_max_3_years (3-year cap does not entail 5)",
-        "  - But an invented question asking for support despite contractor status",
-        "    still asks may_get_support; contractor status is scenario evidence.",
-        "  - A more generally or more specifically worded *name* of the SAME",
-        "    asserted claim (no extra outcome restriction) is still a match.",
-        "STAGE 4 - DO NOT ENCODE SCENARIO",
-        "",
+        "You compile QUESTION into the proposition it asks about.",
+        "Choose the asked outcome from INPUT outcome_candidates (plus declared groups when applicable).",
+        "outcome_candidates contains only source-backed rule outputs; do not search unrelated condition facts.",
+        "For a modal action, INPUT outcome_modal_families gives the declared query symbol for",
+        "permission / obligation / prohibition of that SAME action. It does not add a policy rule.",
+        "Match meaning, actor, governed action/status, and speech act — not token overlap.",
+        "For permission use the family's permission symbol; obligation uses obligation;",
+        "prohibition uses prohibition. For a factual question use the factual source candidate.",
+        "The solver, not this stage, decides whether scenario facts satisfy a rule's conditions.",
+        "Therefore applicant circumstances introduced by because/if/even-though/etc. usually",
+        "belong in the scenario, not in the conclusion. But restrictions ON the requested",
+        "outcome itself (amount, duration, paid/unpaid form, object/type, only/solely) must",
+        "be preserved by the chosen proposition/rule.",
+        "Never substitute a related actor's duty/permission for the actor asked about.",
+        "Never answer a permission question with a ban literal or with absence of a duty.",
+        "If no candidate faithfully expresses the asked proposition, set matched=false and",
+        'use {"op":"bool","bool_value":false} only as the protocol placeholder.',
+        "Do not encode scenario facts here and do not invent symbols.",
+        *group_lines,
         "Return only this JSON object, copying identity fields from INPUT:",
         '{"schema_version":"0.2","translator_id":"<copy>",',
         '"policy_model_id":"<copy>","policy_semantic_hash":"<copy>",',
         '"question_kind":"YES_NO_PERMISSION|YES_NO_OBLIGATION|YES_NO_FACT|OTHER",',
         '"matched":true,"conclusion":<Expr>,"ambiguities":[],',
         '"unsupported_fragments":[]}',
-        render_expr_nodes_card(symbol_id_placeholder="<id from policy_vocabulary>",
+        render_expr_nodes_card(symbol_id_placeholder="<id from outcome_candidates or outcome_modal_families.query_symbols>",
                                context="claim", include_quantifiers=has_groups),
         render_unsupported_fragment_card(include_quantifiers=has_groups),
     ])
@@ -2468,7 +2280,7 @@ def advance_frontier_bundle(
         norm_doc=norm_doc,
     )
     _ = envelope
-    outcome_candidates = infer_outcome_symbols(module)
+    outcome_candidates = infer_initial_outcome_symbols(module)
     if not outcome_candidates:
         raise BenchConfigError(
             "ERROR: composed module has no outcome sink symbols. "
@@ -2476,6 +2288,9 @@ def advance_frontier_bundle(
             "so at least one atom names a governed action."
         )
     vocab = policy_vocabulary(module)
+    scenario_vocab = initial_scenario_vocabulary(module, vocab)
+    question_vocab = initial_question_vocabulary(vocab, outcome_candidates)
+    modal_families = initial_modal_families(module, outcome_candidates)
     policy_hash = module_semantic_hash(module)
     translator_id = "arc_bench_t0"
     rules_ctx = outcome_candidate_context(module, outcome_candidates)
@@ -2485,7 +2300,7 @@ def advance_frontier_bundle(
         "policy_model_id": module.module_id,
         "policy_semantic_hash": policy_hash,
         "scenario": scenario_text,
-        "policy_vocabulary": vocab,
+        "policy_vocabulary": scenario_vocab,
     }
     question_payload = {
         "translator_id": translator_id,
@@ -2493,8 +2308,9 @@ def advance_frontier_bundle(
         "policy_semantic_hash": policy_hash,
         "question": question_text,
         "outcome_candidates": outcome_candidates,
+        "outcome_modal_families": modal_families,
         "outcome_candidate_rules": rules_ctx,
-        "policy_vocabulary": vocab,
+        "policy_vocabulary": question_vocab,
     }
     has_groups = bool(vocab.get("groups"))
     prev_phases = manifest.get("phases") or {}
@@ -2517,6 +2333,13 @@ def advance_frontier_bundle(
     manifest["proposal_id"] = stored_pid
     manifest["policy_semantic_hash"] = policy_hash
     manifest["outcome_candidates"] = list(outcome_candidates)
+    manifest["initial_translation"] = {
+        "strategy": "progressive_source_backed",
+        "scenario_symbol_count": len(scenario_vocab.get("symbols", [])),
+        "question_candidate_count": len(outcome_candidates),
+        "question_modal_family_count": len(modal_families),
+        "question_symbol_count": len(question_vocab.get("symbols", [])),
+    }
     manifest["car_extraction"] = {
         **_CAR_EXTRACTION_STATS,
         "policy_unsupported_fragment_count": len(getattr(envelope, "unsupported_fragments", ()) or ()),
@@ -2547,7 +2370,7 @@ def advance_frontier_bundle(
             "- Never assert `may_*/must_*` outcome sinks as bare facts unless scenario explicitly states permission holds/denied.\n"
             "- Use `bool true` for zero-fact case, `ref/not/and/or` for facts, handle groups via STAGE 4B if vocab has groups.\n\n"
             "**For question.json:**\n"
-            "- Open `question.prompt.txt` — system prompt + INPUT (translator_id, policy_model_id, policy_semantic_hash, question, outcome_candidates, outcome_candidate_rules, policy_vocabulary).\n"
+            "- Open `question.prompt.txt` — system prompt + INPUT (translator_id, policy_model_id, policy_semantic_hash, question, outcome_candidates, outcome_modal_families, outcome_candidate_rules, policy_vocabulary).\n"
             "- Write **JSON only** (no markdown fences) into `question.json`.\n"
             "- Copy identity fields from INPUT.\n"
             "- Expected shape: `{\"question_kind\": ..., \"matched\": bool, \"conclusion\": Expr, \"ambiguities\": [], \"unsupported_fragments\": []}` (+ identity).\n"
@@ -2555,8 +2378,8 @@ def advance_frontier_bundle(
             "- A topical neighbor (same subject, different asserted action/status) is not a match; do not take the closest sink. A more general/specific name of the same asserted claim still matches.\n"
             "- Claim-restricting qualifiers (time bound, rate/amount, unpaid vs paid, only/solely, legal form, means/eligibility) ARE the asked claim: if the sink's symbol/ASSERT/WHEN omits them, unmatched. Who the applicant is, and \"in this case\", stay scenario conditions.\n"
             "- Do not invert speech acts: proving must_X is not a yes to \"is X not required?\"; proving must_Z is not a yes to \"may they refuse Z?\"; proving must_two_Y is not a yes to \"is only one Y OK?\". When uncertain, unmatched.\n"
-            "- Permission vs ban: \"Can I / May I X?\" is YES_NO_PERMISSION and asks the proposition may_X: conclusion is `ref(may_X)`. Every action is declared with all three modalities, and the exclusion axiom (must_not_X excludes may_X) makes a fired ban answer NO. Never use a ban literal for a permission question -- neither bare `ref(must_not_X)` nor `not(ref(must_not_X))` (\"no ban applies\" is not \"permitted\") -- and never `not(ref(may_*))`.\n"
-            "- Never invent symbol_id, never use `bool true`, never put scenario facts in conclusion, conclusion must be from outcome_candidates.\n"
+            "- Permission vs ban: \"Can I / May I X?\" is YES_NO_PERMISSION and asks `may_X`. Use the permission query symbol from `outcome_modal_families` for that SAME source-backed action when present. The exclusion axiom (must_not_X excludes may_X) can then make a fired ban answer NO. Never use a ban literal for a permission question -- neither bare `ref(must_not_X)` nor `not(ref(must_not_X))` -- and never `not(ref(may_*))`.\n"
+            "- Never invent symbol_id, never use `bool true`, never put scenario facts in conclusion. A ref must be either a direct outcome_candidate or a query symbol listed in outcome_modal_families for that same action.\n"
             "- For all/any questions over a role, build `forall/exists` over `group_id+attribute` if needed.\n\n"
             "Then verify:\n\n"
             "```bash\n"
@@ -4291,20 +4114,12 @@ def _cap_outcome_candidate_rules(
     `max_candidates` and `question_text` are accepted only so existing
     callers/imports don't break, and are not read.
 
-    History: `infer_outcome_symbols` returns candidates in module
-    declaration order, which has no relationship to relevance for the
-    current question -- for a large module (tens of symbols) a blind
-    positional truncation could just as easily drop the one candidate
-    that actually matters as keep it. A lexical-overlap ranking (prefer
-    candidates whose symbol_id or rendered rule text shares a token with
-    the question, positional order as filler) was tried as a fix, but
-    candidate filtering is itself a question-answering decision: any
-    pre-filtering heuristic -- ranked or purely positional -- can delete
-    the correct candidate before the question compiler ever sees it,
-    which creates unobservable false negatives and benchmark-specific
-    selection bias. Prompt-size pressure is not a justification for
-    changing the candidate set: callers must abstain or use a separately
-    evaluated retrieval component instead.
+    The initial pipeline now constructs a small candidate set structurally from
+    source-backed rule consequents. A separate compact modal-family map exposes
+    declared siblings for the same action without duplicating them here. This
+    helper still performs no question-dependent pruning. In particular,
+    it never ranks or truncates candidates using question tokens, because that
+    would hide a semantic retrieval decision inside the benchmark harness.
     """
     return rules_by_candidate
 
@@ -4545,32 +4360,13 @@ def _collect_symbol_ids(expr: Any) -> set[str]:
 
 # Domain alias clusters: question tokens expand to these so "costs?" can match
 # symbols named fee/expense/charge/paid, but NOT unrelated sinks like equipment.
-_QUESTION_TOKEN_ALIASES: dict[str, frozenset[str]] = {
-    "cost": frozenset({"cost", "costs", "fee", "fees", "charge", "charges",
-                       "expense", "expenses", "price", "payment", "payments",
-                       "paid", "pay", "money", "outlay", "outlays"}),
-    "costs": frozenset({"cost", "costs", "fee", "fees", "charge", "charges",
-                        "expense", "expenses", "price", "payment", "payments",
-                        "paid", "pay", "money", "outlay", "outlays"}),
-    "fee": frozenset({"fee", "fees", "cost", "costs", "charge", "charges", "price"}),
-    "fees": frozenset({"fee", "fees", "cost", "costs", "charge", "charges", "price"}),
-    "charge": frozenset({"charge", "charges", "fee", "fees", "cost", "costs"}),
-    "charges": frozenset({"charge", "charges", "fee", "fees", "cost", "costs"}),
-    "expense": frozenset({"expense", "expenses", "cost", "costs", "outlay"}),
-    "expenses": frozenset({"expense", "expenses", "cost", "costs", "outlay"}),
-    "eligible": frozenset({"eligible", "eligibility", "qualify", "qualifies", "entitled"}),
-    "eligibility": frozenset({"eligible", "eligibility", "qualify", "qualifies", "entitled"}),
-    "entitled": frozenset({"entitled", "eligible", "eligibility", "qualify"}),
-    "claim": frozenset({"claim", "claims", "apply", "application", "request"}),
-    "apply": frozenset({"apply", "application", "claim", "claims", "request"}),
-    "application": frozenset({"application", "apply", "claim", "claims"}),
-    "pay": frozenset({"pay", "paid", "payment", "payments", "salary", "wage", "wages"}),
-    "paid": frozenset({"pay", "paid", "payment", "payments", "salary", "wage", "wages"}),
-    "payment": frozenset({"pay", "paid", "payment", "payments", "compensation", "compensated", "compensate", "reimbursement", "reimburse"}),
-    "compensation": frozenset({"compensation", "compensated", "compensate", "payment", "payments", "reimbursement", "reimburse", "damages"}),
-    "compensated": frozenset({"compensation", "compensated", "compensate", "payment", "payments", "reimbursement", "reimburse", "damages"}),
-    "damages": frozenset({"damages", "compensation", "compensated", "payment", "payments", "reimbursement"}),
-}
+_QUESTION_TOKEN_ALIASES: dict[str, frozenset[str]] = {}
+
+# Keep default lexical diagnostics deliberately domain-agnostic. Semantic
+# synonym resolution belongs to the LLM translation/audit stages; a hand-built
+# benchmark vocabulary here can silently turn development examples into runtime
+# behavior.
+
 
 
 # General gap in the lexical-overlap filter above (_filter_vocabulary_for_text):
@@ -4671,14 +4467,11 @@ def conclusion_relevant_to_question(
 
 
 _UNSUPPORTED_OVERLAP_GENERIC_TOKENS = frozenset({
-    # Topic/context nouns that recur throughout one policy and are too weak on
-    # their own to make an unsupported fragment relevant to the queried action.
-    "child", "children", "court", "courts", "hearing", "hearings",
-    "parent", "parents", "person", "people", "applicant", "applicants",
-    "order", "orders", "form", "forms", "case", "cases",
-    "guardian", "guardians",
-    "apply", "application", "applications", "claim", "claims",
-    "request", "requests",
+    # Generic administrative/topic nouns are too weak on their own to establish
+    # semantic relevance. Keep this list domain-agnostic.
+    "person", "people", "applicant", "applicants",
+    "form", "forms", "application", "applications",
+    "claim", "claims", "request", "requests",
 })
 
 
@@ -4693,8 +4486,8 @@ def _deontic_action_anchor(symbol_id: str, display_name: str | None = None) -> s
     """Return the governed-action head for a deontic symbol when recoverable.
 
     This intentionally preserves common verbs such as ``get`` that the broader
-    label tokenizer drops as stopwords.  For ``may_apply_special_guardian`` the
-    anchor is ``apply``; for ``must_not_disclose_records`` it is ``disclose``.
+    label tokenizer drops as stopwords.  For ``may_submit_request`` the
+    anchor is ``submit``; for ``must_not_disclose_records`` it is ``disclose``.
     Non-deontic symbols return ``None`` because their first token is not
     necessarily an action head.
     """
@@ -4817,36 +4610,18 @@ def unsupported_fragments_relevant_to_unmatched_question(
     *,
     max_targets: int = 3,
 ) -> list[str]:
-    """Rank retained policy fragments for unmatched-question refinement only.
+    """Rank unsupported policy fragments for optional later refinement.
 
-    The result never changes the verdict. It is used only after the verifier
-    yielded no supported-rule target, so the next policy-only refinement pack
-    can inspect a *small* source-grounded set instead of every unsupported unit.
-
-    Ranking deliberately requires semantic evidence stronger than topic overlap:
-    multiple content concepts, a compensation/payment synonym cluster, or a
-    temporal question paired with an explicit duration/deadline and contextual
-    overlap. Policy/eligibility wording is a tie-breaker because such fragments
-    are more likely to define a queryable outcome than descriptive neighbors.
-    At most ``max_targets`` near-best fragments are returned.
+    This is deliberately a weak, domain-agnostic lexical ranker. It never
+    changes the verdict and contains no benchmark-specific synonym clusters or
+    domain rules. Semantic relevance must be decided by a later refinement/audit
+    step, not by hard-coded development examples.
     """
-    q = (question_text or "").strip()
-    if not q or max_targets <= 0:
+    if max_targets <= 0:
         return []
-    q_base = set(_label_tokens(q))
-    q_expanded = _expand_overlap_aliases(q_base) | set(_expand_question_tokens(q))
-    q_words = set(re.findall(r"[a-z0-9]+", q.lower()))
-    temporal_question = bool(re.search(
-        r"\b(how\s+long|how\s+soon|when|what\s+date|what\s+time)\b", q, re.I
-    ))
-    compensation_question = bool(
-        {"compensation", "compensated", "compensate", "damages", "reimbursement"}
-        & (q_base | q_words)
-    )
-    q_distinctive = {
-        token for token in q_base
-        if token not in _UNSUPPORTED_OVERLAP_GENERIC_TOKENS and len(token) > 2
-    }
+    q_tokens = set(_expand_question_tokens(question_text or ""))
+    if not q_tokens:
+        return []
 
     ranked: list[tuple[float, int, str]] = []
     for fragment in fragments or ():
@@ -4857,86 +4632,27 @@ def unsupported_fragments_relevant_to_unmatched_question(
         text_value = str(text_value or "").strip()
         if not text_value:
             continue
-        f_base = set(_label_tokens(text_value))
-        f_vocab = _expand_overlap_aliases(f_base) | set(
-            re.findall(r"[a-z0-9]+", text_value.lower())
-        )
-        matched_q_concepts = {
-            token for token in q_base
-            if _expand_overlap_aliases({token}) & f_vocab
-        }
+        f_tokens = set(_label_tokens(text_value))
+        overlap = q_tokens & f_tokens
         distinctive = {
-            token for token in matched_q_concepts
+            token for token in overlap
             if token not in _UNSUPPORTED_OVERLAP_GENERIC_TOKENS and len(token) > 2
         }
-        if compensation_question:
-            # These words are one semantic cluster, not independent evidence.
-            # Without collapsing them, a single word such as "payment" can
-            # spuriously satisfy several aliased question tokens at once.
-            distinctive -= {
-                "compensation", "compensated", "compensate", "damages",
-                "reimbursement", "reimburse", "payment", "payments",
-            }
-
-        score = 0.0
-        if len(distinctive) >= 2:
-            score = 2.0 * len(distinctive)
-            if q_distinctive:
-                score += len(distinctive) / len(q_distinctive)
-
-        if compensation_question and (
-            {"payment", "payments", "compensation", "compensated", "reimbursement", "damages"}
-            & f_vocab
-        ):
-            score = max(score, 4.0)
-            # Prefer a clause that actually grants/describes obtaining the
-            # payment over neighboring prose about effects, administration or
-            # downstream appeals. This is only a refinement ranker.
-            acquisition = bool(re.search(
-                r"\b(get|receive|obtain|eligible|entitled|qualif(?:y|ies|ied))\b",
-                text_value,
-                re.I,
-            ))
-            if acquisition:
-                score += 1.5
-
-        if temporal_question and re.search(
-            r"\b\d+\s+(?:(?:business|working)\s+)?(?:hours?|days?|weeks?|months?|years?)\b",
-            text_value,
-            re.I,
-        ):
-            context_overlap = (q_expanded | q_words) & f_vocab
-            context_overlap -= {
-                "how", "long", "soon", "when", "what", "date", "time",
-                "day", "days", "week", "weeks", "month", "months", "year", "years",
-                "will", "before", "after",
-            }
-            if context_overlap:
-                score = max(score, 5.0 + min(2, len(context_overlap)) * 0.25)
-
-        if score <= 0:
+        if not distinctive:
             continue
-
-        # Prefer source units that look like a governed policy outcome or
-        # eligibility criterion over neighboring descriptive prose. This is a
-        # ranking tie-breaker only; it is never used to assert a rule.
-        if re.search(
-            r"\b(may|can|could|eligible|eligibility|entitled|qualif(?:y|ies|ied)|"
-            r"must|only\s+if|provided\s+that)\b",
-            text_value,
-            re.I,
-        ):
-            score += 0.75
-
+        # Prefer multiple shared content concepts. For very short questions,
+        # full coverage of the available content vocabulary is sufficient.
+        coverage = len(distinctive) / max(1, len(q_tokens))
+        if len(distinctive) < 2 and coverage < 0.5:
+            continue
+        score = float(len(distinctive)) + coverage
         ranked.append((score, len(text_value), text_value))
 
     if not ranked:
         return []
     ranked.sort(key=lambda item: (-item[0], item[1], item[2]))
     best = ranked[0][0]
-    # Keep only near-best candidates. A one-point window allows genuinely
-    # alternative source clauses while excluding a long tail of topical hits.
-    selected = [text for score, _length, text in ranked if score >= best - 1.0]
+    selected = [text for score, _length, text in ranked if score >= best - 0.5]
     return list(dict.fromkeys(selected))[:max_targets]
 
 
@@ -4985,6 +4701,149 @@ def infer_outcome_symbols(module: Any) -> list[str]:
     return out
 
 
+
+def infer_initial_outcome_symbols(module: Any) -> list[str]:
+    """Initial question candidates: only source-backed rule outputs.
+
+    This deliberately mirrors the smaller candidate shape used by the older,
+    higher-precision experiments. Generated modal closure siblings are declared
+    in the module but are NOT duplicated into this list. A compact modal-family
+    map (``initial_modal_families``) exposes those sibling ids only for the same
+    source-backed action, so deontic queries still work without turning every
+    source action into three full candidates.
+
+    Candidate construction is structural and question-blind.
+    """
+    declared_order: list[str] = []
+    declared: set[str] = set()
+    for declaration in getattr(module, "declarations", ()) or ():
+        sid = getattr(declaration, "symbol_id", None)
+        sort = getattr(getattr(declaration, "sort", None), "kind", "Bool")
+        if sid and str(getattr(sort, "value", sort)) == "Bool":
+            declared_order.append(str(sid))
+            declared.add(str(sid))
+
+    source_backed: set[str] = set()
+    for rule in getattr(module, "rules", ()) or ():
+        assertion = getattr(rule, "assertion", None)
+        if assertion is None:
+            continue
+        op = str(getattr(getattr(assertion, "op", None), "value", getattr(assertion, "op", "")))
+        consequent = getattr(assertion, "consequent", None) if op == "implies" else assertion
+        if consequent is not None:
+            source_backed.update(_collect_symbol_ids(consequent))
+
+    return [sid for sid in declared_order if sid in source_backed and sid in declared]
+
+
+def initial_modal_families(module: Any, source_candidates: list[str]) -> list[dict[str, Any]]:
+    """Compact modal-family metadata for source-backed action candidates.
+
+    One entry per deontic action stem. ``source_symbols`` identifies which
+    modalities were actually asserted by policy rules. ``query_symbols`` lists
+    the declared sibling proposition ids the question compiler may use for the
+    *same action* according to the question's speech act. No new policy rule is
+    implied by this map; solver axioms determine relationships between modalities.
+    """
+    declared: dict[str, Any] = {
+        str(getattr(d, "symbol_id")): d
+        for d in getattr(module, "declarations", ()) or ()
+        if getattr(d, "symbol_id", None)
+    }
+    by_stem: dict[str, list[str]] = {}
+    stem_order: list[str] = []
+    for sid in source_candidates:
+        split = _deontic_split(sid)
+        if split is None:
+            continue
+        _modality, stem = split
+        if stem not in by_stem:
+            by_stem[stem] = []
+            stem_order.append(stem)
+        by_stem[stem].append(sid)
+
+    out: list[dict[str, Any]] = []
+    for stem in stem_order:
+        query_symbols: dict[str, str] = {}
+        for modality, prefix in (
+            ("permission", "may_"),
+            ("obligation", "must_"),
+            ("prohibition", "must_not_"),
+        ):
+            sid = f"{prefix}{stem}"
+            if sid in declared:
+                query_symbols[modality] = sid
+        first_decl = declared.get(by_stem[stem][0])
+        raw_name = str(getattr(first_decl, "name", "") or stem.replace("_", " ")).strip()
+        neutral_name = re.sub(r"^(?:must\s+not|must|may)\s+", "", raw_name, flags=re.I).strip()
+        out.append({
+            "action_stem": stem,
+            "action_name": neutral_name or stem.replace("_", " "),
+            "source_symbols": list(by_stem[stem]),
+            "query_symbols": query_symbols,
+        })
+    return out
+
+def _filter_policy_vocabulary(
+    vocabulary: dict[str, Any],
+    symbol_ids: set[str] | list[str] | tuple[str, ...],
+    *,
+    keep_groups: bool = True,
+) -> dict[str, Any]:
+    """Return a schema-preserving vocabulary restricted to selected symbols."""
+    wanted = set(symbol_ids)
+    symbols = [s for s in vocabulary.get("symbols", []) if s.get("symbol_id") in wanted]
+    enum_ids = {
+        ((s.get("sort") or {}).get("enum_id"))
+        for s in symbols
+        if (s.get("sort") or {}).get("enum_id")
+    }
+    aliases = [
+        a for a in vocabulary.get("aliases", [])
+        if a.get("target_symbol_id") in wanted
+    ]
+    return {
+        "enums": [e for e in vocabulary.get("enums", []) if e.get("enum_id") in enum_ids],
+        "symbols": symbols,
+        "aliases": aliases,
+        "groups": list(vocabulary.get("groups", [])) if keep_groups else [],
+    }
+
+
+def initial_scenario_vocabulary(module: Any, vocabulary: dict[str, Any]) -> dict[str, Any]:
+    """Question-blind factual vocabulary for the initial scenario pass.
+
+    Keep non-modal facts and any symbol that actually occurs in a rule premise,
+    guard, or exception.  Drop unrelated generated modal closure siblings.  A
+    later refinement pass may deliberately widen this if a verifier-localized
+    issue requires it.
+    """
+    wanted: set[str] = set()
+    for symbol in vocabulary.get("symbols", []):
+        sid = str(symbol.get("symbol_id") or "")
+        if sid and _deontic_split(sid) is None:
+            wanted.add(sid)
+    for rule in getattr(module, "rules", ()) or ():
+        assertion = getattr(rule, "assertion", None)
+        if assertion is not None:
+            op = str(getattr(getattr(assertion, "op", None), "value", getattr(assertion, "op", "")))
+            if op == "implies" and getattr(assertion, "antecedent", None) is not None:
+                wanted.update(_collect_symbol_ids(assertion.antecedent))
+        guard = getattr(rule, "guard", None)
+        if guard is not None:
+            wanted.update(_collect_symbol_ids(guard))
+        for exc in getattr(rule, "exceptions", ()) or ():
+            wanted.update(_collect_symbol_ids(exc))
+    return _filter_policy_vocabulary(vocabulary, wanted, keep_groups=True)
+
+
+def initial_question_vocabulary(
+    vocabulary: dict[str, Any], outcome_candidates: list[str]
+) -> dict[str, Any]:
+    """Vocabulary shown to the initial question compiler."""
+    return _filter_policy_vocabulary(vocabulary, set(outcome_candidates), keep_groups=True)
+
+
 def _dedupe_repeated_rule_text(context: dict[str, list[str]]) -> dict[str, list[str]]:
     """When the SAME rendered rule text appears in more than one
     candidate's list, keep the full text on its FIRST occurrence only and
@@ -5025,16 +4884,10 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
     Phase 2b question compiler can judge fit from real rule context instead
     of just a bare symbol_id.
 
-    This is the fix for a confirmed bug class: a candidate's symbol_id can
-    look like a plausible lexical match for the
-    question ("must_not_hand_over_management_of_the_account" vs. "can I
-    pass responsibility to my brother?") while the RULE that actually
-    defines it says something narrower or different ("IF authorised by the
-    Court of Protection THEN must not hand over management" -- a
-    prohibition on a specific unilateral act, not a fact about whether
-    responsibility can be transferred through the proper channel at all).
-    Seeing the governing rule, not just the name, is what a human would
-    actually check before treating a candidate as a match.
+    This prevents a generic bug class where a candidate's symbol name looks
+    close to the question while the governing rule has a materially narrower
+    actor, condition, object, or exception. The question compiler therefore
+    sees the structured rule context rather than matching on a bare id alone.
 
     Renders at most 3 rules per candidate to keep the prompt bounded when a
     symbol is asserted by many rules.
@@ -5056,6 +4909,7 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
         for sid in _collect_symbol_ids(consequent):
             if sid in candidate_set and len(context[sid]) < 3:
                 context[sid].append(render_rule(rule, name_map))
+
     return _dedupe_repeated_rule_text({sid: rules for sid, rules in context.items() if rules})
 
 
@@ -5399,8 +5253,8 @@ def build_refine_car_prompt() -> str:
         "relation explicitly.\n"
         "  - Restore inherited list scope. For a synthetic policy sentence 'A "
         "resident may obtain a tool rebate if: trained; or supervised', the two "
-        "list items are alternatives enabling the SAME outcome. For 'both of the "
-        "following must apply', preserve an AND condition. Do not mark a list "
+        "list items are alternatives enabling the SAME outcome. When an introduction "
+        "states that all listed prerequisites are required, preserve an AND condition. Do not mark a list "
         "unsupported merely because its modal force appears in the introduction.\n\n"
         "Keep the governed outcome stable across eligibility paragraphs and the "
         "permission they support. Avoid opaque actions such as 'be eligible' when "
@@ -9961,10 +9815,10 @@ def _raw_translate_scenario(
         unwarranted_sink_symbols: list[str] = Field(default_factory=list)
 
     full_vocab = policy_vocabulary(module)
-    # Scenario encoding uses the FULL vocabulary, never filtered -- see
-    # _filter_vocabulary_for_text's docstring for why. No phase may use
-    # lexical filtering to delete semantic candidates before translation.
-    filtered_vocab = full_vocab
+    # Progressive initial pass: retain policy facts/premise symbols, but do not
+    # expose unrelated generated modal closure siblings to scenario translation.
+    # This filtering is structural and question-blind.
+    filtered_vocab = initial_scenario_vocabulary(module, full_vocab)
     has_groups = bool(filtered_vocab.get("groups"))
 
     user_payload = {
@@ -10351,11 +10205,11 @@ def _raw_encode_question(
         unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
 
     full_vocab = policy_vocabulary(module)
-    # Do not condition the vocabulary or outcome-rule context on question
-    # tokens before the model makes its mapping. That would be a hidden,
-    # unvalidated semantic classifier in the benchmark harness.
-    filtered_vocab = full_vocab
-    has_groups = bool(full_vocab.get("groups"))
+    # Structural, question-blind narrowing: Phase 2b sees only source-backed
+    # outcome families chosen before looking at the question text.
+    filtered_vocab = initial_question_vocabulary(full_vocab, outcome_candidates)
+    modal_families = initial_modal_families(module, outcome_candidates)
+    has_groups = bool(filtered_vocab.get("groups"))
     rules_ctx = outcome_candidate_context(module, outcome_candidates)
 
     user_payload = {
@@ -10364,6 +10218,7 @@ def _raw_encode_question(
         "policy_semantic_hash": module_semantic_hash(module),
         "question":              question_text,
         "outcome_candidates":    outcome_candidates,
+        "outcome_modal_families": modal_families,
         "outcome_candidate_rules": rules_ctx,
         "policy_vocabulary":     filtered_vocab,
     }
@@ -10440,6 +10295,7 @@ def _raw_encode_question(
             "question": question_text,
             "candidate_conclusion": envelope.conclusion.model_dump(),
             "outcome_candidates": outcome_candidates,
+            "outcome_modal_families": modal_families,
             "outcome_candidate_rules": rules_ctx,
         }
         audit_prompt = "\n".join([
@@ -10453,6 +10309,9 @@ def _raw_encode_question(
             "more specific or more general than the question's own wording is",
             "not by itself a mismatch -- judge whether it's the SAME asserted",
             "action, not how broadly the question happened to phrase it.",
+            "outcome_candidates are source-backed rule outputs. outcome_modal_families",
+            "may additionally authorize the declared may/must/must_not query symbol for",
+            "the SAME source-backed action; using such a sibling is not by itself a mismatch.",
             "A permission question (\"can I X?\") asks may_X. A conclusion built from",
             "a ban of X -- ref(must_not_X) or not(ref(must_not_X)) -- is NOT the same",
             "claim: it asserts, or denies, the ban rather than the permission.",
@@ -11694,11 +11553,16 @@ def main() -> None:
         for rule in module.rules:
             print(f"  [{rule.rule_id}] {render_rule(rule, name_map)}")
 
-    # Outcome candidates: structural sinks from the rule graph. Used as hints
-    # for the question compiler (not auto-selected as the conclusion anymore).
-    outcome_candidates = infer_outcome_symbols(module)
+    # Initial question candidates are source-backed rule outputs only. A compact
+    # modal-family map exposes declared siblings for the same action without
+    # tripling the candidate list or reintroducing all-Bool vocabulary noise.
+    outcome_candidates = infer_initial_outcome_symbols(module)
+    modal_families = initial_modal_families(module, outcome_candidates)
     print()
-    field("Outcome candidates", ", ".join(outcome_candidates))
+    field("Initial translation", "progressive_source_backed")
+    field("Outcome candidates", f"{len(outcome_candidates)} source-backed")
+    field("Modal families", str(len(modal_families)))
+    field("Outcome candidate IDs", ", ".join(outcome_candidates))
 
     # Target entailment:
     #   Rules  ∧  Scenario  ⊨  Answer(Question)
@@ -12769,8 +12633,8 @@ def strict_main() -> None:
 if __name__ == "__main__":
     try:
         # The maintained benchmark path is the PolicyProof runner above.  Its
-        # question stage now uses full candidate context plus an independent
-        # semantic-link audit; the sealed helper remains available for external
+        # question stage now uses a structurally narrowed source-backed candidate
+        # set plus an independent semantic-link audit; the sealed helper remains available for external
         # adapter experiments but is not a substitute for this runner.
         main()
     except EmitPending as exc:

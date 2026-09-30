@@ -66,71 +66,57 @@ def test_car_prompt_forbids_empty_boolean_connectives_and_scopes_implies() -> No
     assert "relation=enables" in CAR_LIST_PROMPT and "relation=necessary" in CAR_LIST_PROMPT
 
 
-def test_car_prompt_has_consistent_envelope_output_and_exception_example() -> None:
+def test_car_prompt_is_concise_but_preserves_core_contract() -> None:
     assert 'AtomListEnvelope JSON object' in CAR_LIST_PROMPT
-    assert 'Return the complete AtomListEnvelope JSON object {"atoms":[...]}' in CAR_LIST_PROMPT
-    assert "museum conservator" in CAR_LIST_PROMPT
-    assert 'exceptions=[{"label":"fire alarm active"' in CAR_LIST_PROMPT
+    assert 'Keep the first pass simple and source-faithful' in CAR_LIST_PROMPT
+    assert 'no scenario, question, answer, or desired verdict' in CAR_LIST_PROMPT
+    assert 'no missing governing condition' in CAR_LIST_PROMPT
 
 
 def test_car_prompt_calibrates_unsupported_as_last_resort() -> None:
-    assert "NOT a convenience escape hatch" in CAR_LIST_PROMPT
-    assert "merely because it is complex" in CAR_LIST_PROMPT
+    assert 'Do not use unsupported as' in CAR_LIST_PROMPT
+    assert 'difficult but representable rule' in CAR_LIST_PROMPT
 
 
-def test_car_prompt_preserves_procedural_norms_and_inherited_scope() -> None:
-    assert '``kind=procedure`` is only a source classification' in CAR_LIST_PROMPT
-    assert 'MUST still be encoded' in CAR_LIST_PROMPT and 'as a normal logical CAR record' in CAR_LIST_PROMPT
-    assert 'mentally prepend its governing heading/introduction' in CAR_LIST_PROMPT
-    assert '"Once registration is filed, ..."' in CAR_LIST_PROMPT
+def test_car_prompt_preserves_inherited_scope_without_long_examples() -> None:
+    assert 'inherited list/heading scope' in CAR_LIST_PROMPT
+    assert 'Do not turn a list item into an unconditional rule' in CAR_LIST_PROMPT
 
 
 def test_car_prompt_requires_quantitative_and_response_time_coverage() -> None:
-    assert 'amounts, fees, dates, deadlines, durations, waiting' in CAR_LIST_PROMPT
-    assert 'response-time statements' in CAR_LIST_PROMPT
-    assert 'none may disappear during normalization' in CAR_LIST_PROMPT
+    assert 'Amounts, dates, deadlines, durations, waiting periods, and response times' in CAR_LIST_PROMPT
+    assert 'retain' in CAR_LIST_PROMPT and 'unsupported rather than silently dropping them' in CAR_LIST_PROMPT
 
 
 def test_car_prompt_distinguishes_policy_eligibility_from_epistemic_speculation() -> None:
     prompt = CAR_LIST_PROMPT
-    assert 'may be eligible for X' in prompt
-    assert 'may be able to X' in prompt
-    assert 'could get X' in prompt
-    assert 'do NOT mark it unsupported solely' in prompt
-    assert 'Pure speculation with no policy criterion' in prompt
-    assert 'NECESSARY condition' in prompt
+    assert 'may be eligible' in prompt
+    assert 'may be able to' in prompt
+    assert 'could get' in prompt
+    assert 'may express a may outcome' in prompt
+    assert 'necessary condition for X' in prompt
 
 
-def test_car_prompt_warns_against_vacuous_implication_inside_or() -> None:
+def test_car_prompt_preserves_boolean_scope() -> None:
     prompt = CAR_LIST_PROMPT
-    assert "implication is true whenever A is false" in prompt
-    assert "encode A AND B" in prompt
-    assert "Inspect every implies nested under an OR" in prompt
+    assert 'Preserve Boolean AND/OR/not structure' in prompt
+    assert 'Do not split AND+enables' in prompt
+    assert 'OR+necessary' in prompt
 
 
 def test_car_prompt_forbids_hiding_conditions_inside_action_labels() -> None:
     prompt = CAR_LIST_PROMPT
-    assert "Keep conditional syntax OUT of the action label" in prompt
-    assert 'never action="enter archive if escorted"' in prompt
-    assert "relation=necessary" in prompt
-    assert "Inspect every action label for hidden conditional syntax" in prompt
+    assert 'Put conditions in condition/guard/exceptions, never inside the action label' in prompt
+    assert 'no hidden' in prompt
 
 
-def test_car_prompt_treats_passive_eligibility_must_as_condition() -> None:
+def test_car_prompt_treats_eligibility_must_as_condition() -> None:
     prompt = CAR_LIST_PROMPT
-    assert "passive/status criteria inside an eligibility section" in prompt
-    assert "They are not unconditional must-actions" in prompt
-    assert "relation=necessary" in prompt
-
-
-def test_car_prompt_preserves_coordinate_location_alternatives() -> None:
-    prompt = CAR_LIST_PROMPT
-    collapsed = " ".join(prompt.split())
-    assert "Keep coordinate alternatives well formed" in prompt
-    assert "region A, region B or region C" in collapsed
-    assert 'bare "region C"' in collapsed
+    assert 'must hold to qualify' in prompt
+    assert 'necessary condition for X' in prompt
+    assert 'not automatically' in prompt
 
 
 def test_car_prompt_ignores_navigation_meta_prose() -> None:
     prompt = CAR_LIST_PROMPT
-    assert "Do not turn navigation/meta prose into policy actions" in prompt
+    assert 'Ignore navigation and clearly non-policy boilerplate' in prompt

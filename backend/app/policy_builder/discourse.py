@@ -403,8 +403,7 @@ def build_modal_only_if(m: re.Match, surface: str, depth: int) -> Node:
     )
 
 def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
-    """'You may be eligible for: A B C' or 'the following: …'
-    Only fires when the tail looks list-like (short items, no full sentence).
+    """A colon-introduced list whose tail is list-like rather than a full sentence.
     """
     # a colon flanked by digits on both sides is a time/ratio (e.g. "10:30"),
     # never a list introducer — bail out before doing anything else with it.
@@ -421,10 +420,9 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
     # comma/and fallback below, or via analyse()'s own
     # top-level conjunction split once this bails) would sever the "and"
     # that belongs to the nested if-clause's own antecedent from its "if"
-    # (This used to get caught upstream by a hardcoded
-    # "how much you get depends on" head pattern that misrouted the whole
-    # sentence into reverse-implication and double-wrapped it; removing
-    # that surfaced this as the next failure point). Hand the tail to
+    # (An older special-case head matcher used to misroute this shape into
+    # reverse implication and double-wrap it; removing that surfaced this
+    # as the next failure point). Hand the tail to
     # analyse() as a single unit instead of forcing it through the list
     # splitter -- it already has its own protected "if" handling, and if
     # nothing matches it stays one atomic clause for the LLM rather than

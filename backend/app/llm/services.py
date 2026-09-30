@@ -78,10 +78,10 @@ _CAR_ATOM_DEFINITIONS = """Definitions and normative force:
 - Keep coordinate alternatives well formed. A phrase like "resident in region A,
   region B or region C" is one location criterion with alternatives; do not create
   malformed atoms such as "resident in region A, region B" plus a bare "region C".
-- Resolve inherited eligibility lists instead of rejecting them merely because their
-  modal force appears in the introduction. "You may qualify if: A; B" normally means
-  A OR B enables the same outcome; "both of the following must apply: A; B" means
-  A AND B. Preserve nested qualifiers and exceptions from the list text.
+- Resolve inherited lists instead of rejecting them merely because their logical
+  force appears in the introduction. Preserve whether the introduction makes the
+  listed alternatives disjunctive or cumulative, including nested qualifiers and
+  exceptions.
 - Do not turn navigation/meta prose into policy actions. Sentences such as "there are
   rules about how to apply" or section-navigation text do not themselves grant or
   require the described act; encode the actual following rules instead.
@@ -797,225 +797,45 @@ force, scope of negation, exact label reuse and group meaning. Repair partial
 labels from context; retain unsupported when unresolved. Return JSON only.
 """ + "\n\n" + _CAR_ATOM_DEFINITIONS + "\n\n" + _CAR_ATOM_HARD_CONSTRAINTS + _STRUCTURED_CAR_CONTRACT
 CAR_LIST_PROMPT = """
-You extract a LIST of structured POLICY ATOMS covering an ENTIRE policy
-text in one pass. Return one AtomListEnvelope JSON object
-{"atoms":[CAR records]} in the supplied schema.
-Do not use a scenario, question, answer or desired solver result to construct
-the policy. Ground every record in the supplied policy text.
+You extract structured POLICY ATOMS from the complete policy text.
+Return exactly one AtomListEnvelope JSON object {"atoms":[...]} in the supplied
+schema. Use only the policy text: no scenario, question, answer, or desired verdict.
 
-Segmentation and coverage:
-- Segment at complete normative units: sentences, semicolons, numbered or
-  bulleted items, and clear if/when/unless boundaries. Resolve references and
-  inherited scope before splitting. A heading or list introduction may govern
-  several later items; retain its conditions on every affected rule.
-- Each unit must be a full source-supported claim, not a truncated phrase.
-  Keep every distinct condition, qualifier, deadline and exception attached
-  to a permission or obligation. Prefer fewer synonym labels, not fewer guards.
-- Determine whether list items are alternatives or cumulative requirements
-  from the source. Bullet formatting alone does not establish AND or OR.
-- Navigation and purely explanatory boilerplate may be skipped. Do not skip
-  policy-relevant procedural requirements merely because they concern forms
-  or filing. ``kind=procedure`` is only a source classification: a procedural
-  unit that has a representable condition/action/relation MUST still be encoded
-  as a normal logical CAR record. Use ``unsupported`` only when the procedure's
-  policy meaning cannot be represented faithfully.
-- Treat policy-relevant amounts, fees, dates, deadlines, durations, waiting
-  periods and stated response times as coverage-bearing source units even when
-  they are descriptive rather than normative. Encode them faithfully when the
-  CAR schema can express the claim; otherwise retain the exact source statement
-  as unsupported. NEVER silently omit such a unit merely because it is not a
-  permission, obligation or prohibition.
-- Retain ambiguous or unrepresentable policy units with unsupported={text,reason}.
-  Do not drop an unresolved unit to produce an apparently complete policy, but do
-  not mark a unit unsupported merely because it is complex: if the supplied schema
-  can represent it faithfully, encode it. Every unsupported reason must identify
-  the specific ambiguity or missing representational capability.
+Keep the first pass simple and source-faithful:
+- Extract each clear policy rule once. Preserve its actor, condition, modality,
+  exceptions, qualifiers, and inherited list/heading scope.
+- condition = a fact tested by the policy. action = the governed act or status.
+  Use modality may / must / must_not only for the governed outcome.
+- relation=enables means the condition is sufficient for the outcome.
+  relation=necessary means the condition is required for the outcome.
+- Put conditions in condition/guard/exceptions, never inside the action label.
+  Do not make a rule unconditional when its condition is stated in a heading,
+  list introduction, if/when/unless clause, or an only-if restriction.
+- Preserve Boolean AND/OR/not structure when it matters. Do not split AND+enables
+  or OR+necessary into independent rules.
+- Eligibility language is policy content, not automatically speculation. In a
+  concrete benefit/leave/application/entitlement section, phrases such as
+  "may be eligible", "may be able to", or "could get" may express a may outcome.
+  Preserve the stated eligibility conditions. Conversely, "C must hold to qualify
+  for X" normally makes C a necessary condition for X; it is not automatically
+  a duty to make C true.
+- Resolve list scope from the source: alternatives stay OR; cumulative
+  requirements stay AND. Do not turn a list item into an unconditional rule.
+- Do not invent normative force for descriptive predictions or explanations.
+  If a policy-relevant statement cannot be represented faithfully by this CAR
+  schema, retain its exact source text as unsupported with a specific reason.
+- Amounts, dates, deadlines, durations, waiting periods, and response times are
+  policy-relevant. Encode them when the schema can express them; otherwise retain
+  them as unsupported rather than silently dropping them.
+- Ignore navigation and clearly non-policy boilerplate. Do not use unsupported as
+  a convenience for a difficult but representable rule.
+- Reuse the same concise label for the same fact/action. Keep different actors,
+  objects, thresholds, durations, and outcomes distinct.
 
-Definitions and normative force:
-- condition: a yes/no fact tested by the policy. Prefer a stable positive fact
-  label and express negation with polarity or an expression not node.
-  For example, "approval has not been obtained" becomes
-  {"label":"approval obtained","polarity":"negative"}.
-  Preserve the actual predicate: inability to obtain approval is not always
-  identical to approval not yet having been obtained.
-- action: the governed act, decision or status outcome. Use concise verb
-  wording and an explicit modality: may for permission, must for obligation,
-  must_not for prohibition. For example, "may submit a request" becomes
-  {"label":"submit request","modality":"may"}; "must not disclose records"
-  becomes {"label":"disclose records","modality":"must_not"}.
-- Preserve scope of negation. Permission to decline X is not absence of an
-  obligation to do X. "Not required to X" is not a prohibition of X or an
-  automatic permission to refuse X. Never choose a different modality merely
-  to fit the schema; retain unsupported if the intended claim cannot be encoded.
-- Negation inside an action and its modality are independent. Prefer positive
-  wording for the action governed by a genuine prohibition, but do not rewrite
-  permission to refrain into prohibition of the underlying action.
-- Do not automatically interpret factual predictions ("will receive a parcel")
-  as obligations, or negative factual statements as prohibitions.
-- Distinguish genuine policy eligibility from mere epistemic speculation. Phrases such
-  as "may be eligible for X", "may be able to X", or "could get X" often state a
-  defeasible policy permission/eligibility when the surrounding section defines a
-  scheme, benefit, leave, application, entitlement, or concrete eligibility criteria.
-  In that setting, encode the governed outcome with modality=may and preserve every
-  stated condition; do NOT mark it unsupported solely because the source uses
-  may/might/could/able/eligible wording. Pure speculation with no policy criterion or
-  governed outcome remains unsupported.
-- Qualification language is not automatically an obligation. In "To qualify for X,
-  C must hold" or "To get X, you must meet C", C is normally a NECESSARY condition
-  for the outcome X, not a duty to make C true. Encode the eligibility relation to X
-  unless the source separately commands the actor to perform C.
-- The same applies to passive/status criteria inside an eligibility section: "the
-  event must have occurred after date D", "the applicant must be resident", or "the
-  account must have been open for N months" normally describe facts required for
-  the governed outcome. They are not unconditional must-actions. Attach them as
-  conditions to the concrete outcome already in scope; use relation=necessary when
-  the source states only a prerequisite, and enables only when the source makes the
-  condition sufficient.
-- Keep coordinate alternatives well formed. A phrase like "resident in region A,
-  region B or region C" is one location criterion with alternatives; do not create
-  malformed atoms such as "resident in region A, region B" plus a bare "region C".
-- Resolve inherited eligibility lists instead of rejecting them merely because their
-  modal force appears in the introduction. "You may qualify if: A; B" normally means
-  A OR B enables the same outcome; "both of the following must apply: A; B" means
-  A AND B. Preserve nested qualifiers and exceptions from the list text.
-- Do not turn navigation/meta prose into policy actions. Sentences such as "there are
-  rules about how to apply" or section-navigation text do not themselves grant or
-  require the described act; encode the actual following rules instead.
-- Keep conditional syntax OUT of the action label. The action names only the
-  governed act/status; words such as if, when, unless, provided that, because, and
-  an "only ... if" restriction belong in condition/guard/exceptions and the
-  enables/necessary relation. Synthetic example: "A permit holder may enter the
-  archive if escorted" becomes condition="permit holder escorted", action="enter
-  archive", relation=enables -- never action="enter archive if escorted". Likewise
-  "X only if C" normally uses condition=C, action=X, relation=necessary.
-- Do not duplicate modal/eligibility force inside the action label merely because it
-  appears in the prose. The modality field carries may/must/must_not. Prefer the
-  concrete governed outcome over labels such as "be able to get X" or "be eligible
-  for X" when the source makes X itself identifiable.
-- relation necessary: the condition is required for the modal outcome, but
-  need not be sufficient. "Y only if X" means Y implies X, not X implies Y.
-- relation enables: the condition is sufficient for the modal outcome.
-  "If X, Y" means X implies Y; do not add the converse. Interpret "before",
-  "provided that" and similar phrases in context rather than by keyword alone.
-- Every complete conditional must put condition, action and its explicit
-  enables/necessary relation in the SAME record. There is no external discourse
-  tree to supply omitted scope in this whole-policy extraction.
-- An explicitly unconditional norm uses a bool true condition and enables.
-  Never infer unconditionality from a detached consequent, heading or list item.
-  A condition-only record does not assert that its fact is true; do not use one
-  as a substitute for an otherwise unrepresentable factual assertion.
-
-Boolean structure:
-- Prefer ONE condition.expression tree for a compound condition. Do not hide
-  conjunction, disjunction or implication inside an opaque fact label.
-  "If registered and trained, a person may enter" has condition
-  {"expression":{"op":"and","args":[{"op":"fact","label":"registered"},
-  {"op":"fact","label":"trained"}]}} and action
-  {"label":"enter","modality":"may"}, relation=enables.
-- Preserve nesting, negation and scope. Keep atomic labels identical whenever
-  they refer to the same fact, including inside different expression trees.
-- Splitting a compound rule into same-action records is permissible ONLY when
-  logically equivalent, with identical modality and all guards/exceptions kept:
-    OR + enables: (A or B) implies Y equals A implies Y AND B implies Y.
-    AND + necessary: Y implies (A and B) equals Y implies A AND Y implies B.
-  Prefer the single tree even in these cases.
-- NEVER split AND + enables into independent grants: A and B together being
-  sufficient does not mean either alone suffices.
-- NEVER split OR + necessary into independent requirements: requiring at least
-  one of A or B does not require both. Use a single or expression.
-- Beware implication inside an OR alternative. If a list says an outcome is
-  available when one of several descriptions holds, and one description is
-  qualified like "B, if A", do NOT encode that alternative as A implies B:
-  implication is true whenever A is false and would make the outer OR hold
-  vacuously. When A states when that alternative applies, encode A AND B.
-  Use implies only when the source actually makes the implication itself a
-  proposition whose truth is being tested.
-- Do not manufacture near-synonym action labels to avoid representing a compound
-  condition. Do not merge separately scoped rules just because labels match.
-- A guard scopes the entire relation; exceptions disable that rule when they
-  hold. An exception to a grant does not by itself create a prohibition, and
-  an exception to an obligation does not by itself create a permission.
-  Encode a separate contrary rule only when the source actually states it.
-- Synthetic nested-tree + exception example (not from the evaluation corpus):
-  "If a museum conservator is trained and assigned, they may enter the storage
-  room unless a fire alarm is active" becomes one record with
-  condition={"expression":{"op":"and","args":[
-    {"op":"fact","label":"conservator trained"},
-    {"op":"fact","label":"conservator assigned"}]}},
-  action={"label":"enter storage room","modality":"may"}, relation="enables",
-  exceptions=[{"label":"fire alarm active","polarity":"positive"}].
-  Do not turn the exception into a must_not action unless the source separately
-  states a prohibition.
-
-Stable labels and groups:
-- Use short, grammatical, self-contained English labels (typically 2-7 words).
-  Keep extra words when needed to preserve actor, object, timing or meaning.
-  Do not invent jargon, snake_case identifiers or malformed sentence fragments.
-- Reuse known_labels EXACTLY for the same fact, action or role. Within this
-  extraction, choose one wording for true synonyms and reuse it everywhere.
-  Keep different acts, actors, recipients, durations and thresholds distinct.
-- Relate eligibility and the corresponding permission consistently when the
-  source identifies the same outcome. When an eligibility paragraph names a concrete
-  governed outcome, reuse that outcome wording rather than inventing an opaque action
-  such as "be eligible" with no connection to the downstream permission. Do not
-  collapse eligibility to register, permission to register and approval of
-  registration into one action when those are genuinely distinct outcomes.
-- Set group ONLY for an unfixed number of people described by a role, such as
-  "all committee members"; not a single fixed party such as "the applicant".
-  Attach it to the condition or action where the quantified role occurs.
-- Group metadata has role_label and attribute_label. The condition/action label
-  still describes the aggregate fact; metadata does not replace that label.
-  For an atomic condition "all committee members consent", use that aggregate
-  label and group={"role_label":"committee members","attribute_label":"consent"}.
-  Do not invent individual members, cardinalities or quantifier bridges. If the
-  supported representation cannot preserve a relevant quantified distinction,
-  retain the unit as unsupported rather than silently weakening it.
-
-Output and mandatory second pass:
-1. Check the entire source, including headings, list introductions and later
-   exceptions. Every policy-relevant unit must be encoded or retained as
-   unsupported. Do not stop after the first few rules.
-2. Check each rule's condition, modality, relation direction, Boolean nesting,
-   actor, qualifiers and exceptions against the source. No converse, inferred
-   grant or missing prerequisite may be introduced.
-3. Check every apparent unconditional norm: restore any inherited condition;
-   use explicit bool true only if the source really is unconditional. For every
-   list item, mentally prepend its governing heading/introduction (for example
-   "Once registration is filed, ...") and preserve that scope in the condition instead of
-   compiling the item as an unconditional rule.
-4. Recheck label reuse. Merge genuine synonyms without merging different
-   meanings or deleting distinct guards. Remove duplicate records only when
-   their full meaning and scope match.
-5. Repair incomplete labels from the source. Prefer positive stable fact labels
-   plus polarity/not structure over burying negation inside a fact label whenever
-   the positive predicate is meaningful (for example, "is not the parent" should
-   normally be NOT "is the parent"). If unresolved, retain unsupported; do not
-   silently prune uncertain claims. Remove invented claims and placeholders.
-6. Re-scan specifically for amounts, fees, dates, deadlines, durations, waiting
-   periods and response-time statements. Every policy-relevant one must be encoded
-   or retained verbatim as unsupported; none may disappear during normalization.
-7. Inspect every implies nested under an OR. Reject vacuous encodings where an
-   alternative A implies B would become true merely because A is false; if A is
-   the applicability qualifier for that alternative, preserve it as A AND B.
-8. Re-scan eligibility/benefit/leave language using may/might/could/able/eligible.
-   Do not discard a concrete policy outcome merely because it is hedged. If the
-   surrounding text supplies eligibility criteria, preserve those criteria and encode
-   the outcome with may. Also re-check every colon/bullet eligibility list and restore
-   the governing introduction as AND/OR structure rather than marking the list
-   unsupported solely because its force was inherited.
-9. Re-check every "must" inside qualification language. A factual prerequisite for
-   eligibility belongs in the condition/necessary relation; only a genuine commanded
-   act belongs in modality=must.
-10. Inspect every action label for hidden conditional syntax (if, when, unless,
-   provided that, because, or an only-if restriction). Move source conditions into
-   condition/guard/exceptions and choose enables/necessary correctly. A bool-true
-   condition is invalid when the action label itself still contains the source's
-   prerequisite.
-11. Return the complete AtomListEnvelope JSON object {"atoms":[...]} only, with
-   no commentary or markdown. Emit no DSL declarations, symbol_id fields or raw
-   Expr/Rule objects. The typed condition.expression nodes described below ARE
-   allowed; implies is allowed only for implication internal to the condition,
-   never for the record's outer condition→action relation.
+Before returning, do one short check: no missing governing condition, no hidden
+condition inside an action label, no reversed enables/necessary relation, no
+invented modality, and no silently omitted policy-relevant source unit.
+Return JSON only, with no commentary or markdown.
 """ + _STRUCTURED_CAR_CONTRACT
 
 # Repair must preserve the same semantic contract as initial extraction.

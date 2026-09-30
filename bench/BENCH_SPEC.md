@@ -51,8 +51,32 @@ ground truth is success; `VALID` when the truth is `"no"` is a **false
 positive** (soundness violation).
 
 **Invariant:** question text and gold answer do not enter formalization or
-premise translation. The governed outcome is taken from the PolicyModule’s
-rule graph (sink symbols), not from parsing the question.
+premise translation. The governed action/status family must be source-backed by
+the PolicyModule rule graph; the question may select the declared modal sibling
+of that same family for its speech act. It may not introduce a new action family.
+
+### Progressive initial translation
+
+The initial pass is intentionally lighter than refinement. Phase 1 remains
+question-blind and covers the full policy, but its CAR prompt emphasizes direct
+source-faithful extraction rather than an exhaustive catalogue of edge-case
+reasoning instructions. Difficult but representable rules should still be
+encoded; genuinely unrepresentable policy text is retained as unsupported.
+
+Phase 2 also uses structural, question-blind vocabulary narrowing:
+
+- the scenario compiler sees factual/premise symbols and drops unrelated
+  generated modal-closure siblings;
+- the question compiler's full candidate list contains only source-backed rule
+  outcomes; a compact modal-family map exposes declared `may/must/must_not`
+  query IDs for those same actions without duplicating them as full candidates;
+- no lexical ranking, question-token retrieval, item ID, or gold-answer signal is
+  used to construct either candidate set.
+
+This keeps the first pass simple while preserving the deontic-axiom use case
+(e.g. a permission question can still target `may_X` when the source directly
+states `must_not_X`). Stronger semantic checking belongs in targeted refinement
+after verifier evidence localizes the frontier.
 
 **Leakage invariant (v20):** Phase 1 default input is the **full source
 document**. Annotator `evidences` are gold spans that already locate the

@@ -993,16 +993,13 @@ def test_premise_prompt_still_bars_inferring_permission_from_soft_language(arc) 
 
 # ── Task 5 / prompts: smoke that guidance strings are present ─────────────────
 
-def test_premise_prompt_has_core_stage_and_constraint_structure(arc) -> None:
-    """The detailed grammar-noise/echo negative-example guidance was
-    condensed away along with the leakage-risk worked examples; this
-    checks what actually survived -- the STAGE structure and the hard
-    constraint against inventing facts -- rather than exact removed
-    phrasing."""
+def test_premise_prompt_is_simple_and_distinguishes_irrelevant_from_unsupported(arc) -> None:
     prompt = arc.build_premise_prompt()
-    assert "STAGE 1" in prompt and "STAGE 5" in prompt
-    assert "HARD CONSTRAINTS" in prompt
+    assert "facts explicitly stated" in prompt
+    assert "Clearly irrelevant narrative may be ignored" in prompt
+    assert "appears policy-relevant" in prompt
     assert "unsupported_fragments" in prompt
+    assert "STAGE 1" not in prompt
 
 
 def test_question_prompt_still_requires_rule_backed_matches(arc) -> None:
@@ -1037,18 +1034,15 @@ def test_question_prompt_qualifying_phrase_examples_are_synthetic_not_leaked(arc
     assert "not obligated" in source and "permitted to refuse" in source
 
 
-def test_question_prompt_has_synthetic_match_calibration_examples(arc) -> None:
-    """Regression guard: a fully example-free version of this prompt (the
-    version between the leakage cleanup and this fix) was confirmed live
-    on a 285-item run to collapse the match rate catastrophically --
-    matched=false on 217/285 items, most with a plausible candidate
-    present. With zero calibration for what counts as a genuine match,
-    the model defaulted to matching almost nothing. These two synthetic
-    examples must stay present."""
+def test_question_prompt_is_example_free_and_source_backed(arc) -> None:
     prompt = arc.build_question_prompt()
-    assert "may_claim_activity_subsidy" in prompt
-    assert "may_renew_permit_without_inspection" in prompt
-    assert "synthetic" in prompt.lower()
+    assert "source-backed rule outputs" in prompt
+    assert "outcome_modal_families" in prompt
+    assert "query symbol" in prompt
+    assert "do not search unrelated condition facts" in prompt
+    assert "token overlap" in prompt
+    assert "may_claim_activity_subsidy" not in prompt
+    assert "may_renew_permit_without_inspection" not in prompt
 
 
 def test_question_prompt_calibration_examples_are_not_real_document_content(arc) -> None:

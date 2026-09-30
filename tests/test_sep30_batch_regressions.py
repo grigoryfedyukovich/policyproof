@@ -54,11 +54,13 @@ DEV8_POLICY = (
 DEV8_OTHER = "You can also appeal to the Social Security and Child Support Tribunal."
 
 
-def test_unmatched_temporal_question_targets_only_duration_policy_fragment(arc) -> None:
+def test_unmatched_ranker_does_not_hardcode_temporal_semantics(arc) -> None:
+    # Temporal interpretation belongs to a later semantic refinement step; the
+    # production ranker is intentionally only a generic lexical prefilter.
     got = arc.unsupported_fragments_relevant_to_unmatched_question(
         [{"text": DEV0_DURATION}, {"text": DEV0_OTHER}], DEV0_QUESTION
     )
-    assert got == [DEV0_DURATION]
+    assert got == []
 
 
 def test_unmatched_partner_leave_question_targets_policy_eligibility_fragment(arc) -> None:
@@ -68,11 +70,22 @@ def test_unmatched_partner_leave_question_targets_policy_eligibility_fragment(ar
     assert got == [DEV5_POLICY]
 
 
-def test_unmatched_compensation_question_targets_payment_policy_fragment(arc) -> None:
+def test_unmatched_ranker_does_not_hardcode_compensation_synonyms(arc) -> None:
+    # No benchmark-shaped compensation/payment synonym table in runtime code.
     got = arc.unsupported_fragments_relevant_to_unmatched_question(
         [{"text": DEV8_POLICY}, {"text": DEV8_OTHER}], DEV8_QUESTION
     )
-    assert got == [DEV8_POLICY]
+    assert got == []
+
+
+def test_unmatched_ranker_can_use_generic_lexical_overlap(arc) -> None:
+    question = "Can the tenant renew the permit online?"
+    relevant = "A tenant may renew the permit online after registration."
+    other = "The office publishes annual statistics."
+    got = arc.unsupported_fragments_relevant_to_unmatched_question(
+        [{"text": relevant}, {"text": other}], question
+    )
+    assert got == [relevant]
 
 
 def test_irrelevant_scenario_leftover_does_not_veto_conclusive_solver_finding(arc) -> None:
@@ -108,8 +121,8 @@ def test_scenario_refinement_requires_verifier_relevance(arc) -> None:
 
 def test_question_prompt_delegates_applicability_to_solver(arc) -> None:
     prompt = arc.build_question_prompt()
-    assert "MATCH THE ACTION/OUTCOME FIRST" in prompt
-    assert "even though" in prompt
+    assert "Match meaning, actor, governed action/status, and speech act" in prompt
+    assert "outcome_modal_families" in prompt
     assert "solver" in prompt.lower()
     assert "matched=false" in prompt
 

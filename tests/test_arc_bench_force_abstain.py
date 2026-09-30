@@ -213,12 +213,12 @@ class TestMergeSourceInvariants(unittest.TestCase):
             self.assertIn("unsupported question fragment", reasons)
 
     def test_question_prompt_is_meaning_match_not_explicit_rule_text(self):
-        self.assertIn("Judge by the asserted sink", self.src)
+        self.assertIn("Match meaning, actor, governed action/status, and speech act", self.src)
         self.assertNotIn("If mapping is not explicit in supplied rules", self.src)
 
-    def test_synthetic_examples_present_corpus_cues_absent(self):
-        self.assertIn("not obligated", self.src)
-        self.assertIn("permitted to refuse", self.src)
+    def test_initial_question_prompt_has_no_worked_examples(self):
+        self.assertIn("source-backed rule outputs", self.src)
+        self.assertNotIn("may_claim_activity_subsidy", self.src)
 
     def test_force_abstain_scopes_ambiguity_to_non_conclusive(self):
         force = _load_fns("_compute_force_abstain")["_compute_force_abstain"]
