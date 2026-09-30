@@ -148,3 +148,32 @@ def test_real_trace_snippets_do_not_leak_into_runtime_python() -> None:
     for phrase in forbidden:
         assert phrase.lower() not in lowered, phrase
     assert re.search(r"\bdev-\d+\b", runtime, re.I) is None
+
+
+def test_question_refinement_requires_query_relevant_unsupported_text(arc) -> None:
+    got = arc.collect_phase2_refinement_diagnostics(
+        question_unsupported=True,
+        question_unsupported_relevant=False,
+    )
+    assert got == {}
+
+    got = arc.collect_phase2_refinement_diagnostics(
+        question_unsupported=True,
+        question_unsupported_relevant=True,
+    )
+    assert set(got) == {"question"}
+    assert "query-relevant" in got["question"][0]["reason"]
+
+
+def test_question_unsupported_overlap_is_anchored_to_selected_sink(arc) -> None:
+    fragments = [
+        {"text": "You can request a review of the decision.", "reason": "partial translation"},
+        {"text": "A copy of the annual report is available online.", "reason": "irrelevant remainder"},
+    ]
+    sid = "may_request_a_review"
+    matches = arc._unsupported_fragments_overlapping_symbol_ids(
+        fragments,
+        {sid},
+        name_map={sid: "may request a review"},
+    )
+    assert matches == ["You can request a review of the decision."]

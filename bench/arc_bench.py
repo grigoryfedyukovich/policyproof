@@ -5843,6 +5843,7 @@ def collect_phase2_refinement_diagnostics(
     scenario_has_ambiguity: bool = False,
     scenario_structural_reasons: list[str] | tuple[str, ...] = (),
     question_unsupported: bool = False,
+    question_unsupported_relevant: bool = True,
     question_has_ambiguity: bool = False,
     question_structural_reasons: list[str] | tuple[str, ...] = (),
     audit_ok: bool = True,
@@ -5872,10 +5873,10 @@ def collect_phase2_refinement_diagnostics(
     for reason in scenario_structural_reasons:
         out["scenario"].append({"source": "structural_validation", "reason": str(reason)})
 
-    if question_unsupported:
+    if question_unsupported and question_unsupported_relevant:
         out["question"].append({
             "source": "translation",
-            "reason": "question translation contains unsupported fragment(s)",
+            "reason": "question translation contains query-relevant unsupported fragment(s)",
         })
     if question_has_ambiguity:
         out["question"].append({
@@ -12533,6 +12534,16 @@ def main() -> None:
         warn(f"Unsupported: {uf.get('text', '')} — {uf.get('reason', '')}")
 
     conclusion_expr = question_envelope.conclusion
+    question_unsupported_relevant_matches = _unsupported_fragments_overlapping_symbol_ids(
+        getattr(question_envelope, "unsupported_fragments", ()) or (),
+        _conclusion_symbol_ids(conclusion_expr),
+        name_map=name_map,
+    )
+    if question_unsupported and not question_unsupported_relevant_matches:
+        field(
+            "Question leftovers",
+            "unsupported text is not query-target relevant; advisory only for refinement routing",
+        )
     ok("conclusion encoded")
     # Independent of the LLM ``question_semantic_audit`` that already ran
     # inside ``_raw_encode_question``. This is the missing deterministic
@@ -12954,6 +12965,7 @@ def main() -> None:
         scenario_has_ambiguity=scenario_has_ambiguity,
         scenario_structural_reasons=scenario_structural_reasons,
         question_unsupported=question_unsupported,
+        question_unsupported_relevant=bool(question_unsupported_relevant_matches),
         question_has_ambiguity=question_has_ambiguity,
         question_structural_reasons=question_structural_reasons,
         audit_ok=_audit_ok,
@@ -13114,6 +13126,11 @@ def main() -> None:
             )
             if pack is not None
         }
+        if not written:
+            print(
+                "  Refinement routing: no actionable policy/scenario/question evidence; "
+                "emitting no refinement pack."
+            )
         _retire_unwritten_refine_fills(Path(consume_bundle), written)
     if strict_translation_reasons:
         warn(
