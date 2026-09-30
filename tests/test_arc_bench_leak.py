@@ -528,14 +528,18 @@ def test_payload_rejects_dataset_identity_metadata(arc) -> None:
         )
 
 
-def test_query_guided_refinement_is_disabled_for_benchmark_runs(arc) -> None:
-    for kwargs in (
-        {"refine_bundle": "work/item", "apply_refine": None},
-        {"refine_bundle": None, "apply_refine": "work/item"},
-    ):
-        _raises(
-            arc.BenchConfigError,
-            "would leak benchmark information back into translation",
-            lambda kwargs=kwargs: arc._reject_query_guided_refinement(**kwargs),
-        )
-    arc._reject_query_guided_refinement(refine_bundle=None, apply_refine=None)
+def test_query_guided_refinement_is_allowed_but_warned(arc, monkeypatch) -> None:
+    messages: list[str] = []
+    monkeypatch.setattr(arc, "warn", messages.append)
+
+    arc._note_query_guided_refinement(refine_bundle="work/item", apply_refine=None)
+    assert any("full --consume-bundle pipeline" in message for message in messages)
+    assert any("pre-refinement verdict" in message for message in messages)
+
+    messages.clear()
+    arc._note_query_guided_refinement(refine_bundle=None, apply_refine="work/item")
+    assert any("adaptive to this item" in message for message in messages)
+
+    messages.clear()
+    arc._note_query_guided_refinement(refine_bundle=None, apply_refine=None)
+    assert messages == []

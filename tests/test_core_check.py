@@ -479,3 +479,37 @@ def test_advance_bundle_persists_car_extraction_stats(arc, tmp_path: Path) -> No
     assert stats["car_unsupported_atom_count"] == 0
     assert stats["car_quantitative_gap_count"] == 0
     assert stats["policy_unsupported_fragment_count"] == 0
+
+
+def test_confirmed_core_moves_only_to_pending_question_refinement(arc, tmp_path) -> None:
+    """Verifier-first flow: a faithful UNSAT core does not end the loop when
+    the same run already recorded a question-translation defect."""
+    ctx = _advanced_bundle(arc, tmp_path)
+    _seed_core_pack(arc, ctx)
+    _fill_core(ctx, VOTE_ATOMS["atoms"], "faithful")
+    manifest = json.loads((ctx["bundle_dir"] / "manifest.json").read_text(encoding="utf-8"))
+    policy_hash = manifest["policy_semantic_hash"]
+    (ctx["bundle_dir"] / "question.json").write_text(json.dumps({
+        "schema_version": "0.1", "translator_id": "arc_bench_t0",
+        "policy_model_id": "monolithic", "policy_semantic_hash": policy_hash,
+        "question_kind": "YES_NO_PERMISSION", "matched": False,
+        "conclusion": {"op": "bool", "bool_value": False},
+        "ambiguities": [], "unsupported_fragments": [],
+    }), encoding="utf-8")
+    arc._store_pending_phase2_refinement(
+        ctx["bundle_dir"],
+        {"question": [{"source": "translation", "reason": "matched=false"}]},
+    )
+
+    result = _apply(arc, ctx)
+
+    assert result["stage"] == "scenario_question"
+    assert result["source"] == "core_check"
+    assert (ctx["bundle_dir"] / "refine_question.prompt.txt").exists()
+    assert not (ctx["bundle_dir"] / "refine_scenario.prompt.txt").exists()
+    _, payload = arc._split_phase_prompt_file(ctx["bundle_dir"], "refine_question")
+    assert payload["refine_targets"] == [
+        {"source": "translation", "reason": "matched=false"}
+    ]
+    assert payload["question"] == "May Alice vote in local elections?"
+    assert "scenario" not in payload

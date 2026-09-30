@@ -1,11 +1,11 @@
 """Tests for the --refine-bundle feature in bench/arc_bench.py.
 
 --refine-bundle DIR does everything --consume-bundle DIR does, then uses
-verifier-attributed suspect-rule evidence to write refine_car.prompt.txt, a
-placeholder refine_car.json, and an isolated dev-*_refine_car.zip carrying the
-EXISTING formalize_car.json atoms plus the flagged rule_id(s)/reason(s).
-Necessity/fragmentation diagnostics are advisory and do not create refine
-targets. With no suspect rules, refinement is a no-op.
+verifier evidence to localize refinement. SAT countermodels produce
+refine_car targets; UNSAT cores produce core_check targets. If Phase 3 yields
+no policy-rule target, only scenario/question phases that already carry
+translation diagnostics receive direct refinement packs. Necessity/fragmentation
+diagnostics remain advisory.
 
 Covers the two pure functions (identify_refine_targets, build_refine_car_prompt)
 and the file-writing function (write_refine_bundle) directly; the CLI
@@ -358,6 +358,8 @@ def test_apply_refine_bundle_rules_unchanged_writes_stage_2(arc, tmp_path) -> No
     _, scenario_refine_payload = arc._split_phase_prompt_file(ctx["bundle_dir"], "refine_scenario")
     assert scenario_refine_payload["refine_targets"] == [{"rule_id": "r-001", "reason": "test reason"}]
     assert "existing_scenario" in scenario_refine_payload
+    assert scenario_refine_payload["scenario"] == "Alice is a UK resident."
+    assert "question" not in scenario_refine_payload
 
 
 def test_apply_refine_bundle_rules_changed_resets_scenario_question(arc, tmp_path) -> None:
@@ -410,3 +412,160 @@ def test_refine_addendum_is_fully_formatted_and_schema_safe(arc, phase) -> None:
     assert "refine_note" not in text
     assert f"refine_{phase}.json" in text
     assert "UNCHANGED, byte-for-byte" in text
+
+# ---------------------------------------------------------------------------
+# Verifier-first refinement regressions from the staged dev-0 trace
+# ---------------------------------------------------------------------------
+
+DEV0_UNMATCHED_QUESTION_SNIPPET = """
+Question kind   : OTHER
+Matched         : False
+Conclusion      : FALSE
+""".strip()
+
+DEV0_UNSUPPORTED_DURATION_SNIPPET = (
+    "Within 10 days of receiving your application the court will send you "
+    "a case number and a date for a meeting"
+)
+
+
+def test_dev0_unmatched_false_placeholder_is_diagnostic_not_pre_verifier_stop(arc) -> None:
+    """Regression for the staged trace above.
+
+    `matched=False` + literal FALSE is still a typed candidate. The answer
+    layer must abstain, but refinement diagnostics are collected for the
+    question instead of treating this shape as a reason to exit before Phase 3.
+    """
+    assert "Matched         : False" in DEV0_UNMATCHED_QUESTION_SNIPPET
+    conclusion = {"op": "bool", "bool_value": False}
+    assert arc._is_literal_bool(conclusion, False) is True
+
+    diagnostics = arc.collect_phase2_refinement_diagnostics(
+        question_matched=False,
+        conclusion_is_false_placeholder=True,
+    )
+    assert set(diagnostics) == {"question"}
+    reasons = " ".join(d["reason"] for d in diagnostics["question"])
+    assert "matched=false" in reasons
+    assert "bool-false placeholder" in reasons
+
+    force_abstain, abstain_reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=False,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=False,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force_abstain is True
+    # matched=false is intentionally represented by the boolean return even
+    # when there is no extra human-readable reason entry.
+    assert abstain_reasons == []
+
+
+def test_dev0_semantic_audit_failure_targets_question_only(arc) -> None:
+    diagnostics = arc.collect_phase2_refinement_diagnostics(
+        audit_ok=False,
+        audit_reason="deterministic_semantic_audit:no_declared_sink_for_question",
+        question_matched=False,
+        conclusion_is_false_placeholder=True,
+    )
+    assert set(diagnostics) == {"question"}
+    assert any(
+        "no_declared_sink_for_question" in d["reason"]
+        for d in diagnostics["question"]
+    )
+
+
+def test_dev0_unsupported_policy_duration_does_not_imply_refine_every_phase(arc) -> None:
+    """Unsupported policy prose is not itself a phase-2 translation defect.
+
+    The real trace retained the 10-day statement as unsupported policy text.
+    That alone must not cause both scenario and question to be rewritten.
+    """
+    assert "Within 10 days" in DEV0_UNSUPPORTED_DURATION_SNIPPET
+    diagnostics = arc.collect_phase2_refinement_diagnostics()
+    assert diagnostics == {}
+
+
+def test_direct_question_refine_pack_is_phase_local(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    diagnostics = [{
+        "source": "translation",
+        "reason": "question translator returned matched=false with the protocol bool-false placeholder",
+    }]
+    pack = arc.write_direct_phase2_refine_bundle(
+        ctx["bundle_dir"], phase="question", diagnostics=diagnostics, proposal_id="prop-1",
+    )
+    assert Path(pack["zip"]).exists()
+    assert (ctx["bundle_dir"] / "refine_question.prompt.txt").exists()
+    assert not (ctx["bundle_dir"] / "refine_scenario.prompt.txt").exists()
+
+    _, payload = arc._split_phase_prompt_file(ctx["bundle_dir"], "refine_question")
+    assert payload["refine_diagnostics"] == diagnostics
+    assert "existing_question" in payload
+    assert payload["question"] == "May Alice vote in local elections?"
+    assert "scenario" not in payload
+    assert "existing_scenario" not in payload
+
+
+def test_apply_direct_question_refinement_replaces_only_question(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    diagnostics = [{"source": "translation", "reason": "matched=false"}]
+    arc.write_direct_phase2_refine_bundle(
+        ctx["bundle_dir"], phase="question", diagnostics=diagnostics, proposal_id="prop-1",
+    )
+    refined_question = json.loads(
+        (ctx["bundle_dir"] / "question.json").read_text(encoding="utf-8")
+    )
+    refined_question["matched"] = False
+    refined_question["conclusion"] = {"op": "bool", "bool_value": False}
+    (ctx["bundle_dir"] / "refine_question.json").write_text(
+        json.dumps(refined_question), encoding="utf-8"
+    )
+    scenario_before = (ctx["bundle_dir"] / "scenario.json").read_text(encoding="utf-8")
+
+    result = _run_apply_refine(arc, ctx)
+
+    assert result["stage"] == "phase2_changed"
+    assert result["phases"] == ["question"]
+    applied = json.loads((ctx["bundle_dir"] / "question.json").read_text(encoding="utf-8"))
+    assert applied["matched"] is False
+    assert applied["conclusion"] == {"op": "bool", "bool_value": False}
+    assert (ctx["bundle_dir"] / "scenario.json").read_text(encoding="utf-8") == scenario_before
+    assert (ctx["bundle_dir"] / "question.prev.json").exists()
+
+
+def test_rules_unchanged_uses_stored_phase_local_diagnostics(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    _seed_refine_car_pack(arc, ctx, targets=[{"rule_id": "r-001", "reason": "SAT suspect"}])
+    (ctx["bundle_dir"] / "refine_car.json").write_text(
+        json.dumps(ctx["atoms_payload"]), encoding="utf-8"
+    )
+    arc._store_pending_phase2_refinement(
+        ctx["bundle_dir"],
+        {"question": [{"source": "translation", "reason": "matched=false"}]},
+    )
+
+    result = _run_apply_refine(arc, ctx)
+
+    assert result["stage"] == "scenario_question"
+    assert "question_pack" in result
+    assert "scenario_pack" not in result
+    assert (ctx["bundle_dir"] / "refine_question.prompt.txt").exists()
+    assert not (ctx["bundle_dir"] / "refine_scenario.prompt.txt").exists()
+
+
+def test_main_no_longer_exits_on_dev0_matched_false_before_phase3(arc) -> None:
+    """Static regression for the exact old dev-0 early-exit message."""
+    import inspect
+
+    source = inspect.getsource(arc.main)
+    assert "Question encoding produced no usable conclusion" not in source
+    assert "Verifier-first mode still runs Phase 3 on the typed candidate" in source
+    assert "PHASE 3 — Verify" in source

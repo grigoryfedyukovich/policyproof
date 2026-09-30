@@ -11,7 +11,8 @@
 
 - [Rule encoding semantics](rule_encoding_semantics.md) — formal `Expr`/`Rule` → Z3 compilation, decision procedure, suspect-rule and guard-discharge definitions
 - [Appendix A CAR schema replacement](appendix_a_car_schema.md) — drop-in paper schema text matching the executable `AtomListEnvelope` contract
-- [Refine mode](refine_mode.md) — legacy query-guided diagnostic state machine; disabled for benchmark scoring to preserve isolation
+- [Refine mode](refine_mode.md) — pack formats and query-guided refinement mechanics
+- [Verifier-first refinement](VERIFIER_FIRST_REFINEMENT.md) — current control flow: verify provisional typed claims first, then localize policy/phase-2 refinement from solver evidence and translation diagnostics
 
 ## Research context
 

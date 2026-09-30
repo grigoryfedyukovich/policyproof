@@ -1123,7 +1123,7 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "policy silent about X abstains.",
         "Any declared fact or action may be queried, even when it is a rule input or has no governing rule.",
         "If the declared vocabulary cannot express the question, set matched=false and",
-        'conclusion to {"op":"bool","bool_value":false} (placeholder; harness abstains).',
+        'conclusion to {"op":"bool","bool_value":false} (placeholder; answer layer abstains; verifier may still run diagnostically).',
         "Never invent a symbol. Boolean constants are allowed only when they express the asked proposition.",
         "When uncertain whether sink ≡ question claim, leave unmatched.",
         "A deferred answer is better than a committed yes on a related rule.",
@@ -1395,10 +1395,12 @@ _WORK_DIR: Path | None = None
 # Set for --consume-bundle: no live LLM, no repair hops, LLM audits skipped
 # (deterministic semantic audit still runs). Not a "supported=true" stub.
 _CONSUME_BUNDLE_MODE: bool = False
-# Set for --refine-bundle: after a --consume-bundle-equivalent run, if
-# verifier evidence names suspect rules, write a refine_car.prompt.txt +
-# isolated zip asking an LLM to revise just the implicated rule(s). A no-op
-# when no suspect rule was identified.
+# Set for --refine-bundle. The runner always executes the normal consume path
+# as far as a typed claim permits, even when translation audits already imply
+# the final answer must abstain. Solver evidence is then used to localize
+# refinement: SAT countermodels -> suspect policy rules; UNSAT -> core policy
+# rules. Only when the verifier yields no policy target do phase-2 translation
+# diagnostics directly emit refine_scenario/refine_question packs.
 _REFINE_BUNDLE_MODE: bool = False
 
 
@@ -2101,14 +2103,28 @@ def _require_car_monolithic(mode: str, flag: str) -> None:
         )
 
 
-def _reject_query_guided_refinement(*, refine_bundle: Any = None, apply_refine: Any = None) -> None:
-    """Keep benchmark translation independent of downstream query/verifier signals."""
-    if refine_bundle or apply_refine:
-        raise BenchConfigError(
-            "Query-guided refinement is disabled in the benchmark runner: "
-            "verifier-selected suspect/core rules depend on the downstream "
-            "question/outcome and would leak benchmark information back into "
-            "translation. Use --consume-bundle for comparable evaluation."
+def _note_query_guided_refinement(*, refine_bundle: Any = None, apply_refine: Any = None) -> None:
+    """Warn, but do not block, the optional query-guided refinement workflow.
+
+    ``--refine-bundle`` is intentionally a strict superset of ``--consume-bundle``:
+    it computes the ordinary verdict first and only then emits refinement packs
+    derived from verifier/question signals.  That does not change the verdict of
+    the current run.  Once a refinement is *applied*, however, later scores are
+    adaptive to that benchmark item and must be reported separately from the
+    leak-free one-pass score.
+    """
+    if refine_bundle:
+        warn(
+            "--refine-bundle runs the full --consume-bundle pipeline and then emits "
+            "query-guided refinement prompts. The verdict printed in this run is the "
+            "ordinary pre-refinement verdict; scores obtained after --apply-refine are "
+            "adaptive to this benchmark item and are not one-pass comparable."
+        )
+    if apply_refine:
+        warn(
+            "--apply-refine applies query-guided feedback from a prior consume/refine "
+            "round. Any subsequent benchmark score is adaptive to this item; report it "
+            "separately from the original one-pass score."
         )
 
 
@@ -2121,12 +2137,12 @@ def _resolve_frontier_bundle_args(
       --emit-phase formalize_car --bundle-dir DIR
       --advance-bundle DIR
       --consume-bundle DIR
-      --refine-bundle DIR   (an alias for --consume-bundle DIR that ALSO
-                             writes a refine_car pack afterward if verifier
-                             evidence names a suspect rule -- see
-                             maybe_write_refine_bundle)
-      --apply-refine DIR    (a distinct action: applies a filled
-                             refine_car.json -- see apply_refine_bundle)
+      --refine-bundle DIR   (a strict superset of --consume-bundle: run Phase 3
+                             whenever a typed candidate claim exists, then emit
+                             the narrowest refinement pack supported by solver
+                             evidence or, if none exists, phase-local translation
+                             diagnostics)
+      --apply-refine DIR    (apply one filled policy/core/phase-2 refinement result)
     ``--emit-bundle DIR`` is an alias for emit-phase formalize_car.
     """
     emit_bundle = getattr(args, "emit_bundle", None)
@@ -5265,6 +5281,12 @@ def write_refine_bundle(
         previous_prompt_sha256=(prev_phases.get("refine_car") or {}).get("prompt_sha256"),
     )
     manifest["phases"] = {**prev_phases, "refine_car": pack}
+    manifest["query_guided_refinement"] = {
+        "enabled": True,
+        "source": "verifier_suspect_rules",
+        "current_verdict_pre_refinement": True,
+        "scores_after_apply_are_adaptive": True,
+    }
     _save_manifest(bundle_dir, manifest)
     return pack
 
@@ -5306,6 +5328,179 @@ def maybe_write_refine_bundle(
     print(f"  Refine zip:      {pack['zip']}")
     print("  Fill:            refine_car.json (existing atoms + flagged rules in the prompt)")
     return pack
+
+
+def collect_phase2_refinement_diagnostics(
+    *,
+    scenario_unsupported: bool = False,
+    scenario_has_ambiguity: bool = False,
+    scenario_structural_reasons: list[str] | tuple[str, ...] = (),
+    question_unsupported: bool = False,
+    question_has_ambiguity: bool = False,
+    question_structural_reasons: list[str] | tuple[str, ...] = (),
+    audit_ok: bool = True,
+    audit_reason: str = "",
+    question_matched: bool = True,
+    conclusion_is_false_placeholder: bool = False,
+) -> dict[str, list[dict[str, str]]]:
+    """Return phase-local translation diagnostics suitable for refinement.
+
+    These diagnostics never decide whether Phase 3 runs. They are fallback
+    refinement targets used only when the verifier did not identify a policy
+    rule via a SAT countermodel or UNSAT core. This keeps refinement local:
+    policy evidence wins when available; otherwise only the translation phase
+    already known to be problematic is revisited.
+    """
+    out: dict[str, list[dict[str, str]]] = {"scenario": [], "question": []}
+    if scenario_unsupported:
+        out["scenario"].append({
+            "source": "translation",
+            "reason": "scenario translation contains unsupported fragment(s)",
+        })
+    if scenario_has_ambiguity:
+        out["scenario"].append({
+            "source": "translation",
+            "reason": "scenario translation contains unresolved ambiguity",
+        })
+    for reason in scenario_structural_reasons:
+        out["scenario"].append({"source": "structural_validation", "reason": str(reason)})
+
+    if question_unsupported:
+        out["question"].append({
+            "source": "translation",
+            "reason": "question translation contains unsupported fragment(s)",
+        })
+    if question_has_ambiguity:
+        out["question"].append({
+            "source": "translation",
+            "reason": "question translation contains unresolved ambiguity",
+        })
+    if not audit_ok:
+        out["question"].append({
+            "source": "deterministic_semantic_audit",
+            "reason": audit_reason or "question conclusion failed deterministic semantic audit",
+        })
+    if not question_matched:
+        reason = "question translator returned matched=false"
+        if conclusion_is_false_placeholder:
+            reason += " with the protocol bool-false placeholder"
+        out["question"].append({"source": "translation", "reason": reason})
+    for reason in question_structural_reasons:
+        out["question"].append({"source": "structural_validation", "reason": str(reason)})
+
+    return {phase: entries for phase, entries in out.items() if entries}
+
+
+def build_direct_phase2_refine_addendum(phase: str) -> str:
+    """Addendum for verifier-first fallback refinement of scenario/question.
+
+    Used only when Phase 3 ran but yielded no policy-rule target. It therefore
+    does not claim that the policy rules were already audited or that they are
+    correct; it merely says the solver could not localize a policy atom and the
+    phase-local diagnostics are the narrowest actionable signal available.
+    """
+    if phase not in ("scenario", "question"):
+        raise BenchConfigError(f"ERROR: unknown phase {phase!r}")
+    phase_hint = (
+        "Check asserted facts, polarity, group instantiations, and whether an action/outcome "
+        "was incorrectly asserted as a scenario fact."
+        if phase == "scenario"
+        else
+        "Check matched, the selected outcome, polarity/speech act, qualifiers, and whether "
+        "the policy vocabulary can represent the asked claim at all."
+    )
+    return (
+        f"\n\n{'=' * 72}\n\n"
+        f"ADDENDUM — verifier-first refine {phase}\n\n"
+        "The benchmark runner DID execute Phase 3 on the typed candidate translation, "
+        "even though translation diagnostics required the final answer to abstain. "
+        "That solver run did not identify a policy rule to revise via a SAT "
+        "countermodel or UNSAT core. Therefore refine only this translation phase, "
+        "using INPUT.refine_diagnostics as the reason for review. Do not rewrite the "
+        "policy and do not try to force a particular solver answer.\n\n"
+        f"{phase_hint}\n\n"
+        f"INPUT.existing_{phase} is the exact previous JSON. Return the FULL corrected "
+        f"{phase} object in exactly the schema defined above. If it is already the most "
+        "faithful representable translation, return it unchanged. Do not invent symbols "
+        "or fields. Write JSON only into "
+        f"refine_{phase}.json — no markdown or commentary.\n"
+    )
+
+
+def write_direct_phase2_refine_bundle(
+    bundle_dir: Path,
+    *,
+    phase: str,
+    diagnostics: list[dict[str, str]],
+    proposal_id: str,
+) -> dict[str, Any]:
+    """Emit a direct refine_scenario/refine_question pack after Phase 3.
+
+    The original phase prompt is reused verbatim, then the verifier-first
+    addendum above is appended. No scenario is exposed to question refinement
+    and no question is exposed to scenario refinement beyond what the original
+    isolated phase prompt already contained.
+    """
+    if phase not in ("scenario", "question"):
+        raise BenchConfigError(f"ERROR: unknown phase {phase!r}")
+    bundle_dir = Path(bundle_dir)
+    content_path = bundle_dir / f"{phase}.json"
+    if not _phase_filled(content_path):
+        raise BenchConfigError(f"ERROR: {content_path} is missing or still a placeholder.")
+    original_system_prompt, original_payload = _split_phase_prompt_file(bundle_dir, phase)
+    existing_content = _read_json_maybe_fenced(content_path)
+    refine_phase = f"refine_{phase}"
+    manifest = _load_manifest(bundle_dir)
+    prev_phases = manifest.get("phases") or {}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase=refine_phase,
+        system_prompt=original_system_prompt + build_direct_phase2_refine_addendum(phase),
+        user_payload={
+            **original_payload,
+            "translator_id": original_payload.get("translator_id") or "arc_bench_t0",
+            "proposal_id": proposal_id,
+            f"existing_{phase}": existing_content,
+            "refine_diagnostics": diagnostics,
+        },
+        previous_prompt_sha256=(prev_phases.get(refine_phase) or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, refine_phase: pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+def _store_pending_phase2_refinement(
+    bundle_dir: Path, diagnostics: dict[str, list[dict[str, str]]]
+) -> None:
+    manifest = _load_manifest(Path(bundle_dir))
+    if diagnostics:
+        manifest["pending_phase2_refinement"] = diagnostics
+    else:
+        manifest.pop("pending_phase2_refinement", None)
+    _save_manifest(Path(bundle_dir), manifest)
+
+
+def _load_pending_phase2_refinement(
+    bundle_dir: Path,
+) -> dict[str, list[dict[str, str]]]:
+    manifest = _load_manifest(Path(bundle_dir))
+    raw = manifest.get("pending_phase2_refinement") or {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[dict[str, str]]] = {}
+    for phase in ("scenario", "question"):
+        entries = raw.get(phase)
+        if isinstance(entries, list) and entries:
+            out[phase] = [e for e in entries if isinstance(e, dict)]
+    return out
+
+
+def _clear_pending_phase2_refinement(bundle_dir: Path) -> None:
+    manifest = _load_manifest(Path(bundle_dir))
+    if "pending_phase2_refinement" in manifest:
+        manifest.pop("pending_phase2_refinement", None)
+        _save_manifest(Path(bundle_dir), manifest)
 
 
 # ── Core check: re-validate the encoding of the rules behind a yes/no ──────
@@ -5575,6 +5770,12 @@ def write_core_check_bundle(
         "core_rule_ids": [entry["rule_id"] for entry in core_rules],
     }
     manifest["phases"] = {**prev_phases, CORE_CHECK_PHASE: pack}
+    manifest["query_guided_refinement"] = {
+        "enabled": True,
+        "source": "verifier_unsat_core",
+        "current_verdict_pre_refinement": True,
+        "scores_after_apply_are_adaptive": True,
+    }
     _save_manifest(bundle_dir, manifest)
     return pack
 
@@ -5677,7 +5878,7 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
     or core_check) that this round did NOT regenerate belongs to an earlier
     round, so a fill sitting in it must not be applied against today's
     atoms/verdict: reset it to a placeholder."""
-    for phase in ("refine_car", CORE_CHECK_PHASE):
+    for phase in ("refine_car", CORE_CHECK_PHASE, "refine_scenario", "refine_question"):
         path = Path(bundle_dir) / f"{phase}.json"
         if phase not in written and _phase_filled(path):
             warn(
@@ -5703,9 +5904,10 @@ def _apply_core_check(
 ) -> dict[str, Any]:
     """Apply a filled core_check.json.
 
-    Unchanged atoms: the audit confirmed the core encoding; nothing else is
-    touched (the verdict stands, so there is no scenario/question re-refine).
-    Changed atoms: same as refine_car Branch A (apply_changed callback).
+    Unchanged atoms: the audit confirmed the core encoding. The caller may then
+    emit phase-2 refinement packs if the verifier-first run stored question or
+    scenario translation diagnostics. Changed atoms: same as refine_car Branch A
+    (apply_changed callback).
     The reviews are archived to core_check.reviews.json either way.
     """
     core_path = bundle_dir / f"{CORE_CHECK_PHASE}.json"
@@ -5825,11 +6027,10 @@ def build_refine_addendum(phase: str) -> str:
     guarantees the refine response has to satisfy the SAME contract the
     original fill did.
 
-    Reached ONLY when Stage 1 (refine_car, via apply_refine_bundle)
-    determined the rules were NOT the problem — i.e. refine_car.json's
-    atoms were identical to formalize_car.json's. That is the specific
-    claim this addendum tells the model: a rules-side fix was already
-    ruled out, so it should seriously consider revising {phase}.
+    Reached after a policy-rule refinement/audit returned the atoms
+    unchanged. That is the specific claim this addendum tells the model:
+    a rules-side edit was already considered and not applied, so it should
+    seriously consider revising {phase}.
     """
     if phase == "scenario":
         phase_specific = (
@@ -5851,11 +6052,11 @@ def build_refine_addendum(phase: str) -> str:
         "the instructions above, which still define the required output "
         "shape in full)\n\n"
         "Independent SAT/SMT verification of a downstream claim over this "
-        "policy found the problem(s) given below as INPUT.refine_targets "
-        "(a list of {rule_id, reason}). A prior attempt to fix this by "
-        "revising the RULES (formalize_car) found the rules were NOT at "
-        f"fault — the atoms were returned unchanged — so this problem may "
-        f"instead stem from how {phase} was translated.\n\n"
+        "policy found the problem(s) given below as INPUT.refine_targets. "
+        "A prior policy-rule audit/refinement returned the policy atoms "
+        f"unchanged, so the remaining problem may instead stem from how {phase} "
+        "was translated. Entries in refine_targets carry a reason and may also "
+        "carry a rule_id/source when one was available.\n\n"
         f"You are additionally given INPUT.existing_{phase} — the {phase} "
         "content previously submitted, in the exact shape the instructions "
         "above define.\n\n"
@@ -5896,12 +6097,13 @@ def write_refine_bundle_for_phase(
             f"ERROR: {existing_content_path} is missing or still a "
             "placeholder — nothing to refine."
         )
-    original_system_prompt, _original_payload = _split_phase_prompt_file(bundle_dir, phase)
+    original_system_prompt, original_payload = _split_phase_prompt_file(bundle_dir, phase)
     existing_content = _read_json_maybe_fenced(existing_content_path)
 
     system_prompt = original_system_prompt + build_refine_addendum(phase)
     payload = {
-        "translator_id": "arc_bench_t0",
+        **original_payload,
+        "translator_id": original_payload.get("translator_id") or "arc_bench_t0",
         "proposal_id": proposal_id,
         f"existing_{phase}": existing_content,
         "refine_targets": targets,
@@ -5963,8 +6165,13 @@ def apply_refine_bundle(
           refine_car.prompt.txt, so scenario and question can each be
           independently reconsidered as the actual source of the problem.
 
-    core_check.json: identical atoms confirm the audited core encoding and
-    end there; changed atoms take branch 2a above.
+    core_check.json: changed atoms take branch 2a above. If the audited core
+    is unchanged and the verifier-first run stored phase-2 diagnostics, only
+    those implicated scenario/question translations are emitted next.
+
+    refine_scenario.json / refine_question.json: copied over their corresponding
+    phase JSON (with a .prev.json backup), then consumed on the next
+    --refine-bundle run.
 
     Branch 2a consumes the fill it applied (reset to a placeholder), so
     running --apply-refine again cannot re-apply it or, worse, compare it
@@ -5974,19 +6181,57 @@ def apply_refine_bundle(
     fc_path = bundle_dir / "formalize_car.json"
     refine_path = bundle_dir / "refine_car.json"
     core_path = bundle_dir / f"{CORE_CHECK_PHASE}.json"
+    refine_scenario_path = bundle_dir / "refine_scenario.json"
+    refine_question_path = bundle_dir / "refine_question.json"
     car_filled = _phase_filled(refine_path)
     core_filled = _phase_filled(core_path)
+    scenario_refine_filled = _phase_filled(refine_scenario_path)
+    question_refine_filled = _phase_filled(refine_question_path)
+    phase2_filled = scenario_refine_filled or question_refine_filled
+
     if car_filled and core_filled:
         raise BenchConfigError(
             f"ERROR: both {refine_path.name} and {core_path.name} are filled. They are "
             "alternative edits of the same formalize_car.json. Reset the one you do not "
             "want to apply (or re-run --refine-bundle, which retires the stale one)."
         )
+    if phase2_filled and (car_filled or core_filled):
+        raise BenchConfigError(
+            "ERROR: a policy refinement fill and a phase-2 refinement fill are both "
+            "present. Apply one refinement stage at a time; re-run --refine-bundle to "
+            "retire stale packs if needed."
+        )
+
+    if phase2_filled:
+        changed_phases: list[str] = []
+        for phase, refined_path in (("scenario", refine_scenario_path), ("question", refine_question_path)):
+            if not _phase_filled(refined_path):
+                continue
+            target_path = bundle_dir / f"{phase}.json"
+            backup_path = bundle_dir / f"{phase}.prev.json"
+            if target_path.exists():
+                backup_path.write_text(target_path.read_text(encoding="utf-8"), encoding="utf-8")
+            # Parse once so malformed/missing JSON is caught here; semantic/schema
+            # validation still belongs to the next consume/refine run.
+            refined_payload = _read_json_maybe_fenced(refined_path)
+            target_path.write_text(
+                json.dumps(refined_payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            _write_phase_placeholder(refined_path, force=True)
+            changed_phases.append(phase)
+            print(f"  Applied refine_{phase}.json -> {phase}.json (backup: {backup_path.name}).")
+        _clear_pending_phase2_refinement(bundle_dir)
+        print(
+            "  Phase-2 refinement applied. Re-run --refine-bundle so the revised typed "
+            "claim reaches the verifier and yields fresh solver evidence."
+        )
+        return {"stage": "phase2_changed", "phases": changed_phases}
+
     if not car_filled and not core_filled:
         raise BenchConfigError(
-            f"ERROR: {refine_path} is missing or still a placeholder. "
-            f"Fill it from refine_car.prompt.txt first (or fill {core_path.name} "
-            f"from {CORE_CHECK_PHASE}.prompt.txt)."
+            "ERROR: no filled refinement result found. Fill refine_car.json, "
+            f"{CORE_CHECK_PHASE}.json, refine_scenario.json, or refine_question.json "
+            "from the prompt pack emitted by --refine-bundle."
         )
     existing_raw = _read_json_maybe_fenced(fc_path)
     existing_atoms = existing_raw.get("atoms") if isinstance(existing_raw, dict) else None
@@ -6025,6 +6270,7 @@ def apply_refine_bundle(
         )
         # The fill is consumed: it is now formalize_car.json.
         _write_phase_placeholder(bundle_dir / f"{source_phase}.json", force=True)
+        _clear_pending_phase2_refinement(bundle_dir)
         print("  Rules were refined — vocabulary may have changed.")
         print("  scenario.json and question.json have been reset; refill them from")
         print("  the newly-written scenario.prompt.txt / question.prompt.txt, then")
@@ -6032,9 +6278,30 @@ def apply_refine_bundle(
         return {"stage": "rules_changed", "backup": str(backup_path)}
 
     if core_filled:
-        return _apply_core_check(
+        core_result = _apply_core_check(
             bundle_dir, existing_atoms=existing_atoms, apply_changed=apply_changed,
         )
+        if core_result.get("stage") == "core_confirmed":
+            pending = _load_pending_phase2_refinement(bundle_dir)
+            if pending:
+                packs: dict[str, Any] = {}
+                print(
+                    "  Core rules were kept unchanged; moving only to the phase-2 "
+                    "translations that already carried diagnostics."
+                )
+                for phase, diagnostics in pending.items():
+                    packs[phase] = write_refine_bundle_for_phase(
+                        bundle_dir, phase=phase, targets=diagnostics, proposal_id=proposal_id,
+                    )
+                    print(f"  Refine-{phase} zip:  {packs[phase]['zip']}")
+                _clear_pending_phase2_refinement(bundle_dir)
+                return {
+                    **core_result,
+                    "stage": "scenario_question",
+                    "source": CORE_CHECK_PHASE,
+                    "phase2_packs": packs,
+                }
+        return core_result
 
     refined_raw = _read_json_maybe_fenced(refine_path)
     refined_atoms = refined_raw.get("atoms") if isinstance(refined_raw, dict) else None
@@ -6046,22 +6313,37 @@ def apply_refine_bundle(
             "  Rules were NOT changed by refine_car.json (identical to "
             "formalize_car.json's atoms)."
         )
-        print("  Stage 2: writing symmetric refine_scenario / refine_question prompts.")
-        _, refine_car_input = _split_phase_prompt_file(bundle_dir, "refine_car")
-        targets = refine_car_input.get("refine_targets") or []
-        scenario_pack = write_refine_bundle_for_phase(
-            bundle_dir, phase="scenario", targets=targets, proposal_id=proposal_id,
+        pending = _load_pending_phase2_refinement(bundle_dir)
+        if pending:
+            phase_targets = pending
+            print(
+                "  Stage 2: writing only the phase-2 refinement prompt(s) that "
+                "already carried translation diagnostics."
+            )
+        else:
+            _, refine_car_input = _split_phase_prompt_file(bundle_dir, "refine_car")
+            inherited = refine_car_input.get("refine_targets") or []
+            phase_targets = {"scenario": inherited, "question": inherited}
+            print(
+                "  Stage 2: no phase-local diagnostics were stored; falling back to "
+                "symmetric refine_scenario / refine_question prompts."
+            )
+        packs: dict[str, Any] = {}
+        for phase, targets in phase_targets.items():
+            packs[phase] = write_refine_bundle_for_phase(
+                bundle_dir, phase=phase, targets=targets, proposal_id=proposal_id,
+            )
+            print(f"  Refine-{phase} zip:  {packs[phase]['zip']}")
+        _clear_pending_phase2_refinement(bundle_dir)
+        print(
+            "  Fill:                 "
+            + ", ".join(f"refine_{phase}.json" for phase in packs)
         )
-        question_pack = write_refine_bundle_for_phase(
-            bundle_dir, phase="question", targets=targets, proposal_id=proposal_id,
-        )
-        print(f"  Refine-scenario zip:  {scenario_pack['zip']}")
-        print(f"  Refine-question zip:  {question_pack['zip']}")
-        print("  Fill:                 refine_scenario.json, refine_question.json")
         return {
             "stage": "scenario_question",
-            "scenario_pack": scenario_pack,
-            "question_pack": question_pack,
+            "phase2_packs": packs,
+            **({"scenario_pack": packs["scenario"]} if "scenario" in packs else {}),
+            **({"question_pack": packs["question"]} if "question" in packs else {}),
         }
 
     return apply_changed(refined_atoms, "refine_car")
@@ -8512,6 +8794,8 @@ def _compute_force_abstain(
     narrow_permission_abstain: bool,
     policy_unsupported: bool = False,
     policy_unsupported_query_overlap: bool = False,
+    scenario_structural_issue: bool = False,
+    question_structural_issue: bool = False,
 ) -> tuple[bool, list[str]]:
     """Source-answer validity is independent of a model-relative SAT proof.
 
@@ -8531,8 +8815,12 @@ def _compute_force_abstain(
     _ = policy_unsupported
     if scenario_unsupported:
         reasons.append("unsupported scenario fragment")
+    if scenario_structural_issue:
+        reasons.append("scenario structural validation issue")
     if question_unsupported:
         reasons.append("unsupported question fragment")
+    if question_structural_issue:
+        reasons.append("question structural validation issue")
     if has_ambiguity:
         reasons.append("ambiguous translation")
     return (bool(reasons) or sink_load_bearing or not audit_ok or not question_matched), reasons
@@ -8855,8 +9143,10 @@ def _is_tautology_true(expr: Any) -> bool:
     """True iff `expr` is a propositional tautology, i.e. entailed by ANY
     premise under ANY rule set (Rules ∧ Premise ⊨ expr holds vacuously).
 
-    Such a conclusion is a guaranteed false PASS with zero discriminating
-    power, so main() routes it to abstain before it reaches the solver.
+    Such a conclusion has zero discriminating power for the natural-language
+    question. main() still lets a typed candidate reach the verifier so the
+    solver can produce diagnostic evidence, but the answer layer forces
+    DEFERRED when translation diagnostics say the candidate is unusable.
 
     This used to be a shape matcher that recognised four syntactic forms
     (true, implies(_,true), or(..,true,..), not(false)). It missed
@@ -8884,6 +9174,26 @@ def _is_tautology_true(expr: Any) -> bool:
         if not _prop_eval(tree, env):
             return False
     return True
+
+
+def _is_literal_bool(expr: Any, value: bool) -> bool:
+    """Return True only for the literal Bool constant ``value``.
+
+    Unlike :func:`_is_tautology_true`, this is deliberately syntactic. The
+    question protocol uses literal ``bool false`` as its unmatched placeholder;
+    we still send that typed candidate through Phase 3 for diagnostics, but we
+    record that the solver result is about a placeholder rather than a trusted
+    translation.
+    """
+    if expr is None:
+        return False
+    if isinstance(expr, dict):
+        op = expr.get("op")
+        bool_value = expr.get("bool_value")
+    else:
+        op = getattr(getattr(expr, "op", None), "value", getattr(expr, "op", None))
+        bool_value = getattr(expr, "bool_value", None)
+    return op == "bool" and bool_value is value
 
 
 # Negation cues checked against the RAW question text (not the matched
@@ -9792,26 +10102,15 @@ def _raw_encode_question(
         reason: str
 
     def _require_semantic_link(envelope: Any) -> Any:
-        """Hard gate: deterministic audit first, then LLM link judgment.
+        """Annotate semantic-link problems without preventing Phase 3.
 
-        The two checks are deliberately distinct, and NOT symmetric in how
-        fail-closed they are:
-          * ``_deterministic_semantic_audit`` -- no LLM; every conclusion
-            symbol must be a declared Phase-1 sink with a governing rule.
-            Structural, and reliable in the same way a type check is
-            reliable -- stays a hard gate.
-          * ``_QuestionSemanticAudit`` (trace_label
-            ``question_semantic_audit``) -- LLM judgment of whether that
-            conclusion actually answers the asked question. Genuinely
-            necessary: the deterministic check above verifies the
-            conclusion is SOME real, governed symbol, not that it's the
-            RIGHT one -- a wrong-but-declared candidate (e.g. matching a
-            childcare-cost question to a general business-expenses sink)
-            passes the deterministic check and needs this second,
-            semantic check to catch. Still a hard gate on a genuine
-            negative judgment (`supported=False`), for that reason.
+        Deterministic and LLM semantic audits still set ``matched=false`` and
+        retain an unsupported diagnostic when they reject the mapping. That
+        forces the final answer layer to abstain, but verifier-first benchmark
+        flow deliberately keeps the typed candidate so SAT/UNSAT evidence can
+        localize refinement. Structural/schema failure to obtain a typed Expr is
+        still a hard stop elsewhere.
 
-        An audit transport/schema failure leaves translation incomplete.
         Explicit offline omission is recorded as a skipped secondary audit.
         Neither audit proves correspondence to the natural-language source.
         """
@@ -10083,6 +10382,35 @@ def _wh_value_plausibility_hint(ground_truth: str, outcome_candidates: list[str]
     return f"closest candidate word-overlap: {best_symbol} ({best_overlap} word(s)) — not a correctness check, just a triage hint"
 
 
+def _confusion_matrix_code(verdict_str: str, ground_truth: str) -> str | None:
+    """Return TP/FP/TN/FN for committed binary benchmark decisions.
+
+    Abstentions are intentionally *not* placed in the confusion matrix, and
+    non-binary gold answers are unscored.  This keeps experiment logs from
+    silently treating DEFERRED as a negative prediction.
+    """
+    gt = ground_truth.strip().lower()
+    if gt not in ("yes", "no"):
+        return None
+    verdict = "PASS" if verdict_str == "PASS_HEURISTIC" else verdict_str
+    return {
+        ("PASS", "yes"): "TP",
+        ("PASS", "no"): "FP",
+        ("FAIL", "no"): "TN",
+        ("FAIL", "yes"): "FN",
+    }.get((verdict, gt))
+
+
+def _evaluation_code(verdict_str: str, ground_truth: str) -> str:
+    """Stable short evaluation code written to traces and runs.jsonl."""
+    cm = _confusion_matrix_code(verdict_str, ground_truth)
+    if cm is not None:
+        return cm
+    if ground_truth.strip().lower() in ("yes", "no") and verdict_str == "DEFERRED":
+        return "ABSTAIN"
+    return "UNSCORED"
+
+
 def _score_against_ground_truth(verdict_str: str, ground_truth: str) -> tuple[str, str] | None:
     """Score a PASS/FAIL/DEFERRED verdict against a yes/no ground truth.
 
@@ -10185,6 +10513,7 @@ def _emit_deferred_and_exit(
             print(_c(label, color))
         else:
             print(f"ground truth '{ground_truth}' — not a simple yes/no")
+        field("Score", _evaluation_code("DEFERRED", ground_truth))
     print(_c(SEPARATOR, "90"))
     # This abstain path used to exit before printing LLM timing/token
     # stats, which were only ever printed from the main PASS/FAIL/DEFERRED
@@ -10223,6 +10552,8 @@ def _emit_deferred_and_exit(
             "finding": "NOT_REACHED",
             "verdict": "DEFERRED",
             "gold": ground_truth,
+            "score_code": _evaluation_code("DEFERRED", ground_truth),
+            "confusion_matrix": _confusion_matrix_code("DEFERRED", ground_truth),
             "formalize_mode": formalize_mode,
             "model": model_label,
             **_car_contract_metadata(),
@@ -10462,10 +10793,12 @@ def main() -> None:
         default=None,
         metavar="DIR",
         help=(
-            "Reserved legacy/debug option. Disabled in the benchmark runner: "
-            "its verifier-selected rule targets are derived from the downstream "
-            "question/outcome and would feed benchmark information back into "
-            "policy formalization. Use --consume-bundle for leak-free scoring."
+            "Run the complete --consume-bundle pipeline and push a typed candidate "
+            "through Phase 3 even when semantic/audit diagnostics already require "
+            "DEFERRED. Then emit the narrowest refinement pack: SAT-model suspect "
+            "rules -> refine_car, UNSAT-core rules -> core_check, otherwise only the "
+            "scenario/question phase(s) carrying translation diagnostics. The current "
+            "run's verdict is pre-refinement; scores after applying feedback are adaptive."
         ),
     )
     parser.add_argument(
@@ -10473,9 +10806,11 @@ def main() -> None:
         default=None,
         metavar="DIR",
         help=(
-            "Reserved legacy/debug option. Disabled in the benchmark runner "
-            "because applying query-guided refinement would make the run "
-            "non-comparable."
+            "Apply one filled refine_car/core_check/refine_scenario/refine_question "
+            "result. If policy rules change, scenario/question fills are invalidated "
+            "and regenerated. Phase-2 refinements replace only that phase JSON. "
+            "Subsequent scores are query-guided/adaptive and should be reported "
+            "separately from the original one-pass benchmark score."
         ),
     )
     parser.add_argument(
@@ -10553,7 +10888,7 @@ def main() -> None:
     consume_bundle = bundle_dir if bundle_action == "consume" else None
     apply_refine_bundle_arg = bundle_dir if bundle_action == "apply_refine" else None
     _REFINE_BUNDLE_MODE = bool(getattr(args, "refine_bundle", None))
-    _reject_query_guided_refinement(
+    _note_query_guided_refinement(
         refine_bundle=getattr(args, "refine_bundle", None),
         apply_refine=apply_refine_bundle_arg,
     )
@@ -11120,27 +11455,24 @@ def main() -> None:
     field("Premise", render_expr(premise_expr, name_map=name_map))
 
     group_instantiations: tuple[Any, ...] = ()
+    scenario_structural_reasons: list[str] = []
     if premise_envelope.group_instantiations:
         from pydantic import ValidationError  # noqa: PLC0415
-        try:
-            group_instantiations = tuple(
-                GroupInstantiation.model_validate(gi)
-                for gi in premise_envelope.group_instantiations
-            )
-        except ValidationError as exc:
-            err("Scenario group_instantiations failed schema validation:")
-            for e in exc.errors():
-                loc = " → ".join(str(x) for x in e["loc"])
-                print(f"    [{loc}]  {e['msg']}")
-            gt = ""
-            if answers and not item.get("not_answerable"):
-                gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
-            _emit_deferred_and_exit(
-                args.item,
-                f"Scenario group_instantiations failed schema validation: {exc}",
-                gt,
-                formalize_mode=args.formalize_mode, model_label=model_label,
-            )
+        valid_group_instantiations: list[Any] = []
+        for index, raw_group in enumerate(premise_envelope.group_instantiations):
+            try:
+                valid_group_instantiations.append(GroupInstantiation.model_validate(raw_group))
+            except ValidationError as exc:
+                reason = (
+                    f"group_instantiations[{index}] failed schema validation; omitted from the "
+                    "provisional verifier claim: " + "; ".join(
+                        f"{' → '.join(str(x) for x in e['loc'])}: {e['msg']}"
+                        for e in exc.errors()
+                    )
+                )
+                scenario_structural_reasons.append(reason)
+                warn(reason)
+        group_instantiations = tuple(valid_group_instantiations)
         for gi in group_instantiations:
             if gi.members:
                 detail = f"{len(gi.members)} member(s): " + ", ".join(
@@ -11149,6 +11481,12 @@ def main() -> None:
             else:
                 detail = "0 members (explicit empty group)"
             field(f"Group '{gi.group_id}'", detail)
+        if scenario_structural_reasons:
+            warn(
+                "Verifier-first mode: continuing to Phase 3 with the valid subset of "
+                "scenario group instantiations. The final answer will remain DEFERRED; "
+                "the solver result is diagnostic for refinement."
+            )
 
     # ── PHASE 2b — Encode question → Conclusion ──────────────────────────────
     header("PHASE 2b — Encode question → Conclusion")
@@ -11197,14 +11535,11 @@ def main() -> None:
     )
     field("Deterministic semantic audit", _audit_reason)
     if not _audit_ok:
-        gt = ""
-        if answers and not item.get("not_answerable"):
-            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
-        _emit_deferred_and_exit(
-            args.item,
-            f"Question→conclusion mapping not provably supported (audit: {_audit_reason}). ABSTAIN.",
-            gt,
-            formalize_mode=args.formalize_mode, model_label=model_label,
+        warn(
+            "Question→conclusion mapping is not provably supported by the deterministic "
+            f"audit ({_audit_reason}). Verifier-first mode still runs Phase 3 on the "
+            "typed candidate; the final answer remains DEFERRED and the solver evidence "
+            "is used only to localize refinement."
         )
     field("Question kind", getattr(question_envelope, "question_kind", "?"))
     field("Matched", str(getattr(question_envelope, "matched", True)))
@@ -11229,17 +11564,17 @@ def main() -> None:
 
     # Guard: a forall/exists conclusion referencing a group_id that was never
     # declared in this module (see _undeclared_group_reference).
+    question_structural_reasons: list[str] = []
     undeclared_gid = _undeclared_group_reference(conclusion_expr, module)
     if undeclared_gid is not None:
-        gt = ""
-        if answers and not item.get("not_answerable"):
-            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
-        _emit_deferred_and_exit(
-            args.item,
-            f"Question conclusion references undeclared group {undeclared_gid!r} "
-            f"(forall/exists over a group_id absent from policy_vocabulary.groups)",
-            gt,
-            formalize_mode=args.formalize_mode, model_label=model_label,
+        reason = (
+            f"question conclusion references undeclared group {undeclared_gid!r} "
+            "(forall/exists over a group_id absent from policy_vocabulary.groups)"
+        )
+        question_structural_reasons.append(reason)
+        warn(
+            reason + "; verifier-first mode still calls Phase 3. The verifier may return "
+            "POLICY_MODEL_INVALID, which is itself a refinement diagnostic."
         )
 
     # Explicit matched Boolean constants are valid paper queries.
@@ -11270,23 +11605,18 @@ def main() -> None:
     # advisory heuristic after tuning it on development examples; the strict
     # benchmark policy chooses abstention rather than a potentially unrelated
     # yes/no commitment.
+    conclusion_is_false_placeholder = (
+        not question_matched and _is_literal_bool(conclusion_expr, False)
+    )
     if not question_matched:
-        ground_truth = ""
-        if answers and not item.get("not_answerable"):
-            ground_truth = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
-        # Routed through _emit_deferred_and_exit (rather than the
-        # print-and-sys.exit(0) this used to duplicate inline) so this
-        # abstain path is also logged to experiments/runs.jsonl. This used
-        # to be the single most common way an abstaining item went
-        # unlogged (matched=False here, never reaching log_run()).
-        _emit_deferred_and_exit(
-            args.item,
-            "Question encoding produced no usable conclusion "
-            f"(matched={question_matched}, tautology_true={is_bool_true}, "
-            f"lexically_relevant={relevance_ok}). "
-            "Abstaining because the question could not be translated.",
-            ground_truth,
-            formalize_mode=args.formalize_mode, model_label=model_label,
+        detail = (
+            "Question translator returned matched=false"
+            + (" with the protocol bool-false placeholder" if conclusion_is_false_placeholder else "")
+            + f" (tautology_true={is_bool_true}, lexically_relevant={relevance_ok})."
+        )
+        warn(
+            detail + " Verifier-first mode still runs Phase 3 on the typed candidate. "
+            "This cannot authorize a committed answer; solver evidence is diagnostic only."
         )
 
     claim = Claim(
@@ -11496,7 +11826,9 @@ def main() -> None:
     if robustness_diagnostics:
         field("Extraction diagnostics (advisory)", json.dumps(robustness_diagnostics))
 
-    has_ambiguity = bool(getattr(question_envelope, "ambiguities", ())) or bool(getattr(premise_envelope, "ambiguities", ()))
+    scenario_has_ambiguity = bool(getattr(premise_envelope, "ambiguities", ()))
+    question_has_ambiguity = bool(getattr(question_envelope, "ambiguities", ()))
+    has_ambiguity = scenario_has_ambiguity or question_has_ambiguity
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
         formalization_uncertain=formalization_uncertain,
@@ -11511,8 +11843,23 @@ def main() -> None:
         narrow_permission_abstain=narrow_permission_abstain,
         policy_unsupported=bool(policy_unsupported_fragments),
         policy_unsupported_query_overlap=bool(policy_unsupported_query_matches),
+        scenario_structural_issue=bool(scenario_structural_reasons),
+        question_structural_issue=bool(question_structural_reasons),
+    )
+    phase2_refine_diagnostics = collect_phase2_refinement_diagnostics(
+        scenario_unsupported=scenario_unsupported,
+        scenario_has_ambiguity=scenario_has_ambiguity,
+        scenario_structural_reasons=scenario_structural_reasons,
+        question_unsupported=question_unsupported,
+        question_has_ambiguity=question_has_ambiguity,
+        question_structural_reasons=question_structural_reasons,
+        audit_ok=_audit_ok,
+        audit_reason=_audit_reason,
+        question_matched=question_matched,
+        conclusion_is_false_placeholder=conclusion_is_false_placeholder,
     )
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
+        _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
         refine_car_pack = maybe_write_refine_bundle(
             consume_bundle,
             proposal_id=proposal_id,
@@ -11548,17 +11895,45 @@ def main() -> None:
                 )
             except Exception as core_exc:  # noqa: BLE001
                 warn(f"Core check skipped ({type(core_exc).__name__}: {core_exc})")
-        _retire_unwritten_refine_fills(
-            Path(consume_bundle),
-            {
-                phase
-                for phase, pack in (
-                    ("refine_car", refine_car_pack),
-                    (CORE_CHECK_PHASE, core_check_pack),
+        phase2_packs: dict[str, dict[str, Any]] = {}
+        # Policy evidence has priority. Only when the verifier cannot localize
+        # any policy rule do we directly revisit the translation phase(s) that
+        # already reported a concrete problem. This prevents a DEFERRED item
+        # from turning into a broad "refine everything" request.
+        if refine_car_pack is None and core_check_pack is None and phase2_refine_diagnostics:
+            for phase, diagnostics in phase2_refine_diagnostics.items():
+                try:
+                    pack = write_direct_phase2_refine_bundle(
+                        Path(consume_bundle), phase=phase, diagnostics=diagnostics,
+                        proposal_id=proposal_id,
+                    )
+                except Exception as phase_exc:  # noqa: BLE001
+                    warn(
+                        f"Direct refine_{phase} pack skipped "
+                        f"({type(phase_exc).__name__}: {phase_exc})"
+                    )
+                    continue
+                phase2_packs[phase] = pack
+                print(
+                    f"  Refine-{phase}: no policy rule target from Phase 3; "
+                    f"writing a phase-local refinement pack ({len(diagnostics)} diagnostic(s))"
                 )
-                if pack is not None
-            },
-        )
+                print(f"  Refine-{phase} zip:  {pack['zip']}")
+                print(f"  Fill:               refine_{phase}.json (then --apply-refine)")
+            if phase2_packs:
+                _clear_pending_phase2_refinement(Path(consume_bundle))
+
+        written = {
+            phase
+            for phase, pack in (
+                ("refine_car", refine_car_pack),
+                (CORE_CHECK_PHASE, core_check_pack),
+                ("refine_scenario", phase2_packs.get("scenario")),
+                ("refine_question", phase2_packs.get("question")),
+            )
+            if pack is not None
+        }
+        _retire_unwritten_refine_fills(Path(consume_bundle), written)
     if strict_translation_reasons:
         warn(
             "Strict benchmark gate: " + ", ".join(strict_translation_reasons) +
@@ -11593,6 +11968,7 @@ def main() -> None:
                     hint = None
                 if hint:
                     print(_c(f"  ⚠ committed verdict, unscored gold — {hint}", "33"))
+        field("Score", _evaluation_code(verdict_str, ground_truth))
 
     if _LLM_CALL_TIMINGS:
         total_llm_s = sum(_LLM_CALL_TIMINGS)
@@ -11656,6 +12032,8 @@ def main() -> None:
             extra={
                 "formalize_mode": args.formalize_mode,
                 "model": model_label,
+                "score_code": _evaluation_code(verdict_str, ground_truth),
+                "confusion_matrix": _confusion_matrix_code(verdict_str, ground_truth),
                 **_car_contract_metadata(),
                 "policy_semantic_hash": policy_hash,
                 "llm_call_count": len(_LLM_CALL_TIMINGS),
@@ -11677,6 +12055,8 @@ def main() -> None:
                 "translation_status": "incomplete" if force_abstain else "accepted",
                 "verdict": verdict_str,
                 "gold": ground_truth,
+                "score_code": _evaluation_code(verdict_str, ground_truth),
+                "confusion_matrix": _confusion_matrix_code(verdict_str, ground_truth),
                 "formalize_mode": args.formalize_mode,
                 "model": model_label,
                 **_car_contract_metadata(),

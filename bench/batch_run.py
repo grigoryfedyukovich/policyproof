@@ -358,6 +358,29 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _confusion_code(verdict: str | None, ground_truth: str | None) -> str | None:
+    """Return TP/FP/TN/FN for committed yes/no decisions only."""
+    gt = (ground_truth or "").strip().lower()
+    if gt not in ("yes", "no"):
+        return None
+    v = "PASS" if verdict == "PASS_HEURISTIC" else verdict
+    return {
+        ("PASS", "yes"): "TP",
+        ("PASS", "no"): "FP",
+        ("FAIL", "no"): "TN",
+        ("FAIL", "yes"): "FN",
+    }.get((v, gt))
+
+
+def _score_code(verdict: str | None, ground_truth: str | None) -> str:
+    cm = _confusion_code(verdict, ground_truth)
+    if cm is not None:
+        return cm
+    if (ground_truth or "").strip().lower() in ("yes", "no") and verdict == "DEFERRED":
+        return "ABSTAIN"
+    return "UNSCORED"
+
+
 def _print_progress(o: ItemOutcome) -> None:
     if o.bucket == "scored":
         print(f"  [{o.item_id}] scored: {o.verdict} ({o.verdict_word}) "
@@ -376,6 +399,8 @@ def _write_scoreboard(outcomes: list[ItemOutcome], out_dir: Path) -> None:
             {
                 "item_id": o.item_id, "verdict": o.verdict, "verdict_word": o.verdict_word,
                 "ground_truth": o.ground_truth, "scoring_label": o.scoring_label,
+                "score_code": _score_code(o.verdict, o.ground_truth),
+                "confusion_matrix": _confusion_code(o.verdict, o.ground_truth),
                 "wall_seconds": o.wall_seconds,
             }
             for o in outcomes if o.bucket == "scored"
@@ -422,43 +447,39 @@ def _print_scoreboard(outcomes: list[ItemOutcome], out_dir: Path) -> None:
         for label, count in sorted(by_label.items(), key=lambda kv: -kv[1]):
             print(f"  {label}: {count}")
 
-        # Derived independently from the stable (verdict, ground_truth)
-        # signals -- NOT by pattern-matching arc_bench.py's free-text
-        # scoring_label strings, which are for human reading and are not a
-        # contract this script should depend on staying byte-identical.
-        # Mirrors _score_against_ground_truth's own table exactly:
-        #   PASS/PASS_HEURISTIC + yes -> correct
-        #   FAIL                + no  -> correct
-        #   DEFERRED            + no  -> correct (a safe non-answer, not wrong)
-        #   PASS/PASS_HEURISTIC + no  -> UNSOUND (false positive)
-        #   FAIL                + yes -> UNSOUND (false negative, active wrong claim)
-        #   DEFERRED            + yes -> recall loss only, not unsound
+        # Confusion-matrix accounting uses committed binary decisions only.
+        # DEFERRED is an abstention, never a TN, regardless of whether gold is "no".
         yes_no = [o for o in scored if (o.ground_truth or "").strip().lower() in ("yes", "no")]
-        correct, unsound, recall_loss = [], [], []
+        counts = {"TP": 0, "FP": 0, "TN": 0, "FN": 0}
+        abstentions: list[ItemOutcome] = []
         for o in yes_no:
-            gt = (o.ground_truth or "").strip().lower()
-            if o.verdict in ("PASS", "PASS_HEURISTIC") and gt == "yes":
-                correct.append(o)
-            elif o.verdict == "FAIL" and gt == "no":
-                correct.append(o)
-            elif o.verdict == "DEFERRED" and gt == "no":
-                correct.append(o)
-            elif o.verdict in ("PASS", "PASS_HEURISTIC") and gt == "no":
-                unsound.append(o)
-            elif o.verdict == "FAIL" and gt == "yes":
-                unsound.append(o)
-            elif o.verdict == "DEFERRED" and gt == "yes":
-                recall_loss.append(o)
+            code = _confusion_code(o.verdict, o.ground_truth)
+            if code is None:
+                if o.verdict == "DEFERRED":
+                    abstentions.append(o)
+                continue
+            counts[code] += 1
 
+        committed_n = sum(counts.values())
         if yes_no:
-            pct = 100.0 * len(correct) / len(yes_no)
-            print(f"\nAccuracy over scored, yes/no-graded items: "
-                  f"{len(correct)}/{len(yes_no)} ({pct:.1f}%)")
-            print(f"  unsound (wrong, not just missed): {len(unsound)}"
-                  + (f"  [{', '.join(o.item_id for o in unsound)}]" if unsound else ""))
-            print(f"  recall loss (safely abstained on a 'yes'): {len(recall_loss)}")
-            print(f"(of {len(outcomes)} attempted total -- {len(unscored)} unscored "
-                  f"+ {len(scored) - len(yes_no)} scored-but-not-yes/no excluded from this %)")
+            print(
+                "\nCommitted confusion matrix: "
+                f"TP={counts['TP']}  FP={counts['FP']}  "
+                f"TN={counts['TN']}  FN={counts['FN']}"
+            )
+            print(f"  abstentions on yes/no gold: {len(abstentions)}")
+            if committed_n:
+                correct_n = counts["TP"] + counts["TN"]
+                pct = 100.0 * correct_n / committed_n
+                print(
+                    "Committed accuracy (abstentions excluded): "
+                    f"{correct_n}/{committed_n} ({pct:.1f}%)"
+                )
+            print(
+                f"(of {len(outcomes)} attempted total -- {len(unscored)} process-unscored "
+                f"+ {len(scored) - len(yes_no)} non-binary-gold "
+                f"+ {len(abstentions)} abstentions excluded from committed accuracy)"
+            )
 
     print(f"\nFull scoreboard: {out_dir / 'scoreboard.json'}")
     print(f"Per-item traces: {out_dir}/<item-id>.txt")

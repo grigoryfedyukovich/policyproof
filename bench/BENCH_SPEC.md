@@ -369,3 +369,7 @@ abstentions that terminate before Phase 3.
 `--replay-dir` reuses the existing per-call trace files. New report/store fields may add
 metadata, but replay must not rename or reinterpret the existing raw request/response
 trace filenames without an intentional benchmark-spec revision.
+
+### Confusion-matrix logging
+
+For plain yes/no gold answers, committed `PASS`/`FAIL` decisions are persisted with `TP`, `FP`, `TN`, or `FN` in `score_code` and `confusion_matrix`. `DEFERRED` is an abstention, not a negative prediction: it is stored as `score_code="ABSTAIN"` with `confusion_matrix=null`. Non-binary gold is `UNSCORED`. The same short code is printed in the item trace, and batch summaries keep abstentions outside the committed confusion matrix.
