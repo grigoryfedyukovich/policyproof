@@ -6754,10 +6754,12 @@ def _ontology_label_index(
 
 
 def _slug_label(label: str) -> str:
-    s = (label or "").lower().strip()
-    s = s.replace("'", "").replace("'", "")
-    s = re.sub(r"[^a-z0-9]+", "_", s)
-    return s.strip("_")
+    # Keep benchmark/vocabulary fallback identity identical to the production
+    # composer: ignore orthographic punctuation, but hash characters whose
+    # removal could change meaning (>=, >, %, currency, /, &, non-ASCII, ...).
+    from app.policy_builder.relation_rules import slug_label  # noqa: PLC0415
+
+    return slug_label(label)
 
 
 def _match_label_to_concept(
@@ -11401,24 +11403,24 @@ def main() -> None:
     robustness_diagnostics: dict[str, Any] = {}
     if args.necessity_diagnostic:
         try:
-            ok, reasons = discharge_necessary_guards_with_scenario(
+            necessity_ok, reasons = discharge_necessary_guards_with_scenario(
                 module=verify_module, premise_expr=premise_expr,
                 conclusion_expr=conclusion_expr, group_instantiations=group_instantiations,
                 verify_claim_fn=verify_claim, finding_cls=Finding, claim_cls=Claim,
                 expr_cls=Expr, timeout_ms=args.solver_timeout_ms,
                 smt_dump_session=smt_dump_session)
-            robustness_diagnostics["necessity"] = {"passed": ok, "reasons": reasons}
+            robustness_diagnostics["necessity"] = {"passed": necessity_ok, "reasons": reasons}
         except Exception as error:
             robustness_diagnostics["necessity"] = {"error": str(error)}
     if args.fragmentation_gate != "off" and result.finding == Finding.VALID:
         try:
-            ok, reasons, ids = check_fragmented_conjunction_sensitivity(
+            fragmentation_ok, reasons, ids = check_fragmented_conjunction_sensitivity(
                 verify_module=verify_module, groups=find_fragmented_sufficiency_groups(module),
                 core_rule_ids=result.evidence.sufficient_rule_ids, expr_cls=Expr,
                 finding_fn=lambda alternative: _finding_value(verify_claim(
                     claim=claim, module=alternative, timeout_ms=args.solver_timeout_ms).finding))
             robustness_diagnostics["fragmentation"] = {
-                "passed": ok, "reasons": reasons, "rule_ids": list(ids)}
+                "passed": fragmentation_ok, "reasons": reasons, "rule_ids": list(ids)}
         except Exception as error:
             robustness_diagnostics["fragmentation"] = {"error": str(error)}
     if robustness_diagnostics:
