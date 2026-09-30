@@ -614,12 +614,16 @@ def _expr_ref(symbol_id: str):
     return Expr.ref(symbol_id)
 
 
-def _implies_rule(rule_id: str, antecedent_sid: str, consequent_sid: str):
+def _implies_rule(
+    rule_id: str, antecedent_sid: str, consequent_sid: str, *, source_relation: str = "enables"
+):
     from types import SimpleNamespace
     from app.dsl.ast import Expr, ExprOp
 
     return SimpleNamespace(
         rule_id=rule_id,
+        name=f"{antecedent_sid} / {consequent_sid}",
+        source_relation=source_relation,
         guard=Expr.boolean(True),
         exceptions=(),
         assertion=Expr(
@@ -651,24 +655,29 @@ def test_sat_suspect_filter_suppresses_unmentioned_open_world_input(arc) -> None
     assert "has_required_certificate" in suppressed["r-target"]
 
 
-def test_sat_suspect_filter_keeps_scenario_text_near_miss(arc) -> None:
+def test_sat_suspect_route_sends_scenario_text_near_miss_to_scenario(arc) -> None:
     from types import SimpleNamespace
 
     module = SimpleNamespace(rules=(
         _implies_rule("r-target", "has_paid_fee", "may_apply"),
     ))
-    kept, suppressed = arc._sat_suspect_refinement_filter(
+    car_ids, car_reasons, scenario_diags, suppressed = arc._sat_suspect_refinement_route(
         module,
         _expr_ref("is_adult"),
         "I am an adult and I have paid the fee already.",
         ("r-target",),
         name_map={"has_paid_fee": "has paid fee", "may_apply": "may apply"},
     )
-    assert kept == ("r-target",)
-    assert suppressed == {}
+    assert car_ids == ()
+    assert car_reasons == {}
+    assert len(scenario_diags) == 1
+    assert scenario_diags[0]["source"] == "sat_near_miss"
+    assert "has_paid_fee" in scenario_diags[0]["reason"]
+    assert "r-target" in suppressed
+    assert "refine_scenario" in suppressed["r-target"]
 
 
-def test_sat_suspect_filter_keeps_policy_derived_intermediate(arc) -> None:
+def test_sat_suspect_filter_suppresses_low_risk_policy_derived_intermediate(arc) -> None:
     from types import SimpleNamespace
 
     module = SimpleNamespace(rules=(
@@ -682,5 +691,49 @@ def test_sat_suspect_filter_keeps_policy_derived_intermediate(arc) -> None:
         ("r-target",),
         name_map={"is_eligible": "is eligible", "may_apply": "may apply"},
     )
+    assert kept == ()
+    assert "r-target" in suppressed
+    assert "no independent CAR-fault signal" in suppressed["r-target"]
+
+
+def test_sat_suspect_filter_keeps_direct_structural_risk(arc) -> None:
+    from types import SimpleNamespace
+
+    module = SimpleNamespace(rules=(
+        _implies_rule(
+            "r-target", "is_adult", "may_apply", source_relation="necessary"
+        ),
+    ))
+    kept, suppressed = arc._sat_suspect_refinement_filter(
+        module,
+        _expr_ref("is_adult"),
+        "I am an adult.",
+        ("r-target",),
+        name_map={"is_adult": "is adult", "may_apply": "may apply"},
+    )
     assert kept == ("r-target",)
     assert suppressed == {}
+
+
+def test_sat_suspect_route_targets_structurally_risky_upstream_producer(arc) -> None:
+    from types import SimpleNamespace
+
+    module = SimpleNamespace(rules=(
+        _implies_rule(
+            "r-upstream", "is_adult", "is_eligible", source_relation="necessary"
+        ),
+        _implies_rule("r-target", "is_eligible", "may_apply"),
+    ))
+    car_ids, car_reasons, scenario_diags, suppressed = arc._sat_suspect_refinement_route(
+        module,
+        _expr_ref("is_adult"),
+        "I am an adult.",
+        ("r-target",),
+        name_map={"is_eligible": "is eligible", "may_apply": "may apply"},
+    )
+    assert car_ids == ("r-upstream",)
+    assert "upstream producer" in car_reasons["r-upstream"]
+    assert scenario_diags == []
+    assert "r-target" in suppressed
+    assert "upstream producer" in suppressed["r-target"]
+

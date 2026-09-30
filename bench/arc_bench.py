@@ -4795,70 +4795,145 @@ def unsupported_fragments_relevant_to_unmatched_question(
     return list(dict.fromkeys(selected))[:max_targets]
 
 
-def _sat_suspect_refinement_filter(
+
+def _sat_rule_atom_by_id(module: Any, raw_atoms: Any) -> dict[str, dict[str, Any]]:
+    """Best-effort map from composed ``r-NNN`` ids back to submitted CAR atoms.
+
+    Refinement routing uses this only for deterministic risk evidence.  If the
+    mapping cannot be verified against the composed rule name, the rule is left
+    unmapped rather than guessing.
+    """
+    if not isinstance(raw_atoms, list):
+        return {}
+    mapping = map_rule_ids_to_atom_indices(raw_atoms)
+    by_rule = {
+        str(getattr(rule, "rule_id", "")): rule
+        for rule in (getattr(module, "rules", ()) or ())
+    }
+    out: dict[str, dict[str, Any]] = {}
+    for rid, index in mapping.items():
+        if not (0 <= index < len(raw_atoms)):
+            continue
+        atom = raw_atoms[index]
+        if not isinstance(atom, dict):
+            continue
+        rule = by_rule.get(rid)
+        if rule is None:
+            continue
+        if _expected_rule_name(atom) != getattr(rule, "name", None):
+            continue
+        out[rid] = atom
+    return out
+
+
+def _sat_rule_structural_risk_reason(rule: Any, atom: dict[str, Any] | None) -> str:
+    """Return positive deterministic evidence that a CAR rule deserves review.
+
+    A SAT countermodel saying a rule did not fire is *not* such evidence.  Keep
+    this deliberately narrow: only representation shapes that are suspicious on
+    their own are considered CAR faults here.  Ordinary guards, exceptions, and
+    unmet conditions are policy semantics, not extraction bugs.
+    """
+    relation = None
+    action_label = ""
+    condition_expr: Any = None
+    if isinstance(atom, dict):
+        relation = atom.get("relation")
+        action = atom.get("action")
+        if isinstance(action, dict):
+            action_label = str(action.get("label") or "")
+        condition = atom.get("condition")
+        if isinstance(condition, dict):
+            condition_expr = condition.get("expression")
+    if relation is None:
+        relation = getattr(rule, "source_relation", None)
+
+    # Necessary-direction composition has a different logical orientation and
+    # has historically been a high-risk shape.  This is a risk signal, not a
+    # claim that every necessary rule is wrong.
+    if relation == "necessary":
+        return "necessary-relation rule is a high-risk CAR shape"
+
+    if action_label and re.search(
+        r"\b(?:if|when|unless|only\s+if|provided\s+that|because)\b",
+        action_label,
+        re.I,
+    ):
+        return "action text still contains condition/exception language"
+
+    if isinstance(condition_expr, dict) and condition_expr.get("op") == "implies":
+        return "CAR condition is itself an implication"
+
+    return ""
+
+
+def _sat_suspect_refinement_route(
     module: Any,
     premise_expr: Any,
     scenario_text: str,
     suspect_rule_ids: Any,
     *,
     name_map: dict[str, str] | None = None,
-) -> tuple[tuple[str, ...], dict[str, str]]:
-    """Keep only SAT suspects with evidence beyond an ordinary information gap.
+    raw_atoms: Any = None,
+) -> tuple[tuple[str, ...], dict[str, str], list[dict[str, str]], dict[str, str]]:
+    """Route SAT near-misses to CAR, scenario, or ordinary information gaps.
 
-    A SAT countermodel can make any scenario-unmentioned input atom false (or make
-    an unmentioned exception true), so "this supporting rule did not fire" is not
-    by itself evidence that CAR is mistranslated.  Treat a suspect as actionable only
-    when either:
+    The verifier's SAT witness only establishes that a supporting rule *can fail*.
+    Under open-world benchmark semantics that is usually expected: a prerequisite
+    can simply be unstated.  Refinement therefore needs positive evidence and an
+    owner:
 
-      * every symbol controlling whether the rule fires is already grounded by the
-        scenario premise or is produced by another policy rule; or
-      * an otherwise-open input atom has strong lexical support in the original
-        scenario text, which is a deterministic near-miss signal that Phase 2 may
-        have failed to map a stated fact.
+      * ``refine_car`` only for a rule (or one-hop producer) with an independent
+        deterministic structural-risk signal;
+      * ``refine_scenario`` when an otherwise-open input is absent from the typed
+        premise but strongly present in the original scenario text;
+      * no refinement for ordinary silence / explicit scenario disagreement / an
+        unresolved but otherwise low-risk policy chain.
 
-    This filter changes refinement targeting only.  It does not alter the verifier
-    finding or the already-filled CAR/scenario/question JSONs.
+    Returns ``(car_rule_ids, car_reasons, scenario_diagnostics, suppressed)``.
+    This changes refinement targeting only; solver findings and existing JSONs are
+    untouched.
     """
     name_map = name_map or {}
-    wanted = {str(rid) for rid in (suspect_rule_ids or ()) if rid}
+    wanted = tuple(dict.fromkeys(str(rid) for rid in (suspect_rule_ids or ()) if rid))
     if not wanted:
-        return (), {}
+        return (), {}, [], {}
 
     premise_symbols = set(_collect_symbol_ids(premise_expr))
+    rules = tuple(getattr(module, "rules", ()) or ())
+    by_id = {str(getattr(rule, "rule_id", "")): rule for rule in rules}
+    atom_by_id = _sat_rule_atom_by_id(module, raw_atoms)
 
-    # Symbols asserted by policy rules are not raw open-world scenario inputs.
-    # A missing intermediate can indicate a broken upstream chain, so keep such
-    # rules eligible for refinement rather than classifying them as information gaps.
+    # Which rules can produce each symbol?  We inspect one upstream hop so a
+    # suspicious producer is targeted rather than blaming the downstream rule
+    # that merely consumes its output.
+    producers: dict[str, list[Any]] = {}
     produced_symbols: set[str] = set()
-    for rule in getattr(module, "rules", ()) or ():
+    for rule in rules:
         assertion = getattr(rule, "assertion", None)
         if assertion is None:
             continue
-        op_value = str(
-            getattr(
-                getattr(assertion, "op", None),
-                "value",
-                getattr(assertion, "op", ""),
-            )
-        )
+        op_value = str(getattr(getattr(assertion, "op", None), "value", getattr(assertion, "op", "")))
         consequent = getattr(assertion, "consequent", None) if op_value == "implies" else assertion
-        if consequent is not None:
-            produced_symbols.update(_collect_symbol_ids(consequent))
+        if consequent is None:
+            continue
+        for sid in _collect_symbol_ids(consequent):
+            produced_symbols.add(sid)
+            producers.setdefault(sid, []).append(rule)
 
-    by_id = {
-        str(getattr(rule, "rule_id", "")): rule
-        for rule in (getattr(module, "rules", ()) or ())
-    }
-    kept: list[str] = []
+    car_targets: dict[str, str] = {}
+    scenario_diags: list[dict[str, str]] = []
     suppressed: dict[str, str] = {}
 
-    for rid in suspect_rule_ids or ():
-        rid = str(rid)
-        if rid not in wanted:
-            continue
+    for rid in wanted:
         rule = by_id.get(rid)
         if rule is None:
-            kept.append(rid)
+            suppressed[rid] = "suspect rule could not be resolved; no positive CAR-fault evidence"
+            continue
+
+        own_risk = _sat_rule_structural_risk_reason(rule, atom_by_id.get(rid))
+        if own_risk:
+            car_targets[rid] = own_risk
             continue
 
         dependency_symbols: set[str] = set()
@@ -4869,46 +4944,106 @@ def _sat_suspect_refinement_filter(
             dependency_symbols.update(_collect_symbol_ids(exc))
         assertion = getattr(rule, "assertion", None)
         if assertion is not None:
-            op_value = str(
-                getattr(
-                    getattr(assertion, "op", None),
-                    "value",
-                    getattr(assertion, "op", ""),
-                )
-            )
+            op_value = str(getattr(getattr(assertion, "op", None), "value", getattr(assertion, "op", "")))
             if op_value == "implies":
                 antecedent = getattr(assertion, "antecedent", None)
                 if antecedent is not None:
                     dependency_symbols.update(_collect_symbol_ids(antecedent))
 
+        # Positive CAR evidence can also live one hop upstream.  If an
+        # intermediate is produced by a structurally risky CAR rule, target that
+        # producer rather than the innocent downstream consumer.
+        upstream_risks: list[tuple[str, str, str]] = []
+        for sid in sorted(dependency_symbols & produced_symbols):
+            for producer in producers.get(sid, ()):  # one hop is intentional
+                prid = str(getattr(producer, "rule_id", ""))
+                risk = _sat_rule_structural_risk_reason(producer, atom_by_id.get(prid))
+                if risk:
+                    upstream_risks.append((prid, sid, risk))
+        if upstream_risks:
+            for prid, sid, risk in upstream_risks:
+                car_targets.setdefault(
+                    prid,
+                    f"upstream producer for {sid} has deterministic structural risk: {risk}",
+                )
+            suppressed[rid] = (
+                "downstream non-firing is not itself a CAR fault; structurally risky "
+                "upstream producer(s) were targeted instead"
+            )
+            continue
+
         open_inputs = sorted(
             sid for sid in dependency_symbols
             if sid not in premise_symbols and sid not in produced_symbols
         )
-        if not open_inputs:
-            kept.append(rid)
+        if open_inputs:
+            near_miss_texts = _unsupported_fragments_overlapping_symbol_ids(
+                ({"text": scenario_text},),
+                open_inputs,
+                name_map=name_map,
+            )
+            if near_miss_texts:
+                scenario_diags.append({
+                    "source": "sat_near_miss",
+                    "reason": (
+                        f"SAT supporting rule {rid} depends on scenario input(s) "
+                        f"{', '.join(open_inputs)} that are absent from scenario.json but "
+                        "strongly overlap the original scenario text"
+                    ),
+                })
+                suppressed[rid] = (
+                    "likely scenario-mapping near miss, routed to refine_scenario: "
+                    + ", ".join(open_inputs)
+                )
+                continue
+
+            suppressed[rid] = (
+                "ordinary information gap: scenario does not establish open input(s) "
+                + ", ".join(open_inputs)
+            )
             continue
 
-        # Near-miss exception: the scenario text itself strongly resembles one of
-        # the missing inputs, suggesting a scenario-mapping failure rather than
-        # genuine silence.  Reuse the same conservative overlap kernel already
-        # used for verifier-localized unsupported fragments.
-        near_miss = _unsupported_fragments_overlapping_symbol_ids(
-            ({"text": scenario_text},),
-            open_inputs,
-            name_map=name_map,
-        )
-        if near_miss:
-            kept.append(rid)
-            continue
-
+        # All dependencies are either explicit scenario symbols or policy-derived
+        # intermediates, but no independent structural fault was found.  A SAT
+        # countermodel alone still cannot distinguish a genuine missing/negative
+        # fact from bad CAR, so do not emit policy refinement on that basis.
         suppressed[rid] = (
-            "countermodel non-firing is explained by scenario-unmentioned open "
-            "input(s): " + ", ".join(open_inputs)
+            "non-firing supporting rule has no independent CAR-fault signal; "
+            "treating it as an unresolved information/policy-chain gap"
         )
 
-    return tuple(kept), suppressed
+    # De-duplicate identical scenario diagnostics while preserving order.
+    seen_diag: set[tuple[str, str]] = set()
+    unique_diags: list[dict[str, str]] = []
+    for diag in scenario_diags:
+        key = (diag.get("source", ""), diag.get("reason", ""))
+        if key in seen_diag:
+            continue
+        seen_diag.add(key)
+        unique_diags.append(diag)
 
+    return tuple(car_targets), car_targets, unique_diags, suppressed
+
+
+def _sat_suspect_refinement_filter(
+    module: Any,
+    premise_expr: Any,
+    scenario_text: str,
+    suspect_rule_ids: Any,
+    *,
+    name_map: dict[str, str] | None = None,
+    raw_atoms: Any = None,
+) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Backward-compatible CAR-only view of SAT refinement routing."""
+    car_ids, _car_reasons, _scenario_diags, suppressed = _sat_suspect_refinement_route(
+        module,
+        premise_expr,
+        scenario_text,
+        suspect_rule_ids,
+        name_map=name_map,
+        raw_atoms=raw_atoms,
+    )
+    return car_ids, suppressed
 
 def verification_relevant_symbol_ids(
     module: Any,
@@ -12575,10 +12710,27 @@ def main() -> None:
             field("Proof query", "Rules ∧ Scenario = UNSAT")
 
     actionable_sat_suspect_ids: tuple[str, ...] = ()
+    actionable_sat_suspect_reasons: dict[str, str] = {}
+    sat_scenario_near_miss_diagnostics: list[dict[str, str]] = []
     suppressed_sat_suspects: dict[str, str] = {}
     if result.evidence:
         ev = result.evidence
-        actionable_sat_suspect_ids, suppressed_sat_suspects = _sat_suspect_refinement_filter(
+        sat_raw_atoms: Any = None
+        if consume_bundle is not None:
+            try:
+                sat_fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
+                if isinstance(sat_fc_payload, dict):
+                    sat_raw_atoms = sat_fc_payload.get("atoms")
+            except Exception:
+                # Refinement routing is diagnostic-only. Failure to recover raw CAR
+                # provenance must never change the verifier result.
+                sat_raw_atoms = None
+        (
+            actionable_sat_suspect_ids,
+            actionable_sat_suspect_reasons,
+            sat_scenario_near_miss_diagnostics,
+            suppressed_sat_suspects,
+        ) = _sat_suspect_refinement_route(
             module,
             premise_expr,
             scenario_text,
@@ -12587,11 +12739,17 @@ def main() -> None:
                 if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
             ),
             name_map=name_map,
+            raw_atoms=sat_raw_atoms,
         )
         if suppressed_sat_suspects:
             field(
-                "SAT information-gap suspects suppressed",
+                "SAT non-CAR suspects suppressed/rerouted",
                 str(len(suppressed_sat_suspects)),
+            )
+        if sat_scenario_near_miss_diagnostics:
+            field(
+                "SAT scenario-mapping near misses",
+                str(len(sat_scenario_near_miss_diagnostics)),
             )
         if ev.sufficient_rule_ids:
             field("Rules", ", ".join(ev.sufficient_rule_ids))
@@ -12605,7 +12763,7 @@ def main() -> None:
                 print(f"    {k} = {v}")
         if actionable_sat_suspect_ids:
             print()
-            warn("Possibly wrong rule encodings suggested by the SAT counterexample model:")
+            warn("CAR rules with independent structural risk on the SAT frontier:")
             rules_by_id = {rule.rule_id: rule for rule in verify_module.rules}
             for rule_id in actionable_sat_suspect_ids:
                 rule = rules_by_id.get(rule_id)
@@ -12803,6 +12961,10 @@ def main() -> None:
         question_matched=question_matched,
         conclusion_is_false_placeholder=conclusion_is_false_placeholder,
     )
+    if sat_scenario_near_miss_diagnostics:
+        phase2_refine_diagnostics.setdefault("scenario", []).extend(
+            sat_scenario_near_miss_diagnostics
+        )
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
         # Compute the policy-only fallback up front. It is lower priority than
@@ -12847,7 +13009,7 @@ def main() -> None:
                 consume_bundle,
                 proposal_id=proposal_id,
                 suspect_rule_ids=actionable_sat_suspect_ids,
-                suspect_rule_reasons=dict(result.evidence.suspect_rule_reasons),
+                suspect_rule_reasons=actionable_sat_suspect_reasons,
                 policy_text=evidence_text,
             )
         solver_refine_car_pack = refine_car_pack
