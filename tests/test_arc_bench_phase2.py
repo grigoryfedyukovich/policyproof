@@ -1204,9 +1204,8 @@ def test_compute_force_abstain_scenario_unsupported_does_not_override_a_conclusi
         primary_polarity_abstain=False,
         narrow_permission_abstain=False,
     )
-    assert force_abstain is True
-    assert reasons
-
+    assert force_abstain is False
+    assert reasons == []
 
 
 
@@ -1231,10 +1230,8 @@ def test_compute_force_abstain_question_unsupported_does_not_override_a_conclusi
 
 
 def test_compute_force_abstain_scenario_unsupported_still_abstains_when_inconclusive(arc) -> None:
-    """dev-84's exact shape -- Finding.SATISFIABLE_BUT_NOT_ENTAILED (not
-    conclusive) with scenario_unsupported=True. Must still abstain -- this
-    costs nothing since it was going to abstain anyway (the else-branch
-    catch-all), unlike the conclusive-finding case above."""
+    """An inconclusive finding keeps unsupported scenario text visible as an
+    abstention reason; the solver has not established a committed answer."""
     force_abstain, reasons = arc._compute_force_abstain(
         finding_already_conclusive=False,
         formalization_uncertain=False,

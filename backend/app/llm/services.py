@@ -55,10 +55,47 @@ _CAR_ATOM_DEFINITIONS = """Definitions and normative force:
   wording for the action governed by a genuine prohibition, but do not rewrite
   permission to refrain into prohibition of the underlying action.
 - Do not automatically interpret factual predictions ("will receive a parcel")
-  as obligations, or negative factual statements as prohibitions. Epistemic or
-  conditional possibility such as "could perhaps qualify for X" is not automatically
-  a permission to receive X. Determine normative force from context; uncertain force
-  is unsupported.
+  as obligations, or negative factual statements as prohibitions.
+- Distinguish genuine policy eligibility from mere epistemic speculation. Phrases such
+  as "may be eligible for X", "may be able to X", or "could get X" often state a
+  defeasible policy permission/eligibility when the surrounding section defines a
+  scheme, benefit, leave, application, entitlement, or concrete eligibility criteria.
+  In that setting, encode the governed outcome with modality=may and preserve every
+  stated condition; do NOT mark it unsupported solely because the source uses
+  may/might/could/able/eligible wording. Pure speculation with no policy criterion or
+  governed outcome remains unsupported.
+- Qualification language is not automatically an obligation. In "To qualify for X,
+  C must hold" or "To get X, you must meet C", C is normally a NECESSARY condition
+  for the outcome X, not a duty to make C true. Encode the eligibility relation to X
+  unless the source separately commands the actor to perform C.
+- The same applies to passive/status criteria inside an eligibility section: "the
+  event must have occurred after date D", "the applicant must be resident", or "the
+  account must have been open for N months" normally describe facts required for
+  the governed outcome. They are not unconditional must-actions. Attach them as
+  conditions to the concrete outcome already in scope; use relation=necessary when
+  the source states only a prerequisite, and enables only when the source makes the
+  condition sufficient.
+- Keep coordinate alternatives well formed. A phrase like "resident in region A,
+  region B or region C" is one location criterion with alternatives; do not create
+  malformed atoms such as "resident in region A, region B" plus a bare "region C".
+- Resolve inherited eligibility lists instead of rejecting them merely because their
+  modal force appears in the introduction. "You may qualify if: A; B" normally means
+  A OR B enables the same outcome; "both of the following must apply: A; B" means
+  A AND B. Preserve nested qualifiers and exceptions from the list text.
+- Do not turn navigation/meta prose into policy actions. Sentences such as "there are
+  rules about how to apply" or section-navigation text do not themselves grant or
+  require the described act; encode the actual following rules instead.
+- Keep conditional syntax OUT of the action label. The action names only the
+  governed act/status; words such as if, when, unless, provided that, because, and
+  an "only ... if" restriction belong in condition/guard/exceptions and the
+  enables/necessary relation. Synthetic example: "A permit holder may enter the
+  archive if escorted" becomes condition="permit holder escorted", action="enter
+  archive", relation=enables -- never action="enter archive if escorted". Likewise
+  "X only if C" normally uses condition=C, action=X, relation=necessary.
+- Do not duplicate modal/eligibility force inside the action label merely because it
+  appears in the prose. The modality field carries may/must/must_not. Prefer the
+  concrete governed outcome over labels such as "be able to get X" or "be eligible
+  for X" when the source makes X itself identifiable.
 - relation necessary: the condition is required for the modal outcome, but
   need not be sufficient. "Y only if X" means Y implies X, not X implies Y.
 - relation enables: the condition is sufficient for the modal outcome.
@@ -72,8 +109,11 @@ Stable labels and groups:
   extraction, choose one wording for true synonyms and reuse it everywhere.
   Keep different acts, actors, recipients, durations and thresholds distinct.
 - Relate eligibility and the corresponding permission consistently when the
-  source identifies the same outcome. Do not collapse eligibility to register,
-  permission to register and approval of registration into one action.
+  source identifies the same outcome. When an eligibility paragraph names a concrete
+  governed outcome, reuse that outcome wording rather than inventing an opaque action
+  such as "be eligible" with no connection to the downstream permission. Do not
+  collapse eligibility to register, permission to register and approval of
+  registration into one action when those are genuinely distinct outcomes.
 - Set group ONLY for an unfixed number of people described by a role, such as
   "all committee members"; not a single fixed party such as "the applicant".
   Attach it to the condition or action where the quantified role occurs.
@@ -730,11 +770,11 @@ Role (honour strictly):
 
 Worked error checks (synthetic examples):
 1. WRONG TYPE: "All certified operators may enter" is certified -> may enter,
-   relation: "enables", not necessary. In ordinary propositional logic,
-   "All men are mortal" is man -> mortal; reversing it claims only men are mortal.
-   That logical illustration does NOT authorize encoding factual mortality as
-   a must/may action. Non-normative content needs its own supported representation
-   or an unsupported record, never an invented modality.
+   relation: "enables", not necessary. A plain factual implication such as
+   "All tagged parcels are tracked" also runs from category to predicate; reversing
+   it changes the claim. That logical illustration does NOT authorize encoding a
+   factual predicate as a must/may action. Non-normative content needs its own
+   supported representation or an unsupported record, never an invented modality.
 2. WRONG ROLE: "you satisfy the entry requirements" (role=antecedent) has
    relation: null and condition only. The surrounding tree supplies the rule;
    do not assign necessary just because requirements are mentioned.
@@ -811,10 +851,47 @@ Definitions and normative force:
   wording for the action governed by a genuine prohibition, but do not rewrite
   permission to refrain into prohibition of the underlying action.
 - Do not automatically interpret factual predictions ("will receive a parcel")
-  as obligations, or negative factual statements as prohibitions. Epistemic or
-  conditional possibility such as "could perhaps qualify for X" is not automatically
-  a permission to receive X. Determine normative force from context; uncertain force
-  is unsupported.
+  as obligations, or negative factual statements as prohibitions.
+- Distinguish genuine policy eligibility from mere epistemic speculation. Phrases such
+  as "may be eligible for X", "may be able to X", or "could get X" often state a
+  defeasible policy permission/eligibility when the surrounding section defines a
+  scheme, benefit, leave, application, entitlement, or concrete eligibility criteria.
+  In that setting, encode the governed outcome with modality=may and preserve every
+  stated condition; do NOT mark it unsupported solely because the source uses
+  may/might/could/able/eligible wording. Pure speculation with no policy criterion or
+  governed outcome remains unsupported.
+- Qualification language is not automatically an obligation. In "To qualify for X,
+  C must hold" or "To get X, you must meet C", C is normally a NECESSARY condition
+  for the outcome X, not a duty to make C true. Encode the eligibility relation to X
+  unless the source separately commands the actor to perform C.
+- The same applies to passive/status criteria inside an eligibility section: "the
+  event must have occurred after date D", "the applicant must be resident", or "the
+  account must have been open for N months" normally describe facts required for
+  the governed outcome. They are not unconditional must-actions. Attach them as
+  conditions to the concrete outcome already in scope; use relation=necessary when
+  the source states only a prerequisite, and enables only when the source makes the
+  condition sufficient.
+- Keep coordinate alternatives well formed. A phrase like "resident in region A,
+  region B or region C" is one location criterion with alternatives; do not create
+  malformed atoms such as "resident in region A, region B" plus a bare "region C".
+- Resolve inherited eligibility lists instead of rejecting them merely because their
+  modal force appears in the introduction. "You may qualify if: A; B" normally means
+  A OR B enables the same outcome; "both of the following must apply: A; B" means
+  A AND B. Preserve nested qualifiers and exceptions from the list text.
+- Do not turn navigation/meta prose into policy actions. Sentences such as "there are
+  rules about how to apply" or section-navigation text do not themselves grant or
+  require the described act; encode the actual following rules instead.
+- Keep conditional syntax OUT of the action label. The action names only the
+  governed act/status; words such as if, when, unless, provided that, because, and
+  an "only ... if" restriction belong in condition/guard/exceptions and the
+  enables/necessary relation. Synthetic example: "A permit holder may enter the
+  archive if escorted" becomes condition="permit holder escorted", action="enter
+  archive", relation=enables -- never action="enter archive if escorted". Likewise
+  "X only if C" normally uses condition=C, action=X, relation=necessary.
+- Do not duplicate modal/eligibility force inside the action label merely because it
+  appears in the prose. The modality field carries may/must/must_not. Prefer the
+  concrete governed outcome over labels such as "be able to get X" or "be eligible
+  for X" when the source makes X itself identifiable.
 - relation necessary: the condition is required for the modal outcome, but
   need not be sufficient. "Y only if X" means Y implies X, not X implies Y.
 - relation enables: the condition is sufficient for the modal outcome.
@@ -878,8 +955,11 @@ Stable labels and groups:
   extraction, choose one wording for true synonyms and reuse it everywhere.
   Keep different acts, actors, recipients, durations and thresholds distinct.
 - Relate eligibility and the corresponding permission consistently when the
-  source identifies the same outcome. Do not collapse eligibility to register,
-  permission to register and approval of registration into one action.
+  source identifies the same outcome. When an eligibility paragraph names a concrete
+  governed outcome, reuse that outcome wording rather than inventing an opaque action
+  such as "be eligible" with no connection to the downstream permission. Do not
+  collapse eligibility to register, permission to register and approval of
+  registration into one action when those are genuinely distinct outcomes.
 - Set group ONLY for an unfixed number of people described by a role, such as
   "all committee members"; not a single fixed party such as "the applicant".
   Attach it to the condition or action where the quantified role occurs.
@@ -917,7 +997,21 @@ Output and mandatory second pass:
 7. Inspect every implies nested under an OR. Reject vacuous encodings where an
    alternative A implies B would become true merely because A is false; if A is
    the applicability qualifier for that alternative, preserve it as A AND B.
-8. Return the complete AtomListEnvelope JSON object {"atoms":[...]} only, with
+8. Re-scan eligibility/benefit/leave language using may/might/could/able/eligible.
+   Do not discard a concrete policy outcome merely because it is hedged. If the
+   surrounding text supplies eligibility criteria, preserve those criteria and encode
+   the outcome with may. Also re-check every colon/bullet eligibility list and restore
+   the governing introduction as AND/OR structure rather than marking the list
+   unsupported solely because its force was inherited.
+9. Re-check every "must" inside qualification language. A factual prerequisite for
+   eligibility belongs in the condition/necessary relation; only a genuine commanded
+   act belongs in modality=must.
+10. Inspect every action label for hidden conditional syntax (if, when, unless,
+   provided that, because, or an only-if restriction). Move source conditions into
+   condition/guard/exceptions and choose enables/necessary correctly. A bool-true
+   condition is invalid when the action label itself still contains the source's
+   prerequisite.
+11. Return the complete AtomListEnvelope JSON object {"atoms":[...]} only, with
    no commentary or markdown. Emit no DSL declarations, symbol_id fields or raw
    Expr/Rule objects. The typed condition.expression nodes described below ARE
    allowed; implies is allowed only for implication internal to the condition,
@@ -940,7 +1034,13 @@ Nest label/modality under action and label/polarity under condition. For source
 Do not use an action-only repair for a full conditional. Recover its actual
 condition from original_text; if recovery is uncertain retain unsupported.
 
-MISTAKE 2 — null or missing constrained fields:
+MISTAKE 2 — condition hidden inside action label:
+WRONG: condition=TRUE, action={"label":"enter archive if escorted","modality":"may"}.
+Move the qualifier into condition/guard/exceptions and keep the action label to the
+governed act. Treat only-if requirements as necessary conditions and unless clauses
+as exceptions when source-faithful. Do not hide logical structure in action text.
+
+MISTAKE 3 — null or missing constrained fields:
 condition.polarity accepts positive or negative, never null. Only restore
 positive when the source tests the positive fact; do not erase source negation.
 action.modality MUST explicitly be may, must or must_not. There is no safe

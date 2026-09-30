@@ -231,12 +231,10 @@ _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
 # resolve_evidence_source's docstring) can and should carry that fact
 # forward into the compiled policy the question/scenario phases reason
 # over. Scanning these fields would false-positive on exactly that kind of
-# honest formalization -- e.g. a gold answer like
-# "within 10 days" that is the source document's own stated deadline,
-# correctly formalized into a rule during Phase 1: outcome_candidate_rules
-# correctly surfaces that rule's rendered text for Phase 2b to reason
-# over, and a naive scan would hard-crash the run on exactly that honest
-# case.
+# honest formalization -- for example, a gold value may also occur verbatim
+# in the source document and therefore legitimately appear in a compiled
+# policy rule. A naive value scan would mistake that source-derived content
+# for leakage even though no withheld answer field entered the payload.
 #
 # NOT exempted, and still scanned: every OTHER field, including "question"
 # and "scenario" themselves (a genuine leak pasted directly into either of
@@ -1125,8 +1123,14 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "If the declared vocabulary cannot express the question, set matched=false and",
         'conclusion to {"op":"bool","bool_value":false} (placeholder; answer layer abstains; verifier may still run diagnostically).',
         "Never invent a symbol. Boolean constants are allowed only when they express the asked proposition.",
-        "When uncertain whether sink ≡ question claim, leave unmatched.",
-        "A deferred answer is better than a committed yes on a related rule.",
+        "Use matched=false only when the vocabulary lacks the asked proposition, not",
+        "when you are merely uncertain whether the scenario satisfies eligibility or",
+        "applicability conditions. MATCH THE ACTION/OUTCOME FIRST; the solver decides",
+        "whether its governing conditions hold. If a declared action/status clearly",
+        "denotes the same real-world outcome, mark it matched even when its WHEN clause",
+        "contains conditions not repeated in the question.",
+        "A deferred answer is better than a committed yes on a related action, but an",
+        "unresolved eligibility condition is not a reason to declare the action unmatched.",
         "",
         "SEMANTIC FIT IS REQUIRED, JUDGED BY MEANING, NOT WORDING -- both",
         "directions of mismatch below are equally real; two synthetic",
@@ -1149,13 +1153,19 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "",
         "PROPOSITION TEST: a candidate matches iff its ASSERT is about the same",
         "action or status the question asks, with the question's speech act —",
-        "not iff a YES would affirm that ASSERT's polarity. Who the applicant",
-        "is, and \"in this case\", are scenario facts for the solver. Claim-",
-        "restricting qualifiers named in the question (time bound, numeric",
-        "rate/amount, \"only/solely\", unpaid vs paid, type of legal person,",
-        "means/eligibility) ARE the asked claim: they must appear in the chosen",
-        "sink's symbol, ASSERT, or governing WHEN, otherwise matched=false.",
-        "Do not answer with a bare may_* / must_* that omits the restriction.",
+        "not iff a YES would affirm that ASSERT's polarity. Applicant",
+        "circumstances belong to the scenario, not the claim identity. A question",
+        "like 'Can I X if/because/even though C?' still asks about X; C is normally",
+        "evidence for the solver. Do NOT require C to appear in the sink name or",
+        "governing WHEN merely to mark the asked action as matched.",
+        "Claim-restricting qualifiers are restrictions ON THE OUTCOME ITSELF: a",
+        "time bound or duration of X, numeric rate/amount of X, paid vs unpaid X,",
+        "only/solely, or a materially different type/object of X. Those must be",
+        "preserved by the chosen sink/rule. Age, relationship, income, residence,",
+        "employment status, medical status, or other eligibility circumstances",
+        "usually belong to the scenario unless the question literally asks whether",
+        "the applicant has that status. Do not answer with a sink for a different",
+        "outcome merely because its eligibility conditions resemble the scenario.",
         "Paraphrase is a match (swimming / subsidy above). A topical",
         "neighbor is not. A ban of the asked action is a match for a permission",
         "question (PERMISSION vs BAN); a ban of a different action is a neighbor.",
@@ -1177,6 +1187,16 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "STAGE 1 - QUESTION KIND, STAGE 2 - ASKED ACTION, STAGE 3 - MAP exact symbol_id,",
         *group_match_bullet,
         "  - \"Can I / May I / Am I allowed to X?\" is YES_NO_PERMISSION.",
+        "  - \"Can I X if/even though/because C?\" still asks may_X; C belongs to",
+        "    scenario evaluation unless C changes the identity of X itself.",
+        "  - Eligibility wording about outcome X still asks for X itself. If the",
+        "    vocabulary represents that entitlement as may_receive_X, may_take_X,",
+        "    may_claim_X, or a clearly equivalent may_* sink, use it rather than",
+        "    returning unmatched solely because the word eligible is absent.",
+        "  - Future-tense liability questions can still ask an obligation: for example,",
+        "    an invented policy question \"Will I pay the permit charge?\" may map to",
+        "    must_pay_permit_charge when the policy treats payment as a duty. Do not",
+        "    invent must for a mere factual prediction such as shipment arrival.",
         "  - If several sinks are alternative paths to EXACT SAME direct action, DISJUNCTION as or(ref).",
         "  - DO NOT OR direct permission with procedural fallback unless question mentions fallback.",
         "  - If exactly one sink matches: ref(may_*/must_*/must_not_*) with the",
@@ -1216,19 +1236,22 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "    deliberately not assumed). Encode as ref(may_refuse_Z) only if that",
         "    exact sink exists; else unmatched.",
         "CLAIM QUALIFIERS vs SCENARIO CIRCUMSTANCES",
-        "  - Who the applicant is, and \"in this case\", stay scenario conditions",
-        "    (STAGE 4) — not a reason to unmatch an otherwise-identical claim.",
-        "  - A restriction that narrows the asked outcome IS the claim:",
-        "    time bound (\"for 5 years\"), numeric rate/amount, unpaid vs paid,",
-        "    \"only/solely\", type of legal person, means/eligibility.",
-        "    If the chosen sink's symbol / ASSERT / WHEN does not mention that",
-        "    restriction, matched=false. Invented contrasts, not corpus items:",
+        "  - Who the applicant is, and facts introduced by if/when/because/although/",
+        "    even though, stay scenario conditions (STAGE 4) unless the question",
+        "    explicitly asks whether that status itself holds. They are not a reason",
+        "    to unmatch an otherwise-identical action/outcome.",
+        "  - A restriction ON THE OUTCOME narrows the claim: duration, numeric",
+        "    rate/amount, paid vs unpaid form, only/solely, or materially different",
+        "    object/type. If the sink drops that restriction, matched=false.",
+        "    Invented contrasts, not corpus items:",
         '      "Can I claim benefit B for goods with no payment?" is not',
         "      may_claim_benefit_b (generic claim omits unpaid/non-cash)",
         '      "Can I get support for 5 years?" is not',
         "      may_get_support_max_3_years (3-year cap does not entail 5)",
+        "  - But an invented question asking for support despite contractor status",
+        "    still asks may_get_support; contractor status is scenario evidence.",
         "  - A more generally or more specifically worded *name* of the SAME",
-        "    asserted claim (no extra restriction) is still a match.",
+        "    asserted claim (no extra outcome restriction) is still a match.",
         "STAGE 4 - DO NOT ENCODE SCENARIO",
         "",
         "Return only this JSON object, copying identity fields from INPUT:",
@@ -1446,8 +1469,8 @@ def collect_held_out_leak_strings(item: dict[str, Any], answer_index: int = 0) -
     # Skip yes/no (key-based isolation only).
     if not text or text.lower() in {"yes", "no"}:
         return out
-    # Skip single-token golds (e.g. "automatically"): they routinely appear in
-    # ordinary policy English and produce false BenchmarkLeakError hits when
+    # Skip short single-token golds: they routinely appear in ordinary policy
+    # English and produce false BenchmarkLeakError hits when
     # formalizer labels reuse the same word. Require either multi-word gold
     # or a longer distinctive phrase.
     tokens = text.split()
@@ -4543,7 +4566,10 @@ _QUESTION_TOKEN_ALIASES: dict[str, frozenset[str]] = {
     "application": frozenset({"application", "apply", "claim", "claims"}),
     "pay": frozenset({"pay", "paid", "payment", "payments", "salary", "wage", "wages"}),
     "paid": frozenset({"pay", "paid", "payment", "payments", "salary", "wage", "wages"}),
-    "payment": frozenset({"pay", "paid", "payment", "payments"}),
+    "payment": frozenset({"pay", "paid", "payment", "payments", "compensation", "compensated", "compensate", "reimbursement", "reimburse"}),
+    "compensation": frozenset({"compensation", "compensated", "compensate", "payment", "payments", "reimbursement", "reimburse", "damages"}),
+    "compensated": frozenset({"compensation", "compensated", "compensate", "payment", "payments", "reimbursement", "reimburse", "damages"}),
+    "damages": frozenset({"damages", "compensation", "compensated", "payment", "payments", "reimbursement"}),
 }
 
 
@@ -4690,32 +4716,22 @@ def _deontic_action_anchor(symbol_id: str, display_name: str | None = None) -> s
     return words[0] if words else None
 
 
-def unsupported_fragments_overlapping_query(
+def _unsupported_fragments_overlapping_symbol_ids(
     fragments: Any,
-    question_text: str,
-    conclusion_expr: Any,
+    symbol_ids: Any,
     *,
     name_map: dict[str, str] | None = None,
 ) -> list[str]:
-    """Return unsupported policy texts strongly overlapping the resolved action.
+    """Return unsupported texts strongly overlapping declared symbol meanings.
 
-    The gate is anchored to the conclusion's declared symbol(s), not arbitrary
-    question words. A single shared content word is deliberately insufficient:
-    policy documents repeat nouns such as ``guardian``, ``allowance``, ``court``
-    and ``application`` across unrelated rules.  For deontic conclusions we
-    require either (a) the governed-action head plus another target token, or
-    (b) at least two non-generic target tokens.  For non-deontic conclusions,
-    at least two non-generic target tokens are required.  An exact/full target
-    token match remains sufficient for targets composed mostly of generic terms.
-
-    This remains a lexical relevance heuristic.  A non-match therefore means
-    only "no strong lexical evidence of relevance"; unsupported fragments stay
-    visible in diagnostics and coverage metrics.
+    This is the common lexical kernel used for both policy-query relevance and
+    verifier-localized scenario relevance. It never decides semantic truth; it
+    only identifies fragments worth treating as load-bearing/refinement input.
     """
-    _ = question_text  # Kept in the API for callers/traces; not used as a gate.
     name_map = name_map or {}
     targets: list[tuple[set[str], set[str], str | None]] = []
-    for sid in _conclusion_symbol_ids(conclusion_expr):
+    for sid_value in symbol_ids or ():
+        sid = str(sid_value or "")
         base = set(_symbol_tokens(sid, name_map.get(sid)))
         if base:
             targets.append((
@@ -4737,16 +4753,9 @@ def unsupported_fragments_overlapping_query(
             continue
         fragment_base = set(_label_tokens(text_value))
         fragment_expanded = _expand_overlap_aliases(fragment_base)
-        # Preserve common action verbs (notably "get") that _label_tokens
-        # intentionally removes as general-purpose stopwords.
         fragment_words = set(re.findall(r"[a-z0-9]+", text_value.lower()))
 
-        for target_base, target_expanded, action_anchor in targets:
-            # Count matched TARGET CONCEPTS, not expanded alias strings.  A
-            # single fragment token such as "cost" expands to fee/fees/charge/
-            # price; counting those expansions as separate evidence caused one
-            # cost sentence to look like several independent matches for a
-            # target action with one synonym-heavy object phrase.
+        for target_base, _target_expanded, action_anchor in targets:
             fragment_vocab = fragment_expanded | fragment_words
             matched_concepts = {
                 token
@@ -4757,39 +4766,19 @@ def unsupported_fragments_overlapping_query(
                 token
                 for token in matched_concepts
                 if token not in _UNSUPPORTED_OVERLAP_GENERIC_TOKENS
-                and len(token) > 1  # ignore possessive/tokenization debris such as "s"
+                and len(token) > 1
             }
 
             anchor_match = False
-            anchor_forms: set[str] = set()
             if action_anchor:
-                anchor_forms = _expand_overlap_aliases({action_anchor})
-                anchor_match = bool(anchor_forms & fragment_vocab)
-
-            # Strong action match: same governed verb plus at least one OTHER
-            # informative target concept.  Do not let the verb itself satisfy
-            # both halves of the test.
+                anchor_match = bool(
+                    _expand_overlap_aliases({action_anchor}) & fragment_vocab
+                )
             informative_other = set(distinctive_concepts)
             informative_other.discard(action_anchor or "")
             action_plus_object = anchor_match and len(informative_other) >= 1
-
-            # Strong object/qualifier match: two independently informative
-            # target concepts.  This also catches non-deontic quantitative
-            # targets such as "within 10 days" even when the fragment uses
-            # "send" rather than the summary noun "response".
             multi_distinctive = len(distinctive_concepts) >= 2
-
-            # Full target-concept coverage remains useful for short targets
-            # whose vocabulary is mostly generic (e.g. attend + hearing).
             full_target = len(target_base) >= 2 and matched_concepts >= target_base
-
-            # A deontic target is about a governed ACTION, not merely its
-            # topic/object.  Object overlap such as "special guardian" must
-            # not make an allowance or care-order fragment relevant to a
-            # question about APPLYING.  Require the action anchor for deontic
-            # symbols (or exact/full target coverage for short forms such as
-            # "attend hearing").  Non-deontic targets have no action anchor,
-            # so two independent distinctive concepts remain the threshold.
             strong_match = (
                 (action_plus_object or full_target)
                 if action_anchor
@@ -4799,6 +4788,186 @@ def unsupported_fragments_overlapping_query(
                 matches.append(text_value)
                 break
     return matches
+
+
+def unsupported_fragments_overlapping_query(
+    fragments: Any,
+    question_text: str,
+    conclusion_expr: Any,
+    *,
+    name_map: dict[str, str] | None = None,
+) -> list[str]:
+    """Return unsupported policy texts strongly overlapping the resolved action.
+
+    The answer-layer gate is anchored to declared conclusion symbols, never to
+    arbitrary question words. Question text stays in the API for tracing and for
+    symmetry with the refinement-only fallback below.
+    """
+    _ = question_text
+    return _unsupported_fragments_overlapping_symbol_ids(
+        fragments,
+        _conclusion_symbol_ids(conclusion_expr),
+        name_map=name_map,
+    )
+
+
+def unsupported_fragments_relevant_to_unmatched_question(
+    fragments: Any,
+    question_text: str,
+    *,
+    max_targets: int = 3,
+) -> list[str]:
+    """Rank retained policy fragments for unmatched-question refinement only.
+
+    The result never changes the verdict. It is used only after the verifier
+    yielded no supported-rule target, so the next policy-only refinement pack
+    can inspect a *small* source-grounded set instead of every unsupported unit.
+
+    Ranking deliberately requires semantic evidence stronger than topic overlap:
+    multiple content concepts, a compensation/payment synonym cluster, or a
+    temporal question paired with an explicit duration/deadline and contextual
+    overlap. Policy/eligibility wording is a tie-breaker because such fragments
+    are more likely to define a queryable outcome than descriptive neighbors.
+    At most ``max_targets`` near-best fragments are returned.
+    """
+    q = (question_text or "").strip()
+    if not q or max_targets <= 0:
+        return []
+    q_base = set(_label_tokens(q))
+    q_expanded = _expand_overlap_aliases(q_base) | set(_expand_question_tokens(q))
+    q_words = set(re.findall(r"[a-z0-9]+", q.lower()))
+    temporal_question = bool(re.search(
+        r"\b(how\s+long|how\s+soon|when|what\s+date|what\s+time)\b", q, re.I
+    ))
+    compensation_question = bool(
+        {"compensation", "compensated", "compensate", "damages", "reimbursement"}
+        & (q_base | q_words)
+    )
+    q_distinctive = {
+        token for token in q_base
+        if token not in _UNSUPPORTED_OVERLAP_GENERIC_TOKENS and len(token) > 2
+    }
+
+    ranked: list[tuple[float, int, str]] = []
+    for fragment in fragments or ():
+        text_value = (
+            fragment.get("text", "") if isinstance(fragment, dict)
+            else getattr(fragment, "text", "")
+        )
+        text_value = str(text_value or "").strip()
+        if not text_value:
+            continue
+        f_base = set(_label_tokens(text_value))
+        f_vocab = _expand_overlap_aliases(f_base) | set(
+            re.findall(r"[a-z0-9]+", text_value.lower())
+        )
+        matched_q_concepts = {
+            token for token in q_base
+            if _expand_overlap_aliases({token}) & f_vocab
+        }
+        distinctive = {
+            token for token in matched_q_concepts
+            if token not in _UNSUPPORTED_OVERLAP_GENERIC_TOKENS and len(token) > 2
+        }
+        if compensation_question:
+            # These words are one semantic cluster, not independent evidence.
+            # Without collapsing them, a single word such as "payment" can
+            # spuriously satisfy several aliased question tokens at once.
+            distinctive -= {
+                "compensation", "compensated", "compensate", "damages",
+                "reimbursement", "reimburse", "payment", "payments",
+            }
+
+        score = 0.0
+        if len(distinctive) >= 2:
+            score = 2.0 * len(distinctive)
+            if q_distinctive:
+                score += len(distinctive) / len(q_distinctive)
+
+        if compensation_question and (
+            {"payment", "payments", "compensation", "compensated", "reimbursement", "damages"}
+            & f_vocab
+        ):
+            score = max(score, 4.0)
+            # Prefer a clause that actually grants/describes obtaining the
+            # payment over neighboring prose about effects, administration or
+            # downstream appeals. This is only a refinement ranker.
+            acquisition = bool(re.search(
+                r"\b(get|receive|obtain|eligible|entitled|qualif(?:y|ies|ied))\b",
+                text_value,
+                re.I,
+            ))
+            if acquisition:
+                score += 1.5
+
+        if temporal_question and re.search(
+            r"\b\d+\s+(?:(?:business|working)\s+)?(?:hours?|days?|weeks?|months?|years?)\b",
+            text_value,
+            re.I,
+        ):
+            context_overlap = (q_expanded | q_words) & f_vocab
+            context_overlap -= {
+                "how", "long", "soon", "when", "what", "date", "time",
+                "day", "days", "week", "weeks", "month", "months", "year", "years",
+                "will", "before", "after",
+            }
+            if context_overlap:
+                score = max(score, 5.0 + min(2, len(context_overlap)) * 0.25)
+
+        if score <= 0:
+            continue
+
+        # Prefer source units that look like a governed policy outcome or
+        # eligibility criterion over neighboring descriptive prose. This is a
+        # ranking tie-breaker only; it is never used to assert a rule.
+        if re.search(
+            r"\b(may|can|could|eligible|eligibility|entitled|qualif(?:y|ies|ied)|"
+            r"must|only\s+if|provided\s+that)\b",
+            text_value,
+            re.I,
+        ):
+            score += 0.75
+
+        ranked.append((score, len(text_value), text_value))
+
+    if not ranked:
+        return []
+    ranked.sort(key=lambda item: (-item[0], item[1], item[2]))
+    best = ranked[0][0]
+    # Keep only near-best candidates. A one-point window allows genuinely
+    # alternative source clauses while excluding a long tail of topical hits.
+    selected = [text for score, _length, text in ranked if score >= best - 1.0]
+    return list(dict.fromkeys(selected))[:max_targets]
+
+
+def verification_relevant_symbol_ids(
+    module: Any,
+    result: Any,
+    conclusion_expr: Any,
+) -> set[str]:
+    """Symbols on the conclusion and verifier-localized policy rules.
+
+    Used only to decide which scenario leftovers are worth refinement. It does
+    not affect solver semantics or select a benchmark answer.
+    """
+    out = set(_collect_symbol_ids(conclusion_expr))
+    evidence = getattr(result, "evidence", None)
+    rule_ids = set()
+    if evidence is not None:
+        rule_ids.update(str(x) for x in (getattr(evidence, "suspect_rule_ids", ()) or ()))
+        rule_ids.update(str(x) for x in (getattr(evidence, "sufficient_rule_ids", ()) or ()))
+    if not rule_ids:
+        return out
+    for rule in getattr(module, "rules", ()) or ():
+        if str(getattr(rule, "rule_id", "") or "") not in rule_ids:
+            continue
+        for attr in ("guard", "assertion"):
+            expr = getattr(rule, attr, None)
+            if expr is not None:
+                out.update(_collect_symbol_ids(expr))
+        for expr in getattr(rule, "exceptions", ()) or ():
+            out.update(_collect_symbol_ids(expr))
+    return out
 
 
 def infer_outcome_symbols(module: Any) -> list[str]:
@@ -5186,46 +5355,62 @@ def discharge_necessary_guards_with_scenario(
 
 
 def build_refine_car_prompt() -> str:
-    """System prompt for the refine_car phase.
+    """System prompt for targeted CAR refinement.
 
-    The model receives the FULL existing atom list and must return the FULL
-    corrected list, changing only atoms behind verifier-attributed suspect
-    rules unless it finds another clear, non-speculative error.
+    Targets are policy-local only. The selector may have been informed by a
+    verifier run, but this prompt never receives benchmark gold, scenario text,
+    or question text.
     """
     return (
         "You are revising an ALREADY-FORMALIZED policy encoding (CAR atoms) "
-        "in response to specific problem(s) found during independent SAT/SMT "
-        "verification of a downstream claim over this same policy.\n\n"
-        "You will be given, in INPUT:\n"
-        "  - existing_atoms: the full JSON object previously submitted for "
-        "the formalize_car phase (the same shape: {\"atoms\": [...]}).\n"
-        "  - refine_targets: a list of {rule_id, reason} — each one names a "
-        "rule (identified by its deterministic rule_id, derived from an "
-        "atom's condition/action/relation) that verification flagged as "
-        "possibly wrong, and explains why.\n\n"
-        "The reason will normally be \"Suspect (SAT counterexample)\": the "
-        "rule shares a symbol with the question's conclusion but did not fire "
-        "in the SAT witness where the conclusion came out false — its "
-        "condition/guard may have been formalized too narrowly (for example, "
-        "a condition atom was dropped or a guard/exception was mis-stated).\n\n"
-        "Your task:\n"
-        "  1. For each entry in refine_targets, find the atom(s) in "
-        "existing_atoms responsible for that rule_id. If you cannot map a "
-        "rule_id back to a specific atom with confidence, revise whichever "
-        "atom's condition/action most plausibly matches the reason given.\n"
-        "  2. Revise ONLY those atom(s) to fix the described problem. Common "
-        "fixes: re-adding a missing condition atom, narrowing an "
-        "over-broad condition to include a required guard, or correcting the "
-        "relation type (necessary vs enables vs prohibits vs exception).\n"
-        "  3. Leave every OTHER atom EXACTLY as it was, byte-for-byte, "
-        "UNLESS you find an additional, clear error while reviewing them — "
-        "if so, fix that too, but do not make speculative or stylistic "
-        "changes elsewhere.\n"
-        "  4. Return the FULL corrected atom list (not a diff, not just the "
-        "changed atoms) in the same {\"atoms\": [...]} shape as "
-        "existing_atoms.\n\n"
-        "Write JSON only into refine_car.json — no markdown fences, no "
-        "commentary outside the JSON object."
+        "in response to a small set of policy-local refinement targets.\n\n"
+        "INPUT contains:\n"
+        "  - policy_text: the original policy source text used for formalization.\n"
+        "  - existing_atoms: the exact full {\"atoms\":[...]} object previously "
+        "submitted for policy formalization.\n"
+        "  - refine_targets. A target is either:\n"
+        "      {\"target_type\":\"rule\",\"rule_id\":...,\"reason\":...}\n"
+        "    or\n"
+        "      {\"target_type\":\"unsupported_fragment\",\"text\":...,\"reason\":...}.\n"
+        "No scenario, question, gold answer, or desired verdict is supplied. "
+        "Use policy_text as the semantic authority; existing_atoms show the current "
+        "encoding and refine_targets identify where to inspect first.\n\n"
+        "For a rule target, find the atom(s) responsible for that deterministic "
+        "rule_id and inspect condition, guard, exceptions, relation direction, "
+        "actor, and modality. SAT-countermodel targets often mean a condition was "
+        "encoded too narrowly or a prerequisite was attached to the wrong outcome.\n\n"
+        "For an unsupported_fragment target, find the exact unsupported atom. "
+        "Re-read its source wording represented by text. If the CAR schema CAN "
+        "faithfully express it, replace that unsupported atom with supported CAR "
+        "atom(s). If it truly cannot be represented without changing meaning, "
+        "leave it unsupported. Unsupported is not a convenience escape hatch.\n\n"
+        "Eligibility guidance:\n"
+        "  - Do not reject a policy outcome solely because it uses wording such as "
+        "'may be eligible', 'may be able to', or 'could get'. In a policy section "
+        "that defines a benefit, leave, application, entitlement, or explicit "
+        "eligibility criteria, such wording commonly expresses a defeasible may "
+        "outcome. Preserve the conditions and encode modality=may when faithful.\n"
+        "  - Pure speculation with no governed policy outcome remains unsupported.\n"
+        "  - 'To qualify for X, C must hold' normally makes C a necessary condition "
+        "for X; it is not automatically an obligation to make C true.\n"
+        "  - Conditional syntax belongs in condition/guard/exceptions, never inside "
+        "the action label. If a targeted action still contains if/when/unless/only-if, "
+        "recover that qualifier from its retained source wording and encode the logical "
+        "relation explicitly.\n"
+        "  - Restore inherited list scope. For a synthetic policy sentence 'A "
+        "resident may obtain a tool rebate if: trained; or supervised', the two "
+        "list items are alternatives enabling the SAME outcome. For 'both of the "
+        "following must apply', preserve an AND condition. Do not mark a list "
+        "unsupported merely because its modal force appears in the introduction.\n\n"
+        "Keep the governed outcome stable across eligibility paragraphs and the "
+        "permission they support. Avoid opaque actions such as 'be eligible' when "
+        "the source clearly names the concrete outcome; also do not collapse "
+        "genuinely different outcomes into one label.\n\n"
+        "Revise ONLY targeted atom(s). Leave every other atom unchanged, except for "
+        "an additional clear source-faithful error discovered while checking the target. "
+        "Do not make stylistic rewrites. "
+        "Return the FULL corrected atom list, not a diff. Write JSON only into "
+        "refine_car.json — no markdown or commentary."
     )
 
 
@@ -5234,22 +5419,45 @@ def identify_refine_targets(
     suspect_rule_ids: tuple[str, ...] = (),
     suspect_rule_reasons: dict[str, str] | None = None,
 ) -> list[dict[str, str]]:
-    """Turn verifier-attributed suspect rules into refine targets.
-
-    Necessity/fragmentation checks are advisory extraction diagnostics and
-    intentionally do not create refine targets or alter verdicts.
-    """
+    """Turn verifier-attributed suspect rules into policy-local targets."""
     suspect_rule_reasons = suspect_rule_reasons or {}
     targets: dict[str, str] = {}
     for rid in suspect_rule_ids:
         reason = suspect_rule_reasons.get(rid, "")
         targets[rid] = (
             "Suspect (SAT counterexample): shares a symbol with the "
-            "question conclusion but did not fire in the SAT witness "
-            "where the conclusion came out false"
+            "candidate conclusion but did not fire in a witness where the "
+            "conclusion was false"
             + (f" — {reason}." if reason else ".")
         )
-    return [{"rule_id": rid, "reason": reason} for rid, reason in targets.items()]
+    return [
+        {"target_type": "rule", "rule_id": rid, "reason": reason}
+        for rid, reason in targets.items()
+    ]
+
+
+def identify_unsupported_fragment_refine_targets(
+    fragment_texts: Any,
+) -> list[dict[str, str]]:
+    """Exact unsupported policy texts selected for a policy-only re-check."""
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for value in fragment_texts or ():
+        text_value = str(value or "").strip()
+        if not text_value or text_value in seen:
+            continue
+        seen.add(text_value)
+        out.append({
+            "target_type": "unsupported_fragment",
+            "text": text_value,
+            "reason": (
+                "No verifier-localized policy rule was available, but this retained "
+                "unsupported policy unit is strongly relevant to the unresolved "
+                "query intent. Re-check whether the CAR schema can represent it "
+                "faithfully; do not force it into a modality if it cannot."
+            ),
+        })
+    return out
 
 
 def write_refine_bundle(
@@ -5258,17 +5466,15 @@ def write_refine_bundle(
     existing_atoms_payload: Any,
     targets: list[dict[str, str]],
     proposal_id: str,
+    policy_text: str | None = None,
 ) -> dict[str, Any]:
-    """Write refine_car.prompt.txt + refine_car.json placeholder + an
-    isolated dev-*_refine_car.zip, mirroring the formalize_car pack, and
-    record it in manifest.json. Caller (maybe_write_refine_bundle) is
-    responsible for only calling this when `targets` is non-empty.
-    """
+    """Write an isolated policy-only refine_car pack."""
     bundle_dir = Path(bundle_dir)
     manifest = _load_manifest(bundle_dir)
     payload = {
         "translator_id": "arc_bench_t0",
         "proposal_id": proposal_id,
+        "policy_text": str(policy_text or ""),
         "existing_atoms": existing_atoms_payload,
         "refine_targets": targets,
     }
@@ -5281,11 +5487,13 @@ def write_refine_bundle(
         previous_prompt_sha256=(prev_phases.get("refine_car") or {}).get("prompt_sha256"),
     )
     manifest["phases"] = {**prev_phases, "refine_car": pack}
+    target_types = sorted({str(t.get("target_type") or "rule") for t in targets})
     manifest["query_guided_refinement"] = {
         "enabled": True,
-        "source": "verifier_suspect_rules",
+        "source": "+".join(target_types),
         "current_verdict_pre_refinement": True,
         "scores_after_apply_are_adaptive": True,
+        "policy_prompt_contains_question_or_scenario": False,
     }
     _save_manifest(bundle_dir, manifest)
     return pack
@@ -5297,21 +5505,20 @@ def maybe_write_refine_bundle(
     proposal_id: str,
     suspect_rule_ids: tuple[str, ...] = (),
     suspect_rule_reasons: dict[str, str] | None = None,
+    unsupported_fragment_texts: Any = (),
+    policy_text: str | None = None,
 ) -> dict[str, Any] | None:
-    """Entry point main() calls under --refine-bundle, after the normal
-    --consume-bundle-equivalent run has computed a verdict. Reads
-    formalize_car.json fresh off disk (the existing atoms, exactly as
-    submitted) rather than re-deriving it from the composed module, so the
-    LLM gets back precisely what it's meant to revise. Returns the written
-    pack's manifest entry, or None (and prints a message) when nothing was
-    flagged.
-    """
+    """Emit targeted policy refinement from solver rules or retained fragments."""
     targets = identify_refine_targets(
         suspect_rule_ids=suspect_rule_ids,
         suspect_rule_reasons=suspect_rule_reasons,
     )
     if not targets:
-        print("  Refine bundle: nothing to refine (no suspect rules).")
+        targets = identify_unsupported_fragment_refine_targets(
+            unsupported_fragment_texts
+        )
+    if not targets:
+        print("  Refine bundle: nothing to refine (no policy target).")
         return None
     bundle_dir = Path(bundle_dir)
     fc_path = bundle_dir / "formalize_car.json"
@@ -5321,18 +5528,24 @@ def maybe_write_refine_bundle(
         existing_atoms_payload=existing_atoms_payload,
         targets=targets,
         proposal_id=proposal_id,
+        policy_text=policy_text,
     )
-    print(f"  Refine bundle: {len(targets)} target rule(s) flagged")
-    for t in targets:
-        print(f"    - {t['rule_id']}: {t['reason']}")
+    print(f"  Refine bundle: {len(targets)} policy target(s) flagged")
+    for target in targets:
+        if target.get("target_type") == "unsupported_fragment":
+            text_value = str(target.get("text") or "")
+            print(f"    - unsupported fragment: {text_value[:180]}")
+        else:
+            print(f"    - {target.get('rule_id')}: {target.get('reason')}")
     print(f"  Refine zip:      {pack['zip']}")
-    print("  Fill:            refine_car.json (existing atoms + flagged rules in the prompt)")
+    print("  Fill:            refine_car.json (full corrected atom list)")
     return pack
 
 
 def collect_phase2_refinement_diagnostics(
     *,
     scenario_unsupported: bool = False,
+    scenario_unsupported_relevant: bool = False,
     scenario_has_ambiguity: bool = False,
     scenario_structural_reasons: list[str] | tuple[str, ...] = (),
     question_unsupported: bool = False,
@@ -5352,10 +5565,10 @@ def collect_phase2_refinement_diagnostics(
     already known to be problematic is revisited.
     """
     out: dict[str, list[dict[str, str]]] = {"scenario": [], "question": []}
-    if scenario_unsupported:
+    if scenario_unsupported and scenario_unsupported_relevant:
         out["scenario"].append({
             "source": "translation",
-            "reason": "scenario translation contains unsupported fragment(s)",
+            "reason": "scenario translation contains verifier-relevant unsupported fragment(s)",
         })
     if scenario_has_ambiguity:
         out["scenario"].append({
@@ -5501,6 +5714,57 @@ def _clear_pending_phase2_refinement(bundle_dir: Path) -> None:
     if "pending_phase2_refinement" in manifest:
         manifest.pop("pending_phase2_refinement", None)
         _save_manifest(Path(bundle_dir), manifest)
+
+
+def _store_pending_policy_refinement(bundle_dir: Path, fragment_texts: Any) -> None:
+    """Persist policy-only unsupported targets behind a higher-priority audit.
+
+    SAT-suspect refinement and UNSAT-core audit run first. If they keep the
+    current atoms unchanged, these retained policy source units are the next
+    refinement stage before scenario/question translation is revisited.
+    """
+    texts = list(dict.fromkeys(
+        str(value or "").strip() for value in (fragment_texts or ())
+        if str(value or "").strip()
+    ))
+    manifest = _load_manifest(Path(bundle_dir))
+    if texts:
+        manifest["pending_policy_refinement"] = {
+            "target_type": "unsupported_fragment",
+            "texts": texts,
+        }
+    else:
+        manifest.pop("pending_policy_refinement", None)
+    _save_manifest(Path(bundle_dir), manifest)
+
+
+def _load_pending_policy_refinement(bundle_dir: Path) -> list[str]:
+    manifest = _load_manifest(Path(bundle_dir))
+    raw = manifest.get("pending_policy_refinement") or {}
+    if not isinstance(raw, dict):
+        return []
+    texts = raw.get("texts") or []
+    if not isinstance(texts, list):
+        return []
+    return list(dict.fromkeys(
+        str(value or "").strip() for value in texts if str(value or "").strip()
+    ))
+
+
+def _clear_pending_policy_refinement(bundle_dir: Path) -> None:
+    manifest = _load_manifest(Path(bundle_dir))
+    if "pending_policy_refinement" in manifest:
+        manifest.pop("pending_policy_refinement", None)
+        _save_manifest(Path(bundle_dir), manifest)
+
+
+def _policy_text_from_formalize_pack(bundle_dir: Path) -> str:
+    """Recover only the original policy source from the isolated Phase-1 pack."""
+    try:
+        _system, payload = _split_phase_prompt_file(Path(bundle_dir), "formalize_car")
+    except Exception:
+        return ""
+    return str(payload.get("text") or "") if isinstance(payload, dict) else ""
 
 
 # ── Core check: re-validate the encoding of the rules behind a yes/no ──────
@@ -6221,6 +6485,7 @@ def apply_refine_bundle(
             changed_phases.append(phase)
             print(f"  Applied refine_{phase}.json -> {phase}.json (backup: {backup_path.name}).")
         _clear_pending_phase2_refinement(bundle_dir)
+        _clear_pending_policy_refinement(bundle_dir)
         print(
             "  Phase-2 refinement applied. Re-run --refine-bundle so the revised typed "
             "claim reaches the verifier and yields fresh solver evidence."
@@ -6271,6 +6536,7 @@ def apply_refine_bundle(
         # The fill is consumed: it is now formalize_car.json.
         _write_phase_placeholder(bundle_dir / f"{source_phase}.json", force=True)
         _clear_pending_phase2_refinement(bundle_dir)
+        _clear_pending_policy_refinement(bundle_dir)
         print("  Rules were refined — vocabulary may have changed.")
         print("  scenario.json and question.json have been reset; refill them from")
         print("  the newly-written scenario.prompt.txt / question.prompt.txt, then")
@@ -6282,6 +6548,26 @@ def apply_refine_bundle(
             bundle_dir, existing_atoms=existing_atoms, apply_changed=apply_changed,
         )
         if core_result.get("stage") == "core_confirmed":
+            pending_policy = _load_pending_policy_refinement(bundle_dir)
+            if pending_policy:
+                pack = maybe_write_refine_bundle(
+                    bundle_dir,
+                    proposal_id=proposal_id,
+                    unsupported_fragment_texts=pending_policy,
+                    policy_text=_policy_text_from_formalize_pack(bundle_dir),
+                )
+                _clear_pending_policy_refinement(bundle_dir)
+                if pack is not None:
+                    print(
+                        "  Core rules were kept unchanged; advancing to the pending "
+                        "query-relevant unsupported policy fragment(s) before Phase 2."
+                    )
+                    return {
+                        **core_result,
+                        "stage": "policy_unsupported",
+                        "source": CORE_CHECK_PHASE,
+                        "refine_car_pack": pack,
+                    }
             pending = _load_pending_phase2_refinement(bundle_dir)
             if pending:
                 packs: dict[str, Any] = {}
@@ -6313,6 +6599,25 @@ def apply_refine_bundle(
             "  Rules were NOT changed by refine_car.json (identical to "
             "formalize_car.json's atoms)."
         )
+        pending_policy = _load_pending_policy_refinement(bundle_dir)
+        if pending_policy:
+            pack = maybe_write_refine_bundle(
+                bundle_dir,
+                proposal_id=proposal_id,
+                unsupported_fragment_texts=pending_policy,
+                policy_text=_policy_text_from_formalize_pack(bundle_dir),
+            )
+            _clear_pending_policy_refinement(bundle_dir)
+            if pack is not None:
+                print(
+                    "  Stage 2 policy fallback: solver-targeted atoms were unchanged; "
+                    "advancing to pending query-relevant unsupported policy text."
+                )
+                return {
+                    "stage": "policy_unsupported",
+                    "source": "refine_car",
+                    "refine_car_pack": pack,
+                }
         pending = _load_pending_phase2_refinement(bundle_dir)
         if pending:
             phase_targets = pending
@@ -6375,10 +6680,8 @@ def build_heuristic_sufficiency_rules(module: Any) -> list[Any]:
     symbol (a plain sufficiency rule from unrelated "if" text, a
     "prohibits"/"exception" rule signalling alternative pathways, etc).
     Multiple necessity rules for the SAME symbol are common and expected
-    -- GOV.UK eligibility criteria routinely get split across several
-    "must:" sentences that Phase 1 composes as separate rules (e.g. a
-    donor-refund policy might have exactly two: "The donor must: have paid
-    ..." and "The donor must: have paid the same amount..."). Requiring exactly one governing rule
+    -- eligibility criteria routinely get split across several "must:"
+    sentences that Phase 1 composes as separate rules. Requiring exactly one governing rule
     would treat that ordinary split as a red flag and never fire on the
     single most common shape this feature exists for. What actually
     signals "there's more to the story" is a governing rule that ISN'T
@@ -7201,10 +7504,10 @@ _STOPWORDS = frozenset({
 # Words that flag a label as being about a SPECIFIC OTHER PERSON rather than
 # the implicit default subject (the claimant/applicant themself). "you"/
 # "your"/"his"/"her"/"their" are stripped as stopwords above, so two labels
-# that differ only in WHOSE fact they state -- e.g. "has reached state
-# pension age" (the claimant) vs "partner is under state pension age" (a
-# different person) -- can still hit a high token-Jaccard score on the
-# shared predicate ("state pension age") with nothing left to tell them
+# that differ only in WHOSE fact they state -- e.g. "has reached the
+# eligibility age" (the applicant) vs "partner is under the eligibility
+# age" (a different person) -- can still hit a high token-Jaccard score on
+# the shared age predicate with nothing left to tell them
 # apart. Exactly this kind of pair has scored 0.5 Jaccard, the
 # in-batch clustering threshold, and merged two different people's facts
 # into one symbol. _cluster() below refuses to merge two items whose
@@ -7357,7 +7660,7 @@ def _token_diff_distinguishes(a: frozenset, b: frozenset) -> bool:
 # negation in polarity"), with atom_to_expr() wrapping not_ref(sid)
 # purely from the per-atom polarity field downstream, independent of
 # whatever symbol_id ended up assigned. Sharing one symbol_id between
-# "has reached state pension age" (positive) and the same label
+# "has reached the eligibility age" (positive) and the same label
 # (negative) is therefore correct by design, not a collision -- adding a
 # polarity guard here would force the SAME predicate into two
 # symbol_ids, i.e. manufacture exactly the recall-damaging duplicate
@@ -8105,8 +8408,7 @@ def _raw_formalize_preprocess(
     # Deterministic vocabulary normalization: synonym labels → one symbol_id
     # Safety net: if every job was skipped (list_head/general), composition
     # would yield an empty PolicyUnitEnvelope and fail schema validation with
-    # zero LLM calls — a silent DEFERRED that hides recoverable content
-    # (e.g. "Within 10 days ... to set out:" truncated evidence). Re-run
+    # zero LLM calls — a silent DEFERRED that hides recoverable content. Re-run
     # the single longest clause as role=root so the atom formalizer still sees it.
     if jobs and len(skipped_ids) == len(jobs):
         fallback = max(jobs, key=lambda j: len((j.get("clause") or "").split()))
@@ -8802,7 +9104,7 @@ def _compute_force_abstain(
     Only explicit translation failures block the answer. Formula shapes and
     alternative-policy robustness diagnostics never change the logical result.
     """
-    _ = finding_already_conclusive, is_bool_true, primary_polarity_abstain, narrow_permission_abstain
+    _ = is_bool_true, primary_polarity_abstain, narrow_permission_abstain
     reasons: list[str] = []
     if formalization_uncertain:
         reasons.append("formalization diagnostics")
@@ -8813,7 +9115,14 @@ def _compute_force_abstain(
     # a proof of independence; this is an answer-layer coverage policy, not a
     # change to the solver's model-relative logical finding.
     _ = policy_unsupported
-    if scenario_unsupported:
+    # Unsupported scenario text means some source words were not mapped to a
+    # declared policy symbol. For a conclusive VALID/INVALID result, merely
+    # adding omitted scenario facts cannot reverse the classical entailment or
+    # refutation; at worst it can make the premises inconsistent. Therefore an
+    # unsupported scenario remainder is a refinement diagnostic, not a veto on
+    # an already-conclusive solver result. For an inconclusive result it remains
+    # visible as an abstention reason (the verdict would defer anyway).
+    if scenario_unsupported and not finding_already_conclusive:
         reasons.append("unsupported scenario fragment")
     if scenario_structural_issue:
         reasons.append("scenario structural validation issue")
@@ -10402,12 +10711,19 @@ def _confusion_matrix_code(verdict_str: str, ground_truth: str) -> str | None:
 
 
 def _evaluation_code(verdict_str: str, ground_truth: str) -> str:
-    """Stable short evaluation code written to traces and runs.jsonl."""
+    """Stable evaluation code written to traces and runs.jsonl.
+
+    Binary gold uses TP/FP/TN/FN. DEFERRED is always an abstention, including
+    on non-binary questions. A committed yes/no against non-binary gold is a
+    type-level mismatch rather than silently "unscored".
+    """
     cm = _confusion_matrix_code(verdict_str, ground_truth)
     if cm is not None:
         return cm
-    if ground_truth.strip().lower() in ("yes", "no") and verdict_str == "DEFERRED":
+    if verdict_str == "DEFERRED":
         return "ABSTAIN"
+    if ground_truth.strip():
+        return "MISMATCH"
     return "UNSCORED"
 
 
@@ -10512,7 +10828,10 @@ def _emit_deferred_and_exit(
             label, color = scored
             print(_c(label, color))
         else:
-            print(f"ground truth '{ground_truth}' — not a simple yes/no")
+            print(
+                f"non-binary gold; prediction='abstain' is compared as "
+                f"{_evaluation_code('DEFERRED', ground_truth)}"
+            )
         field("Score", _evaluation_code("DEFERRED", ground_truth))
     print(_c(SEPARATOR, "90"))
     # This abstain path used to exit before printing LLM timing/token
@@ -11676,6 +11995,20 @@ def main() -> None:
 
     field("  Claim",   claim.claim_id)
     field("Finding",  result.finding.value)
+    solver_statuses = dict(getattr(result.evidence, "solver_statuses", {}) or {})
+    if solver_statuses:
+        field(
+            "Solver checks",
+            "; ".join(f"{key}={value}" for key, value in solver_statuses.items()),
+        )
+        if result.finding == Finding.VALID:
+            field("Proof query", "Rules ∧ Scenario ∧ ¬Conclusion = UNSAT")
+        elif result.finding == Finding.INVALID:
+            field("Proof query", "Rules ∧ Scenario ∧ Conclusion = UNSAT")
+        elif result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED:
+            field("Proof query", "both Conclusion and ¬Conclusion are SAT")
+        elif result.finding == Finding.IMPOSSIBLE_PREMISES:
+            field("Proof query", "Rules ∧ Scenario = UNSAT")
 
     if result.evidence:
         ev = result.evidence
@@ -11826,6 +12159,20 @@ def main() -> None:
     if robustness_diagnostics:
         field("Extraction diagnostics (advisory)", json.dumps(robustness_diagnostics))
 
+    relevant_scenario_symbol_ids = verification_relevant_symbol_ids(
+        module, result, conclusion_expr
+    )
+    scenario_unsupported_relevant_matches = _unsupported_fragments_overlapping_symbol_ids(
+        getattr(premise_envelope, "unsupported_fragments", ()) or (),
+        relevant_scenario_symbol_ids,
+        name_map=name_map,
+    )
+    if scenario_unsupported_relevant_matches:
+        field(
+            "Verifier-relevant scenario leftovers",
+            str(len(scenario_unsupported_relevant_matches)),
+        )
+
     scenario_has_ambiguity = bool(getattr(premise_envelope, "ambiguities", ()))
     question_has_ambiguity = bool(getattr(question_envelope, "ambiguities", ()))
     has_ambiguity = scenario_has_ambiguity or question_has_ambiguity
@@ -11848,6 +12195,7 @@ def main() -> None:
     )
     phase2_refine_diagnostics = collect_phase2_refinement_diagnostics(
         scenario_unsupported=scenario_unsupported,
+        scenario_unsupported_relevant=bool(scenario_unsupported_relevant_matches),
         scenario_has_ambiguity=scenario_has_ambiguity,
         scenario_structural_reasons=scenario_structural_reasons,
         question_unsupported=question_unsupported,
@@ -11860,22 +12208,28 @@ def main() -> None:
     )
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
+        # Compute the policy-only fallback up front. It is lower priority than
+        # solver-localized supported rules, but if a higher-priority stage keeps
+        # the atoms unchanged we persist these source units as the next stage.
+        unsupported_policy_refine_matches: list[str] = []
+        if policy_unsupported_query_matches:
+            unsupported_policy_refine_matches = list(policy_unsupported_query_matches)
+        elif not question_matched:
+            unsupported_policy_refine_matches = unsupported_fragments_relevant_to_unmatched_question(
+                policy_unsupported_fragments, question_text
+            )
+
         refine_car_pack = maybe_write_refine_bundle(
             consume_bundle,
             proposal_id=proposal_id,
-            suspect_rule_ids=tuple(dict.fromkeys((
-                *(rid for rid in result.evidence.suspect_rule_ids
-                  if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)),
-                *(fragment_rule_ids if fragmentation_abstain else ()),
-            ))),
-            suspect_rule_reasons={
-                **({rid: "possible fragmented conjunction: if the source requires ALL "
-                         "of these conditions, encode them as ONE atom with a compound "
-                         "condition instead of separate atoms"
-                    for rid in fragment_rule_ids} if fragmentation_abstain else {}),
-                **dict(result.evidence.suspect_rule_reasons),
-            },
+            suspect_rule_ids=tuple(
+                rid for rid in result.evidence.suspect_rule_ids
+                if not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
+            ),
+            suspect_rule_reasons=dict(result.evidence.suspect_rule_reasons),
+            policy_text=evidence_text,
         )
+        solver_refine_car_pack = refine_car_pack
         core_check_pack: dict[str, Any] | None = None
         if not getattr(args, "no_core_check", False):
             # Never let the audit take the verdict down with it (e.g. a leak
@@ -11895,6 +12249,37 @@ def main() -> None:
                 )
             except Exception as core_exc:  # noqa: BLE001
                 warn(f"Core check skipped ({type(core_exc).__name__}: {core_exc})")
+
+        # Third policy-local stage: retained unsupported source that is strongly
+        # relevant to the unresolved query. A SAT-suspect refine_car or UNSAT
+        # core audit gets first look; when one exists, preserve this target in
+        # the manifest so --apply-refine advances here if that higher-priority
+        # review keeps the atoms unchanged. Otherwise emit it immediately.
+        if unsupported_policy_refine_matches:
+            if solver_refine_car_pack is not None or core_check_pack is not None:
+                _store_pending_policy_refinement(
+                    Path(consume_bundle), unsupported_policy_refine_matches
+                )
+                print(
+                    "  Pending policy fallback: query-relevant unsupported source "
+                    "is queued behind the solver-localized policy stage."
+                )
+            else:
+                refine_car_pack = maybe_write_refine_bundle(
+                    consume_bundle,
+                    proposal_id=proposal_id,
+                    unsupported_fragment_texts=unsupported_policy_refine_matches,
+                    policy_text=evidence_text,
+                )
+                _clear_pending_policy_refinement(Path(consume_bundle))
+                if refine_car_pack is not None:
+                    print(
+                        "  Refine policy fallback: retained unsupported policy text "
+                        "was selected before any phase-local translator refinement."
+                    )
+        else:
+            _clear_pending_policy_refinement(Path(consume_bundle))
+
         phase2_packs: dict[str, dict[str, Any]] = {}
         # Policy evidence has priority. Only when the verifier cannot localize
         # any policy rule do we directly revisit the translation phase(s) that
@@ -11955,19 +12340,20 @@ def main() -> None:
             label, color = scored
             print(_c(label, color))
         else:
-            print(f"ground truth '{ground_truth}' — not a simple yes/no")
+            prediction = {"PASS": "yes", "FAIL": "no", "DEFERRED": "abstain"}.get(
+                verdict_str, verdict_str.lower()
+            )
+            print(
+                f"non-binary gold; prediction={prediction!r} is compared as "
+                f"{_evaluation_code(verdict_str, ground_truth)}"
+            )
             if verdict_str in ("PASS", "FAIL"):
-                # Committed verdict against non-boolean gold: the yes/no
-                # table above has nothing to say about it either way, so
-                # without this it's silently unaudited. Best-effort only —
-                # never let a hint we can't compute block the real verdict
-                # that was already printed above.
                 try:
                     hint = _wh_value_plausibility_hint(ground_truth, outcome_candidates)
                 except Exception:  # pragma: no cover - triage hint, not load-bearing
                     hint = None
                 if hint:
-                    print(_c(f"  ⚠ committed verdict, unscored gold — {hint}", "33"))
+                    print(_c(f"  ⚠ committed boolean answer on value question — {hint}", "33"))
         field("Score", _evaluation_code(verdict_str, ground_truth))
 
     if _LLM_CALL_TIMINGS:

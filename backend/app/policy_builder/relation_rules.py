@@ -992,10 +992,10 @@ def compose_envelope_from_trees(
     # whose *label* merely happens to contain outcome-flavored words like
     # "eligible"/"entitled"). looks_like_outcome_symbol() is a pure text
     # heuristic on the symbol_id and cannot tell these apart -- e.g. a root
-    # topic sentence like "There are rules on which donations you can claim
-    # Gift Aid on" gets extracted as kind=condition (no relation attached),
-    # producing has_donation_eligible_for_gift_aid, which still matches the
-    # "_eligible" substring. Gating the unconditional TRUE->X fallback on
+    # topic sentence describing which records are eligible for an operation
+    # can be extracted as kind=condition (no relation attached), while its
+    # generated symbol still contains an outcome-flavored "_eligible" token.
+    # Gating the unconditional TRUE->X fallback on
     # this set instead (see emit_rule_for's "ref" branch) means only atoms
     # the LLM actually tagged as an action/permission/obligation can ever
     # become an unconditional rule.
@@ -1476,8 +1476,8 @@ def compose_envelope_from_trees(
                 ):
                     looks_conditional = True
                 # "every time" alone is too broad too -- it's ordinary
-                # per-occurrence phrasing ("you get 25p every time someone
-                # donates £1") far more often than it's a hedge ("every
+                # per-occurrence phrasing ("you receive one token every time
+                # a device passes inspection") far more often than it's a hedge ("every
                 # time you submit, if you meet the criteria..."). Frequency
                 # phrases such as "every time" can describe the governed event
                 # itself, so treating them as hedges can silently suppress

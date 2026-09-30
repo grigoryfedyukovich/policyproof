@@ -372,4 +372,4 @@ trace filenames without an intentional benchmark-spec revision.
 
 ### Confusion-matrix logging
 
-For plain yes/no gold answers, committed `PASS`/`FAIL` decisions are persisted with `TP`, `FP`, `TN`, or `FN` in `score_code` and `confusion_matrix`. `DEFERRED` is an abstention, not a negative prediction: it is stored as `score_code="ABSTAIN"` with `confusion_matrix=null`. Non-binary gold is `UNSCORED`. The same short code is printed in the item trace, and batch summaries keep abstentions outside the committed confusion matrix.
+For plain yes/no gold answers, committed `PASS`/`FAIL` decisions are persisted with `TP`, `FP`, `TN`, or `FN` in `score_code` and `confusion_matrix`. `DEFERRED` is an abstention, not a negative prediction: it is stored as `score_code="ABSTAIN"` with `confusion_matrix=null`. For non-binary gold, `DEFERRED` is also `ABSTAIN`; a committed Boolean yes/no is `MISMATCH`. The same short code is printed in the item trace, and batch summaries keep abstentions/non-binary comparisons outside the committed binary confusion matrix.

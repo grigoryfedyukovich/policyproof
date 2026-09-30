@@ -35,8 +35,9 @@ def test_abstain_and_nonbinary_are_not_confusion_matrix_entries() -> None:
     assert cm("DEFERRED", "no") is None
     assert ev("DEFERRED", "yes") == "ABSTAIN"
     assert ev("DEFERRED", "no") == "ABSTAIN"
-    assert ev("DEFERRED", "within 10 days") == "UNSCORED"
-    assert ev("PASS", "within 10 days") == "UNSCORED"
+    assert ev("DEFERRED", "within 10 days") == "ABSTAIN"
+    assert ev("PASS", "within 10 days") == "MISMATCH"
+    assert ev("FAIL", "within 10 days") == "MISMATCH"
 
 
 def test_run_manifest_persists_short_score_codes() -> None:

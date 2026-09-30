@@ -104,8 +104,8 @@ def _join_soft_linebreaks(para: str) -> str:
     # True once a colon has introduced a list/definition — sticky for the
     # rest of the paragraph: source-document eligibility bullets are
     # routinely sentence fragments with no trailing punctuation of their
-    # own ("were getting Housing Benefit", "had reached State Pension
-    # age") — exactly what the general soft-wrap heuristic below (no
+    # own (for example "is certified", "completed training") — exactly
+    # what the general soft-wrap heuristic below (no
     # trailing [.!?], next line starts lowercase) is designed to catch for
     # a genuinely wrapped single sentence. Applied to a bullet list
     # instead, it silently glues every item into one blob before
@@ -417,10 +417,8 @@ def build_list_colon(m: re.Match, surface: str, depth: int) -> Node:
         return Node("atomic", surface)   # let other patterns handle it
 
     # The tail is itself a complete "if ... " conditional sentence, not a
-    # flat list of independent items -- e.g. "How much you get depends on:
-    # if you have a spare room, Your Housing Benefit could be reduced if
-    # you live in council housing and have a spare bedroom." Splitting on
-    # "and" here (via the comma/and fallback below, or via analyse()'s own
+    # flat list of independent items. Splitting on "and" here (via the
+    # comma/and fallback below, or via analyse()'s own
     # top-level conjunction split once this bails) would sever the "and"
     # that belongs to the nested if-clause's own antecedent from its "if"
     # (This used to get caught upstream by a hardcoded
@@ -709,11 +707,10 @@ def build_when_reverse(m: re.Match, surface: str, depth: int) -> Node:
     ("P holds on the occasions that Q holds"), so they share one builder;
     only the recorded surface connector differs, for traceability. Without
     recognizing "every time" / "each time" / "whenever" here, a clause like
-    "You can claim back 25p every time an individual donates £1" fell
-    through to the atomic fallback as one unsplit clause, and the
-    formalizer had no antecedent to attach — producing an unconditional
-    "TRUE IMPLIES may_claim_back_25p" rule instead of the actual
-    conditional (a known false-positive pattern).
+    "An operator may collect one token every time a device passes inspection"
+    can fall through as one unsplit clause, leaving the formalizer without
+    an antecedent and producing an unconditional grant instead of the actual
+    conditional.
     """
     cons, ant = _clean(m.group(1)), _clean(m.group(2))
     raw = m.group(0).lower()
@@ -1012,8 +1009,7 @@ _PATTERNS: list[tuple[str, re.Pattern, Callable]] = [
 
 def analyse(text: str, depth: int = 0) -> Node:
     # A trailing bare colon with nothing after it is a list/definition head
-    # whose body never arrived -- e.g. an evidence span truncated right
-    # after "You can get the reduced rate on:". _clean() strips the colon
+    # whose body never arrived. _clean() strips the colon
     # below (so `text` looks like a plain declarative sentence by the time
     # any pattern or the final fallback sees it), so capture this *before*
     # cleaning. colon_list / must_list still get first shot at it above --
@@ -1207,16 +1203,12 @@ def trees_to_llm_jobs(trees: list[Node]) -> list[dict]:
                     role = inherited_role or _role_for_child(parent, child_index)
                 elif (node.meta or {}).get("pattern") == "dangling_colon_head":
                     # Top-level sentence ends with ":" but the list body was
-                    # never captured (common in ConditionalQA evidence spans
-                    # that truncate mid-list). Pure list intros ("To set out:",
-                    # "The court will send you:") must stay list_head so they
-                    # are not compiled as unconditional TRUE→action.
-                    # Substantive clauses that already state a complete fact
-                    # before the colon ("Within 10 days ... the court will
-                    # send you a case number and a date for a meeting to set
-                    # out:") must still reach the LLM as root -- skipping
-                    # them yields an empty policy unit and a silent
-                    # DEFERRED with zero LLM calls.
+                    # never captured. Pure list introductions must stay
+                    # list_head so they are not compiled as unconditional
+                    # TRUE→action. Substantive clauses that already state a
+                    # complete fact before the colon must still reach the LLM
+                    # as root; skipping them can yield an empty policy unit and
+                    # a silent DEFERRED with zero LLM calls.
                     role = inherited_role or (
                         "list_head"
                         if _is_pure_list_intro(node.surface)

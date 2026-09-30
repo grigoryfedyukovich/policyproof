@@ -32,9 +32,11 @@ consume/verify. Refine mode may add `refine_car`, `core_check`,
 
 1. SAT countermodel suspect rules → `refine_car`.
 2. UNSAT-core policy rules → `core_check`.
-3. If Phase 3 yields no policy-rule target, emit only the scenario/question
-   refinement pack(s) already justified by phase-local translation diagnostics.
-4. If a policy audit/refinement returns unchanged atoms, any stored phase-local
+3. If no formalized rule is localized, strongly query-relevant retained unsupported
+   policy source → `refine_car`.
+4. Only if no policy target exists, emit the scenario/question refinement pack(s)
+   already justified by phase-local translation diagnostics.
+5. If a policy audit/refinement returns unchanged atoms, any stored phase-local
    diagnostics are emitted next; unrelated phases are not automatically refined.
 
 | command | reads | writes |

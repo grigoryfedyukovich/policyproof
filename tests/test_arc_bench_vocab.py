@@ -600,14 +600,11 @@ def test_parse_atom_response_warns_on_invalid_relation_value(capsys) -> None:
 
 
 def test_atom_prompt_contains_relation_type_example() -> None:
-    """WRONG-TYPE example: "All men are mortal" must compose as sufficiency
-    (enables), not necessity -- confirmed live as sampling variance on an
-    otherwise-correct root atom.
-    """
+    """WRONG-TYPE example must demonstrate sufficiency, not necessity."""
     prompt = _arc_bench.build_atom_prompt()
-    assert "All men are mortal" in prompt
+    assert "All certified operators may enter" in prompt
     assert 'relation: "enables"' in prompt
-    assert "only men are mortal" in prompt  # names the fallacy explicitly
+    assert "All tagged parcels are tracked" in prompt
 
 
 def test_atom_prompt_contains_relation_role_example() -> None:

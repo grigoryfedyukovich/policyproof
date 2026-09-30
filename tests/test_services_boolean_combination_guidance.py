@@ -91,8 +91,14 @@ def test_car_prompt_requires_quantitative_and_response_time_coverage() -> None:
     assert 'none may disappear during normalization' in CAR_LIST_PROMPT
 
 
-def test_car_prompt_does_not_turn_epistemic_possibility_into_permission() -> None:
-    assert '"could perhaps qualify for X" is not automatically' in CAR_LIST_PROMPT
+def test_car_prompt_distinguishes_policy_eligibility_from_epistemic_speculation() -> None:
+    prompt = CAR_LIST_PROMPT
+    assert 'may be eligible for X' in prompt
+    assert 'may be able to X' in prompt
+    assert 'could get X' in prompt
+    assert 'do NOT mark it unsupported solely' in prompt
+    assert 'Pure speculation with no policy criterion' in prompt
+    assert 'NECESSARY condition' in prompt
 
 
 def test_car_prompt_warns_against_vacuous_implication_inside_or() -> None:
@@ -100,3 +106,31 @@ def test_car_prompt_warns_against_vacuous_implication_inside_or() -> None:
     assert "implication is true whenever A is false" in prompt
     assert "encode A AND B" in prompt
     assert "Inspect every implies nested under an OR" in prompt
+
+
+def test_car_prompt_forbids_hiding_conditions_inside_action_labels() -> None:
+    prompt = CAR_LIST_PROMPT
+    assert "Keep conditional syntax OUT of the action label" in prompt
+    assert 'never action="enter archive if escorted"' in prompt
+    assert "relation=necessary" in prompt
+    assert "Inspect every action label for hidden conditional syntax" in prompt
+
+
+def test_car_prompt_treats_passive_eligibility_must_as_condition() -> None:
+    prompt = CAR_LIST_PROMPT
+    assert "passive/status criteria inside an eligibility section" in prompt
+    assert "They are not unconditional must-actions" in prompt
+    assert "relation=necessary" in prompt
+
+
+def test_car_prompt_preserves_coordinate_location_alternatives() -> None:
+    prompt = CAR_LIST_PROMPT
+    collapsed = " ".join(prompt.split())
+    assert "Keep coordinate alternatives well formed" in prompt
+    assert "region A, region B or region C" in collapsed
+    assert 'bare "region C"' in collapsed
+
+
+def test_car_prompt_ignores_navigation_meta_prose() -> None:
+    prompt = CAR_LIST_PROMPT
+    assert "Do not turn navigation/meta prose into policy actions" in prompt

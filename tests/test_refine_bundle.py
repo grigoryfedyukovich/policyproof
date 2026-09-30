@@ -84,6 +84,7 @@ def test_identify_refine_targets_deduplicates_suspect_rule_ids(arc) -> None:
 
 def test_refine_car_prompt_names_the_contract(arc) -> None:
     prompt = arc.build_refine_car_prompt()
+    assert "policy_text" in prompt
     assert "existing_atoms" in prompt
     assert "refine_targets" in prompt
     assert "rule_id" in prompt
@@ -127,6 +128,7 @@ def test_write_refine_bundle_writes_prompt_json_and_zip(arc, tmp_path) -> None:
         existing_atoms_payload=existing,
         targets=[{"rule_id": "r1", "reason": "test reason"}],
         proposal_id="prop-1",
+        policy_text="A UK resident may vote in local elections.",
     )
     assert (bundle_dir / "refine_car.prompt.txt").exists()
     assert (bundle_dir / "refine_car.json").exists()
@@ -135,6 +137,7 @@ def test_write_refine_bundle_writes_prompt_json_and_zip(arc, tmp_path) -> None:
 
     prompt_text = (bundle_dir / "refine_car.prompt.txt").read_text(encoding="utf-8")
     assert "is a UK resident" in prompt_text  # existing atoms are carried through
+    assert "A UK resident may vote in local elections." in prompt_text
     assert "r1" in prompt_text
     assert "test reason" in prompt_text
 
@@ -569,3 +572,34 @@ def test_main_no_longer_exits_on_dev0_matched_false_before_phase3(arc) -> None:
     assert "Question encoding produced no usable conclusion" not in source
     assert "Verifier-first mode still runs Phase 3 on the typed candidate" in source
     assert "PHASE 3 — Verify" in source
+
+
+def test_unchanged_solver_target_advances_to_pending_unsupported_policy_before_phase2(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    _seed_refine_car_pack(
+        arc,
+        ctx,
+        targets=[{"target_type": "rule", "rule_id": "r-001", "reason": "solver suspect"}],
+    )
+    # Simulate a completed review that leaves the solver-targeted atom unchanged.
+    (ctx["bundle_dir"] / "refine_car.json").write_text(
+        json.dumps(ctx["atoms_payload"]), encoding="utf-8"
+    )
+    pending_text = "A resident may receive a synthetic rebate if an eligibility condition holds."
+    arc._store_pending_policy_refinement(ctx["bundle_dir"], [pending_text])
+    arc._store_pending_phase2_refinement(
+        ctx["bundle_dir"],
+        {"question": [{"source": "translation", "reason": "matched=false"}]},
+    )
+
+    result = _run_apply_refine(arc, ctx)
+    assert result["stage"] == "policy_unsupported"
+    assert (ctx["bundle_dir"] / "refine_car.prompt.txt").exists()
+    assert not (ctx["bundle_dir"] / "refine_question.prompt.txt").exists()
+    _system, payload = arc._split_phase_prompt_file(ctx["bundle_dir"], "refine_car")
+    assert payload["policy_text"] == "A UK resident may vote in local elections."
+    assert payload["refine_targets"][0]["target_type"] == "unsupported_fragment"
+    assert payload["refine_targets"][0]["text"] == pending_text
+    # Phase-2 diagnostics remain pending for the next step if the policy fallback
+    # is also kept unchanged.
+    assert "question" in arc._load_pending_phase2_refinement(ctx["bundle_dir"])

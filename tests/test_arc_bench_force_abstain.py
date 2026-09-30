@@ -85,10 +85,12 @@ class TestComputeForceAbstain(unittest.TestCase):
         self.assertEqual(reasons, [])
 
     def test_leftover_scenario_uf_does_not_veto_valid_invalid(self):
-        # Sep10: all 8 sound VALID/INVALID discarded because UF was nonempty.
-        force, reasons = self._call(scenario_unsupported=True, question_unsupported=True)
-        self.assertTrue(force)
-        self.assertTrue(reasons)
+        # Unmapped scenario leftovers are omissions, not asserted contradictions.
+        # A conclusive VALID/INVALID finding therefore remains usable unless a
+        # separate question/structural/audit gate blocks it.
+        force, reasons = self._call(scenario_unsupported=True)
+        self.assertFalse(force)
+        self.assertEqual(reasons, [])
 
 
     def test_ambiguity_does_not_veto_valid_invalid(self):
@@ -117,7 +119,8 @@ class TestComputeForceAbstain(unittest.TestCase):
 
 
     def test_phase1_errors_still_veto_conclusive_findings(self):
-        # Sep11 live: dev-71 VALID + ERROR diagnostics → abstain (soundness).
+        # Module-level formalization errors remain load-bearing even when the
+        # provisional solver finding is conclusive.
         force, reasons = self._call(formalization_uncertain=True)
         self.assertTrue(force)
         self.assertEqual(reasons, ["formalization diagnostics"])

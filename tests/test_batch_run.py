@@ -37,6 +37,7 @@ def test_classify_scored_pass() -> None:
     stdout = (
         "  PASS  verdict: yes  \u2014  item dev-26\n"
         "  Ground truth: yes   \u2192   TRUE POSITIVE \u2014 correct approval\n"
+        "  Score           : TP\n"
     )
     o = _batch_run.classify_result(
         "dev-26", returncode=0, stdout=stdout, stderr="", timed_out=False, wall_seconds=1.2,
@@ -46,18 +47,21 @@ def test_classify_scored_pass() -> None:
     assert o.verdict_word == "yes"
     assert o.ground_truth == "yes"
     assert o.scoring_label == "TRUE POSITIVE \u2014 correct approval"
+    assert o.evaluation_code == "TP"
 
 
 def test_classify_scored_fail() -> None:
     stdout = (
         "  FAIL  verdict: no  \u2014  item dev-5\n"
         "  Ground truth: no   \u2192   TRUE NEGATIVE \u2014 correct denial\n"
+        "  Score           : TN\n"
     )
     o = _batch_run.classify_result(
         "dev-5", returncode=0, stdout=stdout, stderr="", timed_out=False, wall_seconds=1.0,
     )
     assert o.bucket == "scored"
     assert o.verdict == "FAIL"
+    assert o.evaluation_code == "TN"
 
 
 def test_classify_scored_deferred_non_yes_no_ground_truth() -> None:
@@ -67,7 +71,8 @@ def test_classify_scored_deferred_non_yes_no_ground_truth() -> None:
     """
     stdout = (
         "  DEFERRED  verdict: abstain  \u2014  item dev-0\n"
-        "  Ground truth: within 10 days   \u2192   ground truth 'within 10 days' \u2014 not a simple yes/no\n"
+        "  Ground truth: within 10 days   \u2192   non-binary gold; prediction='abstain' is compared as ABSTAIN\n"
+        "  Score           : ABSTAIN\n"
     )
     o = _batch_run.classify_result(
         "dev-0", returncode=0, stdout=stdout, stderr="", timed_out=False, wall_seconds=0.8,
@@ -75,6 +80,7 @@ def test_classify_scored_deferred_non_yes_no_ground_truth() -> None:
     assert o.bucket == "scored"
     assert o.verdict == "DEFERRED"
     assert o.ground_truth == "within 10 days"
+    assert o.evaluation_code == "ABSTAIN"
 
 
 def test_classify_scored_deferred_no_ground_truth_line_at_all() -> None:

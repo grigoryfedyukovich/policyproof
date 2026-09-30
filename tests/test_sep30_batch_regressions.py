@@ -1,0 +1,137 @@
+"""Regression fixtures extracted from Sep-30 staged traces.
+
+Real corpus snippets live only in tests. Production prompts/scripts must stay
+benchmark-agnostic; these fixtures exercise generic matching/control-flow code.
+"""
+from __future__ import annotations
+
+import importlib.util
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[1]
+_BACKEND = _ROOT / "backend"
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+
+@pytest.fixture(scope="module")
+def arc():
+    spec = importlib.util.spec_from_file_location("arc_sep30", _ROOT / "bench" / "arc_bench.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+DEV0_QUESTION = "How long will it be before I hear back from the court?"
+DEV0_DURATION = (
+    "Within 10 days of receiving your application the court will send you a "
+    "case number and a date for a meeting."
+)
+DEV0_OTHER = "You might be able to get a special guardian allowance from the local council."
+
+DEV5_QUESTION = (
+    "Can my partner take leave from work due to my stillbirth even though he is "
+    "not the biological parent of the child?"
+)
+DEV5_POLICY = (
+    "You and your partner may be able to take time off work if your child dies "
+    "before they turn 18, or if you have a stillbirth after 24 weeks of pregnancy."
+)
+DEV5_OTHER = "You might be able to get Statutory Parental Bereavement Pay."
+
+DEV8_QUESTION = (
+    "Is there a way he can be compensated for the damages after this unfortunate episode?"
+)
+DEV8_POLICY = (
+    "If you’re severely disabled as a result of a vaccination against certain "
+    "diseases, you could get a one-off tax-free payment."
+)
+DEV8_OTHER = "You can also appeal to the Social Security and Child Support Tribunal."
+
+
+def test_unmatched_temporal_question_targets_only_duration_policy_fragment(arc) -> None:
+    got = arc.unsupported_fragments_relevant_to_unmatched_question(
+        [{"text": DEV0_DURATION}, {"text": DEV0_OTHER}], DEV0_QUESTION
+    )
+    assert got == [DEV0_DURATION]
+
+
+def test_unmatched_partner_leave_question_targets_policy_eligibility_fragment(arc) -> None:
+    got = arc.unsupported_fragments_relevant_to_unmatched_question(
+        [{"text": DEV5_POLICY}, {"text": DEV5_OTHER}], DEV5_QUESTION
+    )
+    assert got == [DEV5_POLICY]
+
+
+def test_unmatched_compensation_question_targets_payment_policy_fragment(arc) -> None:
+    got = arc.unsupported_fragments_relevant_to_unmatched_question(
+        [{"text": DEV8_POLICY}, {"text": DEV8_OTHER}], DEV8_QUESTION
+    )
+    assert got == [DEV8_POLICY]
+
+
+def test_irrelevant_scenario_leftover_does_not_veto_conclusive_solver_finding(arc) -> None:
+    force, reasons = arc._compute_force_abstain(
+        finding_already_conclusive=True,
+        formalization_uncertain=False,
+        scenario_unsupported=True,
+        question_unsupported=False,
+        sink_load_bearing=False,
+        audit_ok=True,
+        question_matched=True,
+        is_bool_true=False,
+        has_ambiguity=False,
+        primary_polarity_abstain=False,
+        narrow_permission_abstain=False,
+    )
+    assert force is False
+    assert reasons == []
+
+
+def test_scenario_refinement_requires_verifier_relevance(arc) -> None:
+    assert arc.collect_phase2_refinement_diagnostics(
+        scenario_unsupported=True,
+        scenario_unsupported_relevant=False,
+    ) == {}
+    got = arc.collect_phase2_refinement_diagnostics(
+        scenario_unsupported=True,
+        scenario_unsupported_relevant=True,
+    )
+    assert set(got) == {"scenario"}
+    assert "verifier-relevant" in got["scenario"][0]["reason"]
+
+
+def test_question_prompt_delegates_applicability_to_solver(arc) -> None:
+    prompt = arc.build_question_prompt()
+    assert "MATCH THE ACTION/OUTCOME FIRST" in prompt
+    assert "even though" in prompt
+    assert "solver" in prompt.lower()
+    assert "matched=false" in prompt
+
+
+def test_solver_status_is_reported_separately_from_verifier_finding() -> None:
+    source = (_ROOT / "bench" / "arc_bench.py").read_text(encoding="utf-8")
+    assert "Solver checks" in source
+    assert "Proof query" in source
+    assert "Rules ∧ Scenario ∧ ¬Conclusion = UNSAT" in source
+    assert "Rules ∧ Scenario ∧ Conclusion = UNSAT" in source
+
+
+def test_real_trace_snippets_do_not_leak_into_runtime_python() -> None:
+    """Corpus fixtures may live in tests, never in production Python source."""
+    runtime_roots = [_ROOT / "bench", _ROOT / "backend"]
+    runtime_files = [
+        p for root in runtime_roots for p in root.rglob("*.py")
+        if "tests" not in p.parts and "__pycache__" not in p.parts
+    ]
+    runtime = "\n".join(p.read_text(encoding="utf-8", errors="ignore") for p in runtime_files)
+    lowered = runtime.lower()
+    forbidden = [DEV0_QUESTION, DEV0_DURATION, DEV5_QUESTION, DEV5_POLICY, DEV8_QUESTION, DEV8_POLICY]
+    for phrase in forbidden:
+        assert phrase.lower() not in lowered, phrase
+    assert re.search(r"\bdev-\d+\b", runtime, re.I) is None

@@ -73,13 +73,13 @@ _VERDICT_RE = re.compile(
     r"^\s*(PASS_HEURISTIC|PASS|FAIL|DEFERRED)\s+verdict:\s+(\S.*?)\s+—\s+item\s+(\S+)\s*$",
     re.MULTILINE,
 )
-# Matches the scoring line directly under it, e.g.:
-#   "  Ground truth: yes   →   TRUE POSITIVE"
-#   "  Ground truth: within 10 days   →   ground truth 'within 10 days' — not a simple yes/no"
+# Matches the scoring line directly under it. Binary gold renders a
+# confusion-matrix label; non-binary gold renders a general comparison label.
 _GROUND_TRUTH_RE = re.compile(
     r"^\s*Ground truth:\s*(.*?)\s*→\s*(.*?)\s*$",
     re.MULTILINE,
 )
+_SCORE_RE = re.compile(r"^\s*Score\s*:\s*(\S+)\s*$", re.MULTILINE)
 
 
 @dataclass
@@ -96,7 +96,8 @@ class ItemOutcome:
     verdict: str | None = None  # PASS / FAIL / PASS_HEURISTIC / DEFERRED
     verdict_word: str | None = None  # "yes" / "no" / "abstain" / ...
     ground_truth: str | None = None
-    scoring_label: str | None = None  # "TRUE POSITIVE", "FALSE POSITIVE", ...
+    scoring_label: str | None = None  # human-readable comparison text
+    evaluation_code: str | None = None  # TP/FP/TN/FN/ABSTAIN/MISMATCH/UNSCORED
     # unscored fields (bucket == "unscored")
     reason: str | None = None  # "timeout" | "nonzero_exit" | "zero_output" | "no_verdict_found"
     returncode: int | None = None
@@ -177,14 +178,19 @@ def classify_result(
     verdict, verdict_word, _matched_item = verdict_match.groups()
     ground_truth = None
     scoring_label = None
+    evaluation_code = None
     gt_match = _GROUND_TRUTH_RE.search(stdout, verdict_match.end())
     if gt_match:
         ground_truth, scoring_label = gt_match.group(1), gt_match.group(2)
+    score_match = _SCORE_RE.search(stdout, verdict_match.end())
+    if score_match:
+        evaluation_code = score_match.group(1)
 
     return ItemOutcome(
         item_id=item_id, bucket="scored",
         verdict=verdict, verdict_word=verdict_word,
         ground_truth=ground_truth, scoring_label=scoring_label,
+        evaluation_code=evaluation_code,
         returncode=returncode,
         wall_seconds=wall_seconds, stdout_bytes=stdout_bytes, stderr_bytes=stderr_bytes,
     )
@@ -446,6 +452,13 @@ def _print_scoreboard(outcomes: list[ItemOutcome], out_dir: Path) -> None:
         print("\nScored breakdown:")
         for label, count in sorted(by_label.items(), key=lambda kv: -kv[1]):
             print(f"  {label}: {count}")
+        by_code: dict[str, int] = {}
+        for o in scored:
+            code = o.evaluation_code or "(missing)"
+            by_code[code] = by_code.get(code, 0) + 1
+        print("\nEvaluation codes:")
+        for code, count in sorted(by_code.items(), key=lambda kv: (-kv[1], kv[0])):
+            print(f"  {code}: {count}")
 
         # Confusion-matrix accounting uses committed binary decisions only.
         # DEFERRED is an abstention, never a TN, regardless of whether gold is "no".
