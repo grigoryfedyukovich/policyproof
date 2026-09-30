@@ -13,7 +13,8 @@ from app.llm.schemas import (
     ConditionExpression,
 )
 from app.llm.services import (
-    render_car_atom_list_json_schema, retain_quantitative_coverage_gaps,
+    apply_initial_car_safeguards, render_car_atom_list_json_schema,
+    retain_quantitative_coverage_gaps,
 )
 
 
@@ -106,3 +107,165 @@ def test_quantitative_coverage_gap_does_not_duplicate_represented_quantity() -> 
     )
     assert gaps == []
     assert len(augmented.atoms) == 1
+
+
+
+def test_car_safeguard_downgrades_condition_hidden_in_action_label() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "submit request if resident", "modality": "may"},
+            "relation": "enables",
+        }]
+    })
+    checked, diagnostics = apply_initial_car_safeguards(
+        atoms, "A resident may submit a request if the account is active."
+    )
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None
+    assert checked.atoms[0].action is None
+    assert "condition/restriction" in checked.atoms[0].unsupported.reason
+
+
+def test_car_safeguard_downgrades_descriptive_will_promoted_to_must() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "procedure",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "office send decision within 5 days", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    checked, diagnostics = apply_initial_car_safeguards(
+        atoms, "The office will send a decision within 5 days."
+    )
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None
+    assert checked.atoms[0].unsupported.text == "The office will send a decision within 5 days."
+    assert "hard must" in checked.atoms[0].unsupported.reason
+
+
+def test_car_safeguard_keeps_actual_obligation_even_if_sentence_mentions_will() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"label": "application accepted", "polarity": "positive"},
+            "action": {"label": "send notice", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    checked, diagnostics = apply_initial_car_safeguards(
+        atoms, "When the application is accepted, the office must send notice and will keep a copy."
+    )
+    assert diagnostics == []
+    assert checked.atoms[0].unsupported is None
+
+
+def test_car_safeguard_retains_omitted_restriction_verbatim() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "claim allowance", "modality": "may"},
+            "relation": "enables",
+        }]
+    })
+    source = "You may claim the allowance. You do not qualify if the asset was already owned privately."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    unsupported = [a.unsupported for a in checked.atoms if a.unsupported is not None]
+    assert any("already owned privately" in u.text for u in unsupported)
+    assert any(d["type"] == "retained_restriction" for d in diagnostics)
+
+
+def test_car_safeguard_does_not_duplicate_represented_exception() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "claim allowance", "modality": "may"},
+            "relation": "enables",
+            "exceptions": [{"label": "asset already owned privately", "polarity": "positive"}],
+        }]
+    })
+    source = "You may claim the allowance unless the asset was already owned privately."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics == []
+    assert len(checked.atoms) == 1
+    assert checked.atoms[0].unsupported is None
+
+
+def test_car_safeguard_mixed_sentence_downgrades_descriptive_conjunct_only() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "keep a copy", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    source = "The office must send notice and will keep a copy."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None
+    assert "descriptive" in checked.atoms[0].unsupported.reason
+
+
+def test_car_safeguard_mixed_sentence_keeps_hard_obligation_conjunct() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "send notice", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    source = "The office must send notice and will keep a copy."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics == []
+    assert checked.atoms[0].unsupported is None
+
+
+def test_car_safeguard_future_obligation_phrase_remains_must() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "submit annual return", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    source = "From next year, operators will be required to submit an annual return."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics == []
+    assert checked.atoms[0].unsupported is None
+
+
+def test_car_safeguard_usual_duration_promoted_to_must_is_rejected() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "procedure",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "review application in three weeks", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    source = "The review normally takes three weeks."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None
+
+
+def test_car_safeguard_advisory_should_promoted_to_must_is_rejected() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "procedure",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "receive reply in two days", "modality": "must"},
+            "relation": "enables",
+        }]
+    })
+    source = "You should receive a reply in two days."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None

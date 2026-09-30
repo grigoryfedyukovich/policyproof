@@ -242,7 +242,11 @@ _FORBIDDEN_GOLD_PAYLOAD_KEYS = frozenset({
 # what this scan exists to catch) and the unconditional withheld-KEY check
 # above (_withheld_key_path / _FORBIDDEN_GOLD_PAYLOAD_KEYS), which this
 # does not touch at all.
-_DOCUMENT_DERIVED_PAYLOAD_KEYS = frozenset({"outcome_candidate_rules", "policy_vocabulary"})
+_DOCUMENT_DERIVED_PAYLOAD_KEYS = frozenset({
+    "outcome_candidate_rules",
+    "outcome_modal_families",
+    "policy_vocabulary",
+})
 
 
 def _blob_for_leak_scan(payload: Any) -> Any:
@@ -2232,7 +2236,8 @@ def advance_frontier_bundle(
     """Wave 2: compose filled formalize_car.json, then emit isolated Phase 2 packs."""
     from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
     from app.llm.services import (  # noqa: PLC0415
-        policy_vocabulary, retain_quantitative_coverage_gaps,
+        apply_initial_car_safeguards, policy_vocabulary,
+        retain_quantitative_coverage_gaps,
     )
 
     _require_car_monolithic(formalize_mode, "--advance-bundle")
@@ -2261,15 +2266,25 @@ def advance_frontier_bundle(
     raw = _read_json_maybe_fenced(fc_path)
     atom_list = _parse_formalize_car_payload(raw)
     source_span = norm_doc.span_map().get(span_id)
+    source_text = getattr(source_span, "text", "")
     atom_list, quantitative_gaps = retain_quantitative_coverage_gaps(
-        atom_list, getattr(source_span, "text", "")
+        atom_list, source_text
+    )
+    atom_list, safeguard_diagnostics = apply_initial_car_safeguards(
+        atom_list, source_text
     )
     _report_unsupported_atom_rate(atom_list)
     _CAR_EXTRACTION_STATS["car_quantitative_gap_count"] = len(quantitative_gaps)
+    _CAR_EXTRACTION_STATS["car_safeguard_gap_count"] = len(safeguard_diagnostics)
     if quantitative_gaps:
         warn(
             f"Retained {len(quantitative_gaps)} omitted quantitative source unit(s) "
             "as unsupported diagnostics before composition."
+        )
+    if safeguard_diagnostics:
+        warn(
+            f"CAR safeguards retained/downgraded {len(safeguard_diagnostics)} source "
+            "unit(s) as unsupported diagnostics before composition."
         )
     stored_pid = str(manifest.get("proposal_id") or proposal_id)
     envelope, module = _compose_module_from_atoms(
@@ -6687,7 +6702,8 @@ def _raw_formalize_car_monolithic(
     """
     from app.llm.schemas import AtomEnvelope, AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415
     from app.llm.services import (  # noqa: PLC0415
-        CAR_LIST_PROMPT, atom_to_answer_dict, retain_quantitative_coverage_gaps,
+        CAR_LIST_PROMPT, apply_initial_car_safeguards, atom_to_answer_dict,
+        retain_quantitative_coverage_gaps,
     )
     from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
@@ -6793,13 +6809,22 @@ def _raw_formalize_car_monolithic(
     atom_list, quantitative_gaps = retain_quantitative_coverage_gaps(
         atom_list, evidence_text
     )
+    atom_list, safeguard_diagnostics = apply_initial_car_safeguards(
+        atom_list, evidence_text
+    )
     print(f"    → {len(atom_list.atoms)} atom(s) extracted/retained in one call")
     _report_unsupported_atom_rate(atom_list)
     _CAR_EXTRACTION_STATS["car_quantitative_gap_count"] = len(quantitative_gaps)
+    _CAR_EXTRACTION_STATS["car_safeguard_gap_count"] = len(safeguard_diagnostics)
     if quantitative_gaps:
         warn(
             f"CAR extraction omitted {len(quantitative_gaps)} quantitative source "
             "unit(s); retaining them as unsupported diagnostics."
+        )
+    if safeguard_diagnostics:
+        warn(
+            f"CAR safeguards retained/downgraded {len(safeguard_diagnostics)} source "
+            "unit(s) as unsupported diagnostics."
         )
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
     composed = compose_envelope_from_atoms(

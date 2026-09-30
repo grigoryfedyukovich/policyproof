@@ -120,3 +120,13 @@ def test_car_prompt_treats_eligibility_must_as_condition() -> None:
 def test_car_prompt_ignores_navigation_meta_prose() -> None:
     prompt = CAR_LIST_PROMPT
     assert 'Ignore navigation and clearly non-policy boilerplate' in prompt
+
+
+
+def test_car_prompt_has_progressive_scope_force_and_coverage_safeguards() -> None:
+    prompt = CAR_LIST_PROMPT
+    assert "EVERY applicability condition" in prompt
+    assert 'descriptive "will ..."' in prompt
+    assert "Never upgrade descriptive force" in prompt
+    assert "Restrictions and exceptions are coverage-bearing" in prompt
+    assert "retained verbatim as unsupported" in prompt

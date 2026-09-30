@@ -809,8 +809,12 @@ Keep the first pass simple and source-faithful:
 - relation=enables means the condition is sufficient for the outcome.
   relation=necessary means the condition is required for the outcome.
 - Put conditions in condition/guard/exceptions, never inside the action label.
+  Put EVERY applicability condition there. Treat if, when, unless, provided that, except, and only-if
+  wording as scope that must be represented outside the action. If you cannot
+  determine that scope faithfully, retain the complete source unit as unsupported
+  instead of emitting an unconditional or partly conditional action.
   Do not make a rule unconditional when its condition is stated in a heading,
-  list introduction, if/when/unless clause, or an only-if restriction.
+  list introduction, conditional clause, restriction, or exception.
 - Preserve Boolean AND/OR/not structure when it matters. Do not split AND+enables
   or OR+necessary into independent rules.
 - Eligibility language is policy content, not automatically speculation. In a
@@ -821,7 +825,19 @@ Keep the first pass simple and source-faithful:
   a duty to make C true.
 - Resolve list scope from the source: alternatives stay OR; cumulative
   requirements stay AND. Do not turn a list item into an unconditional rule.
+  Restrictions and exceptions are coverage-bearing policy content. Every source
+  restriction/exception must either appear in condition/guard/exceptions (or in
+  a faithful supported rule) or be retained verbatim as unsupported. Never omit
+  one merely because the surrounding positive rule was encoded successfully.
 - Do not invent normative force for descriptive predictions or explanations.
+  In particular, descriptive "will ...", "usually ...", "normally ...",
+  "should take ...", expected-time, processing-time, and outcome-prediction
+  statements are NOT `must` rules unless the SAME governed clause states an actual
+  obligation. A `must`/`required` cue in another conjunct or nearby sentence does
+  not license upgrading a separate `will`/`should`/usual-event clause. Preserve
+  such policy-relevant statements as unsupported when CAR
+  has no faithful factual representation. Never upgrade descriptive force to
+  `must` merely to keep the statement in the logical theory.
   If a policy-relevant statement cannot be represented faithfully by this CAR
   schema, retain its exact source text as unsupported with a specific reason.
 - Amounts, dates, deadlines, durations, waiting periods, and response times are
@@ -832,9 +848,11 @@ Keep the first pass simple and source-faithful:
 - Reuse the same concise label for the same fact/action. Keep different actors,
   objects, thresholds, durations, and outcomes distinct.
 
-Before returning, do one short check: no missing governing condition, no hidden
-condition inside an action label, no reversed enables/necessary relation, no
-invented modality, and no silently omitted policy-relevant source unit.
+Before returning, do one short check: no missing governing condition; no hidden
+if/when/unless/only-if restriction inside an action label; no descriptive will/
+usually/should prediction converted into `must`; no reversed enables/necessary
+relation; no invented modality; and no silently omitted restriction, exception,
+or other policy-relevant source unit.
 Return JSON only, with no commentary or markdown.
 """ + _STRUCTURED_CAR_CONTRACT
 
@@ -859,6 +877,20 @@ WRONG: condition=TRUE, action={"label":"enter archive if escorted","modality":"m
 Move the qualifier into condition/guard/exceptions and keep the action label to the
 governed act. Treat only-if requirements as necessary conditions and unless clauses
 as exceptions when source-faithful. Do not hide logical structure in action text.
+
+MISTAKE 2B — descriptive statement upgraded to an obligation:
+A source prediction such as "the office will respond later", a usual processing
+time, or advisory "should" wording is not a `must` action merely because it
+is policy-relevant. Require the obligation cue in the SAME governed clause; a
+`must` elsewhere in the sentence does not authorize a descriptive conjunct. If
+the source does not state a genuine obligation and CAR has
+no faithful factual representation, retain the exact source unit as unsupported.
+
+MISTAKE 2C — restriction/exception silently dropped:
+Re-scan original_text for unless/except/only-if/not-eligible/does-not-qualify and
+similar limiting language. Preserve each limitation in condition/guard/exceptions
+or a faithful rule. If that cannot be done safely, retain the exact source unit as
+unsupported; never keep only the broader positive rule.
 
 MISTAKE 3 — null or missing constrained fields:
 condition.polarity accepts positive or negative, never null. Only restore
@@ -979,6 +1011,227 @@ def retain_quantitative_coverage_gaps(
     if not added:
         return atom_list, []
     return atom_list.model_copy(update={"atoms": [*atom_list.atoms, *added]}), gaps
+
+
+_CAR_SCOPE_MARKER_RE = re.compile(
+    r"\b(?:if|when|unless|provided\s+that|only\s+if|except(?:\s+if|\s+when)?|subject\s+to)\b",
+    re.IGNORECASE,
+)
+_CAR_RESTRICTION_MARKER_RE = re.compile(
+    r"\b(?:unless|except(?:\s+if|\s+when)?|only\s+if|only\s+when|only\s+where|"
+    r"not\s+eligible|ineligible|do(?:es)?\s+not\s+qualify|doesn['’]t\s+qualify|"
+    r"cannot\s+qualify|can(?:not|['’]t)|do(?:es)?\s+not|don['’]t|doesn['’]t|"
+    r"does\s+not\s+apply|do\s+not\s+apply|subject\s+to|provided\s+that)\b",
+    re.IGNORECASE,
+)
+_CAR_DESCRIPTIVE_FORCE_RE = re.compile(
+    r"\b(?:will|usually|normally|typically|should|"
+    r"(?:is|are|was|were)\s+expected\s+to|expected\s+to|"
+    r"(?:it\s+)?takes?\b)" ,
+    re.IGNORECASE,
+)
+_CAR_HARD_OBLIGATION_RE = re.compile(
+    r"\b(?:must|shall|(?:is|are|was|were|be)\s+required\s+to|required\s+to|"
+    r"need(?:s)?\s+to|have\s+to|has\s+to|(?:is|are|was|were)\s+obliged\s+to|"
+    r"will\s+(?:be\s+)?required\s+to|will\s+have\s+to|will\s+need\s+to)\b",
+    re.IGNORECASE,
+)
+_CAR_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_CAR_COVERAGE_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "for", "from",
+    "had", "has", "have", "he", "her", "hers", "him", "his", "i", "if", "in", "is",
+    "it", "its", "may", "must", "not", "of", "on", "or", "our", "she", "should", "that",
+    "the", "their", "them", "they", "this", "to", "was", "we", "were", "will", "with",
+    "you", "your", "when", "unless", "only", "except", "usually", "normally",
+}
+
+
+def _car_source_units(source_text: str) -> list[str]:
+    """Split source text into conservative sentence/list units for coverage checks."""
+    return [
+        unit.strip(" \t•*-\r")
+        for unit in re.split(r"(?<=[.!?])\s+|\n+", source_text or "")
+        if unit.strip(" \t•*-\r")
+    ]
+
+
+def _car_content_tokens(text: str) -> set[str]:
+    return {
+        tok for tok in _CAR_TOKEN_RE.findall((text or "").lower())
+        if len(tok) > 2 and tok not in _CAR_COVERAGE_STOPWORDS
+    }
+
+
+def _car_atom_search_text(atom: AtomEnvelope) -> str:
+    return json.dumps(atom.model_dump(mode="json", exclude_none=True), ensure_ascii=False)
+
+
+def _car_nearest_force_kind(atom: AtomEnvelope, source_unit: str) -> str:
+    """Return the force cue nearest the atom's governed action: hard/descriptive/none.
+
+    Force is deliberately resolved locally. A hard obligation elsewhere in the same
+    sentence must not license converting a different ``will``/``should``/usual-event
+    conjunct into ``must``. When a phrase itself is a future obligation (for example
+    ``will be required to``), hard force wins a distance tie.
+    """
+    if atom.action is None or not source_unit:
+        return "none"
+
+    action_tokens = _car_content_tokens(atom.action.label or "")
+    token_positions: list[int] = []
+    lowered = source_unit.lower()
+    for token in action_tokens:
+        for match in re.finditer(r"(?<![a-z0-9])" + re.escape(token) + r"(?![a-z0-9])", lowered):
+            token_positions.append((match.start() + match.end()) // 2)
+
+    # If lexical alignment is too weak, the caller's source-score threshold remains
+    # the outer safety check; use the whole unit only to classify force.
+    if not token_positions:
+        token_positions = [len(source_unit) // 2]
+
+    def nearest(rx: re.Pattern[str]) -> float:
+        distances: list[float] = []
+        for match in rx.finditer(source_unit):
+            midpoint = (match.start() + match.end()) / 2
+            distances.append(min(abs(midpoint - pos) for pos in token_positions))
+        return min(distances) if distances else float("inf")
+
+    hard_distance = nearest(_CAR_HARD_OBLIGATION_RE)
+    descriptive_distance = nearest(_CAR_DESCRIPTIVE_FORCE_RE)
+    if hard_distance == descriptive_distance == float("inf"):
+        return "none"
+    if hard_distance <= descriptive_distance:
+        return "hard"
+    return "descriptive"
+
+
+def _best_source_unit_for_atom(atom: AtomEnvelope, source_text: str) -> tuple[str, float]:
+    """Best lexical source unit for a supported atom; used only for conservative checks.
+
+    Governed-action overlap gets most of the weight. This matters for force checks:
+    metadata such as ``condition=TRUE`` and ``relation=enables`` must not dilute a
+    concise action so much that its source sentence falls below the safety threshold.
+    Whole-atom overlap breaks ties when the same short action appears in several units.
+    """
+    atom_tokens = _car_content_tokens(_car_atom_search_text(atom))
+    action_tokens = _car_content_tokens(atom.action.label if atom.action is not None else "")
+    if not atom_tokens and not action_tokens:
+        return "", 0.0
+    best_unit = ""
+    best_score = 0.0
+    for unit in _car_source_units(source_text):
+        unit_tokens = _car_content_tokens(unit)
+        if not unit_tokens:
+            continue
+        overall_overlap = len(atom_tokens & unit_tokens)
+        action_overlap = len(action_tokens & unit_tokens)
+        if not overall_overlap and not action_overlap:
+            continue
+        overall_score = overall_overlap / max(1, min(len(atom_tokens), len(unit_tokens)))
+        if action_tokens:
+            action_score = action_overlap / len(action_tokens)
+            score = 0.7 * action_score + 0.3 * overall_score
+        else:
+            score = overall_score
+        if score > best_score:
+            best_unit, best_score = unit, score
+    return best_unit, best_score
+
+
+def _car_unit_represented(unit: str, atom_list: AtomListEnvelope) -> bool:
+    """Whether a restriction-bearing source unit is visibly preserved somewhere in CAR."""
+    unit_tokens = _car_content_tokens(unit)
+    if not unit_tokens:
+        return True
+    for atom in atom_list.atoms:
+        if atom.unsupported is not None and atom.unsupported.text.strip() == unit.strip():
+            return True
+        atom_tokens = _car_content_tokens(_car_atom_search_text(atom))
+        if not atom_tokens:
+            continue
+        overlap = len(unit_tokens & atom_tokens)
+        # Two content words plus majority coverage is deliberately conservative:
+        # a rule can paraphrase connective words but should preserve the limiting facts.
+        if overlap >= 2 and overlap / len(unit_tokens) >= 0.55:
+            return True
+    return False
+
+
+def apply_initial_car_safeguards(
+    atom_list: AtomListEnvelope, source_text: str,
+) -> tuple[AtomListEnvelope, list[dict[str, str]]]:
+    """Conservative semantic backstop for the lightweight initial CAR pass.
+
+    This checker never manufactures a repaired logical rule. It only downgrades a
+    clearly risky supported atom to exact-source unsupported text, or retains an
+    omitted restriction/exception as unsupported. That keeps the first pass cheap
+    while preventing three high-impact failure classes from silently entering SMT:
+    hidden conditions in action labels, descriptive predictions promoted to `must`,
+    and dropped restrictions/exceptions.
+    """
+    diagnostics: list[dict[str, str]] = []
+    checked_atoms: list[AtomEnvelope] = []
+
+    for atom in atom_list.atoms:
+        if atom.unsupported is not None or atom.action is None:
+            checked_atoms.append(atom)
+            continue
+
+        action_label = atom.action.label or ""
+        source_unit, source_score = _best_source_unit_for_atom(atom, source_text)
+
+        reason = ""
+        if _CAR_SCOPE_MARKER_RE.search(action_label):
+            reason = (
+                "CAR safeguard: applicability condition/restriction remains inside the action "
+                "label instead of condition/guard/exceptions"
+            )
+        elif (
+            atom.action.modality == "must"
+            and source_score >= 0.45
+            and _car_nearest_force_kind(atom, source_unit) == "descriptive"
+        ):
+            reason = (
+                "CAR safeguard: descriptive prediction/usual/advisory wording local to the "
+                "governed action was promoted to a hard must obligation"
+            )
+
+        if reason:
+            exact = source_unit if source_unit and source_score >= 0.35 else action_label
+            checked_atoms.append(AtomEnvelope.model_validate({
+                "kind": atom.kind,
+                "unsupported": {"text": exact[:2000], "reason": reason[:500]},
+            }))
+            diagnostics.append({"type": "downgraded_atom", "text": exact, "reason": reason})
+        else:
+            checked_atoms.append(atom)
+
+    checked = atom_list.model_copy(update={"atoms": checked_atoms})
+    added: list[AtomEnvelope] = []
+    seen = {
+        atom.unsupported.text.strip()
+        for atom in checked.atoms
+        if atom.unsupported is not None
+    }
+    for unit in _car_source_units(source_text):
+        if not _CAR_RESTRICTION_MARKER_RE.search(unit):
+            continue
+        if unit.strip() in seen or _car_unit_represented(unit, checked):
+            continue
+        reason = (
+            "CAR safeguard: source restriction/exception is not represented by the extracted "
+            "CAR atoms; retained verbatim for later targeted refinement"
+        )
+        added.append(AtomEnvelope.model_validate({
+            "kind": "mixed",
+            "unsupported": {"text": unit[:2000], "reason": reason[:500]},
+        }))
+        diagnostics.append({"type": "retained_restriction", "text": unit, "reason": reason})
+        seen.add(unit.strip())
+
+    if added:
+        checked = checked.model_copy(update={"atoms": [*checked.atoms, *added]})
+    return checked, diagnostics
 
 
 class PolicyUnitFormalizationService:
@@ -1252,6 +1505,7 @@ class PolicyUnitFormalizationService:
         rule_n = 0
         call_count = 0
         quantitative_gap_count = 0
+        safeguard_gap_count = 0
 
         for span_id in span_ids:
             span = span_map[span_id]
@@ -1270,7 +1524,11 @@ class PolicyUnitFormalizationService:
             parsed_atoms, quantitative_gaps = retain_quantitative_coverage_gaps(
                 result.parsed, span.text
             )
+            parsed_atoms, safeguard_diagnostics = apply_initial_car_safeguards(
+                parsed_atoms, span.text
+            )
             quantitative_gap_count += len(quantitative_gaps)
+            safeguard_gap_count += len(safeguard_diagnostics)
             atoms = [atom_to_answer_dict(atom) for atom in parsed_atoms.atoms]
             for atom in atoms:
                 if atom.get("condition") and atom["condition"].get("label") and atom["condition"]["label"] not in known_condition_labels:
@@ -1315,6 +1573,7 @@ class PolicyUnitFormalizationService:
                 "atom_calls": call_count,
                 "spans": len(span_ids),
                 "quantitative_gap_count": quantitative_gap_count,
+                "car_safeguard_gap_count": safeguard_gap_count,
             },
         )
 

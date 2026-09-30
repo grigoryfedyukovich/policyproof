@@ -316,6 +316,36 @@ def test_wh_value_gold_in_policy_vocabulary_is_allowed(arc) -> None:
     )
 
 
+def test_wh_value_gold_in_outcome_modal_families_is_allowed(arc) -> None:
+    """Regression for dev-271: modal-family action_name is source-derived.
+
+    The Phase-1 policy says payslips must show "pay after deductions". The
+    progressive question payload carries that wording in outcome_modal_families
+    so the question model can choose the same action's modal sibling. This is
+    honest document-derived content, not held-out-answer leakage.
+    """
+    arc.assert_no_benchmark_leak(
+        {
+            "question": "Is there anything else that I need to include?",
+            "outcome_modal_families": [
+                {
+                    "action_stem": "payslips_show_pay_after_deductions_net_wages",
+                    "action_name": "Payslips show pay after deductions (‘net’ wages)",
+                    "source_symbols": [
+                        "must_payslips_show_pay_after_deductions_net_wages"
+                    ],
+                    "query_symbols": {
+                        "obligation":
+                            "must_payslips_show_pay_after_deductions_net_wages"
+                    },
+                }
+            ],
+        },
+        trace_label="question",
+        leak_strings=["pay after deductions"],
+    )
+
+
 def test_gold_string_pasted_directly_into_question_is_still_rejected(arc) -> None:
     """The outcome_candidate_rules/policy_vocabulary exemption must NOT
     weaken protection for a genuine leak sitting anywhere ELSE in the same
