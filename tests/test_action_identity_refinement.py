@@ -170,7 +170,7 @@ def test_write_action_identity_pack_is_isolated_and_placeholder(arc, tmp_path: P
     prompt = bundle / "refine_action_identity.prompt.txt"
     answer = bundle / "refine_action_identity.json"
     assert prompt.exists() and answer.exists()
-    assert "same_action|distinct_action|uncertain" in prompt.read_text(encoding="utf-8")
+    assert "equivalent_proposition|same_action_family|same_action_constrained|distinct_action|uncertain" in prompt.read_text(encoding="utf-8")
     assert not arc._phase_filled(answer)
     assert Path(pack["zip"]).exists()
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
@@ -218,13 +218,14 @@ def test_validate_action_identity_review_requires_exact_current_pairs(arc):
         {"query_symbol": "may_take", "neighbor_symbol": "must_not_take"},
     ]
     payload = {
-        "schema_version": "0.1",
+        "schema_version": "0.2",
         "decisions": [
             {
                 "query_symbol": "may_take",
                 "neighbor_symbol": "may_get",
-                "relation": "same_action",
+                "relation": "equivalent_proposition",
                 "canonical": {"actor": "you", "predicate": "take", "object": "time off"},
+                "constraint_summary": "",
                 "reason": "paraphrase",
             },
             {
@@ -232,12 +233,13 @@ def test_validate_action_identity_review_requires_exact_current_pairs(arc):
                 "neighbor_symbol": "must_not_take",
                 "relation": "uncertain",
                 "canonical": {"actor": "", "predicate": "", "object": ""},
+                "constraint_summary": "",
                 "reason": "insufficient source",
             },
         ],
     }
     out = arc._validate_action_identity_review(payload, candidates)
-    assert [x["relation"] for x in out] == ["same_action", "uncertain"]
+    assert [x["relation"] for x in out] == ["equivalent_proposition", "uncertain"]
 
     payload["decisions"] = payload["decisions"][:1]
     with pytest.raises(arc.BenchConfigError, match="incomplete"):
@@ -251,9 +253,10 @@ def test_action_identity_preview_rewrites_same_modality_alias_to_query_symbol(ar
     decisions = [{
         "query_symbol": q.symbol_id,
         "neighbor_symbol": n.symbol_id,
-        "relation": "same_action",
+        "relation": "equivalent_proposition",
         "canonical": {"actor": "you", "predicate": "take", "object": "time off"},
-        "reason": "same action",
+        "constraint_summary": "",
+        "reason": "same proposition",
     }]
     preview = arc.build_action_identity_preview(
         module,
@@ -282,9 +285,10 @@ def test_action_identity_preview_links_cross_modality_without_collapsing_symbols
     decisions = [{
         "query_symbol": q.symbol_id,
         "neighbor_symbol": n.symbol_id,
-        "relation": "same_action",
+        "relation": "same_action_family",
         "canonical": {"actor": "you", "predicate": "complain", "object": ""},
-        "reason": "restriction on same complaint action",
+        "constraint_summary": "",
+        "reason": "same action, different modality only",
     }]
     preview = arc.build_action_identity_preview(
         module,
@@ -299,3 +303,54 @@ def test_action_identity_preview_links_cross_modality_without_collapsing_symbols
     # Different modalities remain distinct propositions; coherence axioms are
     # added later by the verifier preview.
     assert preview["module"].rules[0].assertion.consequent == Expr.ref(n.symbol_id)
+
+
+def test_action_identity_preview_does_not_merge_constrained_same_action(arc):
+    q = _real_decl("may_take_time_off", "may you take time off", "take_time_off", "may")
+    n = _real_decl(
+        "must_not_take_time_off_after_birth",
+        "must not you take time off after the birth",
+        "take_time_off_after_birth",
+        "must_not",
+    )
+    module = _real_module([q, n], [_real_rule("r-ban", n.symbol_id)])
+    decisions = [{
+        "query_symbol": q.symbol_id,
+        "neighbor_symbol": n.symbol_id,
+        "relation": "same_action_constrained",
+        "canonical": {"actor": "you", "predicate": "take", "object": "time off"},
+        "constraint_summary": "neighbor applies only after the birth",
+        "reason": "same core action with a temporal restriction",
+    }]
+    preview = arc.build_action_identity_preview(
+        module,
+        Expr.boolean(True),
+        Expr.ref(q.symbol_id),
+        decisions,
+    )
+    assert preview["changed"] is False
+    assert preview["ref_mapping"] == {}
+    assert len(preview["constrained_pairs"]) == 1
+    decls = {d.symbol_id: d for d in preview["module"].declarations}
+    assert decls[q.symbol_id].action_id == "take_time_off"
+    assert decls[n.symbol_id].action_id == "take_time_off_after_birth"
+
+
+def test_constrained_same_action_routes_to_neighbor_rule_car_target(arc):
+    decisions = [{
+        "query_symbol": "may_take",
+        "neighbor_symbol": "must_not_take_after_birth",
+        "relation": "same_action_constrained",
+        "canonical": {"actor": "you", "predicate": "take", "object": "time off"},
+        "constraint_summary": "after the birth",
+        "reason": "temporal restriction",
+    }]
+    candidates = [{
+        "query_symbol": "may_take",
+        "neighbor_symbol": "must_not_take_after_birth",
+        "neighbor_rule_id": "r-ban",
+    }]
+    targets = arc.identify_action_identity_constraint_refine_targets(decisions, candidates)
+    assert len(targets) == 1
+    assert targets[0]["rule_id"] == "r-ban"
+    assert "qualifier" in targets[0]["reason"]

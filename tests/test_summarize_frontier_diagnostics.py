@@ -56,3 +56,22 @@ Score: ABSTAIN
     assert row.action_identity_preview_ref_rewrites == 1
     assert row.action_identity_preview_rule_rewrites == 2
     assert row.action_identity_preview_transition == "SATISFIABLE_BUT_NOT_ENTAILED->VALID"
+
+
+def test_parse_action_identity_v2_review_and_dry_run(tmp_path):
+    mod = _load_summary()
+    text = """
+Action identity candidates: 3
+  ACTION_IDENTITY_CANDIDATE trigger=alternate_sink query=q neighbor=a shared=2 coverage=1.000 predicate_match=1 source_gap=0
+Action identity review: equivalent_proposition=1; same_action_family=1; same_action_constrained=1; distinct_action=0; uncertain=0
+Action identity dry-run: equivalent_pairs=1; family_pairs=1; constrained_pairs=1; components=1; ref_rewrites=1; rule_expr_rewrites=2; transition=SATISFIABLE_BUT_NOT_ENTAILED->VALID
+"""
+    row = mod.parse_log("dev-x.txt", text, len(text.encode()))
+    assert row.action_identity_review_equivalent == 1
+    assert row.action_identity_review_family == 1
+    assert row.action_identity_review_constrained == 1
+    assert row.action_identity_review_same == 3
+    assert row.action_identity_preview_equivalent_pairs == 1
+    assert row.action_identity_preview_family_pairs == 1
+    assert row.action_identity_preview_constrained_pairs == 1
+    assert row.action_identity_preview_transition == "SATISFIABLE_BUT_NOT_ENTAILED->VALID"

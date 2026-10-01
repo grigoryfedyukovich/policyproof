@@ -5875,6 +5875,7 @@ def action_identity_refinement_candidates(
                     "query_symbol": qsid,
                     "query_action_id": q_action_id,
                     "query_label": qlabel,
+                    "query_modality": str(getattr(qdecl, "modality", "") or ""),
                     "neighbor_symbol": nsid,
                     "neighbor_action_id": n_action_id,
                     "neighbor_label": nlabel,
@@ -6558,6 +6559,49 @@ def identify_refine_targets(
         {"target_type": "rule", "rule_id": rid, "reason": reason}
         for rid, reason in targets.items()
     ]
+
+
+def identify_action_identity_constraint_refine_targets(
+    decisions: list[dict[str, Any]],
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Turn constrained same-action reviews into localized CAR rule targets.
+
+    These relations are deliberately not canonicalized directly: one symbol
+    carries a qualifier/subtype/temporal or other scope restriction that must
+    remain explicit.  The targeted CAR pass is asked to externalize that
+    qualifier into condition/guard/exception structure while preserving the
+    shared core action where source-faithful.
+    """
+    by_pair = {
+        (str(c.get("query_symbol") or ""), str(c.get("neighbor_symbol") or "")): c
+        for c in candidates
+    }
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for decision in decisions:
+        if decision.get("relation") != "same_action_constrained":
+            continue
+        pair = (str(decision.get("query_symbol") or ""), str(decision.get("neighbor_symbol") or ""))
+        candidate = by_pair.get(pair) or {}
+        rid = str(candidate.get("neighbor_rule_id") or "")
+        if not rid or rid in seen:
+            continue
+        seen.add(rid)
+        constraint = str(decision.get("constraint_summary") or "").strip()
+        out.append({
+            "target_type": "rule",
+            "rule_id": rid,
+            "reason": (
+                "Action-identity review found that this rule governs the same core action as "
+                f"{pair[0]} but is not an interchangeable proposition because it carries an "
+                f"additional qualifier/scope constraint ({constraint}). Re-read the source and, "
+                "when faithful, keep the core governed action stable while moving the qualifier "
+                "into condition/guard/exceptions/necessary structure. Do not broaden the rule by "
+                "dropping the qualifier and do not collapse distinct modalities into one Boolean."
+            ),
+        })
+    return out
 
 
 def identify_unsupported_fragment_refine_targets(
@@ -7882,24 +7926,29 @@ def write_refine_bundle_for_phase(
 
 
 def build_refine_action_identity_prompt() -> str:
-    return """You review whether pairs of already-formalized policy outcomes govern the SAME underlying action.
+    return """You review semantic relations between pairs of already-formalized policy outcomes.
 
 This is an identity/decomposition task only. Do not add, remove, or rewrite policy rules. Do not decide whether the policy answer should be yes or no. INPUT.candidates contains pairs selected mechanically because their current action_ids differ but their source-backed meanings may be related.
 
 For every candidate, classify relation as exactly one of:
-  - same_action: same actor and governed act/object; modality, time limits, eligibility conditions, exceptions, restrictions, and paraphrasing may differ.
+  - equivalent_proposition: the two symbols are interchangeable propositions: same actor, SAME modality, same governed act/object, and materially the same scope/qualifiers. Replacing one symbol with the other in a rule would preserve meaning.
+  - same_action_family: same actor and governed act/object and materially the same scope, but the symbols differ in modality (for example permission versus prohibition). No extra time limit, subtype, actor restriction, object restriction, eligibility condition, or exception is embedded in only one symbol.
+  - same_action_constrained: same core governed action, but at least one symbol is narrower or qualified by a time limit, subtype, actor/object restriction, eligibility condition, exception, or other condition. These are NOT interchangeable; the qualifier must remain explicit outside the core action identity.
   - distinct_action: related topic but a different governed act, direction, object, or role.
   - uncertain: source text is insufficient to decide safely.
 
-Examples of distinctions to preserve conceptually: registering is not deregistering; applying is not appealing; viewing an account is not closing it; paying is not claiming reimbursement. Conversely, surface paraphrases such as taking/getting/having time off can describe one action when the source supports that reading.
+Examples of distinctions to preserve conceptually: registering is not deregistering; applying is not appealing; viewing an account is not closing it; paying is not claiming reimbursement. Surface paraphrases such as taking/getting time off can be equivalent_proposition only when their full scope is the same. A phrase such as 'must not take time off after the birth' is same_action_constrained relative to a general 'may take time off', not equivalent_proposition.
 
 Return JSON only with this exact shape:
-{"schema_version":"0.1","decisions":[{"query_symbol":"<copy>","neighbor_symbol":"<copy>","relation":"same_action|distinct_action|uncertain","canonical":{"actor":"<short phrase or empty>","predicate":"<short phrase or empty>","object":"<short phrase or empty>"},"reason":"<brief source-based explanation>"}]}
+{"schema_version":"0.2","decisions":[{"query_symbol":"<copy>","neighbor_symbol":"<copy>","relation":"equivalent_proposition|same_action_family|same_action_constrained|distinct_action|uncertain","canonical":{"actor":"<short phrase or empty>","predicate":"<short phrase or empty>","object":"<short phrase or empty>"},"constraint_summary":"<brief qualifier difference, or empty>","reason":"<brief source-based explanation>"}]}
 
 Requirements:
 - Return exactly one decision for every INPUT candidate and no extra pairs.
 - Copy query_symbol and neighbor_symbol exactly.
-- canonical describes the shared core action only when relation=same_action; otherwise use empty strings.
+- canonical describes the shared core action for equivalent_proposition, same_action_family, and same_action_constrained; otherwise use empty strings.
+- equivalent_proposition requires the SAME modality and no material qualifier/scope difference.
+- same_action_family is for a modality difference only; if one side is narrower/qualified, use same_action_constrained.
+- same_action_constrained must preserve the differing qualifier in constraint_summary.
 - Conditions/restrictions belong outside canonical action identity.
 - Use only INPUT source excerpts/rule labels. Do not infer a desired solver verdict.
 """
@@ -7937,17 +7986,16 @@ def _validate_action_identity_review(
     payload: Any,
     candidates: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Validate a filled action-identity review against the current candidate set.
+    """Validate a v0.2 action-identity review against the current candidate set.
 
-    The review is intentionally state-bound: if --refine-bundle is rerun after
-    the live CAR/question changed and the mechanically generated pairs no longer
-    match, the old fill is rejected rather than silently applied to a different
-    theory.  Candidate trigger metadata is not part of the LLM decision key;
-    one semantic decision covers one query/neighbor pair.
+    v0.2 deliberately separates exact proposition equivalence from sharing a
+    core action with modality/constraint differences.  Only exact equivalence
+    is safe for Boolean reference substitution; same-action relations are kept
+    distinct for the dry-run compiler.
     """
-    if not isinstance(payload, dict) or payload.get("schema_version") != "0.1":
+    if not isinstance(payload, dict) or payload.get("schema_version") != "0.2":
         raise BenchConfigError(
-            "ERROR: refine_action_identity.json must be an object with schema_version='0.1'."
+            "ERROR: refine_action_identity.json must be an object with schema_version='0.2'."
         )
     raw = payload.get("decisions")
     if not isinstance(raw, list):
@@ -7959,13 +8007,23 @@ def _validate_action_identity_review(
         (str(row.get("query_symbol") or ""), str(row.get("neighbor_symbol") or ""))
         for row in candidates
     }
+    candidate_by_pair = {
+        (str(row.get("query_symbol") or ""), str(row.get("neighbor_symbol") or "")): row
+        for row in candidates
+    }
     if len(expected) != len(candidates):
         raise BenchConfigError(
             "ERROR: internal action-identity candidate set contains duplicate symbol pairs; "
             "re-run --refine-bundle with the current runner."
         )
 
-    allowed = {"same_action", "distinct_action", "uncertain"}
+    allowed = {
+        "equivalent_proposition",
+        "same_action_family",
+        "same_action_constrained",
+        "distinct_action",
+        "uncertain",
+    }
     seen: set[tuple[str, str]] = set()
     out: list[dict[str, Any]] = []
     for index, item in enumerate(raw):
@@ -8003,19 +8061,48 @@ def _validate_action_identity_review(
             "predicate": str(canonical.get("predicate") or "").strip(),
             "object": str(canonical.get("object") or "").strip(),
         }
-        if relation == "same_action" and not canon["predicate"]:
+        semantic_relation = relation in {
+            "equivalent_proposition", "same_action_family", "same_action_constrained"
+        }
+        if semantic_relation and not canon["predicate"]:
             raise BenchConfigError(
-                f"ERROR: same_action decision requires canonical.predicate for {pair[0]} vs {pair[1]}."
+                f"ERROR: {relation} decision requires canonical.predicate for {pair[0]} vs {pair[1]}."
             )
-        if relation != "same_action" and any(canon.values()):
+        if not semantic_relation and any(canon.values()):
             raise BenchConfigError(
                 f"ERROR: {relation} decision must leave canonical fields empty for {pair[0]} vs {pair[1]}."
             )
+
+        constraint_summary = str(item.get("constraint_summary") or "").strip()
+        if relation == "same_action_constrained" and not constraint_summary:
+            raise BenchConfigError(
+                f"ERROR: same_action_constrained requires constraint_summary for {pair[0]} vs {pair[1]}."
+            )
+        if relation != "same_action_constrained" and constraint_summary:
+            raise BenchConfigError(
+                f"ERROR: {relation} decision must leave constraint_summary empty for {pair[0]} vs {pair[1]}."
+            )
+
+        candidate = candidate_by_pair[pair]
+        qmod = str(candidate.get("query_modality") or "")
+        nmod = str(candidate.get("neighbor_modality") or "")
+        if relation == "equivalent_proposition" and qmod and nmod and qmod != nmod:
+            raise BenchConfigError(
+                "ERROR: equivalent_proposition requires the same modality for "
+                f"{pair[0]} vs {pair[1]} ({qmod} vs {nmod})."
+            )
+        if relation == "same_action_family" and qmod and nmod and qmod == nmod:
+            raise BenchConfigError(
+                "ERROR: same_action_family is reserved for otherwise-equivalent propositions "
+                f"whose modality differs; use equivalent_proposition or same_action_constrained for {pair[0]} vs {pair[1]}."
+            )
+
         out.append({
             "query_symbol": pair[0],
             "neighbor_symbol": pair[1],
             "relation": relation,
             "canonical": canon,
+            "constraint_summary": constraint_summary,
             "reason": str(item.get("reason") or "").strip(),
         })
 
@@ -8028,6 +8115,35 @@ def _validate_action_identity_review(
             + preview + suffix
         )
     return out
+
+
+def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
+    """Retire a pre-v0.2 identity review so --refine-bundle can refresh in place.
+
+    This keeps --refine-bundle applicable to bundles from any earlier identity
+    refinement state.  Legacy reviews are never interpreted under the stricter
+    proposition/family/constrained semantics.
+    """
+    bundle_dir = Path(bundle_dir)
+    root = bundle_dir / _REFINEMENT_HISTORY_DIR / "legacy-action-identity"
+    root.mkdir(parents=True, exist_ok=True)
+    used = {p.name for p in root.iterdir() if p.is_dir()}
+    n = 1
+    while f"generation-{n:04d}" in used:
+        n += 1
+    dst = root / f"generation-{n:04d}"
+    dst.mkdir(parents=True, exist_ok=False)
+    for name in (
+        f"{ACTION_IDENTITY_PHASE}.json",
+        f"{ACTION_IDENTITY_PHASE}.prompt.txt",
+        "action_identity_preview.json",
+    ):
+        path = bundle_dir / name
+        if path.exists() and path.is_file():
+            shutil.move(str(path), str(dst / path.name))
+    zip_path = _isolated_zip_path(bundle_dir, ACTION_IDENTITY_PHASE)
+    if zip_path.exists() and zip_path.is_file():
+        shutil.move(str(zip_path), str(dst / zip_path.name))
 
 
 def _rewrite_expr_symbol_refs(expr: Any, mapping: dict[str, str]) -> Any:
@@ -8058,15 +8174,15 @@ def build_action_identity_preview(
     conclusion_expr: Any,
     decisions: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Build a reversible in-memory theory preview for confirmed same_action pairs.
+    """Build a reversible relation-aware action-identity theory preview.
 
-    Same-modality aliases are collapsed *logically* by rewriting references to a
-    deterministic representative (prefer the currently queried symbol). Across
-    modalities the symbol ids remain distinct but their declaration action_id is
-    unified, allowing the existing deontic coherence theory to connect a ban to
-    the queried permission/obligation.  Nothing here mutates the live module.
+    ``equivalent_proposition`` is the only relation allowed to collapse Boolean
+    symbol references. ``same_action_family`` may align action_id metadata across
+    modalities but never aliases propositions. ``same_action_constrained`` is
+    deliberately *not* applied to the theory: its qualifier must first be moved
+    into a guard/condition/exception by a localized CAR repair.
     """
-    from app.dsl.ast import Expr, SymbolDecl  # noqa: PLC0415
+    from app.dsl.ast import SymbolDecl  # noqa: PLC0415
     from app.dsl.typecheck import validate_module  # noqa: PLC0415
 
     decl_by_sid = {
@@ -8074,13 +8190,18 @@ def build_action_identity_preview(
         for d in getattr(module, "declarations", ()) or ()
         if isinstance(d, SymbolDecl)
     }
-    same_pairs = [d for d in decisions if d.get("relation") == "same_action"]
-    if not same_pairs:
+    equivalent = [d for d in decisions if d.get("relation") == "equivalent_proposition"]
+    family = [d for d in decisions if d.get("relation") == "same_action_family"]
+    constrained = [d for d in decisions if d.get("relation") == "same_action_constrained"]
+    merge_pairs = [*equivalent, *family]
+    if not merge_pairs:
         return {
             "module": module,
             "premise": premise_expr,
             "conclusion": conclusion_expr,
-            "same_pairs": 0,
+            "equivalent_pairs": 0,
+            "family_pairs": 0,
+            "constrained_pairs": constrained,
             "components": [],
             "ref_mapping": {},
             "rewritten_refs": 0,
@@ -8101,7 +8222,7 @@ def build_action_identity_preview(
         if ra != rb:
             parent[max(ra, rb)] = min(ra, rb)
 
-    for row in same_pairs:
+    for row in merge_pairs:
         a, b = row["query_symbol"], row["neighbor_symbol"]
         if a not in decl_by_sid or b not in decl_by_sid:
             raise BenchConfigError(
@@ -8113,30 +8234,29 @@ def build_action_identity_preview(
     for sid in parent:
         groups.setdefault(find(sid), set()).add(sid)
 
-    # A transitive same-action component may not contain a pair explicitly
-    # classified distinct/uncertain in the same review; that would make the
-    # requested equivalence relation internally inconsistent.
-    non_same = {
+    # A merge component may not contain a pair explicitly classified as
+    # constrained/distinct/uncertain.  If it does, transitivity would silently
+    # erase exactly the distinction that the semantic review preserved.
+    non_merge = {
         frozenset((d["query_symbol"], d["neighbor_symbol"])): d["relation"]
-        for d in decisions if d.get("relation") != "same_action"
+        for d in decisions if d.get("relation") not in {
+            "equivalent_proposition", "same_action_family"
+        }
     }
     for members in groups.values():
-        for pair, relation in non_same.items():
+        for pair, relation in non_merge.items():
             if pair.issubset(members):
                 raise BenchConfigError(
-                    "ERROR: inconsistent action-identity review: transitive same_action "
-                    f"component also contains an explicit {relation} pair {sorted(pair)}."
+                    "ERROR: inconsistent action-identity review: transitive merge component "
+                    f"also contains an explicit {relation} pair {sorted(pair)}."
                 )
 
     query_symbols = set(_collect_symbol_ids(conclusion_expr))
-    ref_mapping: dict[str, str] = {}
     canonical_action_by_sid: dict[str, str] = {}
     component_rows: list[dict[str, Any]] = []
 
     for members in groups.values():
         symbols = sorted(members)
-        # Prefer the live query's action_id so the preview leaves the conclusion
-        # symbol stable whenever possible. Otherwise use the shortest stable id.
         query_members = [sid for sid in symbols if sid in query_symbols]
         action_candidates = [
             (0 if sid in query_members else 1,
@@ -8147,35 +8267,54 @@ def build_action_identity_preview(
         _, _, canonical_action_id, _ = min(action_candidates)
         if not canonical_action_id:
             raise BenchConfigError(
-                "ERROR: same_action preview requires existing action_id metadata for "
+                "ERROR: action-family preview requires existing action_id metadata for "
                 + ", ".join(symbols)
             )
-
-        by_modality: dict[str, list[str]] = {}
         for sid in symbols:
-            modality = str(getattr(decl_by_sid[sid], "modality", "") or "")
-            if not modality:
-                raise BenchConfigError(
-                    f"ERROR: action-identity symbol {sid} has no modality metadata."
-                )
-            by_modality.setdefault(modality, []).append(sid)
             canonical_action_by_sid[sid] = canonical_action_id
-
-        reps: dict[str, str] = {}
-        for modality, mids in by_modality.items():
-            qsame = sorted(sid for sid in mids if sid in query_members)
-            rep = qsame[0] if qsame else sorted(mids)[0]
-            reps[modality] = rep
-            for sid in mids:
-                if sid != rep:
-                    ref_mapping[sid] = rep
-
         component_rows.append({
             "members": symbols,
             "query_members": sorted(query_members),
             "canonical_action_id": canonical_action_id,
-            "representatives": reps,
         })
+
+    # Only exact proposition equivalence can rewrite references.  Build a
+    # separate equivalence relation so family-only links never collapse Bools.
+    eq_parent: dict[str, str] = {}
+
+    def eq_find(x: str) -> str:
+        eq_parent.setdefault(x, x)
+        while eq_parent[x] != x:
+            eq_parent[x] = eq_parent[eq_parent[x]]
+            x = eq_parent[x]
+        return x
+
+    def eq_union(a: str, b: str) -> None:
+        ra, rb = eq_find(a), eq_find(b)
+        if ra != rb:
+            eq_parent[max(ra, rb)] = min(ra, rb)
+
+    for row in equivalent:
+        eq_union(row["query_symbol"], row["neighbor_symbol"])
+
+    eq_groups: dict[str, set[str]] = {}
+    for sid in eq_parent:
+        eq_groups.setdefault(eq_find(sid), set()).add(sid)
+
+    ref_mapping: dict[str, str] = {}
+    for members in eq_groups.values():
+        symbols = sorted(members)
+        modalities = {str(getattr(decl_by_sid[sid], "modality", "") or "") for sid in symbols}
+        if len(modalities) != 1:
+            raise BenchConfigError(
+                "ERROR: equivalent_proposition component spans multiple modalities: "
+                + ", ".join(symbols)
+            )
+        qsame = sorted(sid for sid in symbols if sid in query_symbols)
+        rep = qsame[0] if qsame else symbols[0]
+        for sid in symbols:
+            if sid != rep:
+                ref_mapping[sid] = rep
 
     new_decls = []
     for decl in module.declarations:
@@ -8215,7 +8354,9 @@ def build_action_identity_preview(
         "module": preview_module,
         "premise": preview_premise,
         "conclusion": preview_conclusion,
-        "same_pairs": len(same_pairs),
+        "equivalent_pairs": len(equivalent),
+        "family_pairs": len(family),
+        "constrained_pairs": constrained,
         "components": component_rows,
         "ref_mapping": ref_mapping,
         "rewritten_refs": rewritten_refs,
@@ -14565,78 +14706,116 @@ def main() -> None:
             preview_json = Path(consume_bundle) / "action_identity_preview.json"
             if _phase_filled(identity_json):
                 identity_review_raw = _read_json_maybe_fenced(identity_json)
-                identity_review_decisions = _validate_action_identity_review(
-                    identity_review_raw, identity_candidates
-                )
-                relation_counts = Counter(d["relation"] for d in identity_review_decisions)
-                field(
-                    "Action identity review",
-                    "; ".join(
-                        f"{kind}={relation_counts.get(kind, 0)}"
-                        for kind in ("same_action", "distinct_action", "uncertain")
-                    ),
-                )
-                identity_preview = build_action_identity_preview(
-                    module, premise_expr, conclusion_expr, identity_review_decisions
-                )
-                preview_result = result
-                preview_axiom_ids: list[str] = []
-                if identity_preview["changed"]:
-                    preview_verify_module, preview_axiom_ids = with_deontic_axioms(
-                        identity_preview["module"], rule_cls=Rule, expr_cls=Expr
+                if not isinstance(identity_review_raw, dict) or identity_review_raw.get("schema_version") != "0.2":
+                    legacy_version = (
+                        identity_review_raw.get("schema_version")
+                        if isinstance(identity_review_raw, dict) else "unknown"
                     )
-                    preview_claim = claim.model_copy(update={
-                        "premise": identity_preview["premise"],
-                        "conclusion": identity_preview["conclusion"],
-                    })
-                    preview_result = verify_claim(
-                        claim=preview_claim,
-                        module=preview_verify_module,
-                        timeout_ms=args.solver_timeout_ms,
-                        smt_dump_session=None,
+                    print(
+                        "  Retiring legacy refine_action_identity review "
+                        f"(schema_version={legacy_version!r}); generating a fresh v0.2 semantic pack."
                     )
-                old_finding = _finding_value(result.finding)
-                new_finding = _finding_value(preview_result.finding)
-                transition = f"{old_finding}->{new_finding}"
-                field(
-                    "Action identity dry-run",
-                    f"same_pairs={identity_preview['same_pairs']}; "
-                    f"components={len(identity_preview['components'])}; "
-                    f"ref_rewrites={len(identity_preview['ref_mapping'])}; "
-                    f"rule_expr_rewrites={identity_preview['rewritten_refs']}; "
-                    f"transition={transition}",
-                )
-                identity_preview_report = {
-                    "schema_version": "0.1",
-                    "review_counts": {
-                        kind: int(relation_counts.get(kind, 0))
-                        for kind in ("same_action", "distinct_action", "uncertain")
-                    },
-                    "same_action_pairs": [
-                        {
-                            "query_symbol": d["query_symbol"],
-                            "neighbor_symbol": d["neighbor_symbol"],
-                            "canonical": d["canonical"],
-                        }
-                        for d in identity_review_decisions
-                        if d["relation"] == "same_action"
-                    ],
-                    "components": identity_preview["components"],
-                    "reference_mapping": identity_preview["ref_mapping"],
-                    "old_finding": old_finding,
-                    "preview_finding": new_finding,
-                    "transition": transition,
-                    "preview_deontic_axioms": list(preview_axiom_ids),
-                    "committed": False,
-                }
-                preview_json.write_text(
-                    json.dumps(identity_preview_report, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
-                print(
-                    "  Action-identity result was dry-run only; live policy and Phase-2 "
-                    "JSONs remain unchanged."
-                )
+                    _archive_legacy_action_identity_review(Path(consume_bundle))
+                else:
+                    identity_review_decisions = _validate_action_identity_review(
+                        identity_review_raw, identity_candidates
+                    )
+                    relation_counts = Counter(d["relation"] for d in identity_review_decisions)
+                    field(
+                        "Action identity review",
+                        "; ".join(
+                            f"{kind}={relation_counts.get(kind, 0)}"
+                            for kind in (
+                                "equivalent_proposition", "same_action_family",
+                                "same_action_constrained", "distinct_action", "uncertain",
+                            )
+                        ),
+                    )
+                    identity_preview = build_action_identity_preview(
+                        module, premise_expr, conclusion_expr, identity_review_decisions
+                    )
+                    preview_result = result
+                    preview_axiom_ids: list[str] = []
+                    if identity_preview["changed"]:
+                        preview_verify_module, preview_axiom_ids = with_deontic_axioms(
+                            identity_preview["module"], rule_cls=Rule, expr_cls=Expr
+                        )
+                        preview_claim = claim.model_copy(update={
+                            "premise": identity_preview["premise"],
+                            "conclusion": identity_preview["conclusion"],
+                        })
+                        preview_result = verify_claim(
+                            claim=preview_claim,
+                            module=preview_verify_module,
+                            timeout_ms=args.solver_timeout_ms,
+                            smt_dump_session=None,
+                        )
+                    old_finding = _finding_value(result.finding)
+                    new_finding = _finding_value(preview_result.finding)
+                    transition = f"{old_finding}->{new_finding}"
+                    field(
+                        "Action identity dry-run",
+                        f"equivalent_pairs={identity_preview['equivalent_pairs']}; "
+                        f"family_pairs={identity_preview['family_pairs']}; "
+                        f"constrained_pairs={len(identity_preview['constrained_pairs'])}; "
+                        f"components={len(identity_preview['components'])}; "
+                        f"ref_rewrites={len(identity_preview['ref_mapping'])}; "
+                        f"rule_expr_rewrites={identity_preview['rewritten_refs']}; "
+                        f"transition={transition}",
+                    )
+                    identity_preview_report = {
+                        "schema_version": "0.2",
+                        "review_counts": {
+                            kind: int(relation_counts.get(kind, 0))
+                            for kind in (
+                                "equivalent_proposition", "same_action_family",
+                                "same_action_constrained", "distinct_action", "uncertain",
+                            )
+                        },
+                        "equivalent_pairs": [
+                            {
+                                "query_symbol": d["query_symbol"],
+                                "neighbor_symbol": d["neighbor_symbol"],
+                                "canonical": d["canonical"],
+                            }
+                            for d in identity_review_decisions
+                            if d["relation"] == "equivalent_proposition"
+                        ],
+                        "family_pairs": [
+                            {
+                                "query_symbol": d["query_symbol"],
+                                "neighbor_symbol": d["neighbor_symbol"],
+                                "canonical": d["canonical"],
+                            }
+                            for d in identity_review_decisions
+                            if d["relation"] == "same_action_family"
+                        ],
+                        "constrained_pairs": [
+                            {
+                                "query_symbol": d["query_symbol"],
+                                "neighbor_symbol": d["neighbor_symbol"],
+                                "canonical": d["canonical"],
+                                "constraint_summary": d["constraint_summary"],
+                            }
+                            for d in identity_review_decisions
+                            if d["relation"] == "same_action_constrained"
+                        ],
+                        "components": identity_preview["components"],
+                        "reference_mapping": identity_preview["ref_mapping"],
+                        "old_finding": old_finding,
+                        "preview_finding": new_finding,
+                        "transition": transition,
+                        "preview_deontic_axioms": list(preview_axiom_ids),
+                        "committed": False,
+                    }
+                    preview_json.write_text(
+                        json.dumps(identity_preview_report, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                    print(
+                        "  Action-identity result was dry-run only; live policy and Phase-2 "
+                        "JSONs remain unchanged."
+                    )
             elif preview_json.exists():
                 # A preview is derived from a particular filled review. Do not
                 # leave a stale preview around after the fill has been cleared.
@@ -14885,12 +15064,38 @@ def main() -> None:
                 policy_unsupported_fragments, question_text
             )
 
+        # A constrained same-action classification is not safe to canonicalize
+        # mechanically: one proposition carries a qualifier/subtype/temporal or
+        # other scope restriction. Route it to a policy-local CAR repair before
+        # generic SAT/unsupported-policy refinement so the qualifier can be made
+        # explicit without broadening the action.
+        identity_constraint_targets = identify_action_identity_constraint_refine_targets(
+            identity_review_decisions, identity_candidates
+        )
+
         # A malformed multi-sink question is a question-local problem.  Do not
         # let the solver result from that weaker/stronger formula spuriously
         # blame CAR; preserve the existing initial JSONs and refine question only.
         skip_policy_refinement_for_question_shape = multi_sink_question_issue is not None
         if skip_policy_refinement_for_question_shape:
             refine_car_pack = None
+        elif identity_constraint_targets:
+            fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
+            refine_car_pack = write_refine_bundle(
+                Path(consume_bundle),
+                existing_atoms_payload=fc_payload,
+                targets=identity_constraint_targets,
+                proposal_id=proposal_id,
+                policy_text=evidence_text,
+            )
+            print(
+                f"  Refine bundle: {len(identity_constraint_targets)} constrained "
+                "same-action target(s) require qualifier-preserving CAR repair"
+            )
+            for target in identity_constraint_targets:
+                print(f"    - {target.get('rule_id')}: {target.get('reason')}")
+            print(f"  Refine zip:      {refine_car_pack['zip']}")
+            print("  Fill:            refine_car.json (then --apply-refine-car)")
         elif fragmentation_abstain and fragment_rule_ids:
             frag_targets = identify_fragmentation_refine_targets(
                 fragment_rule_ids, fragmentation_reasons
