@@ -134,6 +134,7 @@ Install (Gemini path — no OpenAI, no CUDA):
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import json
 import os
@@ -5289,6 +5290,376 @@ def _sat_suspect_refinement_filter(
         raw_atoms=raw_atoms,
     )
     return car_ids, suppressed
+
+
+# ── Progressive-frontier diagnostics (diagnostic only; never gate verdicts) ──
+
+
+def _literal_requirements(expr: Any, *, desired: bool = True) -> tuple[list[tuple[str, bool]], int]:
+    """Return simple Boolean literal requirements plus a count of complex terms.
+
+    This is deliberately conservative and diagnostic-only.  It understands ref,
+    not(ref), and conjunctions exactly.  OR/comparisons/implications are counted
+    as complex rather than guessed into a literal requirement.
+    """
+    if expr is None:
+        return [], 0
+    if not isinstance(expr, dict):
+        try:
+            expr = expr.model_dump()
+        except Exception:
+            return [], 1
+    op = expr.get("op")
+    if op == "bool":
+        value = bool(expr.get("bool_value"))
+        return ([], 0) if value == desired else ([], 1)
+    if op == "ref":
+        sid = str(expr.get("symbol_id") or "")
+        return ([(sid, desired)] if sid else []), 0
+    if op == "not":
+        return _literal_requirements(expr.get("arg"), desired=not desired)
+    if op == "and" and desired:
+        out: list[tuple[str, bool]] = []
+        complex_n = 0
+        for child in expr.get("args") or []:
+            reqs, c = _literal_requirements(child, desired=True)
+            out.extend(reqs)
+            complex_n += c
+        return out, complex_n
+    # De Morgan expansion for !(A or B) is safe and useful for exception
+    # conditions, which are required false for a rule to fire.
+    if op == "or" and not desired:
+        out = []
+        complex_n = 0
+        for child in expr.get("args") or []:
+            reqs, c = _literal_requirements(child, desired=False)
+            out.extend(reqs)
+            complex_n += c
+        return out, complex_n
+    return [], 1
+
+
+def _premise_literal_assignments(premise_expr: Any) -> dict[str, set[bool]]:
+    """Explicit ref/not(ref) assignments stated by the typed scenario premise."""
+    reqs, _complex = _literal_requirements(premise_expr, desired=True)
+    out: dict[str, set[bool]] = {}
+    for sid, value in reqs:
+        if sid:
+            out.setdefault(sid, set()).add(value)
+    return out
+
+
+def _rule_consequent(rule: Any) -> Any:
+    assertion = getattr(rule, "assertion", None)
+    if assertion is None:
+        return None
+    op_value = str(getattr(getattr(assertion, "op", None), "value", getattr(assertion, "op", "")))
+    return getattr(assertion, "consequent", None) if op_value == "implies" else assertion
+
+
+def _rule_dependency_requirements(rule: Any) -> tuple[list[tuple[str, bool, str]], int]:
+    """Simple literal requirements for a policy rule to fire.
+
+    Each result is ``(symbol_id, desired_value, source)`` where source is one of
+    antecedent / guard / exception.  Exception conditions are inverted because
+    ``guard AND NOT(exception)`` is the verifier semantics.
+    """
+    out: list[tuple[str, bool, str]] = []
+    complex_n = 0
+    assertion = getattr(rule, "assertion", None)
+    if assertion is not None:
+        op_value = str(getattr(getattr(assertion, "op", None), "value", getattr(assertion, "op", "")))
+        if op_value == "implies":
+            reqs, c = _literal_requirements(getattr(assertion, "antecedent", None), desired=True)
+            out.extend((sid, val, "antecedent") for sid, val in reqs)
+            complex_n += c
+    guard = getattr(rule, "guard", None)
+    if guard is not None:
+        reqs, c = _literal_requirements(guard, desired=True)
+        out.extend((sid, val, "guard") for sid, val in reqs)
+        complex_n += c
+    for exc in getattr(rule, "exceptions", ()) or ():
+        reqs, c = _literal_requirements(exc, desired=False)
+        out.extend((sid, val, "exception") for sid, val in reqs)
+        complex_n += c
+    return out, complex_n
+
+
+def sat_antecedent_blocker_diagnostics(
+    module: Any,
+    premise_expr: Any,
+    scenario_text: str,
+    conclusion_expr: Any,
+    *,
+    name_map: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Explain why direct rules for a SAT/non-entailed target do not fire.
+
+    This does not use the benchmark gold and never changes a solver result.  It
+    distinguishes explicit contradiction, open input silence, likely scenario
+    mapping near-misses, and unresolved policy-derived intermediates.
+    """
+    name_map = name_map or {}
+    target_symbols = set(_collect_symbol_ids(conclusion_expr))
+    premise_values = _premise_literal_assignments(premise_expr)
+    rules = tuple(getattr(module, "rules", ()) or ())
+
+    produced_symbols: set[str] = set()
+    for rule in rules:
+        produced_symbols.update(_collect_symbol_ids(_rule_consequent(rule)))
+
+    counts: dict[str, int] = {
+        "satisfied": 0,
+        "contradicted": 0,
+        "open_input": 0,
+        "scenario_near_miss": 0,
+        "policy_derived": 0,
+        "complex": 0,
+    }
+    rule_records: list[dict[str, Any]] = []
+    for rule in rules:
+        consequence = set(_collect_symbol_ids(_rule_consequent(rule)))
+        if not (consequence & target_symbols):
+            continue
+        reqs, complex_n = _rule_dependency_requirements(rule)
+        counts["complex"] += complex_n
+        local: list[dict[str, Any]] = []
+        for sid, desired, source in reqs:
+            values = premise_values.get(sid, set())
+            if desired in values:
+                kind = "satisfied"
+            elif (not desired) in values:
+                kind = "contradicted"
+            elif sid in produced_symbols:
+                kind = "policy_derived"
+            else:
+                overlaps = _unsupported_fragments_overlapping_symbol_ids(
+                    ({"text": scenario_text},), (sid,), name_map=name_map,
+                )
+                kind = "scenario_near_miss" if overlaps else "open_input"
+            counts[kind] += 1
+            local.append({
+                "symbol_id": sid,
+                "desired": desired,
+                "source": source,
+                "kind": kind,
+            })
+        rule_records.append({
+            "rule_id": str(getattr(rule, "rule_id", "")),
+            "dependencies": local,
+            "complex_terms": complex_n,
+        })
+
+    return {
+        "target_symbols": sorted(target_symbols),
+        "target_rule_count": len(rule_records),
+        "counts": counts,
+        "rules": rule_records,
+    }
+
+
+def _top_level_premise_terms(premise_expr: Any) -> list[dict[str, Any]]:
+    if not isinstance(premise_expr, dict):
+        try:
+            premise_expr = premise_expr.model_dump()
+        except Exception:
+            return []
+    if premise_expr.get("op") == "and":
+        return [x for x in (premise_expr.get("args") or []) if isinstance(x, dict)]
+    return [premise_expr] if premise_expr else []
+
+
+def _premise_without_term(terms: list[dict[str, Any]], index: int) -> dict[str, Any]:
+    kept = [term for i, term in enumerate(terms) if i != index]
+    if not kept:
+        return {"op": "bool", "bool_value": True}
+    if len(kept) == 1:
+        return kept[0]
+    return {"op": "and", "args": kept}
+
+
+def premise_core_grounding_diagnostics(
+    *,
+    claim: Any,
+    premise_expr: Any,
+    scenario_text: str,
+    module: Any,
+    verify_module: Any,
+    verify_claim_fn: Any,
+    original_finding: Any,
+    expr_cls: Any,
+    timeout_ms: int,
+) -> dict[str, Any]:
+    """Counterfactually identify load-bearing scenario terms and grounding risk.
+
+    Removing one top-level premise term and re-verifying approximates a premise
+    core without changing the real verdict.  Grounding is a conservative lexical
+    diagnostic only; a weak mark is a review signal, never a rejection.
+    """
+    terms = _top_level_premise_terms(premise_expr)
+    vocab = {
+        "symbols": [
+            {
+                "symbol_id": getattr(d, "symbol_id", ""),
+                "name": getattr(d, "name", ""),
+                "description": getattr(d, "description", ""),
+            }
+            for d in getattr(module, "declarations", ()) or ()
+            if getattr(d, "symbol_id", None)
+        ]
+    }
+    original_value = _finding_value(original_finding)
+    records: list[dict[str, Any]] = []
+    for index, term in enumerate(terms):
+        # A literal TRUE carries no scenario information and cannot be useful to
+        # audit as a premise fact.
+        if term.get("op") == "bool" and term.get("bool_value") is True:
+            continue
+        symbols = sorted(_conclusion_symbol_ids(term))
+        grounded_symbols = [
+            sid for sid in symbols
+            if _premise_sink_grounded_in_scenario(sid, scenario_text, vocab)
+        ]
+        try:
+            reduced = expr_cls.model_validate(_premise_without_term(terms, index))
+            candidate_claim = claim.model_copy(update={"premise": reduced})
+            candidate = verify_claim_fn(
+                claim=candidate_claim,
+                module=verify_module,
+                timeout_ms=timeout_ms,
+                smt_dump_session=None,
+            )
+            changed = _finding_value(candidate.finding) != original_value
+            candidate_value = _finding_value(candidate.finding)
+        except Exception as exc:  # diagnostic only
+            changed = False
+            candidate_value = f"ERROR:{type(exc).__name__}"
+        records.append({
+            "index": index,
+            "symbols": symbols,
+            "grounded_symbols": grounded_symbols,
+            "grounded": bool(symbols) and len(grounded_symbols) == len(symbols),
+            "load_bearing": changed,
+            "finding_without": candidate_value,
+        })
+    return {
+        "terms": records,
+        "load_bearing": sum(1 for r in records if r["load_bearing"]),
+        "load_bearing_weak_grounding": sum(
+            1 for r in records if r["load_bearing"] and not r["grounded"]
+        ),
+    }
+
+
+_ACTION_NEIGHBOR_DROP = frozenset({
+    "you", "your", "their", "the", "a", "an", "to", "of", "for", "with",
+    "usually", "normally", "generally", "typically", "something", "someone",
+    "more", "less", "than", "ago", "before", "after", "only", "if", "when",
+    "unless", "provided", "that", "about", "may", "must", "not", "can", "cannot",
+})
+
+
+def _action_neighbor_tokens(label: str) -> list[str]:
+    return [tok for tok in _label_tokens(label) if tok not in _ACTION_NEIGHBOR_DROP and not _is_number_token(tok)]
+
+
+def _token_fuzzy_equal(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if len(a) < 5 or len(b) < 5:
+        return False
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.82
+
+
+def _fuzzy_token_overlap(a: list[str], b: list[str]) -> tuple[int, float]:
+    if not a or not b:
+        return 0, 0.0
+    used: set[int] = set()
+    matches = 0
+    for left in a:
+        for index, right in enumerate(b):
+            if index in used:
+                continue
+            if _token_fuzzy_equal(left, right):
+                used.add(index)
+                matches += 1
+                break
+    return matches, matches / max(1, min(len(a), len(b)))
+
+
+def action_neighbor_diagnostics(module: Any, conclusion_expr: Any) -> list[dict[str, Any]]:
+    """Find possible restrictions/prohibitions detached onto another action stem.
+
+    This is intentionally a detector, not a rewrite.  It requires a different
+    action_id plus lexical predicate evidence and a restriction-like modality or
+    relation.  False positives only create a log warning; they never affect Z3.
+    """
+    decl_by_sid = {
+        str(getattr(d, "symbol_id", "")): d
+        for d in getattr(module, "declarations", ()) or ()
+        if getattr(d, "symbol_id", None)
+    }
+    queried = [sid for sid in _collect_symbol_ids(conclusion_expr) if sid in decl_by_sid]
+    if not queried:
+        return []
+
+    rule_rows: list[tuple[Any, str, Any]] = []
+    for rule in getattr(module, "rules", ()) or ():
+        for sid in _collect_symbol_ids(_rule_consequent(rule)):
+            decl = decl_by_sid.get(sid)
+            if decl is not None:
+                rule_rows.append((rule, sid, decl))
+
+    warnings_out: list[dict[str, Any]] = []
+    for qsid in queried:
+        qdecl = decl_by_sid[qsid]
+        q_action_id = str(getattr(qdecl, "action_id", "") or "")
+        qlabel = str(getattr(qdecl, "name", "") or qsid)
+        qtoks = _action_neighbor_tokens(qlabel)
+        for rule, sid, decl in rule_rows:
+            if sid == qsid:
+                continue
+            action_id = str(getattr(decl, "action_id", "") or "")
+            if q_action_id and action_id and q_action_id == action_id:
+                continue  # already linked; not detached
+            modality = str(getattr(decl, "modality", "") or "")
+            relation = str(getattr(rule, "source_relation", "") or "")
+            restriction_like = (
+                modality == "must_not"
+                or relation in {"prohibits", "necessary"}
+                or bool(getattr(rule, "exceptions", ()) or ())
+            )
+            if not restriction_like:
+                continue
+            label = str(getattr(decl, "name", "") or sid)
+            ntoks = _action_neighbor_tokens(label)
+            matches, coverage = _fuzzy_token_overlap(qtoks, ntoks)
+            # One strong predicate-family match is enough to surface a detached
+            # restriction candidate; two matches are required when coverage is
+            # otherwise weak.  Diagnostic only, so this errs toward recall.
+            if matches < 1 or (matches == 1 and coverage < 0.34):
+                continue
+            warnings_out.append({
+                "query_symbol": qsid,
+                "query_action_id": q_action_id,
+                "neighbor_symbol": sid,
+                "neighbor_action_id": action_id,
+                "rule_id": str(getattr(rule, "rule_id", "")),
+                "relation": relation,
+                "modality": modality,
+                "matched_tokens": matches,
+                "coverage": round(coverage, 3),
+            })
+    # Stable de-duplication in case several rule shapes expose the same neighbor.
+    seen: set[tuple[str, str, str]] = set()
+    unique: list[dict[str, Any]] = []
+    for row in warnings_out:
+        key = (row["query_symbol"], row["neighbor_symbol"], row["rule_id"])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(row)
+    return unique
 
 def verification_relevant_symbol_ids(
     module: Any,
@@ -13045,6 +13416,84 @@ def main() -> None:
                 antecedent_text = render_expr(antecedent, name_map=name_map) if antecedent is not None else "<no explicit premise>"
                 print(f"    {rule_id}: {rule.name}")
                 print(f"      premise = {antecedent_text}  [FALSE in SAT model]")
+
+    # ── Progressive-frontier diagnostics (no verdict/refinement effect) ───────
+    # These diagnostics intentionally run only in --refine-bundle mode, where
+    # their extra solver checks and trace volume are useful.  They never inspect
+    # gold answers/evidence and are not consulted by any gate or pack selector.
+    if _REFINE_BUNDLE_MODE:
+        matched_for_diag = bool(getattr(question_envelope, "matched", True))
+        if matched_for_diag and result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED:
+            blocker_diag = sat_antecedent_blocker_diagnostics(
+                module,
+                premise_expr,
+                scenario_text,
+                conclusion_expr,
+                name_map=name_map,
+            )
+            counts = blocker_diag["counts"]
+            field(
+                "Diagnostic SAT blockers",
+                "target_rules={target_rule_count}; satisfied={satisfied}; "
+                "contradicted={contradicted}; open_input={open_input}; "
+                "scenario_near_miss={scenario_near_miss}; "
+                "policy_derived={policy_derived}; complex={complex}".format(
+                    target_rule_count=blocker_diag["target_rule_count"], **counts
+                ),
+            )
+            for row in blocker_diag["rules"]:
+                blockers = [
+                    f"{dep['symbol_id']}:{dep['kind']}"
+                    for dep in row["dependencies"]
+                    if dep["kind"] != "satisfied"
+                ]
+                if blockers or row["complex_terms"]:
+                    print(
+                        f"    SAT blocker rule {row['rule_id']}: "
+                        + (", ".join(blockers) if blockers else "")
+                        + (f"; complex_terms={row['complex_terms']}" if row["complex_terms"] else "")
+                    )
+
+        if matched_for_diag and result.finding in (Finding.VALID, Finding.INVALID):
+            premise_diag = premise_core_grounding_diagnostics(
+                claim=claim,
+                premise_expr=premise_expr,
+                scenario_text=scenario_text,
+                module=module,
+                verify_module=verify_module,
+                verify_claim_fn=verify_claim,
+                original_finding=result.finding,
+                expr_cls=Expr,
+                timeout_ms=args.solver_timeout_ms,
+            )
+            field(
+                "Diagnostic premise core",
+                f"load_bearing={premise_diag['load_bearing']}; "
+                f"weak_grounding={premise_diag['load_bearing_weak_grounding']}; "
+                f"terms_checked={len(premise_diag['terms'])}",
+            )
+            for term in premise_diag["terms"]:
+                if term["load_bearing"]:
+                    grounding = "grounded" if term["grounded"] else "WEAK_GROUNDING"
+                    print(
+                        "    Premise-core term "
+                        f"#{term['index']} [{grounding}] "
+                        f"symbols={','.join(term['symbols']) or '<complex/no-ref>'}; "
+                        f"without={term['finding_without']}"
+                    )
+
+        if matched_for_diag:
+            neighbor_rows = action_neighbor_diagnostics(module, conclusion_expr)
+            field("Diagnostic action neighbors", str(len(neighbor_rows)))
+            for row in neighbor_rows:
+                warn(
+                    "[ACTION_NEIGHBOR] queried "
+                    f"{row['query_symbol']} ({row['query_action_id'] or 'no-action-id'}) "
+                    f"has restriction-like neighbor {row['neighbor_symbol']} "
+                    f"({row['neighbor_action_id'] or 'no-action-id'}) via {row['rule_id']} "
+                    f"relation={row['relation'] or '?'} modality={row['modality'] or '?'} "
+                    f"lexical_coverage={row['coverage']:.3f}. Diagnostic only; no rewrite."
+                )
 
     # ── soundness-fix-plan.md Issue 1b: confirmatory re-verify ────────────────
     # Only fires when there's actually something to downgrade (a PASS or a
