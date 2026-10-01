@@ -295,16 +295,21 @@ def _run_apply_refine(arc, ctx: dict) -> dict:
     )
 
 
-def test_apply_refine_flag_resolves_to_its_own_action(arc, tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("flag", "expected"),
+    [("apply_refine_car", "apply_refine_car"), ("apply_refine_all", "apply_refine_all")],
+)
+def test_split_apply_refine_flags_resolve_to_distinct_actions(arc, tmp_path, flag, expected) -> None:
     import argparse
 
-    args = argparse.Namespace(
+    kwargs = dict(
         emit_bundle=None, emit_phase=None, bundle_dir=None,
         advance_bundle=None, consume_bundle=None, refine_bundle=None,
-        apply_refine=str(tmp_path),
+        apply_refine_car=None, apply_refine_all=None,
     )
-    action, resolved_dir = arc._resolve_frontier_bundle_args(args)
-    assert action == "apply_refine"
+    kwargs[flag] = str(tmp_path)
+    action, resolved_dir = arc._resolve_frontier_bundle_args(argparse.Namespace(**kwargs))
+    assert action == expected
     assert resolved_dir == Path(tmp_path)
 
 
@@ -737,3 +742,129 @@ def test_sat_suspect_route_targets_structurally_risky_upstream_producer(arc) -> 
     assert "r-target" in suppressed
     assert "upstream producer" in suppressed["r-target"]
 
+
+
+# ---------------------------------------------------------------------------
+# Split apply workflow (--apply-refine-car / --apply-refine-all)
+# ---------------------------------------------------------------------------
+
+
+def _run_apply_refine_car_only(arc, ctx: dict) -> dict:
+    return arc.apply_refine_car_only(
+        ctx["bundle_dir"],
+        item_id=ctx["item_id"],
+        formalize_mode="car_monolithic",
+        scenario_text=ctx["scenario_text"],
+        question_text=ctx["question_text"],
+        proposal_id=ctx["proposal_id"],
+        document_id=ctx["norm_doc"].document_id,
+        span_id=ctx["span_id"],
+        norm_doc=ctx["norm_doc"],
+    )
+
+
+def _changed_vote_atoms() -> dict:
+    return {"atoms": [{
+        "condition": {"label": "is a UK resident aged 18 or over", "polarity": "positive", "symbol_id": None, "group": None},
+        "action": {"label": "vote in local elections", "modality": "may", "symbol_id": None, "group": None},
+        "relation": "enables", "unsupported": None,
+    }]}
+
+
+def test_apply_refine_car_is_non_destructive_and_emits_phase2_rebuilds(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    _seed_refine_car_pack(arc, ctx, targets=[{"rule_id": "r-001", "reason": "test"}])
+    bd = ctx["bundle_dir"]
+    refined = _changed_vote_atoms()
+    (bd / "refine_car.json").write_text(json.dumps(refined), encoding="utf-8")
+    base_before = {
+        n: (bd / n).read_text(encoding="utf-8")
+        for n in ("formalize_car.json", "scenario.json", "question.json", "refine_car.json")
+    }
+
+    result = _run_apply_refine_car_only(arc, ctx)
+
+    assert result["stage"] == "car_preview"
+    for name, text in base_before.items():
+        assert (bd / name).read_text(encoding="utf-8") == text
+    assert (bd / "refine_scenario.prompt.txt").exists()
+    assert (bd / "refine_question.prompt.txt").exists()
+    assert arc._read_json_maybe_fenced(bd / "refine_scenario.json").get("_fill_me") is True
+    assert arc._read_json_maybe_fenced(bd / "refine_question.json").get("_fill_me") is True
+    assert (bd / arc._REFINEMENT_PREVIEW_DIR / "manifest.json").exists()
+
+
+def test_apply_refine_all_rejects_all_semantic_noops(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    original_car = arc._read_json_maybe_fenced(bd / "formalize_car.json")
+    original_scenario = arc._read_json_maybe_fenced(bd / "scenario.json")
+    original_question = arc._read_json_maybe_fenced(bd / "question.json")
+    (bd / "refine_car.json").write_text(json.dumps(original_car), encoding="utf-8")
+    # Identity-only drift must still count as semantically identical.
+    original_scenario["policy_semantic_hash"] = "different-metadata-only"
+    original_question["policy_model_id"] = "different-metadata-only"
+    (bd / "refine_scenario.json").write_text(json.dumps(original_scenario), encoding="utf-8")
+    (bd / "refine_question.json").write_text(json.dumps(original_question), encoding="utf-8")
+
+    with pytest.raises(arc.BenchConfigError, match="refinement failure"):
+        arc.apply_refine_all_bundle(bd)
+    assert not (bd / arc._REFINEMENT_HISTORY_DIR).exists()
+
+
+def test_apply_refine_all_commits_batch_archives_originals_and_cleans_namespace(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    _seed_refine_car_pack(arc, ctx, targets=[{"rule_id": "r-001", "reason": "test"}])
+    bd = ctx["bundle_dir"]
+    old_car = arc._read_json_maybe_fenced(bd / "formalize_car.json")
+    refined = _changed_vote_atoms()
+    (bd / "refine_car.json").write_text(json.dumps(refined), encoding="utf-8")
+    _run_apply_refine_car_only(arc, ctx)
+
+    _, sp = arc._split_phase_prompt_file(bd, "refine_scenario")
+    _, qp = arc._split_phase_prompt_file(bd, "refine_question")
+    scenario = arc._read_json_maybe_fenced(bd / "scenario.json")
+    question = arc._read_json_maybe_fenced(bd / "question.json")
+    for key in arc._REFINEMENT_IDENTITY_KEYS:
+        if key in sp:
+            scenario[key] = sp[key]
+        if key in qp:
+            question[key] = qp[key]
+    (bd / "refine_scenario.json").write_text(json.dumps(scenario), encoding="utf-8")
+    (bd / "refine_question.json").write_text(json.dumps(question), encoding="utf-8")
+
+    result = arc.apply_refine_all_bundle(bd)
+
+    assert result["stage"] == "refinement_committed"
+    assert result["car_changed"] is True
+    assert arc._read_json_maybe_fenced(bd / "formalize_car.json") == refined
+    assert not list(bd.glob("refine_*")), "consumed top-level refine_* artifacts must be gone"
+    assert not (bd.parent / f"{bd.name}_refine_scenario.zip").exists()
+    assert not (bd.parent / f"{bd.name}_refine_question.zip").exists()
+    history = Path(result["history_dir"])
+    assert history.parent.name == arc._REFINEMENT_HISTORY_DIR
+    assert arc._read_json_maybe_fenced(history / "originals" / "formalize_car.json") == old_car
+    assert (history / "submitted_refinements" / "refine_car.json").exists()
+    assert (history / "submitted_refinements" / "refine_scenario.json").exists()
+    assert (history / "submitted_refinements" / "refine_question.json").exists()
+
+
+def test_apply_refine_all_requires_phase2_rebuilds_when_car_changed(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    (bd / "refine_car.json").write_text(json.dumps(_changed_vote_atoms()), encoding="utf-8")
+    with pytest.raises(arc.BenchConfigError, match="requires both filled refine_scenario.json"):
+        arc.apply_refine_all_bundle(bd)
+
+def test_car_semantic_noop_ignores_atom_order(arc) -> None:
+    a = {
+        "condition": {"label": "A", "polarity": "positive", "symbol_id": None, "group": None},
+        "action": {"label": "X", "modality": "may", "symbol_id": None, "group": None},
+        "relation": "enables", "unsupported": None,
+    }
+    b = {
+        "condition": {"label": "B", "polarity": "positive", "symbol_id": None, "group": None},
+        "action": {"label": "Y", "modality": "must", "symbol_id": None, "group": None},
+        "relation": "obligation", "unsupported": None,
+    }
+    assert arc._refinement_semantically_equal("car", {"atoms": [a, b]}, {"atoms": [b, a]})

@@ -127,6 +127,15 @@ Isolated frontier protocol (car_monolithic only — never one zip of three promp
   #   SATISFIABLE_BUT_NOT_ENTAILED stays DEFERRED (no closed-world).
   #   A definite "no" is the primary INVALID finding.
 
+  # Query-guided refinement: preview CAR first, then commit the filled batch.
+  python bench/arc_bench.py --item dev-N --formalize-mode car_monolithic \
+      --apply-refine-car work/dev-N
+  #   fill refine_scenario.json + refine_question.json
+  python bench/arc_bench.py --item dev-N --formalize-mode car_monolithic \
+      --apply-refine-all work/dev-N
+  #   apply-refine-all archives the old generation and immediately emits any
+  #   refinement packs justified by the fresh verifier round.
+
 Install (Gemini path — no OpenAI, no CUDA):
   cd policyproof && pip install -e ".[gemini]"
 """
@@ -139,6 +148,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import shlex
 import subprocess
 import sys
@@ -1972,7 +1982,12 @@ def _require_car_monolithic(mode: str, flag: str) -> None:
         )
 
 
-def _note_query_guided_refinement(*, refine_bundle: Any = None, apply_refine: Any = None) -> None:
+def _note_query_guided_refinement(
+    *,
+    refine_bundle: Any = None,
+    apply_refine_car: Any = None,
+    apply_refine_all: Any = None,
+) -> None:
     """Warn, but do not block, the optional query-guided refinement workflow.
 
     ``--refine-bundle`` is intentionally a strict superset of ``--consume-bundle``:
@@ -1986,41 +2001,35 @@ def _note_query_guided_refinement(*, refine_bundle: Any = None, apply_refine: An
         warn(
             "--refine-bundle runs the full --consume-bundle pipeline and then emits "
             "query-guided refinement prompts. The verdict printed in this run is the "
-            "ordinary pre-refinement verdict; scores obtained after --apply-refine are "
+            "ordinary pre-refinement verdict; scores obtained after committed refinement are "
             "adaptive to this benchmark item and are not one-pass comparable."
         )
-    if apply_refine:
+    if apply_refine_car:
         warn(
-            "--apply-refine applies query-guided feedback from a prior consume/refine "
-            "round. Any subsequent benchmark score is adaptive to this item; report it "
-            "separately from the original one-pass score."
+            "--apply-refine-car previews query-guided CAR feedback and emits fresh "
+            "refine_scenario/refine_question rebuild packs. Live base JSONs are not "
+            "committed yet; the eventual refined score is adaptive to this item."
+        )
+    if apply_refine_all:
+        warn(
+            "--apply-refine-all commits query-guided refinement feedback and immediately "
+            "runs a fresh verifier/refinement round. Subsequent benchmark scores are "
+            "adaptive to this item; report them separately from the one-pass score."
         )
 
 
 def _resolve_frontier_bundle_args(
     args: argparse.Namespace,
 ) -> tuple[str | None, Path | None]:
-    """Map CLI flags onto exactly one of emit / advance / consume / apply_refine.
-
-    Canonical shape:
-      --emit-phase formalize_car --bundle-dir DIR
-      --advance-bundle DIR
-      --consume-bundle DIR
-      --refine-bundle DIR   (a strict superset of --consume-bundle: run Phase 3
-                             whenever a typed candidate claim exists, then emit
-                             the narrowest refinement pack supported by solver
-                             evidence or, if none exists, phase-local translation
-                             diagnostics)
-      --apply-refine DIR    (apply one filled policy/core/phase-2 refinement result)
-    ``--emit-bundle DIR`` is an alias for emit-phase formalize_car.
-    """
+    """Map CLI flags onto exactly one isolated-frontier bundle action."""
     emit_bundle = getattr(args, "emit_bundle", None)
     emit_phase = getattr(args, "emit_phase", None)
     bundle_dir = getattr(args, "bundle_dir", None)
     advance_bundle = getattr(args, "advance_bundle", None)
     consume_bundle = getattr(args, "consume_bundle", None)
     refine_bundle = getattr(args, "refine_bundle", None)
-    apply_refine = getattr(args, "apply_refine", None)
+    apply_refine_car = getattr(args, "apply_refine_car", None)
+    apply_refine_all = getattr(args, "apply_refine_all", None)
 
     actions: list[tuple[str, Path]] = []
     if emit_bundle:
@@ -2044,21 +2053,20 @@ def _resolve_frontier_bundle_args(
         actions.append(("consume", Path(consume_bundle)))
     if refine_bundle:
         actions.append(("consume", Path(refine_bundle)))
-    if apply_refine:
-        actions.append(("apply_refine", Path(apply_refine)))
+    if apply_refine_car:
+        actions.append(("apply_refine_car", Path(apply_refine_car)))
+    if apply_refine_all:
+        actions.append(("apply_refine_all", Path(apply_refine_all)))
 
     if len(actions) > 1:
         labels = [a[0] for a in actions]
-        # Two emit aliases pointing at the same directory is one action.
         if labels == ["emit", "emit"] and actions[0][1].resolve() == actions[1][1].resolve():
             return "emit", actions[0][1]
-        # --consume-bundle and --refine-bundle pointing at the same dir is
-        # also one action (refine always implies consume).
         if labels == ["consume", "consume"] and actions[0][1].resolve() == actions[1][1].resolve():
             return "consume", actions[0][1]
         raise BenchConfigError(
-            "ERROR: use only one of --emit-bundle / --emit-phase, "
-            "--advance-bundle, --consume-bundle, --refine-bundle, --apply-refine"
+            "ERROR: use only one of --emit-bundle / --emit-phase, --advance-bundle, "
+            "--consume-bundle, --refine-bundle, --apply-refine-car, --apply-refine-all"
         )
     if not actions:
         return None, None
@@ -6429,7 +6437,7 @@ def maybe_write_refine_bundle(
         else:
             print(f"    - {target.get('rule_id')}: {target.get('reason')}")
     print(f"  Refine zip:      {pack['zip']}")
-    print("  Fill:            refine_car.json (full corrected atom list)")
+    print("  Fill:            refine_car.json (then --apply-refine-car)")
     return pack
 
 
@@ -7045,7 +7053,7 @@ def maybe_write_core_check_bundle(
 
     refine_car_written: a refine_car pack found a concrete problem this run,
     and both packs are edits of the same formalize_car.json, so it goes first
-    (rules-first ordering); re-run --refine-bundle after --apply-refine to
+    (rules-first ordering); after committing refinement, a fresh refine round can
     audit the core of the revised encoding.
     """
     from app.dsl.renderer import render_expr, render_rule  # noqa: PLC0415
@@ -7060,7 +7068,7 @@ def maybe_write_core_check_bundle(
     if refine_car_written:
         print(
             "  Core check: deferred — refine_car already flagged rule(s) this run. "
-            "Apply it (--apply-refine), then re-run --refine-bundle."
+            "Apply policy refinement with --apply-refine-car, fill the rebuilt Phase-2 packs, then --apply-refine-all."
         )
         return None
     if not found["rule_ids"]:
@@ -7133,7 +7141,7 @@ def maybe_write_core_check_bundle(
         )
         print(f"    - {entry['rule_id']} ({where})")
     print(f"  Core-check zip:  {pack['zip']}")
-    print("  Fill:            core_check.json (then --apply-refine)")
+    print("  Fill:            core_check.json (core-check application remains a separate audit path)")
     return pack
 
 
@@ -7147,7 +7155,7 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
         if phase not in written and _phase_filled(path):
             warn(
                 f"{path.name} holds a fill from an earlier round that this run did "
-                "not regenerate; resetting it so --apply-refine cannot apply it."
+                "not regenerate; resetting it so a later refinement application cannot apply it."
             )
             _write_phase_placeholder(path, force=True)
 
@@ -7230,11 +7238,11 @@ def _apply_core_check(
     return {**result, "source": CORE_CHECK_PHASE, "reviews": reviews}
 
 
-# ── Stage 2 of refine mode: scenario/question (--apply-refine) ─────────────
+# ── Legacy Stage-2 helper (public CLI is split apply-refine-car/all) ──────
 #
 # maybe_write_refine_bundle above is Stage 1: it always writes refine_car
 # first (never scenario/question directly), because the rules are checked
-# first. --apply-refine DIR is run once refine_car.json has been filled,
+# first. The legacy helper below predates the split public apply workflow,
 # and implements the branch:
 #   - rules were actually revised  -> apply them, and UNCONDITIONALLY reset
 #     + regenerate scenario/question (vocabulary may have shifted even if
@@ -7621,6 +7629,369 @@ def write_refine_bundle_for_phase(
     return pack
 
 
+
+_REFINEMENT_HISTORY_DIR = "refinement_history"
+_REFINEMENT_PREVIEW_DIR = ".refinement_preview"
+_REFINEMENT_IDENTITY_KEYS = {
+    "schema_version", "translator_id", "policy_model_id", "policy_semantic_hash",
+}
+
+
+def _canonical_json_value(value: Any) -> Any:
+    """Return a deterministic JSON-compatible value for semantic comparisons."""
+    if isinstance(value, dict):
+        return {k: _canonical_json_value(value[k]) for k in sorted(value)}
+    if isinstance(value, list):
+        return [_canonical_json_value(v) for v in value]
+    return value
+
+
+def _refinement_semantic_view(phase: str, payload: Any) -> Any:
+    """Project a refinement/base payload onto the fields that affect meaning.
+
+    Phase-2 identity/provenance fields change whenever the policy is rebuilt and
+    therefore are deliberately excluded.  CAR atom order is not logical order,
+    so compare the atom list as a multiset of canonical JSON values.  Other
+    phase lists are kept in their emitted order because they may carry ordered
+    group/diagnostic content even when the solver formula is equivalent.
+    """
+    if not isinstance(payload, dict):
+        return _canonical_json_value(payload)
+    if phase == "car":
+        atoms = payload.get("atoms")
+        if not isinstance(atoms, list):
+            return _canonical_json_value(payload)
+        encoded = [
+            json.dumps(
+                _canonical_json_value(atom),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            for atom in atoms
+        ]
+        return tuple(sorted(encoded))
+    if phase in {"scenario", "question"}:
+        return _canonical_json_value({
+            k: v for k, v in payload.items() if k not in _REFINEMENT_IDENTITY_KEYS
+        })
+    return _canonical_json_value(payload)
+
+
+def _refinement_semantically_equal(phase: str, refined: Any, original: Any) -> bool:
+    return _refinement_semantic_view(phase, refined) == _refinement_semantic_view(phase, original)
+
+
+def _refinement_preview_dir(bundle_dir: Path) -> Path:
+    return Path(bundle_dir) / _REFINEMENT_PREVIEW_DIR
+
+
+def _next_refinement_history_dir(bundle_dir: Path) -> Path:
+    root = Path(bundle_dir) / _REFINEMENT_HISTORY_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    used: set[int] = set()
+    for child in root.iterdir():
+        m = re.fullmatch(r"round-(\d{4})", child.name)
+        if m:
+            used.add(int(m.group(1)))
+    n = 1
+    while n in used:
+        n += 1
+    out = root / f"round-{n:04d}"
+    out.mkdir(parents=True, exist_ok=False)
+    return out
+
+
+def _archive_file_if_present(src: Path, dst_dir: Path) -> None:
+    if not src.exists() or not src.is_file():
+        return
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst_dir / src.name)
+
+
+def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> None:
+    """Retire every currently visible refine_* artifact into nested history.
+
+    This is what gives --apply-refine-all its freshness guarantee: after this
+    helper returns there are no old top-level refine_* prompt/JSON files that a
+    subsequent --refine-bundle pass could be mistaken for.  History is nested
+    and no refinement discovery code recurses into it.
+    """
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(Path(bundle_dir).glob("refine_*")):
+        if path.is_file():
+            shutil.move(str(path), str(dst_dir / path.name))
+    # Isolated zips are written next to the bundle rather than inside it.
+    # Retire the known refinement zips as part of the same generation so an
+    # old upload pack cannot masquerade as output from the fresh round.
+    for phase in ("refine_car", "refine_scenario", "refine_question"):
+        zip_path = _isolated_zip_path(Path(bundle_dir), phase)
+        if zip_path.exists() and zip_path.is_file():
+            shutil.move(str(zip_path), str(dst_dir / zip_path.name))
+
+
+def _write_refine_phase_from_preview(
+    bundle_dir: Path,
+    preview_bundle: Path,
+    *,
+    phase: str,
+) -> dict[str, Any]:
+    system_prompt, payload = _split_phase_prompt_file(preview_bundle, phase)
+    return _write_isolated_phase_pack(
+        Path(bundle_dir),
+        phase=f"refine_{phase}",
+        system_prompt=system_prompt,
+        user_payload=payload,
+        previous_prompt_sha256=None,
+    )
+
+
+def apply_refine_car_only(
+    bundle_dir: Path,
+    *,
+    item_id: str,
+    formalize_mode: str,
+    scenario_text: str,
+    question_text: str,
+    proposal_id: str,
+    document_id: str,
+    span_id: str,
+    norm_doc: Any,
+) -> dict[str, Any]:
+    """Preview a filled refine_car.json and emit fresh Phase-2 rebuild packs.
+
+    This command intentionally does *not* modify formalize_car.json,
+    scenario.json, question.json, or refine_car.json.  The refined CAR is
+    composed in a disposable copy of the bundle; its resulting scenario and
+    question prompts are exposed as top-level refine_scenario/refine_question
+    packs.  The provisional base prompts/manifest are retained only in the
+    nested .refinement_preview directory for a later transactional
+    --apply-refine-all commit.
+    """
+    _require_car_monolithic(formalize_mode, "--apply-refine-car")
+    bundle_dir = Path(bundle_dir)
+    refine_car_path = bundle_dir / "refine_car.json"
+    if not _phase_filled(refine_car_path):
+        raise BenchConfigError(
+            f"ERROR: {refine_car_path} is missing or still a placeholder. "
+            "Fill refine_car.json before --apply-refine-car."
+        )
+    # Parse now so malformed JSON fails before we touch preview state.
+    refined_raw = _read_json_maybe_fenced(refine_car_path)
+    _parse_formalize_car_payload(refined_raw)
+
+    preview_dir = _refinement_preview_dir(bundle_dir)
+    if preview_dir.exists():
+        shutil.rmtree(preview_dir)
+    preview_dir.mkdir(parents=True, exist_ok=True)
+
+    # Retire any older top-level phase-2 refine artifacts before writing the new
+    # generation.  They are not inspected or applied by this CAR-only command.
+    retired = preview_dir / "retired_before_preview"
+    for phase in ("scenario", "question"):
+        for suffix in (".json", ".prompt.txt"):
+            path = bundle_dir / f"refine_{phase}{suffix}"
+            if path.exists() and path.is_file():
+                retired.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(path), str(retired / path.name))
+
+    with tempfile.TemporaryDirectory(prefix="policyproof-refine-car-") as tmp:
+        preview_bundle = Path(tmp) / "bundle"
+        shutil.copytree(
+            bundle_dir,
+            preview_bundle,
+            ignore=shutil.ignore_patterns(_REFINEMENT_HISTORY_DIR, _REFINEMENT_PREVIEW_DIR),
+        )
+        (preview_bundle / "formalize_car.json").write_text(
+            json.dumps(refined_raw, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        advance_frontier_bundle(
+            preview_bundle,
+            item_id=item_id,
+            formalize_mode=formalize_mode,
+            scenario_text=scenario_text,
+            question_text=question_text,
+            proposal_id=proposal_id,
+            document_id=document_id,
+            span_id=span_id,
+            norm_doc=norm_doc,
+        )
+
+        # Preserve the provisional *base* state needed for the later atomic
+        # commit.  It is nested and therefore never discovered as a live phase.
+        for name in (
+            "formalize_car.json", "scenario.prompt.txt", "question.prompt.txt", "manifest.json"
+        ):
+            shutil.copy2(preview_bundle / name, preview_dir / name)
+
+        packs = {
+            phase: _write_refine_phase_from_preview(bundle_dir, preview_bundle, phase=phase)
+            for phase in ("scenario", "question")
+        }
+
+    car_bytes = json.dumps(refined_raw, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    (preview_dir / "preview_meta.json").write_text(
+        json.dumps({
+            "refine_car_sha256": _sha256_text(car_bytes),
+            "created_from": "refine_car.json",
+        }, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print("  CAR refinement previewed; live base files were not changed.")
+    print("  refine_car.json was left intact.")
+    print("  Fill: refine_scenario.json and refine_question.json from the new isolated packs.")
+    print("  Then run --apply-refine-all to commit the batch and start a fresh refine round.")
+    return {"stage": "car_preview", "packs": packs, "preview_dir": str(preview_dir)}
+
+
+def _load_refinement_preview_meta(bundle_dir: Path) -> dict[str, Any]:
+    path = _refinement_preview_dir(bundle_dir) / "preview_meta.json"
+    if not path.exists():
+        return {}
+    raw = _read_json_maybe_fenced(path)
+    return raw if isinstance(raw, dict) else {}
+
+
+def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
+    """Transactionally promote the current top-level filled refine_*.json batch.
+
+    Every filled refinement is compared to its live original while ignoring only
+    Phase-2 identity metadata.  If *all* filled refinements are semantic no-ops,
+    the command aborts with ``refinement failure`` and changes nothing.  If at
+    least one differs, every filled refinement in the batch is promoted, the old
+    base generation and submitted refine artifacts are archived under nested
+    refinement_history/round-NNNN, and no consumed top-level refine_* files are
+    left behind.  The CLI then continues as a fresh --refine-bundle run.
+    """
+    bundle_dir = Path(bundle_dir)
+    known = {
+        "car": (bundle_dir / "refine_car.json", bundle_dir / "formalize_car.json"),
+        "scenario": (bundle_dir / "refine_scenario.json", bundle_dir / "scenario.json"),
+        "question": (bundle_dir / "refine_question.json", bundle_dir / "question.json"),
+    }
+    unknown_filled = []
+    for path in bundle_dir.glob("refine_*.json"):
+        stem = path.stem.removeprefix("refine_")
+        if stem not in known and _phase_filled(path):
+            unknown_filled.append(path.name)
+    if unknown_filled:
+        raise BenchConfigError(
+            "ERROR: --apply-refine-all found unsupported filled refinement file(s): "
+            + ", ".join(sorted(unknown_filled))
+        )
+
+    filled: dict[str, tuple[Path, Path, Any, Any]] = {}
+    comparisons: dict[str, bool] = {}
+    for phase, (refined_path, original_path) in known.items():
+        if not _phase_filled(refined_path):
+            continue
+        if not _phase_filled(original_path):
+            raise BenchConfigError(
+                f"ERROR: cannot compare {refined_path.name}: original {original_path.name} "
+                "is missing or still a placeholder."
+            )
+        refined = _read_json_maybe_fenced(refined_path)
+        original = _read_json_maybe_fenced(original_path)
+        same = _refinement_semantically_equal(phase, refined, original)
+        filled[phase] = (refined_path, original_path, refined, original)
+        comparisons[phase] = same
+
+    if not filled:
+        raise BenchConfigError(
+            "ERROR: no filled top-level refine_*.json files found for --apply-refine-all."
+        )
+    if all(comparisons.values()):
+        detail = ", ".join(f"refine_{p}.json" for p in filled)
+        raise BenchConfigError(
+            "ERROR: refinement failure: all filled refinement files are semantically "
+            f"identical to their originals ({detail})."
+        )
+
+    car_changed = "car" in filled and not comparisons["car"]
+    preview_dir = _refinement_preview_dir(bundle_dir)
+    if car_changed:
+        missing_phase2 = [p for p in ("scenario", "question") if p not in filled]
+        if missing_phase2:
+            raise BenchConfigError(
+                "ERROR: refined CAR changes policy semantics, so --apply-refine-all requires "
+                "both filled refine_scenario.json and refine_question.json generated by "
+                "--apply-refine-car; missing: " + ", ".join(missing_phase2)
+            )
+        meta = _load_refinement_preview_meta(bundle_dir)
+        car_bytes = json.dumps(
+            filled["car"][2], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        if meta.get("refine_car_sha256") != _sha256_text(car_bytes):
+            raise BenchConfigError(
+                "ERROR: refine_car.json changed after --apply-refine-car (or preview state is "
+                "missing). Re-run --apply-refine-car before --apply-refine-all."
+            )
+        required_preview = [
+            preview_dir / "scenario.prompt.txt",
+            preview_dir / "question.prompt.txt",
+            preview_dir / "manifest.json",
+        ]
+        if any(not p.exists() for p in required_preview):
+            raise BenchConfigError(
+                "ERROR: incomplete CAR preview state. Re-run --apply-refine-car before "
+                "--apply-refine-all."
+            )
+
+    history = _next_refinement_history_dir(bundle_dir)
+    originals_dir = history / "originals"
+    submitted_dir = history / "submitted_refinements"
+    # Snapshot the whole live base generation that can affect reuse/debugging.
+    for name in (
+        "formalize_car.json", "formalize_car.prompt.txt",
+        "scenario.json", "scenario.prompt.txt",
+        "question.json", "question.prompt.txt",
+        "manifest.json", "OPERATOR.md",
+    ):
+        _archive_file_if_present(bundle_dir / name, originals_dir)
+
+    # Install the provisional base prompts/manifest first when the CAR changed;
+    # the submitted Phase-2 JSONs were generated against exactly this state.
+    if car_changed:
+        shutil.copy2(preview_dir / "scenario.prompt.txt", bundle_dir / "scenario.prompt.txt")
+        shutil.copy2(preview_dir / "question.prompt.txt", bundle_dir / "question.prompt.txt")
+        shutil.copy2(preview_dir / "manifest.json", bundle_dir / "manifest.json")
+
+    target_names = {
+        "car": "formalize_car.json",
+        "scenario": "scenario.json",
+        "question": "question.json",
+    }
+    for phase, (_refined_path, _original_path, refined, _original) in filled.items():
+        (bundle_dir / target_names[phase]).write_text(
+            json.dumps(refined, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        state = "unchanged" if comparisons[phase] else "changed"
+        print(f"  Promoted refine_{phase}.json -> {target_names[phase]} ({state} semantically).")
+
+    # Archive every old top-level refine_* artifact, including placeholders and
+    # prompts for phases that were not filled.  Fresh refinement generation that
+    # follows this commit starts from a clean namespace.
+    _move_top_level_refinement_artifacts(bundle_dir, submitted_dir)
+    if preview_dir.exists():
+        shutil.move(str(preview_dir), str(history / "preview_state"))
+
+    (history / "commit.json").write_text(
+        json.dumps({
+            "semantic_equal": comparisons,
+            "promoted_phases": list(filled),
+            "car_changed": car_changed,
+        }, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"  Archived previous generation: {history}")
+    print("  Consumed top-level refine_* artifacts were retired; fresh refinement starts clean.")
+    return {
+        "stage": "refinement_committed",
+        "history_dir": str(history),
+        "semantic_equal": comparisons,
+        "car_changed": car_changed,
+    }
+
 def apply_refine_bundle(
     bundle_dir: Path,
     *,
@@ -7633,7 +8004,9 @@ def apply_refine_bundle(
     span_id: str,
     norm_doc: Any,
 ) -> dict[str, Any]:
-    """Entry point for --apply-refine DIR: the sequential refine workflow.
+    """Legacy internal helper for the pre-split sequential refine workflow.
+
+    The public CLI now uses --apply-refine-car / --apply-refine-all.
 
     Exactly one Stage-1 fill is applied per call: refine_car.json (a symptom
     was diagnosed) or core_check.json (the rules behind a yes/no were
@@ -7672,7 +8045,7 @@ def apply_refine_bundle(
     --refine-bundle run.
 
     Branch 2a consumes the fill it applied (reset to a placeholder), so
-    running --apply-refine again cannot re-apply it or, worse, compare it
+    running the legacy helper again cannot re-apply it or, worse, compare it
     against the already-updated atoms and misread that as "rules unchanged".
     """
     bundle_dir = Path(bundle_dir)
@@ -12417,15 +12790,26 @@ def main() -> None:
         ),
     )
     parser.add_argument(
-        "--apply-refine",
+        "--apply-refine-car",
         default=None,
         metavar="DIR",
         help=(
-            "Apply one filled refine_car/core_check/refine_scenario/refine_question "
-            "result. If policy rules change, scenario/question fills are invalidated "
-            "and regenerated. Phase-2 refinements replace only that phase JSON. "
-            "Subsequent scores are query-guided/adaptive and should be reported "
-            "separately from the original one-pass benchmark score."
+            "Preview only DIR/refine_car.json against the current bundle. Do not "
+            "modify/remove refine_car.json or any live base JSON. Compose the refined "
+            "CAR in isolation and emit fresh refine_scenario/refine_question packs "
+            "against that provisional policy."
+        ),
+    )
+    parser.add_argument(
+        "--apply-refine-all",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Transactionally apply the current filled top-level refine_*.json batch. "
+            "Abort with 'refinement failure' if every filled refinement is semantically "
+            "identical to its original. Otherwise archive the old generation under "
+            "refinement_history/, promote all filled refinements, retire all consumed "
+            "top-level refine_* artifacts, and immediately run a fresh refine round."
         ),
     )
     parser.add_argument(
@@ -12506,11 +12890,13 @@ def main() -> None:
     emit_bundle = bundle_dir if bundle_action == "emit" else None
     advance_bundle = bundle_dir if bundle_action == "advance" else None
     consume_bundle = bundle_dir if bundle_action == "consume" else None
-    apply_refine_bundle_arg = bundle_dir if bundle_action == "apply_refine" else None
+    apply_refine_car_arg = bundle_dir if bundle_action == "apply_refine_car" else None
+    apply_refine_all_arg = bundle_dir if bundle_action == "apply_refine_all" else None
     _REFINE_BUNDLE_MODE = bool(getattr(args, "refine_bundle", None))
     _note_query_guided_refinement(
         refine_bundle=getattr(args, "refine_bundle", None),
-        apply_refine=apply_refine_bundle_arg,
+        apply_refine_car=apply_refine_car_arg,
+        apply_refine_all=apply_refine_all_arg,
     )
     if work_dir is not None and replay_dir is not None:
         sys.exit("ERROR: use either --work-dir (staged emit/fill) or --replay-dir, not both")
@@ -12592,7 +12978,10 @@ def main() -> None:
     raw_client: Any = None
     model_label: str
     timeout_value: float
-    if work_dir is not None or emit_bundle or advance_bundle or consume_bundle or apply_refine_bundle_arg:
+    if (
+        work_dir is not None or emit_bundle or advance_bundle or consume_bundle
+        or apply_refine_car_arg or apply_refine_all_arg
+    ):
         if emit_bundle:
             header("EMIT BUNDLE — wave 1: formalize_car only (no LLM call)")
             field("Emit dir", str(emit_bundle))
@@ -12602,9 +12991,12 @@ def main() -> None:
         elif consume_bundle:
             header("CONSUME BUNDLE — offline verify from isolated phase JSON")
             field("Bundle dir", str(consume_bundle))
-        elif apply_refine_bundle_arg:
-            header("APPLY REFINE — apply refine_car.json, or advance scenario/question refine")
-            field("Bundle dir", str(apply_refine_bundle_arg))
+        elif apply_refine_car_arg:
+            header("APPLY REFINE CAR — preview refined CAR and rebuild Phase-2 packs")
+            field("Bundle dir", str(apply_refine_car_arg))
+        elif apply_refine_all_arg:
+            header("APPLY REFINE ALL — commit refinement batch + fresh refine round")
+            field("Bundle dir", str(apply_refine_all_arg))
         else:
             header("STAGED WORK-DIR — no live LLM; emit prompts / load filled responses")
             field("Work dir", str(work_dir))
@@ -12765,16 +13157,16 @@ def main() -> None:
         )
         raise SystemExit(0)
 
-    if apply_refine_bundle_arg is not None:
+    if apply_refine_car_arg is not None:
         proposal_id = str(uuid.uuid4())
         try:
-            prev_man = _load_manifest(Path(apply_refine_bundle_arg))
+            prev_man = _load_manifest(Path(apply_refine_car_arg))
             if prev_man.get("proposal_id"):
                 proposal_id = str(prev_man["proposal_id"])
         except BenchConfigError:
             pass
-        apply_refine_bundle(
-            Path(apply_refine_bundle_arg),
+        apply_refine_car_only(
+            Path(apply_refine_car_arg),
             item_id=args.item,
             formalize_mode=args.formalize_mode,
             scenario_text=item["scenario"],
@@ -12785,6 +13177,14 @@ def main() -> None:
             norm_doc=norm_doc,
         )
         raise SystemExit(0)
+
+    if apply_refine_all_arg is not None:
+        apply_refine_all_bundle(Path(apply_refine_all_arg))
+        # Commit succeeded. Continue in this same process as a fresh
+        # --refine-bundle run. Old top-level refine_* artifacts have already
+        # been archived, so anything emitted below is necessarily new.
+        consume_bundle = Path(apply_refine_all_arg)
+        _REFINE_BUNDLE_MODE = True
 
     consume_manifest: dict[str, Any] = {}
     if consume_bundle is not None:
@@ -13725,7 +14125,7 @@ def main() -> None:
             for target in frag_targets:
                 print(f"    - {target.get('rule_id')}: {target.get('reason')}")
             print(f"  Refine zip:      {refine_car_pack['zip']}")
-            print("  Fill:            refine_car.json (full corrected atom list)")
+            print("  Fill:            refine_car.json (then --apply-refine-car)")
         else:
             refine_car_pack = maybe_write_refine_bundle(
                 consume_bundle,
@@ -13763,7 +14163,7 @@ def main() -> None:
         # Third policy-local stage: retained unsupported source that is strongly
         # relevant to the unresolved query. A SAT-suspect refine_car or UNSAT
         # core audit gets first look; when one exists, preserve this target in
-        # the manifest so --apply-refine advances here if that higher-priority
+        # the manifest so a later refinement round can advance here if that higher-priority
         # review keeps the atoms unchanged. Otherwise emit it immediately.
         if unsupported_policy_refine_matches and not skip_policy_refinement_for_question_shape:
             if solver_refine_car_pack is not None or core_check_pack is not None:
@@ -13822,7 +14222,7 @@ def main() -> None:
                     f"writing a phase-local refinement pack ({len(diagnostics)} diagnostic(s))"
                 )
                 print(f"  Refine-{phase} zip:  {pack['zip']}")
-                print(f"  Fill:               refine_{phase}.json (then --apply-refine)")
+                print(f"  Fill:               refine_{phase}.json (then --apply-refine-all)")
             if phase2_packs:
                 _clear_pending_phase2_refinement(Path(consume_bundle))
 

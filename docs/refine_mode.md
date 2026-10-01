@@ -6,13 +6,13 @@
 > same **pre-refinement** verdict, then emits query-guided refinement packs from
 > verifier/question-derived diagnostics. That current verdict remains the
 > ordinary one-pass score. If a returned refinement is later applied with
-> `--apply-refine`, any subsequent score is adaptive to that benchmark item and
+> `--apply-refine-all`, any subsequent score is adaptive to that benchmark item and
 > must be reported separately from the one-pass score. The runner records this
 > distinction in `manifest.json` instead of silently treating the two regimes as
 > comparable.
 
 
-Specification of `--refine-bundle` and `--apply-refine` (`bench/arc_bench.py`).
+Specification of `--refine-bundle`, `--apply-refine-car`, and `--apply-refine-all` (`bench/arc_bench.py`).
 Stage 1 has two independent producers: the refine_car signals (§2.1–2.2, for a
 verdict that looks wrong) and the core check (§2.4, for a definite yes/no).
 Compilation semantics referenced here (`⟦·⟧`, firing condition, §7.x) are
@@ -43,7 +43,8 @@ consume/verify. Refine mode may add `refine_car`, `core_check`,
 |---|---|---|
 | `--consume-bundle DIR` | `formalize_car.json`, `scenario.json`, `question.json` | verdict/trace |
 | `--refine-bundle DIR` | same as consume | same verdict/trace plus the narrowest applicable refinement pack(s) |
-| `--apply-refine DIR` | one refinement stage (`refine_car`, `core_check`, `refine_scenario`, and/or `refine_question` for the same phase-2 stage) | updated policy or phase-2 JSON, backups, and regenerated downstream packs when policy changed |
+| `--apply-refine-car DIR` | filled `refine_car.json` only | non-destructive CAR preview plus fresh `refine_scenario` / `refine_question` rebuild packs |
+| `--apply-refine-all DIR` | current filled top-level `refine_*.json` batch | atomic promotion, nested history archive, then a fresh verifier/refinement round |
 
 `--refine-bundle DIR` is a strict superset of `--consume-bundle DIR`: it
 recomputes the full consume pipeline itself. Passing both flags with the same
@@ -167,9 +168,7 @@ hash, zip with only the prompt and a placeholder). Manifest entry
 
 **Precedence.** If a `refine_car` pack is written in the same run, the core
 check is deferred (printed, nothing written): both are edits of the same
-`formalize_car.json`, and a concrete diagnosed problem goes first. After
-`--apply-refine`, re-run `--refine-bundle` to audit the core of the revised
-encoding. A failure while writing the pack (leak check, IO) is reported as a
+`formalize_car.json`, and a concrete diagnosed problem goes first. After a CAR refinement, run `--apply-refine-car`, fill the rebuilt Phase-2 refinement packs, then `--apply-refine-all`. The latter immediately starts the fresh verifier/refinement round. A failure while writing the pack (leak check, IO) is reported as a
 warning and never aborts the verdict run.
 
 **Stale fills.** `--refine-bundle` is a fresh diagnostic round. A Stage-1 pack
@@ -184,101 +183,92 @@ single-condition sufficiency rules asserting the same outcome. They are
 printed (`[AMBIGUITY:review]`) but are **not** refine targets and do not
 affect `force_abstain`.
 
-## 4. Stage 2: `--apply-refine`
+## 4. Applying refinement: preview, then atomic commit
 
-Precondition: one refinement stage is filled. A policy-stage fill is one of
-`refine_car.json` or `core_check.json`; a phase-2 stage may contain
-`refine_scenario.json`, `refine_question.json`, or both. Mixing a filled
-policy-stage result with a filled phase-2 result is refused rather than guessed
-at. Phase-2 fills replace only their corresponding `scenario.json` /
-`question.json` (with `.prev.json` backups) and are re-verified on the next
-`--refine-bundle` run. The text below describes the policy-stage branch. Let
-`E` = `formalize_car.json["atoms"]` and `R` = `refine_car.json["atoms"]`.
+The old overloaded `--apply-refine` flag has been split so a CAR rewrite cannot
+be confused with promotion of scenario/question repairs.
 
-Decision predicate: `R == E` — Python structural equality of the two atom
-lists (dict key order irrelevant; **list order significant**). A
-reordering of otherwise identical atoms is therefore "changed".
+### 4.1 `--apply-refine-car DIR`
 
-### 4.1 Branch A: `R ≠ E` (rules changed)
+This is a **non-destructive preview/install-planning step**. It reads only the
+filled top-level `refine_car.json` as refinement input. It does not edit or
+remove that file and it does not commit any live base JSON.
 
-1. Copy `formalize_car.json` to `formalize_car.prev.json` (single backup
-   slot; an existing backup is overwritten with a warning).
-2. Write `{"atoms": R}` to `formalize_car.json`.
-3. Reset `scenario.json` and `question.json` to placeholders,
-   **unconditionally**.
-4. Run `advance_frontier_bundle` with the item's scenario/question text and
-   evidence: recomposes the module from the new atoms and writes fresh
-   `scenario.prompt.txt`, `question.prompt.txt`, packs, and updated manifest
-   (`policy_semantic_hash`, `outcome_candidates`).
+The runner composes the refined CAR in a disposable copy of the bundle and
+builds Phase-2 prompts against the resulting provisional policy. Those prompts
+are exposed as isolated `refine_scenario.prompt.txt` /
+`refine_question.prompt.txt` packs with matching placeholder JSON files. The
+provisional base prompts and manifest are retained only under the nested
+`.refinement_preview/` directory. Nested preview/history files are never
+searched as live refinement inputs.
 
-Why the reset is unconditional (vocabulary drift). A scenario/question fill
-embeds `policy_semantic_hash` and refers to symbol ids drawn from the module
-at that time; both are functions of the module. The existing staleness
-check in `_write_isolated_phase_pack` resets a filled phase only when the
-regenerated *prompt hash* differs, which is not implied by a changed
-module (e.g. a revised condition polarity leaves the vocabulary text
-identical while changing rule semantics). Consume performs no
-cross-check between a fill's `policy_semantic_hash` and the recomposed
-module, so a stale fill would be verified against a different rule set
-without any error. The reset removes that possibility.
+This means the operator workflow after receiving a CAR repair is:
 
-After Branch A the operator refills `scenario.json`/`question.json` from
-the new prompts, then runs `--consume-bundle`/`--refine-bundle`.
+```text
+fill refine_car.json
+    -> --apply-refine-car DIR
+    -> fill refine_scenario.json + refine_question.json
+    -> --apply-refine-all DIR
+```
 
-### 4.2 Branch B: `R = E` (rules unchanged)
+The live `formalize_car.json`, `scenario.json`, and `question.json` remain the
+pre-refinement generation until the final commit.
 
-`formalize_car.json`, `scenario.json`, and `question.json` are not modified.
-If verifier-first execution stored phase-local diagnostics, only those phase(s)
-are emitted. Without stored phase-local diagnostics, the legacy fallback still
-writes both scenario and question packs using the original rule-target
-diagnostic.
+### 4.2 Semantic no-op test
 
-For each emitted `phase ∈ {scenario, question}`,
-`write_refine_bundle_for_phase` writes `refine_<phase>.prompt.txt`, a
-placeholder `refine_<phase>.json`, and an isolated zip. The system prompt is
-the original `<phase>.prompt.txt` system prompt plus the refinement addendum.
-The INPUT preserves the original isolated phase INPUT (scenario or question
-text plus its policy vocabulary/context), adds `existing_<phase>`, and adds the
-refinement diagnostics/targets. The opposite phase's private input is not
-introduced.
+`--apply-refine-all` examines filled **top-level** `refine_*.json` files only.
+Each is compared to its corresponding live original:
 
-The model is told that a policy-rule audit/refinement returned the atoms
-unchanged and is asked to revise only the implicated translation phase if
-warranted. The response remains a drop-in replacement for the original phase
-schema.
+- `refine_car.json` -> `formalize_car.json`
+- `refine_scenario.json` -> `scenario.json`
+- `refine_question.json` -> `question.json`
 
-### 4.3 `core_check.json`
+For scenario/question, provenance/identity fields (`schema_version`,
+`translator_id`, `policy_model_id`, `policy_semantic_hash`) are excluded from
+the semantic comparison. For CAR, atom order is treated as non-semantic and the
+atom list is compared as a canonical multiset.
 
-Let `E` and `R` be as above (`R = core_check.json["atoms"]`; `reviews` is
-archived to `core_check.reviews.json` either way).
+If **every** filled refinement is semantically identical to its original, the
+command changes nothing and aborts with `refinement failure`. If at least one is
+different, the whole filled batch is promoted; semantically unchanged siblings
+are promoted too so the generation stays internally consistent.
 
-- `R == E`: the audit confirmed the core encoding. If the verifier-first run
-  stored phase-local translation diagnostics, only those scenario/question
-  refinement packs are emitted next; otherwise the core audit ends there. A
-  `revise` verdict with unchanged atoms is warned about and treated as unchanged.
-- `R ≠ E`: branch A (§4.1), unchanged. Warnings: atoms changed outside the
-  audited `atom_index` set (the prompt only allows that for text no atom
-  encodes), or atoms changed with no `revise` review.
+If `refine_car.json` is semantically different, both rebuilt
+`refine_scenario.json` and `refine_question.json` are required and the stored
+preview must correspond to the exact current `refine_car.json`. This prevents a
+new policy from being committed with stale Phase-2 translations.
 
-Branch A resets the fill it consumed (`refine_car.json` or `core_check.json`)
-to a placeholder once it is applied. Otherwise a second `--apply-refine` could
-compare a stale fill against the already-updated `formalize_car.json` and
-misread that as "rules unchanged".
+### 4.3 History and freshness guarantee
 
-After branch A the operator refills scenario/question and re-runs
-`--refine-bundle`, which obtains fresh solver evidence.
+Before promotion, the current live generation is copied to:
 
-### 4.4 Phase-2 refinement fills
+```text
+refinement_history/round-NNNN/originals/
+```
 
-A filled `refine_scenario.json` or `refine_question.json` is applied explicitly
-with `--apply-refine`. The corresponding current phase JSON is backed up to
-`scenario.prev.json` / `question.prev.json`, replaced with the refined content,
-and the refinement fill is reset to a placeholder. The policy is not changed.
-The operator then re-runs `--refine-bundle` so the revised typed claim reaches
-Phase 3.
+The submitted top-level `refine_*` prompts/JSON are moved to:
 
-A filled policy-stage refinement and a filled phase-2 refinement in the same
-directory are rejected rather than applied in an ambiguous order.
+```text
+refinement_history/round-NNNN/submitted_refinements/
+```
+
+and the CAR preview state is moved into the same history round. The runner never
+recurses into `refinement_history/` when discovering refinement inputs.
+
+After promotion, **all consumed top-level `refine_*` artifacts have been
+removed**. `--apply-refine-all` then continues in the same process as a fresh
+`--refine-bundle` run. Consequently, any top-level `refine_*` prompt or JSON
+visible when the command exits was generated by that new verifier round, not
+left over from the just-applied round.
+
+This is the main operational invariant of the split workflow.
+
+### 4.4 Phase-2-only refinement
+
+When `--refine-bundle` emits only `refine_scenario` and/or `refine_question`
+against an unchanged policy, no CAR preview is needed. Fill the emitted JSON and
+run `--apply-refine-all` directly. The same all-no-op check, nested history, and
+fresh-round cleanup rules apply.
 
 ## 5. Files and manifest
 
@@ -286,16 +276,15 @@ directory are rejected rather than applied in an ambiguous order.
 |---|---|---|
 | `refine_car.{prompt.txt,json}`, `*_refine_car.zip` | `--refine-bundle` | manifest `phases.refine_car` |
 | `core_check.{prompt.txt,json}`, `*_core_check.zip` | `--refine-bundle` | manifest `phases.core_check` (+ `decision`, `core_rule_ids`) |
-| `core_check.reviews.json` | `--apply-refine` (core_check) | last audit's reviews |
-| `formalize_car.prev.json` | `--apply-refine` (A) | one slot |
-| `refine_scenario.*`, `refine_question.*`, zips | `--refine-bundle` fallback or `--apply-refine` after unchanged policy audit | manifest `phases.refine_scenario`, `phases.refine_question` |
-| `scenario.prev.json`, `question.prev.json` | `--apply-refine` (phase-2) | backup of replaced phase fill |
+| `.refinement_preview/` | `--apply-refine-car` | provisional CAR-derived Phase-2 base prompts/manifest; nested, never live input |
+| `refinement_history/round-NNNN/` | `--apply-refine-all` | immutable prior generation + submitted refinement artifacts |
+| `refine_scenario.*`, `refine_question.*`, zips | `--refine-bundle` or `--apply-refine-car` | live top-level files always belong to the current pending/new round |
 
 ## 6. Limitations
 
-- Phase-2 refinements are applied explicitly with `--apply-refine`; they are never auto-applied merely because a model filled the JSON.
-- `R == E` is order-sensitive.
-- One backup slot for `formalize_car.json`.
+- Phase-2 refinements are applied explicitly with `--apply-refine-all`; merely filling JSON never mutates the live generation.
+- CAR semantic comparison ignores atom ordering; Phase-2 identity metadata is ignored, but substantive diagnostics/expressions remain part of the comparison.
+- History is append-only by numbered round rather than a single `.prev.json` slot.
 - Necessary-guard and fragmentation checks are advisory diagnostics only;
   they do not create refine targets.
 - Necessity diagnostics require explicit relation provenance; assertion shape
