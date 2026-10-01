@@ -771,6 +771,43 @@ def _changed_vote_atoms() -> dict:
     }]}
 
 
+def _base_bundle_bytes(bundle_dir: Path) -> dict[str, bytes]:
+    return {
+        name: (bundle_dir / name).read_bytes()
+        for name in ("formalize_car.json", "scenario.json", "question.json", "manifest.json")
+        if (bundle_dir / name).exists()
+    }
+
+
+def test_apply_refine_car_missing_fill_is_batch_safe_noop(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    before = _base_bundle_bytes(bd)
+    # No CAR pack/fill exists for this item. Bulk application must be harmless.
+    result = _run_apply_refine_car_only(arc, ctx)
+    assert result == {"stage": "no_refinement", "reason": "no_filled_refine_car"}
+    assert _base_bundle_bytes(bd) == before
+    assert not (bd / "refine_scenario.json").exists()
+    assert not (bd / "refine_question.json").exists()
+    assert not (bd / arc._REFINEMENT_PREVIEW_DIR).exists()
+
+
+def test_apply_refine_car_semantic_noop_does_not_rebuild_phase2(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    original_car = arc._read_json_maybe_fenced(bd / "formalize_car.json")
+    (bd / "refine_car.json").write_text(json.dumps(original_car), encoding="utf-8")
+    before = _base_bundle_bytes(bd)
+    refine_before = (bd / "refine_car.json").read_bytes()
+    result = _run_apply_refine_car_only(arc, ctx)
+    assert result == {"stage": "no_refinement", "reason": "semantic_car_noop"}
+    assert _base_bundle_bytes(bd) == before
+    assert (bd / "refine_car.json").read_bytes() == refine_before
+    assert not (bd / "refine_scenario.json").exists()
+    assert not (bd / "refine_question.json").exists()
+    assert not (bd / arc._REFINEMENT_PREVIEW_DIR).exists()
+
+
 def test_apply_refine_car_is_non_destructive_and_emits_phase2_rebuilds(arc, tmp_path) -> None:
     ctx = _seed_advanced_bundle_dir(arc, tmp_path)
     _seed_refine_car_pack(arc, ctx, targets=[{"rule_id": "r-001", "reason": "test"}])
@@ -794,6 +831,21 @@ def test_apply_refine_car_is_non_destructive_and_emits_phase2_rebuilds(arc, tmp_
     assert (bd / arc._REFINEMENT_PREVIEW_DIR / "manifest.json").exists()
 
 
+def test_apply_refine_all_no_fills_is_batch_safe_noop(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    before = _base_bundle_bytes(bd)
+    # A top-level placeholder may exist from a previously emitted but unfilled
+    # pack; it is not a submitted refinement and must remain untouched.
+    arc._write_phase_placeholder(bd / "refine_question.json", force=True)
+    placeholder_before = (bd / "refine_question.json").read_bytes()
+    result = arc.apply_refine_all_bundle(bd)
+    assert result == {"stage": "no_refinement", "reason": "no_filled_refinement"}
+    assert _base_bundle_bytes(bd) == before
+    assert (bd / "refine_question.json").read_bytes() == placeholder_before
+    assert not (bd / arc._REFINEMENT_HISTORY_DIR).exists()
+
+
 def test_apply_refine_all_rejects_all_semantic_noops(arc, tmp_path) -> None:
     ctx = _seed_advanced_bundle_dir(arc, tmp_path)
     bd = ctx["bundle_dir"]
@@ -807,8 +859,29 @@ def test_apply_refine_all_rejects_all_semantic_noops(arc, tmp_path) -> None:
     (bd / "refine_scenario.json").write_text(json.dumps(original_scenario), encoding="utf-8")
     (bd / "refine_question.json").write_text(json.dumps(original_question), encoding="utf-8")
 
+    base_before = _base_bundle_bytes(bd)
+    refine_before = {p.name: p.read_bytes() for p in bd.glob("refine_*.json")}
     with pytest.raises(arc.BenchConfigError, match="refinement failure"):
         arc.apply_refine_all_bundle(bd)
+    assert _base_bundle_bytes(bd) == base_before
+    assert {p.name: p.read_bytes() for p in bd.glob("refine_*.json")} == refine_before
+    assert not (bd / arc._REFINEMENT_HISTORY_DIR).exists()
+
+
+def test_apply_refine_all_refuses_commit_on_preexisting_incomplete_live_bundle(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    original_question = arc._read_json_maybe_fenced(bd / "question.json")
+    refined_question = dict(original_question)
+    refined_question["matched"] = not bool(original_question.get("matched"))
+    (bd / "refine_question.json").write_text(json.dumps(refined_question), encoding="utf-8")
+    # Simulate damage from the legacy workflow before this invocation starts.
+    arc._write_phase_placeholder(bd / "scenario.json", force=True)
+    before = {p.name: p.read_bytes() for p in bd.iterdir() if p.is_file()}
+    with pytest.raises(arc.BenchConfigError, match="live bundle is incomplete"):
+        arc.apply_refine_all_bundle(bd)
+    after = {p.name: p.read_bytes() for p in bd.iterdir() if p.is_file()}
+    assert after == before
     assert not (bd / arc._REFINEMENT_HISTORY_DIR).exists()
 
 

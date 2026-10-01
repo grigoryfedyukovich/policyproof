@@ -7772,13 +7772,28 @@ def apply_refine_car_only(
     bundle_dir = Path(bundle_dir)
     refine_car_path = bundle_dir / "refine_car.json"
     if not _phase_filled(refine_car_path):
-        raise BenchConfigError(
-            f"ERROR: {refine_car_path} is missing or still a placeholder. "
-            "Fill refine_car.json before --apply-refine-car."
-        )
+        # Batch-safe no-op: callers intentionally run --apply-refine-car over an
+        # entire work tree, including items that never emitted a CAR refinement.
+        # Absence/a placeholder is not a failed refinement and, critically, must
+        # not invalidate the live Phase-2 translations.
+        print("  No filled refine_car.json; nothing to preview. Live bundle left unchanged.")
+        return {"stage": "no_refinement", "reason": "no_filled_refine_car"}
     # Parse now so malformed JSON fails before we touch preview state.
     refined_raw = _read_json_maybe_fenced(refine_car_path)
     _parse_formalize_car_payload(refined_raw)
+
+    live_car_path = bundle_dir / "formalize_car.json"
+    if _phase_filled(live_car_path):
+        live_car = _read_json_maybe_fenced(live_car_path)
+        if _refinement_semantically_equal("car", refined_raw, live_car):
+            # A semantic CAR no-op does not require rebuilt scenario/question
+            # translations. Do not manufacture refine_scenario/refine_question
+            # placeholders for it; leave every live and pending artifact intact.
+            print(
+                "  refine_car.json is semantically identical to formalize_car.json; "
+                "nothing to preview. Live bundle left unchanged."
+            )
+            return {"stage": "no_refinement", "reason": "semantic_car_noop"}
 
     preview_dir = _refinement_preview_dir(bundle_dir)
     if preview_dir.exists():
@@ -7897,14 +7912,35 @@ def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
         comparisons[phase] = same
 
     if not filled:
-        raise BenchConfigError(
-            "ERROR: no filled top-level refine_*.json files found for --apply-refine-all."
-        )
+        # Batch-safe no-op. --apply-refine-all is expected to be runnable over
+        # every bundle after any refinement generation; most bundles may have
+        # no refinement at all. In that case it must not touch the base JSONs,
+        # manifests, preview state, or refinement namespace, and it must not
+        # fall through into an automatic fresh --refine-bundle run.
+        print("  No filled top-level refine_*.json files; nothing to commit. Live bundle left unchanged.")
+        return {"stage": "no_refinement", "reason": "no_filled_refinement"}
     if all(comparisons.values()):
         detail = ", ".join(f"refine_{p}.json" for p in filled)
         raise BenchConfigError(
             "ERROR: refinement failure: all filled refinement files are semantically "
             f"identical to their originals ({detail})."
+        )
+
+    # A commit may only start from a complete live generation. In particular,
+    # never let a question-only refinement commit on top of scenario/question
+    # placeholders left by an interrupted or legacy workflow and then discover
+    # the damage only when the automatic fresh verifier round starts. This is a
+    # pure preflight check: no files have been changed yet.
+    live_required = {
+        "car": bundle_dir / "formalize_car.json",
+        "scenario": bundle_dir / "scenario.json",
+        "question": bundle_dir / "question.json",
+    }
+    incomplete_live = [name for name, path in live_required.items() if not _phase_filled(path)]
+    if incomplete_live:
+        raise BenchConfigError(
+            "ERROR: live bundle is incomplete before refinement commit; no files were changed. "
+            "Missing/placeholder base phase(s): " + ", ".join(incomplete_live)
         )
 
     car_changed = "car" in filled and not comparisons["car"]
@@ -12795,9 +12831,10 @@ def main() -> None:
         metavar="DIR",
         help=(
             "Preview only DIR/refine_car.json against the current bundle. Do not "
-            "modify/remove refine_car.json or any live base JSON. Compose the refined "
-            "CAR in isolation and emit fresh refine_scenario/refine_question packs "
-            "against that provisional policy."
+            "modify/remove refine_car.json or any live base JSON. Missing/placeholder "
+            "or semantically unchanged refine_car.json is a clean no-op. For a real "
+            "CAR change, compose it in isolation and emit fresh "
+            "refine_scenario/refine_question packs against that provisional policy."
         ),
     )
     parser.add_argument(
@@ -12806,10 +12843,12 @@ def main() -> None:
         metavar="DIR",
         help=(
             "Transactionally apply the current filled top-level refine_*.json batch. "
-            "Abort with 'refinement failure' if every filled refinement is semantically "
-            "identical to its original. Otherwise archive the old generation under "
-            "refinement_history/, promote all filled refinements, retire all consumed "
-            "top-level refine_* artifacts, and immediately run a fresh refine round."
+            "If none are filled, exit successfully without touching the bundle (safe for "
+            "bulk invocation). Abort with 'refinement failure' if every filled "
+            "refinement is semantically identical to its original. Otherwise archive "
+            "the old generation under refinement_history/, promote all filled "
+            "refinements, retire all consumed top-level refine_* artifacts, and "
+            "immediately run a fresh refine round."
         ),
     )
     parser.add_argument(
@@ -13179,7 +13218,12 @@ def main() -> None:
         raise SystemExit(0)
 
     if apply_refine_all_arg is not None:
-        apply_refine_all_bundle(Path(apply_refine_all_arg))
+        apply_result = apply_refine_all_bundle(Path(apply_refine_all_arg))
+        if apply_result.get("stage") == "no_refinement":
+            # A bulk apply over an untouched bundle is a successful no-op.
+            # Do not reinterpret it as --refine-bundle: doing so would create
+            # new refinement artifacts for an item that had no submitted batch.
+            raise SystemExit(0)
         # Commit succeeded. Continue in this same process as a fresh
         # --refine-bundle run. Old top-level refine_* artifacts have already
         # been archived, so anything emitted below is necessarily new.
