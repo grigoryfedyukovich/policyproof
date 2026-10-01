@@ -33,6 +33,8 @@ Diagnostic action neighbors: 3
 Action identity candidates: 2
     ACTION_IDENTITY_CANDIDATE trigger=detached_restriction query=q neighbor=n shared=2 coverage=0.667 predicate_match=1 source_gap=20
     ACTION_IDENTITY_CANDIDATE trigger=alternate_sink query=q neighbor=n2 shared=2 coverage=0.667 predicate_match=0 source_gap=30
+Action identity review: same_action=1; distinct_action=1; uncertain=0
+Action identity dry-run: same_pairs=1; components=1; ref_rewrites=1; rule_expr_rewrites=2; transition=SATISFIABLE_BUT_NOT_ENTAILED->VALID
 DEFERRED verdict: abstain — item dev-x
 Ground truth: yes → ABSTENTION
 Score: ABSTAIN
@@ -47,3 +49,10 @@ Score: ABSTAIN
     assert row.diagnostic_action_neighbors == 3
     assert row.action_identity_candidates == 2
     assert row.action_identity_triggers == "alternate_sink=1;detached_restriction=1"
+    assert row.action_identity_review_same == 1
+    assert row.action_identity_review_distinct == 1
+    assert row.action_identity_review_uncertain == 0
+    assert row.action_identity_preview_components == 1
+    assert row.action_identity_preview_ref_rewrites == 1
+    assert row.action_identity_preview_rule_rewrites == 2
+    assert row.action_identity_preview_transition == "SATISFIABLE_BUT_NOT_ENTAILED->VALID"

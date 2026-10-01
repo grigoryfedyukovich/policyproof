@@ -175,3 +175,127 @@ def test_write_action_identity_pack_is_isolated_and_placeholder(arc, tmp_path: P
     assert Path(pack["zip"]).exists()
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     assert "refine_action_identity" in manifest["phases"]
+
+
+def _real_decl(sid: str, name: str, action_id: str, modality: str):
+    from app.dsl.ast import BOOL, SymbolDecl
+    return SymbolDecl(
+        symbol_id=sid,
+        name=name,
+        sort=BOOL,
+        description=name,
+        action_id=action_id,
+        modality=modality,
+    )
+
+
+def _real_rule(rid: str, sid: str):
+    from app.dsl.ast import Rule
+    return Rule(
+        rule_id=rid,
+        name=rid,
+        assertion=Expr(
+            op="implies",
+            antecedent=Expr.boolean(True),
+            consequent=Expr.ref(sid),
+        ),
+    )
+
+
+def _real_module(decls, rules):
+    from app.dsl.ast import PolicyModule
+    return PolicyModule(
+        module_id="m",
+        source_document_ids=("d",),
+        declarations=tuple(decls),
+        rules=tuple(rules),
+    )
+
+
+def test_validate_action_identity_review_requires_exact_current_pairs(arc):
+    candidates = [
+        {"query_symbol": "may_take", "neighbor_symbol": "may_get"},
+        {"query_symbol": "may_take", "neighbor_symbol": "must_not_take"},
+    ]
+    payload = {
+        "schema_version": "0.1",
+        "decisions": [
+            {
+                "query_symbol": "may_take",
+                "neighbor_symbol": "may_get",
+                "relation": "same_action",
+                "canonical": {"actor": "you", "predicate": "take", "object": "time off"},
+                "reason": "paraphrase",
+            },
+            {
+                "query_symbol": "may_take",
+                "neighbor_symbol": "must_not_take",
+                "relation": "uncertain",
+                "canonical": {"actor": "", "predicate": "", "object": ""},
+                "reason": "insufficient source",
+            },
+        ],
+    }
+    out = arc._validate_action_identity_review(payload, candidates)
+    assert [x["relation"] for x in out] == ["same_action", "uncertain"]
+
+    payload["decisions"] = payload["decisions"][:1]
+    with pytest.raises(arc.BenchConfigError, match="incomplete"):
+        arc._validate_action_identity_review(payload, candidates)
+
+
+def test_action_identity_preview_rewrites_same_modality_alias_to_query_symbol(arc):
+    q = _real_decl("may_take_time_off", "may you take time off", "take_time_off", "may")
+    n = _real_decl("may_get_time_off", "may you get time off", "get_time_off", "may")
+    module = _real_module([q, n], [_real_rule("r-n", n.symbol_id)])
+    decisions = [{
+        "query_symbol": q.symbol_id,
+        "neighbor_symbol": n.symbol_id,
+        "relation": "same_action",
+        "canonical": {"actor": "you", "predicate": "take", "object": "time off"},
+        "reason": "same action",
+    }]
+    preview = arc.build_action_identity_preview(
+        module,
+        Expr.boolean(True),
+        Expr.ref(q.symbol_id),
+        decisions,
+    )
+    assert preview["ref_mapping"] == {n.symbol_id: q.symbol_id}
+    assert preview["conclusion"] == Expr.ref(q.symbol_id)
+    assertion = preview["module"].rules[0].assertion
+    assert assertion.consequent == Expr.ref(q.symbol_id)
+    decls = {d.symbol_id: d for d in preview["module"].declarations}
+    assert decls[q.symbol_id].action_id == "take_time_off"
+    assert decls[n.symbol_id].action_id == "take_time_off"
+
+
+def test_action_identity_preview_links_cross_modality_without_collapsing_symbols(arc):
+    q = _real_decl("may_complain", "may you complain", "complain", "may")
+    n = _real_decl(
+        "must_not_old_complaint",
+        "must not you complain after 12 months",
+        "old_complaint",
+        "must_not",
+    )
+    module = _real_module([q, n], [_real_rule("r-ban", n.symbol_id)])
+    decisions = [{
+        "query_symbol": q.symbol_id,
+        "neighbor_symbol": n.symbol_id,
+        "relation": "same_action",
+        "canonical": {"actor": "you", "predicate": "complain", "object": ""},
+        "reason": "restriction on same complaint action",
+    }]
+    preview = arc.build_action_identity_preview(
+        module,
+        Expr.boolean(True),
+        Expr.ref(q.symbol_id),
+        decisions,
+    )
+    assert preview["ref_mapping"] == {}
+    decls = {d.symbol_id: d for d in preview["module"].declarations}
+    assert decls[q.symbol_id].action_id == "complain"
+    assert decls[n.symbol_id].action_id == "complain"
+    # Different modalities remain distinct propositions; coherence axioms are
+    # added later by the verifier preview.
+    assert preview["module"].rules[0].assertion.consequent == Expr.ref(n.symbol_id)

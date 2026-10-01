@@ -5891,12 +5891,15 @@ def action_identity_refinement_candidates(
                     "neighbor_source": _source_excerpts(rule, policy_text),
                 })
 
-    # One row per pair/trigger, preferring the strongest lexical evidence and
-    # closest source occurrence when several rules expose the same pair.
-    best: dict[tuple[str, str, str], dict[str, Any]] = {}
+    # One semantic review decision per symbol pair. A pair can qualify through
+    # both paths (for example a close SAT alternate that is also restriction-
+    # shaped); prefer detached_restriction because it is the safety-critical
+    # reason for reviewing identity, then strongest lexical evidence.
+    best: dict[tuple[str, str], dict[str, Any]] = {}
     for row in rows:
-        key = (row["query_symbol"], row["neighbor_symbol"], row["trigger"])
+        key = (row["query_symbol"], row["neighbor_symbol"])
         rank = (
+            int(row["trigger"] == "detached_restriction"),
             int(row["shared_tokens"]),
             float(row["coverage"]),
             -(row["source_gap"] if row["source_gap"] is not None else 10**9),
@@ -5906,6 +5909,7 @@ def action_identity_refinement_candidates(
             best[key] = row
             continue
         old_rank = (
+            int(old["trigger"] == "detached_restriction"),
             int(old["shared_tokens"]),
             float(old["coverage"]),
             -(old["source_gap"] if old["source_gap"] is not None else 10**9),
@@ -7928,6 +7932,295 @@ def write_refine_action_identity_bundle(
     _save_manifest(bundle_dir, manifest)
     return pack
 
+
+def _validate_action_identity_review(
+    payload: Any,
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate a filled action-identity review against the current candidate set.
+
+    The review is intentionally state-bound: if --refine-bundle is rerun after
+    the live CAR/question changed and the mechanically generated pairs no longer
+    match, the old fill is rejected rather than silently applied to a different
+    theory.  Candidate trigger metadata is not part of the LLM decision key;
+    one semantic decision covers one query/neighbor pair.
+    """
+    if not isinstance(payload, dict) or payload.get("schema_version") != "0.1":
+        raise BenchConfigError(
+            "ERROR: refine_action_identity.json must be an object with schema_version='0.1'."
+        )
+    raw = payload.get("decisions")
+    if not isinstance(raw, list):
+        raise BenchConfigError(
+            "ERROR: refine_action_identity.json must contain a decisions array."
+        )
+
+    expected = {
+        (str(row.get("query_symbol") or ""), str(row.get("neighbor_symbol") or ""))
+        for row in candidates
+    }
+    if len(expected) != len(candidates):
+        raise BenchConfigError(
+            "ERROR: internal action-identity candidate set contains duplicate symbol pairs; "
+            "re-run --refine-bundle with the current runner."
+        )
+
+    allowed = {"same_action", "distinct_action", "uncertain"}
+    seen: set[tuple[str, str]] = set()
+    out: list[dict[str, Any]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise BenchConfigError(
+                f"ERROR: refine_action_identity decision #{index + 1} must be an object."
+            )
+        pair = (
+            str(item.get("query_symbol") or ""),
+            str(item.get("neighbor_symbol") or ""),
+        )
+        if pair not in expected:
+            raise BenchConfigError(
+                "ERROR: stale/unknown action-identity decision pair: "
+                f"{pair[0]!r} vs {pair[1]!r}. Re-run --refine-bundle and refill the pack."
+            )
+        if pair in seen:
+            raise BenchConfigError(
+                "ERROR: duplicate action-identity decision pair: "
+                f"{pair[0]!r} vs {pair[1]!r}."
+            )
+        seen.add(pair)
+        relation = str(item.get("relation") or "")
+        if relation not in allowed:
+            raise BenchConfigError(
+                f"ERROR: invalid action-identity relation {relation!r} for {pair[0]} vs {pair[1]}."
+            )
+        canonical = item.get("canonical")
+        if not isinstance(canonical, dict):
+            raise BenchConfigError(
+                f"ERROR: canonical must be an object for {pair[0]} vs {pair[1]}."
+            )
+        canon = {
+            "actor": str(canonical.get("actor") or "").strip(),
+            "predicate": str(canonical.get("predicate") or "").strip(),
+            "object": str(canonical.get("object") or "").strip(),
+        }
+        if relation == "same_action" and not canon["predicate"]:
+            raise BenchConfigError(
+                f"ERROR: same_action decision requires canonical.predicate for {pair[0]} vs {pair[1]}."
+            )
+        if relation != "same_action" and any(canon.values()):
+            raise BenchConfigError(
+                f"ERROR: {relation} decision must leave canonical fields empty for {pair[0]} vs {pair[1]}."
+            )
+        out.append({
+            "query_symbol": pair[0],
+            "neighbor_symbol": pair[1],
+            "relation": relation,
+            "canonical": canon,
+            "reason": str(item.get("reason") or "").strip(),
+        })
+
+    missing = sorted(expected - seen)
+    if missing:
+        preview = ", ".join(f"{a} vs {b}" for a, b in missing[:3])
+        suffix = " ..." if len(missing) > 3 else ""
+        raise BenchConfigError(
+            "ERROR: refine_action_identity.json is incomplete; missing decision(s): "
+            + preview + suffix
+        )
+    return out
+
+
+def _rewrite_expr_symbol_refs(expr: Any, mapping: dict[str, str]) -> Any:
+    """Return Expr with only REF symbol ids rewritten by ``mapping``."""
+    if expr is None or not mapping:
+        return expr
+    from app.dsl.ast import Expr  # noqa: PLC0415
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, dict):
+            out = {k: walk(v) for k, v in value.items()}
+            if out.get("op") == "ref":
+                sid = str(out.get("symbol_id") or "")
+                if sid in mapping:
+                    out["symbol_id"] = mapping[sid]
+            return out
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    raw = expr.model_dump(mode="json") if hasattr(expr, "model_dump") else expr
+    return Expr.model_validate(walk(raw))
+
+
+def build_action_identity_preview(
+    module: Any,
+    premise_expr: Any,
+    conclusion_expr: Any,
+    decisions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build a reversible in-memory theory preview for confirmed same_action pairs.
+
+    Same-modality aliases are collapsed *logically* by rewriting references to a
+    deterministic representative (prefer the currently queried symbol). Across
+    modalities the symbol ids remain distinct but their declaration action_id is
+    unified, allowing the existing deontic coherence theory to connect a ban to
+    the queried permission/obligation.  Nothing here mutates the live module.
+    """
+    from app.dsl.ast import Expr, SymbolDecl  # noqa: PLC0415
+    from app.dsl.typecheck import validate_module  # noqa: PLC0415
+
+    decl_by_sid = {
+        str(getattr(d, "symbol_id", "")): d
+        for d in getattr(module, "declarations", ()) or ()
+        if isinstance(d, SymbolDecl)
+    }
+    same_pairs = [d for d in decisions if d.get("relation") == "same_action"]
+    if not same_pairs:
+        return {
+            "module": module,
+            "premise": premise_expr,
+            "conclusion": conclusion_expr,
+            "same_pairs": 0,
+            "components": [],
+            "ref_mapping": {},
+            "rewritten_refs": 0,
+            "changed": False,
+        }
+
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+
+    for row in same_pairs:
+        a, b = row["query_symbol"], row["neighbor_symbol"]
+        if a not in decl_by_sid or b not in decl_by_sid:
+            raise BenchConfigError(
+                f"ERROR: action-identity preview references undeclared symbol(s): {a}, {b}."
+            )
+        union(a, b)
+
+    groups: dict[str, set[str]] = {}
+    for sid in parent:
+        groups.setdefault(find(sid), set()).add(sid)
+
+    # A transitive same-action component may not contain a pair explicitly
+    # classified distinct/uncertain in the same review; that would make the
+    # requested equivalence relation internally inconsistent.
+    non_same = {
+        frozenset((d["query_symbol"], d["neighbor_symbol"])): d["relation"]
+        for d in decisions if d.get("relation") != "same_action"
+    }
+    for members in groups.values():
+        for pair, relation in non_same.items():
+            if pair.issubset(members):
+                raise BenchConfigError(
+                    "ERROR: inconsistent action-identity review: transitive same_action "
+                    f"component also contains an explicit {relation} pair {sorted(pair)}."
+                )
+
+    query_symbols = set(_collect_symbol_ids(conclusion_expr))
+    ref_mapping: dict[str, str] = {}
+    canonical_action_by_sid: dict[str, str] = {}
+    component_rows: list[dict[str, Any]] = []
+
+    for members in groups.values():
+        symbols = sorted(members)
+        # Prefer the live query's action_id so the preview leaves the conclusion
+        # symbol stable whenever possible. Otherwise use the shortest stable id.
+        query_members = [sid for sid in symbols if sid in query_symbols]
+        action_candidates = [
+            (0 if sid in query_members else 1,
+             len(str(getattr(decl_by_sid[sid], "action_id", "") or "")),
+             str(getattr(decl_by_sid[sid], "action_id", "") or ""), sid)
+            for sid in symbols
+        ]
+        _, _, canonical_action_id, _ = min(action_candidates)
+        if not canonical_action_id:
+            raise BenchConfigError(
+                "ERROR: same_action preview requires existing action_id metadata for "
+                + ", ".join(symbols)
+            )
+
+        by_modality: dict[str, list[str]] = {}
+        for sid in symbols:
+            modality = str(getattr(decl_by_sid[sid], "modality", "") or "")
+            if not modality:
+                raise BenchConfigError(
+                    f"ERROR: action-identity symbol {sid} has no modality metadata."
+                )
+            by_modality.setdefault(modality, []).append(sid)
+            canonical_action_by_sid[sid] = canonical_action_id
+
+        reps: dict[str, str] = {}
+        for modality, mids in by_modality.items():
+            qsame = sorted(sid for sid in mids if sid in query_members)
+            rep = qsame[0] if qsame else sorted(mids)[0]
+            reps[modality] = rep
+            for sid in mids:
+                if sid != rep:
+                    ref_mapping[sid] = rep
+
+        component_rows.append({
+            "members": symbols,
+            "query_members": sorted(query_members),
+            "canonical_action_id": canonical_action_id,
+            "representatives": reps,
+        })
+
+    new_decls = []
+    for decl in module.declarations:
+        sid = str(getattr(decl, "symbol_id", "") or "")
+        if sid in canonical_action_by_sid:
+            decl = decl.model_copy(update={"action_id": canonical_action_by_sid[sid]})
+        new_decls.append(decl)
+
+    new_rules = []
+    rewritten_refs = 0
+    for rule in module.rules:
+        updates: dict[str, Any] = {}
+        for attr in ("guard", "assertion", "source_condition", "source_outcome"):
+            old = getattr(rule, attr, None)
+            if old is None:
+                continue
+            new = _rewrite_expr_symbol_refs(old, ref_mapping)
+            if new != old:
+                rewritten_refs += 1
+                updates[attr] = new
+        old_ex = tuple(getattr(rule, "exceptions", ()) or ())
+        if old_ex:
+            new_ex = tuple(_rewrite_expr_symbol_refs(x, ref_mapping) for x in old_ex)
+            if new_ex != old_ex:
+                rewritten_refs += 1
+                updates["exceptions"] = new_ex
+        new_rules.append(rule.model_copy(update=updates) if updates else rule)
+
+    preview_module = module.model_copy(update={
+        "declarations": tuple(new_decls),
+        "rules": tuple(new_rules),
+    })
+    validate_module(preview_module)
+    preview_premise = _rewrite_expr_symbol_refs(premise_expr, ref_mapping)
+    preview_conclusion = _rewrite_expr_symbol_refs(conclusion_expr, ref_mapping)
+    return {
+        "module": preview_module,
+        "premise": preview_premise,
+        "conclusion": preview_conclusion,
+        "same_pairs": len(same_pairs),
+        "components": component_rows,
+        "ref_mapping": ref_mapping,
+        "rewritten_refs": rewritten_refs,
+        "changed": True,
+    }
 
 
 _REFINEMENT_HISTORY_DIR = "refinement_history"
@@ -14260,8 +14553,98 @@ def main() -> None:
                 f"coverage={row['coverage']:.3f} predicate_match={int(row['predicate_match'])} "
                 f"source_gap={gap}"
             )
+
+        # Chunk 2: when the isolated semantic review has been filled, validate
+        # it against *this exact current candidate set* and preview the resulting
+        # unified theory entirely in memory.  No live CAR/scenario/question or
+        # action metadata is changed here.
+        identity_review_decisions: list[dict[str, Any]] = []
+        identity_preview_report: dict[str, Any] | None = None
+        if consume_bundle is not None:
+            identity_json = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
+            preview_json = Path(consume_bundle) / "action_identity_preview.json"
+            if _phase_filled(identity_json):
+                identity_review_raw = _read_json_maybe_fenced(identity_json)
+                identity_review_decisions = _validate_action_identity_review(
+                    identity_review_raw, identity_candidates
+                )
+                relation_counts = Counter(d["relation"] for d in identity_review_decisions)
+                field(
+                    "Action identity review",
+                    "; ".join(
+                        f"{kind}={relation_counts.get(kind, 0)}"
+                        for kind in ("same_action", "distinct_action", "uncertain")
+                    ),
+                )
+                identity_preview = build_action_identity_preview(
+                    module, premise_expr, conclusion_expr, identity_review_decisions
+                )
+                preview_result = result
+                preview_axiom_ids: list[str] = []
+                if identity_preview["changed"]:
+                    preview_verify_module, preview_axiom_ids = with_deontic_axioms(
+                        identity_preview["module"], rule_cls=Rule, expr_cls=Expr
+                    )
+                    preview_claim = claim.model_copy(update={
+                        "premise": identity_preview["premise"],
+                        "conclusion": identity_preview["conclusion"],
+                    })
+                    preview_result = verify_claim(
+                        claim=preview_claim,
+                        module=preview_verify_module,
+                        timeout_ms=args.solver_timeout_ms,
+                        smt_dump_session=None,
+                    )
+                old_finding = _finding_value(result.finding)
+                new_finding = _finding_value(preview_result.finding)
+                transition = f"{old_finding}->{new_finding}"
+                field(
+                    "Action identity dry-run",
+                    f"same_pairs={identity_preview['same_pairs']}; "
+                    f"components={len(identity_preview['components'])}; "
+                    f"ref_rewrites={len(identity_preview['ref_mapping'])}; "
+                    f"rule_expr_rewrites={identity_preview['rewritten_refs']}; "
+                    f"transition={transition}",
+                )
+                identity_preview_report = {
+                    "schema_version": "0.1",
+                    "review_counts": {
+                        kind: int(relation_counts.get(kind, 0))
+                        for kind in ("same_action", "distinct_action", "uncertain")
+                    },
+                    "same_action_pairs": [
+                        {
+                            "query_symbol": d["query_symbol"],
+                            "neighbor_symbol": d["neighbor_symbol"],
+                            "canonical": d["canonical"],
+                        }
+                        for d in identity_review_decisions
+                        if d["relation"] == "same_action"
+                    ],
+                    "components": identity_preview["components"],
+                    "reference_mapping": identity_preview["ref_mapping"],
+                    "old_finding": old_finding,
+                    "preview_finding": new_finding,
+                    "transition": transition,
+                    "preview_deontic_axioms": list(preview_axiom_ids),
+                    "committed": False,
+                }
+                preview_json.write_text(
+                    json.dumps(identity_preview_report, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                print(
+                    "  Action-identity result was dry-run only; live policy and Phase-2 "
+                    "JSONs remain unchanged."
+                )
+            elif preview_json.exists():
+                # A preview is derived from a particular filled review. Do not
+                # leave a stale preview around after the fill has been cleared.
+                preview_json.unlink()
     else:
         identity_candidates = []
+        identity_review_decisions = []
+        identity_preview_report = None
 
     # ── soundness-fix-plan.md Issue 1b: confirmatory re-verify ────────────────
     # Only fires when there's actually something to downgrade (a PASS or a
@@ -14460,19 +14843,31 @@ def main() -> None:
         action_identity_pack: dict[str, Any] | None = None
         if identity_candidates:
             try:
-                action_identity_pack = write_refine_action_identity_bundle(
-                    Path(consume_bundle),
-                    candidates=identity_candidates,
-                    proposal_id=proposal_id,
-                )
+                identity_path = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
                 trigger_counts = Counter(row["trigger"] for row in identity_candidates)
-                field(
-                    "Action identity refine pack",
-                    f"{len(identity_candidates)} candidate(s); "
-                    + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
-                )
-                print(f"  Refine-action-identity zip: {action_identity_pack['zip']}")
-                print("  Measurement-only chunk: inspect/log this pack; do not apply it yet.")
+                if _phase_filled(identity_path):
+                    field(
+                        "Action identity refine pack",
+                        f"filled review retained; {len(identity_candidates)} current candidate(s); "
+                        + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
+                    )
+                    print("  Filled refine_action_identity.json was retained after dry-run.")
+                else:
+                    action_identity_pack = write_refine_action_identity_bundle(
+                        Path(consume_bundle),
+                        candidates=identity_candidates,
+                        proposal_id=proposal_id,
+                    )
+                    field(
+                        "Action identity refine pack",
+                        f"{len(identity_candidates)} candidate(s); "
+                        + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
+                    )
+                    print(f"  Refine-action-identity zip: {action_identity_pack['zip']}")
+                    print(
+                        "  Fill this semantic review, then rerun --refine-bundle for an "
+                        "in-memory dry-run. Do not apply it yet."
+                    )
             except Exception as identity_exc:  # noqa: BLE001
                 warn(
                     "Action-identity refinement pack skipped "
