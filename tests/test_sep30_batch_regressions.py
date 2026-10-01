@@ -230,3 +230,82 @@ def test_unmatched_question_role_context_alone_is_not_candidate_evidence(arc) ->
         ["may_you_apply_to_be_a_childs_special_guardian"],
     )
     assert got == []
+
+# ── Progressive refinement selectivity: unmatched policy fallback ────────────
+
+def test_unmatched_policy_fallback_rejects_role_topic_only_overlap(arc) -> None:
+    question = (
+        "Can my sister and I over-rule our other sister and fellow EPA attorney "
+        "to do what we believe is in our brother's best interests?"
+    )
+    topical_only = "You should also tell any other attorneys appointed on the EPA"
+    assert arc.unsupported_fragments_relevant_to_unmatched_question(
+        [{"text": topical_only}], question
+    ) == []
+
+
+def test_unmatched_policy_fallback_keeps_policy_bearing_predicate_overlap(arc) -> None:
+    question = "Will we be eligible for paid leave from work during foster care training?"
+    relevant = "You do not have a statutory right to time off work to care for foster children."
+    assert arc.unsupported_fragments_relevant_to_unmatched_question(
+        [{"text": relevant}], question
+    ) == [relevant]
+
+
+def test_unmatched_policy_fallback_rejects_descriptive_topic_overlap_for_permission(arc) -> None:
+    question = "Can we still claim gift aid on unpaid donations?"
+    descriptive = "You'll get a Gift Aid payment by BACS within 4 weeks."
+    assert arc.unsupported_fragments_relevant_to_unmatched_question(
+        [{"text": descriptive}], question
+    ) == []
+
+
+def test_unmatched_question_candidate_evidence_rejects_topic_only_passport_citizenship(arc) -> None:
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Can I have my British passport back? I know that Italy allows double citizenship.",
+        [
+            "may_you_renounce_your_british_citizenship",
+            "may_you_give_up_your_british_citizenship_or_status",
+        ],
+    ) == []
+
+
+def test_unmatched_question_candidate_evidence_rejects_context_object_without_predicate(arc) -> None:
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Is it true that a CBT is not needed with a driving licence?",
+        ["may_the_training_school_ask_you_to_share_your_driving_licence_information_with_them_before_the_course"],
+    ) == []
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Will our account be closed?",
+        ["may_you_view_the_report_in_your_hmrc_online_account_from_the_12th_of_the_next_tax_month"],
+    ) == []
+
+
+def test_unmatched_question_candidate_evidence_keeps_action_plus_distinctive_object(arc) -> None:
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Can we still claim gift aid on unpaid donations?",
+        ["may_you_claim_gift_aid_on_donations_from_individuals"],
+    ) == ["may_you_claim_gift_aid_on_donations_from_individuals"]
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Will I have to pay for a basic maths and english course?",
+        ["must_in_most_cases_you_not_have_to_pay_for_level_1_and_2_english_and_maths_courses"],
+    ) == ["must_in_most_cases_you_not_have_to_pay_for_level_1_and_2_english_and_maths_courses"]
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Will i need to pay custom duty for the gift?",
+        ["may_you_have_to_pay_vat_customs_duty_or_excise_duty"],
+    ) == ["may_you_have_to_pay_vat_customs_duty_or_excise_duty"]
+
+
+def test_unmatched_question_candidate_evidence_keeps_specific_predicate_or_phrase(arc) -> None:
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Can I leave before the planned leaving date?",
+        ["may_you_allow_staff_to_leave_earlier_than_the_planned_leaving_date"],
+    ) == ["may_you_allow_staff_to_leave_earlier_than_the_planned_leaving_date"]
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Can the employer choose not to negotiate?",
+        ["must_you_negotiate_with_your_employer"],
+    ) == ["must_you_negotiate_with_your_employer"]
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Will the interest I will be payed count as personal income for me?",
+        ["must_your_company_pay_you_the_interest_less_income_tax_at_the_basic_rate_of_20"],
+    ) == ["must_your_company_pay_you_the_interest_less_income_tax_at_the_basic_rate_of_20"]
