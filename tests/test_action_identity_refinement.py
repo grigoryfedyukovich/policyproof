@@ -354,3 +354,77 @@ def test_constrained_same_action_routes_to_neighbor_rule_car_target(arc):
     assert len(targets) == 1
     assert targets[0]["rule_id"] == "r-ban"
     assert "qualifier" in targets[0]["reason"]
+
+
+def test_action_identity_review_modality_mismatch_downgrades_instead_of_aborting(arc):
+    candidates = [{
+        "query_symbol": "may_complain",
+        "neighbor_symbol": "must_not_complain",
+        "query_modality": "may",
+        "neighbor_modality": "must_not",
+    }]
+    payload = {
+        "schema_version": "0.2",
+        "decisions": [{
+            "query_symbol": "may_complain",
+            "neighbor_symbol": "must_not_complain",
+            "relation": "equivalent_proposition",
+            "canonical": {"actor": "you", "predicate": "complain", "object": ""},
+            "constraint_summary": "",
+            "reason": "model overclaimed equivalence",
+        }],
+    }
+    out = arc._validate_action_identity_review(payload, candidates)
+    assert out[0]["relation"] == "uncertain"
+    assert "modality mismatch" in out[0]["validation_warning"]
+    assert out[0]["canonical"] == {"actor": "", "predicate": "", "object": ""}
+
+
+def test_action_identity_effect_gate_uses_direct_entailment_query(arc):
+    class Claim:
+        def __init__(self, conclusion):
+            self.conclusion = conclusion
+        def model_copy(self, update):
+            return Claim(update.get("conclusion", self.conclusion))
+
+    claim = Claim(Expr.ref("query"))
+    candidates = [
+        {"query_symbol": "query", "neighbor_symbol": "entailed"},
+        {"query_symbol": "query", "neighbor_symbol": "possible_only"},
+    ]
+
+    def fake_verify(*, claim, module, timeout_ms, smt_dump_session):
+        sid = claim.conclusion.symbol_id
+        finding = "VALID" if sid == "entailed" else "SATISFIABLE_BUT_NOT_ENTAILED"
+        return SimpleNamespace(finding=finding)
+
+    out = arc.annotate_action_identity_effect_relevance(
+        candidates,
+        claim=claim,
+        verify_module=object(),
+        verify_claim_fn=fake_verify,
+        expr_cls=Expr,
+        timeout_ms=1000,
+    )
+    assert out[0]["effect_relevant"] is True
+    assert out[0]["neighbor_entailment_finding"] == "VALID"
+    assert out[1]["effect_relevant"] is False
+    assert out[1]["neighbor_entailment_finding"] == "SATISFIABLE_BUT_NOT_ENTAILED"
+
+
+def test_constrained_same_action_ignores_nonentailed_neighbor(arc):
+    decisions = [{
+        "query_symbol": "may_take",
+        "neighbor_symbol": "must_not_take_after_birth",
+        "relation": "same_action_constrained",
+        "canonical": {"actor": "you", "predicate": "take", "object": "time off"},
+        "constraint_summary": "after the birth",
+        "reason": "temporal restriction",
+    }]
+    candidates = [{
+        "query_symbol": "may_take",
+        "neighbor_symbol": "must_not_take_after_birth",
+        "neighbor_rule_id": "r-ban",
+        "effect_relevant": False,
+    }]
+    assert arc.identify_action_identity_constraint_refine_targets(decisions, candidates) == []

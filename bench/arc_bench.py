@@ -5809,6 +5809,19 @@ def action_identity_refinement_candidates(
         return []
 
     rules = tuple(getattr(module, "rules", ()) or ())
+    from app.dsl.renderer import render_rule  # noqa: PLC0415
+    name_map = {
+        str(getattr(d, "symbol_id", "")): str(getattr(d, "name", "") or getattr(d, "symbol_id", ""))
+        for d in getattr(module, "declarations", ()) or ()
+        if getattr(d, "symbol_id", None)
+    }
+
+    def render_identity_rule(rule: Any) -> str:
+        try:
+            return render_rule(rule, name_map)
+        except Exception:
+            return f"RULE {getattr(rule, 'rule_id', '?')} {getattr(rule, 'name', '')}: {getattr(rule, 'assertion', '')}"
+
     rules_by_sid: dict[str, list[Any]] = {}
     for rule in rules:
         for sid in _collect_symbol_ids(_rule_consequent(rule)):
@@ -5890,6 +5903,8 @@ def action_identity_refinement_candidates(
                         text for qr in qrules for text in _source_excerpts(qr, policy_text)
                     )),
                     "neighbor_source": _source_excerpts(rule, policy_text),
+                    "query_rules": [render_identity_rule(qr) for qr in qrules],
+                    "neighbor_rule": render_identity_rule(rule),
                 })
 
     # One semantic review decision per symbol pair. A pair can qualify through
@@ -5918,6 +5933,53 @@ def action_identity_refinement_candidates(
         if rank > old_rank:
             best[key] = row
     return sorted(best.values(), key=lambda r: (r["query_symbol"], r["trigger"], r["neighbor_symbol"]))
+
+
+def annotate_action_identity_effect_relevance(
+    candidates: list[dict[str, Any]],
+    *,
+    claim: Any,
+    verify_module: Any,
+    verify_claim_fn: Any,
+    expr_cls: Any,
+    timeout_ms: int,
+) -> list[dict[str, Any]]:
+    """Annotate whether the current premise entails each neighboring proposition.
+
+    This is a deterministic *effect* gate, not a semantic-identity test.  For an
+    alternate sink, aliasing a neighbor that is not already entailed cannot turn
+    the current SAT result into VALID.  Likewise, a detached restriction that is
+    merely possible but not forced by the current premise cannot constrain the
+    current verdict.  We therefore allow only premise-entailed neighbors to
+    affect the action-identity dry-run or to trigger constrained-action CAR
+    repair.  Candidate generation itself remains unchanged so existing filled
+    v0.2 reviews stay applicable to current bundles.
+    """
+    out: list[dict[str, Any]] = []
+    for row in candidates:
+        enriched = dict(row)
+        sid = str(row.get("neighbor_symbol") or "")
+        finding = "ERROR"
+        error = ""
+        try:
+            neighbor_expr = expr_cls.model_validate({"op": "ref", "symbol_id": sid})
+            neighbor_claim = claim.model_copy(update={"conclusion": neighbor_expr})
+            result = verify_claim_fn(
+                claim=neighbor_claim,
+                module=verify_module,
+                timeout_ms=timeout_ms,
+                smt_dump_session=None,
+            )
+            finding = _finding_value(result.finding)
+        except Exception as exc:  # diagnostic/refinement gating only
+            error = f"{type(exc).__name__}: {exc}"
+        enriched["neighbor_entailment_finding"] = finding
+        enriched["effect_relevant"] = finding == "VALID"
+        if error:
+            enriched["neighbor_entailment_error"] = error
+        out.append(enriched)
+    return out
+
 
 def verification_relevant_symbol_ids(
     module: Any,
@@ -6584,6 +6646,8 @@ def identify_action_identity_constraint_refine_targets(
             continue
         pair = (str(decision.get("query_symbol") or ""), str(decision.get("neighbor_symbol") or ""))
         candidate = by_pair.get(pair) or {}
+        if candidate.get("effect_relevant") is False:
+            continue
         rid = str(candidate.get("neighbor_rule_id") or "")
         if not rid or rid in seen:
             continue
@@ -7937,7 +8001,7 @@ For every candidate, classify relation as exactly one of:
   - distinct_action: related topic but a different governed act, direction, object, or role.
   - uncertain: source text is insufficient to decide safely.
 
-Examples of distinctions to preserve conceptually: registering is not deregistering; applying is not appealing; viewing an account is not closing it; paying is not claiming reimbursement. Surface paraphrases such as taking/getting time off can be equivalent_proposition only when their full scope is the same. A phrase such as 'must not take time off after the birth' is same_action_constrained relative to a general 'may take time off', not equivalent_proposition.
+Examples of distinctions to preserve conceptually: registering is not deregistering; applying is not appealing; viewing an account is not closing it; receiving a payment is not taking leave; paying is not claiming reimbursement. Surface paraphrases such as taking/getting time off can be equivalent_proposition only when their full scope is the same. A narrow subtype is not equivalent to its broader action (for example, appealing a parking fine is not interchangeable with appealing any decision). A phrase such as 'must not take time off after the birth' is same_action_constrained relative to a general 'may take time off', not equivalent_proposition. Before choosing equivalent_proposition, ask whether there is any source-consistent situation where one proposition could hold while the other does not; if yes, use same_action_constrained, distinct_action, or uncertain instead.
 
 Return JSON only with this exact shape:
 {"schema_version":"0.2","decisions":[{"query_symbol":"<copy>","neighbor_symbol":"<copy>","relation":"equivalent_proposition|same_action_family|same_action_constrained|distinct_action|uncertain","canonical":{"actor":"<short phrase or empty>","predicate":"<short phrase or empty>","object":"<short phrase or empty>"},"constraint_summary":"<brief qualifier difference, or empty>","reason":"<brief source-based explanation>"}]}
@@ -8064,38 +8128,38 @@ def _validate_action_identity_review(
         semantic_relation = relation in {
             "equivalent_proposition", "same_action_family", "same_action_constrained"
         }
-        if semantic_relation and not canon["predicate"]:
-            raise BenchConfigError(
-                f"ERROR: {relation} decision requires canonical.predicate for {pair[0]} vs {pair[1]}."
-            )
-        if not semantic_relation and any(canon.values()):
-            raise BenchConfigError(
-                f"ERROR: {relation} decision must leave canonical fields empty for {pair[0]} vs {pair[1]}."
-            )
-
         constraint_summary = str(item.get("constraint_summary") or "").strip()
-        if relation == "same_action_constrained" and not constraint_summary:
-            raise BenchConfigError(
-                f"ERROR: same_action_constrained requires constraint_summary for {pair[0]} vs {pair[1]}."
-            )
-        if relation != "same_action_constrained" and constraint_summary:
-            raise BenchConfigError(
-                f"ERROR: {relation} decision must leave constraint_summary empty for {pair[0]} vs {pair[1]}."
-            )
-
         candidate = candidate_by_pair[pair]
         qmod = str(candidate.get("query_modality") or "")
         nmod = str(candidate.get("neighbor_modality") or "")
-        if relation == "equivalent_proposition" and qmod and nmod and qmod != nmod:
-            raise BenchConfigError(
-                "ERROR: equivalent_proposition requires the same modality for "
-                f"{pair[0]} vs {pair[1]} ({qmod} vs {nmod})."
-            )
-        if relation == "same_action_family" and qmod and nmod and qmod == nmod:
-            raise BenchConfigError(
-                "ERROR: same_action_family is reserved for otherwise-equivalent propositions "
-                f"whose modality differs; use equivalent_proposition or same_action_constrained for {pair[0]} vs {pair[1]}."
-            )
+        validation_warning = ""
+
+        # Pair identity/protocol mismatches above remain hard errors.  Semantic
+        # self-inconsistency inside an otherwise current review is fail-soft:
+        # one bad LLM label must not drop the entire benchmark item.
+        if semantic_relation and not canon["predicate"]:
+            validation_warning = f"{relation} missing canonical.predicate"
+        elif relation == "same_action_constrained" and not constraint_summary:
+            validation_warning = "same_action_constrained missing constraint_summary"
+        elif relation in {"equivalent_proposition", "same_action_family"} and constraint_summary:
+            validation_warning = f"{relation} carried a scope/constraint summary"
+        elif relation == "equivalent_proposition" and qmod and nmod and qmod != nmod:
+            validation_warning = f"equivalent_proposition modality mismatch ({qmod} vs {nmod})"
+        elif relation == "same_action_family" and qmod and nmod and qmod == nmod:
+            validation_warning = "same_action_family used with identical modalities"
+
+        if validation_warning:
+            relation = "uncertain"
+            canon = {"actor": "", "predicate": "", "object": ""}
+            constraint_summary = ""
+        elif not semantic_relation:
+            # Non-semantic answers cannot carry canonicalization metadata.
+            # Normalize harmless schema noise rather than aborting the item.
+            canon = {"actor": "", "predicate": "", "object": ""}
+            constraint_summary = ""
+        elif relation != "same_action_constrained":
+            # Only constrained relations may carry a scope-difference summary.
+            constraint_summary = ""
 
         out.append({
             "query_symbol": pair[0],
@@ -8104,6 +8168,7 @@ def _validate_action_identity_review(
             "canonical": canon,
             "constraint_summary": constraint_summary,
             "reason": str(item.get("reason") or "").strip(),
+            "validation_warning": validation_warning,
         })
 
     missing = sorted(expected - seen)
@@ -14684,6 +14749,15 @@ def main() -> None:
             finding_value=_finding_value(result.finding),
             policy_text=evidence_text,
         ) if matched_for_diag else []
+        if identity_candidates:
+            identity_candidates = annotate_action_identity_effect_relevance(
+                identity_candidates,
+                claim=claim,
+                verify_module=verify_module,
+                verify_claim_fn=verify_claim,
+                expr_cls=Expr,
+                timeout_ms=args.solver_timeout_ms,
+            )
         field("Action identity candidates", str(len(identity_candidates)))
         for row in identity_candidates:
             gap = "?" if row["source_gap"] is None else str(row["source_gap"])
@@ -14692,7 +14766,8 @@ def main() -> None:
                 f"trigger={row['trigger']} query={row['query_symbol']} "
                 f"neighbor={row['neighbor_symbol']} shared={row['shared_tokens']} "
                 f"coverage={row['coverage']:.3f} predicate_match={int(row['predicate_match'])} "
-                f"source_gap={gap}"
+                f"source_gap={gap} neighbor_entailment={row.get('neighbor_entailment_finding', '?')} "
+                f"effect_relevant={int(bool(row.get('effect_relevant')))}"
             )
 
         # Chunk 2: when the isolated semantic review has been filled, validate
@@ -14721,18 +14796,43 @@ def main() -> None:
                         identity_review_raw, identity_candidates
                     )
                     relation_counts = Counter(d["relation"] for d in identity_review_decisions)
+                    downgraded = [d for d in identity_review_decisions if d.get("validation_warning")]
                     field(
                         "Action identity review",
                         "; ".join(
-                            f"{kind}={relation_counts.get(kind, 0)}"
-                            for kind in (
-                                "equivalent_proposition", "same_action_family",
-                                "same_action_constrained", "distinct_action", "uncertain",
-                            )
+                            [
+                                *(
+                                    f"{kind}={relation_counts.get(kind, 0)}"
+                                    for kind in (
+                                        "equivalent_proposition", "same_action_family",
+                                        "same_action_constrained", "distinct_action", "uncertain",
+                                    )
+                                ),
+                                f"downgraded={len(downgraded)}",
+                            ]
                         ),
                     )
+                    for decision in downgraded:
+                        warn(
+                            "[ACTION_IDENTITY_REVIEW_DOWNGRADE] "
+                            f"{decision['query_symbol']} vs {decision['neighbor_symbol']}: "
+                            f"{decision['validation_warning']}; treating as uncertain."
+                        )
+                    candidate_by_pair = {
+                        (str(c.get("query_symbol") or ""), str(c.get("neighbor_symbol") or "")): c
+                        for c in identity_candidates
+                    }
+                    effect_decisions = [
+                        d for d in identity_review_decisions
+                        if (candidate_by_pair.get((d["query_symbol"], d["neighbor_symbol"])) or {}).get("effect_relevant")
+                    ]
+                    effect_filtered = len(identity_review_decisions) - len(effect_decisions)
+                    field(
+                        "Action identity effect gate",
+                        f"eligible={len(effect_decisions)}; filtered={effect_filtered}",
+                    )
                     identity_preview = build_action_identity_preview(
-                        module, premise_expr, conclusion_expr, identity_review_decisions
+                        module, premise_expr, conclusion_expr, effect_decisions
                     )
                     preview_result = result
                     preview_axiom_ids: list[str] = []
@@ -14806,6 +14906,10 @@ def main() -> None:
                         "preview_finding": new_finding,
                         "transition": transition,
                         "preview_deontic_axioms": list(preview_axiom_ids),
+                        "effect_gate": {
+                            "eligible_decisions": len(effect_decisions),
+                            "filtered_decisions": effect_filtered,
+                        },
                         "committed": False,
                     }
                     preview_json.write_text(
