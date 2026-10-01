@@ -30,6 +30,9 @@ Finding         : SATISFIABLE_BUT_NOT_ENTAILED
 Diagnostic SAT blockers: target_rules=3; satisfied=2; contradicted=1; open_input=4; scenario_near_miss=1; policy_derived=2; complex=1
 Diagnostic premise core: load_bearing=2; weak_grounding=1; terms_checked=4
 Diagnostic action neighbors: 3
+Action identity candidates: 2
+    ACTION_IDENTITY_CANDIDATE trigger=detached_restriction query=q neighbor=n shared=2 coverage=0.667 predicate_match=1 source_gap=20
+    ACTION_IDENTITY_CANDIDATE trigger=alternate_sink query=q neighbor=n2 shared=2 coverage=0.667 predicate_match=0 source_gap=30
 DEFERRED verdict: abstain — item dev-x
 Ground truth: yes → ABSTENTION
 Score: ABSTAIN
@@ -42,3 +45,5 @@ Score: ABSTAIN
     assert row.diagnostic_premise_load_bearing == 2
     assert row.diagnostic_premise_weak_grounding == 1
     assert row.diagnostic_action_neighbors == 3
+    assert row.action_identity_candidates == 2
+    assert row.action_identity_triggers == "alternate_sink=1;detached_restriction=1"

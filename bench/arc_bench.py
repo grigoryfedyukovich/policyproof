@@ -156,6 +156,7 @@ import tempfile
 import textwrap
 import time
 import uuid
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -5669,6 +5670,250 @@ def action_neighbor_diagnostics(module: Any, conclusion_expr: Any) -> list[dict[
         unique.append(row)
     return unique
 
+
+
+_ACTION_IDENTITY_LIGHT_VERBS = frozenset({
+    "be", "become", "able", "make", "do", "get", "have", "take",
+})
+_ACTION_IDENTITY_EXTRA_DROP = frozenset({"as"})
+_ACTION_IDENTITY_CONTRAST_PREFIXES = ("de", "dis", "un", "non", "re")
+
+
+def _ordered_action_tokens(label: str) -> list[str]:
+    raw = re.sub(r"[^a-z0-9\\s]+", " ", (label or "").lower()).split()
+    return [
+        tok for tok in raw
+        if tok
+        and tok not in _STOPWORDS
+        and tok not in _ACTION_NEIGHBOR_DROP
+        and tok not in _ACTION_IDENTITY_EXTRA_DROP
+        and not _is_number_token(tok)
+    ]
+
+
+def _action_identity_core_tokens(label: str) -> list[str]:
+    """Ordered content tokens for proposing semantic action-identity pairs."""
+    return [tok for tok in _ordered_action_tokens(label) if tok not in _ACTION_IDENTITY_LIGHT_VERBS]
+
+
+def _action_identity_predicate_token(label: str) -> str | None:
+    toks = _ordered_action_tokens(label)
+    for tok in toks:
+        if tok not in _ACTION_IDENTITY_LIGHT_VERBS:
+            return tok
+    return toks[0] if toks else None
+
+
+def _identity_token_equal(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    # Fuzzy spelling must not collapse morphologically opposed/directional acts
+    # such as register/deregister, approve/disapprove, connect/disconnect, or
+    # apply/reapply. These are precisely the dangerous action-identity errors.
+    for prefix in _ACTION_IDENTITY_CONTRAST_PREFIXES:
+        if len(a) >= len(prefix) + 3 and a == prefix + b:
+            return False
+        if len(b) >= len(prefix) + 3 and b == prefix + a:
+            return False
+    return _token_fuzzy_equal(a, b)
+
+
+def _identity_token_overlap(a: list[str], b: list[str]) -> tuple[int, float]:
+    if not a or not b:
+        return 0, 0.0
+    used: set[int] = set()
+    matches = 0
+    for left in a:
+        for index, right in enumerate(b):
+            if index in used:
+                continue
+            if _identity_token_equal(left, right):
+                used.add(index)
+                matches += 1
+                break
+    return matches, matches / max(1, min(len(a), len(b)))
+
+
+def _provenance_gap(left: Any, right: Any) -> int | None:
+    """Smallest same-span character gap between two provenance-bearing objects."""
+    left_refs = tuple(getattr(left, "provenance", ()) or ())
+    right_refs = tuple(getattr(right, "provenance", ()) or ())
+    gaps: list[int] = []
+    for a in left_refs:
+        for b in right_refs:
+            if str(getattr(a, "span_id", "")) != str(getattr(b, "span_id", "")):
+                continue
+            a0, a1 = int(getattr(a, "start", 0)), int(getattr(a, "end", 0))
+            b0, b1 = int(getattr(b, "start", 0)), int(getattr(b, "end", 0))
+            if a1 < b0:
+                gaps.append(b0 - a1)
+            elif b1 < a0:
+                gaps.append(a0 - b1)
+            else:
+                gaps.append(0)
+    return min(gaps) if gaps else None
+
+
+def _source_excerpts(obj: Any, policy_text: str, *, max_chars: int = 700) -> list[str]:
+    """Recover exact source slices for a declaration/rule when offsets are available."""
+    out: list[str] = []
+    for ref in tuple(getattr(obj, "provenance", ()) or ()):
+        try:
+            start = max(0, int(getattr(ref, "start", 0)))
+            end = min(len(policy_text), int(getattr(ref, "end", 0)))
+        except Exception:
+            continue
+        if end <= start:
+            continue
+        text = policy_text[start:end].strip()
+        if not text:
+            continue
+        if len(text) > max_chars:
+            text = text[: max_chars - 1].rstrip() + "…"
+        if text not in out:
+            out.append(text)
+    return out
+
+
+def action_identity_refinement_candidates(
+    module: Any,
+    conclusion_expr: Any,
+    *,
+    finding_value: str,
+    policy_text: str = "",
+) -> list[dict[str, Any]]:
+    """Propose small, verifier-local action-identity pairs for LLM review.
+
+    This is a *candidate generator only*.  It never rewrites declarations or
+    rules and never changes a verdict.  A pair is proposed only when the current
+    queried action has a different action_id and either:
+
+    * a restriction-like neighbor has predicate/object evidence (with a narrow
+      source-proximity escape hatch for lexical nominalizations), or
+    * a SAT/non-entailed query has a close alternate outcome with strong shared
+      action content.
+
+    The thresholds are intentionally stricter than ``action_neighbor_diagnostics``
+    because these rows will be sent to an LLM in the next refinement phase.
+    """
+    decl_by_sid = {
+        str(getattr(d, "symbol_id", "")): d
+        for d in getattr(module, "declarations", ()) or ()
+        if getattr(d, "symbol_id", None)
+    }
+    queried = [
+        sid for sid in _collect_symbol_ids(conclusion_expr)
+        if sid in decl_by_sid and getattr(decl_by_sid[sid], "action_id", None)
+    ]
+    if not queried:
+        return []
+
+    rules = tuple(getattr(module, "rules", ()) or ())
+    rules_by_sid: dict[str, list[Any]] = {}
+    for rule in rules:
+        for sid in _collect_symbol_ids(_rule_consequent(rule)):
+            if sid in decl_by_sid:
+                rules_by_sid.setdefault(sid, []).append(rule)
+
+    sat = str(finding_value) == "SATISFIABLE_BUT_NOT_ENTAILED"
+    rows: list[dict[str, Any]] = []
+    for qsid in queried:
+        qdecl = decl_by_sid[qsid]
+        q_action_id = str(getattr(qdecl, "action_id", "") or "")
+        qlabel = str(getattr(qdecl, "name", "") or qsid)
+        qcore = _action_identity_core_tokens(qlabel)
+        qpred = _action_identity_predicate_token(qlabel)
+        qrules = rules_by_sid.get(qsid, [])
+
+        for nsid, ndecl in decl_by_sid.items():
+            if nsid == qsid or not getattr(ndecl, "action_id", None):
+                continue
+            n_action_id = str(getattr(ndecl, "action_id", "") or "")
+            if q_action_id and n_action_id == q_action_id:
+                continue
+            nrules = rules_by_sid.get(nsid, [])
+            if not nrules:
+                continue
+
+            nlabel = str(getattr(ndecl, "name", "") or nsid)
+            ncore = _action_identity_core_tokens(nlabel)
+            npred = _action_identity_predicate_token(nlabel)
+            shared, coverage = _identity_token_overlap(qcore, ncore)
+            predicate_match = bool(qpred and npred and _identity_token_equal(qpred, npred))
+
+            # Evaluate each neighbor rule because a single symbol can be emitted
+            # by both an ordinary grant and a restriction-shaped rule.
+            for rule in nrules:
+                modality = str(getattr(ndecl, "modality", "") or "")
+                relation = str(getattr(rule, "source_relation", "") or "")
+                restriction_like = (
+                    modality == "must_not"
+                    or relation == "necessary"
+                    or bool(getattr(rule, "exceptions", ()) or ())
+                )
+                gaps = [g for qr in qrules if (g := _provenance_gap(qr, rule)) is not None]
+                source_gap = min(gaps) if gaps else _provenance_gap(qdecl, rule)
+
+                trigger: str | None = None
+                # Strong shared content is enough.  The source-proximity branch
+                # exists for nominalizations such as complain/complaint where
+                # temporal wording can swamp the object tokens.
+                if restriction_like:
+                    if shared >= 2 and coverage >= 0.50:
+                        trigger = "detached_restriction"
+                    elif predicate_match and shared >= 1 and source_gap is not None and source_gap <= 600:
+                        trigger = "detached_restriction"
+                if trigger is None and sat and not restriction_like:
+                    if shared >= 2 and coverage >= 0.55:
+                        trigger = "alternate_sink"
+
+                if trigger is None:
+                    continue
+
+                rows.append({
+                    "trigger": trigger,
+                    "query_symbol": qsid,
+                    "query_action_id": q_action_id,
+                    "query_label": qlabel,
+                    "neighbor_symbol": nsid,
+                    "neighbor_action_id": n_action_id,
+                    "neighbor_label": nlabel,
+                    "neighbor_rule_id": str(getattr(rule, "rule_id", "")),
+                    "neighbor_relation": relation,
+                    "neighbor_modality": modality,
+                    "shared_tokens": shared,
+                    "coverage": round(coverage, 3),
+                    "predicate_match": predicate_match,
+                    "source_gap": source_gap,
+                    "query_source": list(dict.fromkeys(
+                        text for qr in qrules for text in _source_excerpts(qr, policy_text)
+                    )),
+                    "neighbor_source": _source_excerpts(rule, policy_text),
+                })
+
+    # One row per pair/trigger, preferring the strongest lexical evidence and
+    # closest source occurrence when several rules expose the same pair.
+    best: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for row in rows:
+        key = (row["query_symbol"], row["neighbor_symbol"], row["trigger"])
+        rank = (
+            int(row["shared_tokens"]),
+            float(row["coverage"]),
+            -(row["source_gap"] if row["source_gap"] is not None else 10**9),
+        )
+        old = best.get(key)
+        if old is None:
+            best[key] = row
+            continue
+        old_rank = (
+            int(old["shared_tokens"]),
+            float(old["coverage"]),
+            -(old["source_gap"] if old["source_gap"] is not None else 10**9),
+        )
+        if rank > old_rank:
+            best[key] = row
+    return sorted(best.values(), key=lambda r: (r["query_symbol"], r["trigger"], r["neighbor_symbol"]))
+
 def verification_relevant_symbol_ids(
     module: Any,
     result: Any,
@@ -6708,6 +6953,7 @@ def _policy_text_from_formalize_pack(bundle_dir: Path) -> str:
 # answer, so the audit cannot be steered toward or away from a verdict.
 
 CORE_CHECK_PHASE = "core_check"
+ACTION_IDENTITY_PHASE = "refine_action_identity"
 
 
 def build_core_check_prompt() -> str:
@@ -7150,7 +7396,7 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
     or core_check) that this round did NOT regenerate belongs to an earlier
     round, so a fill sitting in it must not be applied against today's
     atoms/verdict: reset it to a placeholder."""
-    for phase in ("refine_car", CORE_CHECK_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, "refine_scenario", "refine_question"):
         path = Path(bundle_dir) / f"{phase}.json"
         if phase not in written and _phase_filled(path):
             warn(
@@ -7630,6 +7876,60 @@ def write_refine_bundle_for_phase(
 
 
 
+
+def build_refine_action_identity_prompt() -> str:
+    return """You review whether pairs of already-formalized policy outcomes govern the SAME underlying action.
+
+This is an identity/decomposition task only. Do not add, remove, or rewrite policy rules. Do not decide whether the policy answer should be yes or no. INPUT.candidates contains pairs selected mechanically because their current action_ids differ but their source-backed meanings may be related.
+
+For every candidate, classify relation as exactly one of:
+  - same_action: same actor and governed act/object; modality, time limits, eligibility conditions, exceptions, restrictions, and paraphrasing may differ.
+  - distinct_action: related topic but a different governed act, direction, object, or role.
+  - uncertain: source text is insufficient to decide safely.
+
+Examples of distinctions to preserve conceptually: registering is not deregistering; applying is not appealing; viewing an account is not closing it; paying is not claiming reimbursement. Conversely, surface paraphrases such as taking/getting/having time off can describe one action when the source supports that reading.
+
+Return JSON only with this exact shape:
+{"schema_version":"0.1","decisions":[{"query_symbol":"<copy>","neighbor_symbol":"<copy>","relation":"same_action|distinct_action|uncertain","canonical":{"actor":"<short phrase or empty>","predicate":"<short phrase or empty>","object":"<short phrase or empty>"},"reason":"<brief source-based explanation>"}]}
+
+Requirements:
+- Return exactly one decision for every INPUT candidate and no extra pairs.
+- Copy query_symbol and neighbor_symbol exactly.
+- canonical describes the shared core action only when relation=same_action; otherwise use empty strings.
+- Conditions/restrictions belong outside canonical action identity.
+- Use only INPUT source excerpts/rule labels. Do not infer a desired solver verdict.
+"""
+
+
+def write_refine_action_identity_bundle(
+    bundle_dir: Path,
+    *,
+    candidates: list[dict[str, Any]],
+    proposal_id: str,
+) -> dict[str, Any]:
+    """Write an isolated semantic action-identity review pack."""
+    if not candidates:
+        raise BenchConfigError("ERROR: action-identity pack requested with no candidates")
+    bundle_dir = Path(bundle_dir)
+    payload = {
+        "proposal_id": proposal_id,
+        "candidates": candidates,
+    }
+    manifest = _load_manifest(bundle_dir)
+    prev_phases = manifest.get("phases") or {}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase=ACTION_IDENTITY_PHASE,
+        system_prompt=build_refine_action_identity_prompt(),
+        user_payload=payload,
+        previous_prompt_sha256=(prev_phases.get(ACTION_IDENTITY_PHASE) or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, ACTION_IDENTITY_PHASE: pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+
 _REFINEMENT_HISTORY_DIR = "refinement_history"
 _REFINEMENT_PREVIEW_DIR = ".refinement_preview"
 _REFINEMENT_IDENTITY_KEYS = {
@@ -7724,7 +8024,7 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
     # Isolated zips are written next to the bundle rather than inside it.
     # Retire the known refinement zips as part of the same generation so an
     # old upload pack cannot masquerade as output from the fresh round.
-    for phase in ("refine_car", "refine_scenario", "refine_question"):
+    for phase in ("refine_car", ACTION_IDENTITY_PHASE, "refine_scenario", "refine_question"):
         zip_path = _isolated_zip_path(Path(bundle_dir), phase)
         if zip_path.exists() and zip_path.is_file():
             shutil.move(str(zip_path), str(dst_dir / zip_path.name))
@@ -7803,12 +8103,16 @@ def apply_refine_car_only(
     # Retire any older top-level phase-2 refine artifacts before writing the new
     # generation.  They are not inspected or applied by this CAR-only command.
     retired = preview_dir / "retired_before_preview"
-    for phase in ("scenario", "question"):
+    for phase in ("scenario", "question", "action_identity"):
         for suffix in (".json", ".prompt.txt"):
-            path = bundle_dir / f"refine_{phase}{suffix}"
+            path = bundle_dir / (f"refine_{phase}{suffix}" if phase != "action_identity" else f"{ACTION_IDENTITY_PHASE}{suffix}")
             if path.exists() and path.is_file():
                 retired.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(path), str(retired / path.name))
+    identity_zip = _isolated_zip_path(bundle_dir, ACTION_IDENTITY_PHASE)
+    if identity_zip.exists() and identity_zip.is_file():
+        retired.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(identity_zip), str(retired / identity_zip.name))
 
     with tempfile.TemporaryDirectory(prefix="policyproof-refine-car-") as tmp:
         preview_bundle = Path(tmp) / "bundle"
@@ -13862,9 +14166,10 @@ def main() -> None:
                 print(f"      premise = {antecedent_text}  [FALSE in SAT model]")
 
     # ── Progressive-frontier diagnostics (no verdict/refinement effect) ───────
-    # These diagnostics intentionally run only in --refine-bundle mode, where
-    # their extra solver checks and trace volume are useful.  They never inspect
-    # gold answers/evidence and are not consulted by any gate or pack selector.
+    # These frontier analyses intentionally run only in --refine-bundle mode.
+    # They never inspect gold answers/evidence and never change a verdict. The
+    # stricter action-identity candidate subset may emit an isolated review pack;
+    # the older SAT/premise/action-neighbor diagnostics remain logging-only.
     if _REFINE_BUNDLE_MODE:
         matched_for_diag = bool(getattr(question_envelope, "matched", True))
         if matched_for_diag and result.finding == Finding.SATISFIABLE_BUT_NOT_ENTAILED:
@@ -13938,6 +14243,25 @@ def main() -> None:
                     f"relation={row['relation'] or '?'} modality={row['modality'] or '?'} "
                     f"lexical_coverage={row['coverage']:.3f}. Diagnostic only; no rewrite."
                 )
+
+        identity_candidates = action_identity_refinement_candidates(
+            module,
+            conclusion_expr,
+            finding_value=_finding_value(result.finding),
+            policy_text=evidence_text,
+        ) if matched_for_diag else []
+        field("Action identity candidates", str(len(identity_candidates)))
+        for row in identity_candidates:
+            gap = "?" if row["source_gap"] is None else str(row["source_gap"])
+            print(
+                "    ACTION_IDENTITY_CANDIDATE "
+                f"trigger={row['trigger']} query={row['query_symbol']} "
+                f"neighbor={row['neighbor_symbol']} shared={row['shared_tokens']} "
+                f"coverage={row['coverage']:.3f} predicate_match={int(row['predicate_match'])} "
+                f"source_gap={gap}"
+            )
+    else:
+        identity_candidates = []
 
     # ── soundness-fix-plan.md Issue 1b: confirmatory re-verify ────────────────
     # Only fires when there's actually something to downgrade (a PASS or a
@@ -14133,6 +14457,28 @@ def main() -> None:
         )
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
+        action_identity_pack: dict[str, Any] | None = None
+        if identity_candidates:
+            try:
+                action_identity_pack = write_refine_action_identity_bundle(
+                    Path(consume_bundle),
+                    candidates=identity_candidates,
+                    proposal_id=proposal_id,
+                )
+                trigger_counts = Counter(row["trigger"] for row in identity_candidates)
+                field(
+                    "Action identity refine pack",
+                    f"{len(identity_candidates)} candidate(s); "
+                    + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
+                )
+                print(f"  Refine-action-identity zip: {action_identity_pack['zip']}")
+                print("  Measurement-only chunk: inspect/log this pack; do not apply it yet.")
+            except Exception as identity_exc:  # noqa: BLE001
+                warn(
+                    "Action-identity refinement pack skipped "
+                    f"({type(identity_exc).__name__}: {identity_exc})"
+                )
+                action_identity_pack = None
         # Compute the policy-only fallback up front. It is lower priority than
         # solver-localized supported rules, but if a higher-priority stage keeps
         # the atoms unchanged we persist these source units as the next stage.
@@ -14275,6 +14621,7 @@ def main() -> None:
             for phase, pack in (
                 ("refine_car", refine_car_pack),
                 (CORE_CHECK_PHASE, core_check_pack),
+                (ACTION_IDENTITY_PHASE, action_identity_pack),
                 ("refine_scenario", phase2_packs.get("scenario")),
                 ("refine_question", phase2_packs.get("question")),
             )
@@ -14282,7 +14629,7 @@ def main() -> None:
         }
         if not written:
             print(
-                "  Refinement routing: no actionable policy/scenario/question evidence; "
+                "  Refinement routing: no actionable policy/action-identity/scenario/question evidence; "
                 "emitting no refinement pack."
             )
         _retire_unwritten_refine_fills(Path(consume_bundle), written)
