@@ -428,3 +428,102 @@ def test_constrained_same_action_ignores_nonentailed_neighbor(arc):
         "effect_relevant": False,
     }]
     assert arc.identify_action_identity_constraint_refine_targets(decisions, candidates) == []
+
+
+def test_review_frontier_is_effect_gated_and_trigger_asymmetric(arc):
+    candidates = [
+        {
+            "trigger": "alternate_sink",
+            "query_modality": "may",
+            "neighbor_modality": "may",
+            "predicate_match": True,
+            "effect_relevant": True,
+            "query_symbol": "q1",
+            "neighbor_symbol": "n1",
+        },
+        {
+            "trigger": "alternate_sink",
+            "query_modality": "may",
+            "neighbor_modality": "may",
+            "predicate_match": False,
+            "effect_relevant": True,
+            "query_symbol": "q2",
+            "neighbor_symbol": "n2",
+        },
+        {
+            "trigger": "alternate_sink",
+            "query_modality": "may",
+            "neighbor_modality": "must",
+            "predicate_match": True,
+            "effect_relevant": True,
+            "query_symbol": "q3",
+            "neighbor_symbol": "n3",
+        },
+        {
+            "trigger": "detached_restriction",
+            "query_modality": "may",
+            "neighbor_modality": "must_not",
+            "predicate_match": False,
+            "effect_relevant": True,
+            "query_symbol": "q4",
+            "neighbor_symbol": "n4",
+        },
+        {
+            "trigger": "detached_restriction",
+            "query_modality": "may",
+            "neighbor_modality": "must_not",
+            "predicate_match": True,
+            "effect_relevant": False,
+            "query_symbol": "q5",
+            "neighbor_symbol": "n5",
+        },
+    ]
+    out = arc.select_action_identity_review_candidates(candidates)
+    assert [(x["query_symbol"], x["neighbor_symbol"]) for x in out] == [
+        ("q1", "n1"),
+        ("q4", "n4"),
+    ]
+
+
+def test_constrained_car_target_reason_does_not_copy_llm_free_text(arc):
+    decisions = [{
+        "query_symbol": "may_complain",
+        "neighbor_symbol": "must_not_old_complaint",
+        "relation": "same_action_constrained",
+        "canonical": {"actor": "you", "predicate": "complain", "object": ""},
+        "constraint_summary": "UNRELATED MODEL RATIONALE ABOUT ROAD RIDING",
+        "reason": "UNRELATED MODEL RATIONALE ABOUT ROAD RIDING",
+    }]
+    candidates = [{
+        "query_symbol": "may_complain",
+        "neighbor_symbol": "must_not_old_complaint",
+        "query_label": "may complain about an adviser",
+        "neighbor_label": "must not make an old complaint",
+        "neighbor_rule_id": "r-ban",
+        "effect_relevant": True,
+    }]
+    targets = arc.identify_action_identity_constraint_refine_targets(decisions, candidates)
+    assert len(targets) == 1
+    assert "UNRELATED MODEL RATIONALE" not in targets[0]["reason"]
+    assert "may complain about an adviser" in targets[0]["reason"]
+    assert "must not make an old complaint" in targets[0]["reason"]
+
+
+def test_retire_unwritten_identity_generation_moves_all_top_level_artifacts(arc, tmp_path: Path):
+    bundle = tmp_path / "dev-x"
+    bundle.mkdir()
+    (bundle / "refine_action_identity.json").write_text('{"schema_version":"0.2","decisions":[]}', encoding="utf-8")
+    (bundle / "refine_action_identity.prompt.txt").write_text("old prompt", encoding="utf-8")
+    (bundle / "action_identity_preview.json").write_text("{}", encoding="utf-8")
+    zip_path = arc._isolated_zip_path(bundle, arc.ACTION_IDENTITY_PHASE)
+    zip_path.write_bytes(b"old zip")
+
+    arc._retire_unwritten_refine_fills(bundle, written=set())
+
+    assert not (bundle / "refine_action_identity.json").exists()
+    assert not (bundle / "refine_action_identity.prompt.txt").exists()
+    assert not (bundle / "action_identity_preview.json").exists()
+    assert not zip_path.exists()
+    archived = list((bundle / "refinement_history" / "stale-action-identity").glob("generation-*"))
+    assert len(archived) == 1
+    assert (archived[0] / "refine_action_identity.json").exists()

@@ -5981,6 +5981,41 @@ def annotate_action_identity_effect_relevance(
     return out
 
 
+def select_action_identity_review_candidates(
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return the small, effect-relevant frontier worth semantic identity review.
+
+    The two triggers have asymmetric risk:
+
+    * detached_restriction is safety-oriented, so any premise-entailed
+      restriction candidate survives for semantic review;
+    * alternate_sink can create a new positive proof, so require the neighbor to
+      be premise-entailed *and* to have the same modality and a compatible
+      predicate before spending an LLM decision on it.
+
+    This is only a review/frontier filter.  It does not change solver semantics.
+    """
+    out: list[dict[str, Any]] = []
+    for row in candidates:
+        if row.get("effect_relevant") is not True:
+            continue
+        trigger = str(row.get("trigger") or "")
+        if trigger == "detached_restriction":
+            out.append(row)
+            continue
+        if trigger != "alternate_sink":
+            continue
+        qmod = str(row.get("query_modality") or "")
+        nmod = str(row.get("neighbor_modality") or "")
+        if qmod and nmod and qmod != nmod:
+            continue
+        if not bool(row.get("predicate_match")):
+            continue
+        out.append(row)
+    return out
+
+
 def verification_relevant_symbol_ids(
     module: Any,
     result: Any,
@@ -6652,17 +6687,20 @@ def identify_action_identity_constraint_refine_targets(
         if not rid or rid in seen:
             continue
         seen.add(rid)
-        constraint = str(decision.get("constraint_summary") or "").strip()
+        query_label = str(candidate.get("query_label") or pair[0])
+        neighbor_label = str(candidate.get("neighbor_label") or pair[1])
         out.append({
             "target_type": "rule",
             "rule_id": rid,
             "reason": (
-                "Action-identity review found that this rule governs the same core action as "
-                f"{pair[0]} but is not an interchangeable proposition because it carries an "
-                f"additional qualifier/scope constraint ({constraint}). Re-read the source and, "
-                "when faithful, keep the core governed action stable while moving the qualifier "
-                "into condition/guard/exceptions/necessary structure. Do not broaden the rule by "
-                "dropping the qualifier and do not collapse distinct modalities into one Boolean."
+                "Action-identity review classified these source-backed outcomes as sharing a core "
+                "action but not as interchangeable propositions: "
+                f"query={query_label!r}; neighbor={neighbor_label!r}. Re-read the exact source "
+                "for this rule and preserve every time limit, subtype, actor/object restriction, "
+                "eligibility condition, exception, and other qualifier explicitly in "
+                "condition/guard/exceptions/necessary structure when the schema permits. "
+                "Do not broaden the rule by dropping a qualifier and do not collapse distinct "
+                "modalities into one Boolean."
             ),
         })
     return out
@@ -7510,7 +7548,22 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
     atoms/verdict: reset it to a placeholder."""
     for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, "refine_scenario", "refine_question"):
         path = Path(bundle_dir) / f"{phase}.json"
-        if phase not in written and _phase_filled(path):
+        if phase in written:
+            continue
+        if phase == ACTION_IDENTITY_PHASE:
+            prompt = Path(bundle_dir) / f"{phase}.prompt.txt"
+            preview = Path(bundle_dir) / "action_identity_preview.json"
+            zip_path = _isolated_zip_path(Path(bundle_dir), phase)
+            if path.exists() or prompt.exists() or preview.exists() or zip_path.exists():
+                warn(
+                    "Retiring stale top-level action-identity generation; any remaining "
+                    "refine_action_identity artifacts after this run are current."
+                )
+                _archive_action_identity_generation(
+                    Path(bundle_dir), bucket="stale-action-identity"
+                )
+            continue
+        if _phase_filled(path):
             warn(
                 f"{path.name} holds a fill from an earlier round that this run did "
                 "not regenerate; resetting it so a later refinement application cannot apply it."
@@ -8014,7 +8067,9 @@ Requirements:
 - same_action_family is for a modality difference only; if one side is narrower/qualified, use same_action_constrained.
 - same_action_constrained must preserve the differing qualifier in constraint_summary.
 - Conditions/restrictions belong outside canonical action identity.
-- Use only INPUT source excerpts/rule labels. Do not infer a desired solver verdict.
+- Use INPUT source excerpts when present; otherwise use the rendered query_rules / neighbor_rule text. Do not classify from symbol-name similarity alone.
+- Before equivalent_proposition, actively try to construct a source-consistent case where one proposition holds and the other does not. If such a case exists, they are not equivalent.
+- Do not infer a desired solver verdict.
 """
 
 
@@ -8182,15 +8237,17 @@ def _validate_action_identity_review(
     return out
 
 
-def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
-    """Retire a pre-v0.2 identity review so --refine-bundle can refresh in place.
+def _archive_action_identity_generation(
+    bundle_dir: Path, *, bucket: str = "stale-action-identity"
+) -> None:
+    """Move one top-level action-identity generation out of the live bundle.
 
-    This keeps --refine-bundle applicable to bundles from any earlier identity
-    refinement state.  Legacy reviews are never interpreted under the stricter
-    proposition/family/constrained semantics.
+    ``--refine-bundle`` is intended to be runnable from any prior state.  When
+    candidate semantics change, stale identity prompts/answers/previews/zips
+    must not remain at top level and masquerade as current work.
     """
     bundle_dir = Path(bundle_dir)
-    root = bundle_dir / _REFINEMENT_HISTORY_DIR / "legacy-action-identity"
+    root = bundle_dir / _REFINEMENT_HISTORY_DIR / bucket
     root.mkdir(parents=True, exist_ok=True)
     used = {p.name for p in root.iterdir() if p.is_dir()}
     n = 1
@@ -8198,6 +8255,7 @@ def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
         n += 1
     dst = root / f"generation-{n:04d}"
     dst.mkdir(parents=True, exist_ok=False)
+    moved = False
     for name in (
         f"{ACTION_IDENTITY_PHASE}.json",
         f"{ACTION_IDENTITY_PHASE}.prompt.txt",
@@ -8206,9 +8264,20 @@ def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
         path = bundle_dir / name
         if path.exists() and path.is_file():
             shutil.move(str(path), str(dst / path.name))
+            moved = True
     zip_path = _isolated_zip_path(bundle_dir, ACTION_IDENTITY_PHASE)
     if zip_path.exists() and zip_path.is_file():
         shutil.move(str(zip_path), str(dst / zip_path.name))
+        moved = True
+    if not moved:
+        dst.rmdir()
+
+
+def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
+    """Retire a pre-v0.2 identity review so a fresh v0.2 pack can be emitted."""
+    _archive_action_identity_generation(
+        bundle_dir, bucket="legacy-action-identity"
+    )
 
 
 def _rewrite_expr_symbol_refs(expr: Any, mapping: dict[str, str]) -> Any:
@@ -14759,6 +14828,18 @@ def main() -> None:
                 timeout_ms=args.solver_timeout_ms,
             )
         field("Action identity candidates", str(len(identity_candidates)))
+        identity_review_candidates = select_action_identity_review_candidates(identity_candidates)
+        if identity_candidates:
+            raw_trigger_counts = Counter(row["trigger"] for row in identity_candidates)
+            review_trigger_counts = Counter(row["trigger"] for row in identity_review_candidates)
+            field(
+                "Action identity review candidates",
+                f"{len(identity_review_candidates)}/{len(identity_candidates)}; "
+                + ", ".join(
+                    f"{kind}={review_trigger_counts.get(kind, 0)}/{raw_trigger_counts.get(kind, 0)}"
+                    for kind in ("alternate_sink", "detached_restriction")
+                ),
+            )
         for row in identity_candidates:
             gap = "?" if row["source_gap"] is None else str(row["source_gap"])
             print(
@@ -14776,6 +14857,7 @@ def main() -> None:
         # action metadata is changed here.
         identity_review_decisions: list[dict[str, Any]] = []
         identity_preview_report: dict[str, Any] | None = None
+        identity_review_current = False
         if consume_bundle is not None:
             identity_json = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
             preview_json = Path(consume_bundle) / "action_identity_preview.json"
@@ -14793,8 +14875,9 @@ def main() -> None:
                     _archive_legacy_action_identity_review(Path(consume_bundle))
                 else:
                     identity_review_decisions = _validate_action_identity_review(
-                        identity_review_raw, identity_candidates
+                        identity_review_raw, identity_review_candidates
                     )
+                    identity_review_current = True
                     relation_counts = Counter(d["relation"] for d in identity_review_decisions)
                     downgraded = [d for d in identity_review_decisions if d.get("validation_warning")]
                     field(
@@ -14820,7 +14903,7 @@ def main() -> None:
                         )
                     candidate_by_pair = {
                         (str(c.get("query_symbol") or ""), str(c.get("neighbor_symbol") or "")): c
-                        for c in identity_candidates
+                        for c in identity_review_candidates
                     }
                     effect_decisions = [
                         d for d in identity_review_decisions
@@ -14926,8 +15009,10 @@ def main() -> None:
                 preview_json.unlink()
     else:
         identity_candidates = []
+        identity_review_candidates = []
         identity_review_decisions = []
         identity_preview_report = None
+        identity_review_current = False
 
     # ── soundness-fix-plan.md Issue 1b: confirmatory re-verify ────────────────
     # Only fires when there's actually something to downgrade (a PASS or a
@@ -15124,26 +15209,26 @@ def main() -> None:
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
         action_identity_pack: dict[str, Any] | None = None
-        if identity_candidates:
+        if identity_review_candidates:
             try:
                 identity_path = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
-                trigger_counts = Counter(row["trigger"] for row in identity_candidates)
+                trigger_counts = Counter(row["trigger"] for row in identity_review_candidates)
                 if _phase_filled(identity_path):
                     field(
                         "Action identity refine pack",
-                        f"filled review retained; {len(identity_candidates)} current candidate(s); "
+                        f"filled review retained; {len(identity_review_candidates)} current candidate(s); "
                         + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
                     )
                     print("  Filled refine_action_identity.json was retained after dry-run.")
                 else:
                     action_identity_pack = write_refine_action_identity_bundle(
                         Path(consume_bundle),
-                        candidates=identity_candidates,
+                        candidates=identity_review_candidates,
                         proposal_id=proposal_id,
                     )
                     field(
                         "Action identity refine pack",
-                        f"{len(identity_candidates)} candidate(s); "
+                        f"{len(identity_review_candidates)} candidate(s); "
                         + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
                     )
                     print(f"  Refine-action-identity zip: {action_identity_pack['zip']}")
@@ -15174,7 +15259,7 @@ def main() -> None:
         # generic SAT/unsupported-policy refinement so the qualifier can be made
         # explicit without broadening the action.
         identity_constraint_targets = identify_action_identity_constraint_refine_targets(
-            identity_review_decisions, identity_candidates
+            identity_review_decisions, identity_review_candidates
         )
 
         # A malformed multi-sink question is a question-local problem.  Do not
@@ -15331,6 +15416,11 @@ def main() -> None:
             )
             if pack is not None
         }
+        if identity_review_current:
+            # A successfully validated dry-run review is still the current
+            # generation. Keep it available for repeat diagnostics / later
+            # application instead of retiring it as an unwritten stale fill.
+            written.add(ACTION_IDENTITY_PHASE)
         if not written:
             print(
                 "  Refinement routing: no actionable policy/action-identity/scenario/question evidence; "
