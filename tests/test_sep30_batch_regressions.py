@@ -177,3 +177,56 @@ def test_question_unsupported_overlap_is_anchored_to_selected_sink(arc) -> None:
         name_map={sid: "may request a review"},
     )
     assert matches == ["You can request a review of the decision."]
+
+# ── Progressive refinement selectivity: unmatched question routing ────────────
+
+def test_unmatched_question_refines_when_related_source_candidate_exists(arc) -> None:
+    got = arc.plausible_outcome_candidates_for_unmatched_question(
+        "Can I request a review of the decision?",
+        ["may_request_a_review", "must_submit_annual_report"],
+        name_map={
+            "may_request_a_review": "may request a review",
+            "must_submit_annual_report": "must submit annual report",
+        },
+    )
+    assert got == ["may_request_a_review"]
+
+
+def test_unmatched_question_does_not_refine_without_candidate_evidence(arc) -> None:
+    assert arc.plausible_outcome_candidates_for_unmatched_question(
+        "Can I challenge the decision?",
+        ["must_submit_annual_report", "may_claim_expenses"],
+        name_map={
+            "must_submit_annual_report": "must submit annual report",
+            "may_claim_expenses": "may claim expenses",
+        },
+    ) == []
+
+    got = arc.collect_phase2_refinement_diagnostics(
+        question_matched=False,
+        unmatched_question_actionable=False,
+        conclusion_is_false_placeholder=True,
+    )
+    assert got == {}
+
+
+def test_unmatched_question_other_positive_fault_signal_still_refines(arc) -> None:
+    got = arc.collect_phase2_refinement_diagnostics(
+        question_matched=False,
+        unmatched_question_actionable=False,
+        conclusion_is_false_placeholder=True,
+        audit_ok=False,
+        audit_reason="question conclusion failed deterministic semantic audit",
+    )
+    assert set(got) == {"question"}
+    assert got["question"][0]["source"] == "deterministic_semantic_audit"
+
+
+def test_unmatched_question_role_context_alone_is_not_candidate_evidence(arc) -> None:
+    # Sharing the role/topic (special guardian) is not enough when the asked
+    # predicate is living abroad and the candidate is about becoming a guardian.
+    got = arc.plausible_outcome_candidates_for_unmatched_question(
+        "As his special guardian, can I take my nephew to live abroad for a year?",
+        ["may_you_apply_to_be_a_childs_special_guardian"],
+    )
+    assert got == []

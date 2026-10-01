@@ -4743,6 +4743,70 @@ def unsupported_fragments_overlapping_query(
     )
 
 
+def plausible_outcome_candidates_for_unmatched_question(
+    question_text: str,
+    outcome_candidates: Any,
+    *,
+    name_map: dict[str, str] | None = None,
+    max_targets: int = 5,
+) -> list[str]:
+    """Return source-backed sinks with positive predicate-level evidence.
+
+    ``matched=false`` alone is not evidence that asking the same translator again
+    can help.  A retry is worthwhile only when the existing source-backed
+    candidate universe already contains a candidate that overlaps materially with
+    the asked proposition.  Role words (employer/guardian/etc.), polarity/default
+    modifiers, pronouns and generic administrative nouns do not count by
+    themselves: they describe context rather than the requested predicate.
+
+    This is routing only.  It never changes the verifier conclusion or declares a
+    candidate to be correct. Query-relevant unsupported policy is handled
+    separately and has higher priority because it can create a genuinely missing
+    sink.
+    """
+    if max_targets <= 0:
+        return []
+
+    subject_tokens: set[str] = set()
+    for marker in _DISTINCT_SUBJECT_MARKERS:
+        subject_tokens.update(re.findall(r"[a-z0-9]+", marker.lower()))
+    routing_generic = (
+        set(_UNSUPPORTED_OVERLAP_GENERIC_TOKENS)
+        | set(_DISTINGUISHING_MODIFIER_TOKENS)
+        | subject_tokens
+        | {
+            "i", "me", "my", "we", "us", "our", "he", "him",
+            "she", "them", "they", "it", "its", "as",
+        }
+    )
+
+    q_tokens = set(_expand_question_tokens(question_text or "")) - routing_generic
+    if not q_tokens:
+        return []
+
+    name_map = name_map or {}
+    ranked: list[tuple[float, str]] = []
+    for raw_sid in outcome_candidates or ():
+        sid = str(raw_sid or "")
+        if not sid:
+            continue
+        s_tokens = set(_symbol_tokens(sid, name_map.get(sid))) - routing_generic
+        overlap = q_tokens & s_tokens
+        if not overlap:
+            continue
+        coverage = len(overlap) / max(1, len(q_tokens))
+        # One shared word is often merely topical.  Keep it only when it
+        # explains at least half of the remaining question predicate; otherwise
+        # require two independent shared concepts.
+        if len(overlap) < 2 and coverage < 0.5:
+            continue
+        score = float(len(overlap)) + coverage
+        ranked.append((score, sid))
+
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return [sid for _score, sid in ranked[:max_targets]]
+
+
 def unsupported_fragments_relevant_to_unmatched_question(
     fragments: Any,
     question_text: str,
@@ -5849,6 +5913,7 @@ def collect_phase2_refinement_diagnostics(
     audit_ok: bool = True,
     audit_reason: str = "",
     question_matched: bool = True,
+    unmatched_question_actionable: bool = True,
     conclusion_is_false_placeholder: bool = False,
 ) -> dict[str, list[dict[str, str]]]:
     """Return phase-local translation diagnostics suitable for refinement.
@@ -5888,10 +5953,10 @@ def collect_phase2_refinement_diagnostics(
             "source": "deterministic_semantic_audit",
             "reason": audit_reason or "question conclusion failed deterministic semantic audit",
         })
-    if not question_matched:
-        reason = "question translator returned matched=false"
+    if not question_matched and unmatched_question_actionable:
+        reason = "question translator returned matched=false but a plausibly related source-backed outcome candidate exists"
         if conclusion_is_false_placeholder:
-            reason += " with the protocol bool-false placeholder"
+            reason += " (protocol bool-false placeholder)"
         out["question"].append({"source": "translation", "reason": reason})
     for reason in question_structural_reasons:
         out["question"].append({"source": "structural_validation", "reason": str(reason)})
@@ -12637,7 +12702,11 @@ def main() -> None:
     conclusion_is_false_placeholder = (
         not question_matched and _is_literal_bool(conclusion_expr, False)
     )
+    unmatched_question_candidate_ids: list[str] = []
     if not question_matched:
+        unmatched_question_candidate_ids = plausible_outcome_candidates_for_unmatched_question(
+            question_text, outcome_candidates, name_map=name_map
+        )
         detail = (
             "Question translator returned matched=false"
             + (" with the protocol bool-false placeholder" if conclusion_is_false_placeholder else "")
@@ -12647,6 +12716,16 @@ def main() -> None:
             detail + " Verifier-first mode still runs Phase 3 on the typed candidate. "
             "This cannot authorize a committed answer; solver evidence is diagnostic only."
         )
+        if unmatched_question_candidate_ids:
+            field(
+                "Unmatched candidate evidence",
+                ", ".join(unmatched_question_candidate_ids),
+            )
+        else:
+            field(
+                "Unmatched candidate evidence",
+                "none — question-local refinement requires another positive translation signal",
+            )
 
     claim = Claim(
         claim_id    = "c-001",
@@ -12971,6 +13050,7 @@ def main() -> None:
         audit_ok=_audit_ok,
         audit_reason=_audit_reason,
         question_matched=question_matched,
+        unmatched_question_actionable=bool(unmatched_question_candidate_ids),
         conclusion_is_false_placeholder=conclusion_is_false_placeholder,
     )
     if sat_scenario_near_miss_diagnostics:
