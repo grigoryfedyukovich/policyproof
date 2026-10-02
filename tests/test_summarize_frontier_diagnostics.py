@@ -83,3 +83,18 @@ Action identity dry-run: equivalent_pairs=1; family_pairs=1; constrained_pairs=1
     assert row.action_identity_preview_family_pairs == 1
     assert row.action_identity_preview_constrained_pairs == 1
     assert row.action_identity_preview_transition == "SATISFIABLE_BUT_NOT_ENTAILED->VALID"
+
+
+def test_scenario_grounding_commit_is_parsed() -> None:
+    mod = _load_summary()
+    text = """
+ID              : dev-x
+Scenario grounding committed: accepted=2; added_literals=1.
+DEFERRED verdict: abstain — item dev-x
+Ground truth: yes → ABSTENTION
+Score: ABSTAIN
+"""
+    row = mod.parse_log("dev-x.txt", text, len(text.encode()))
+    assert row.scenario_grounding_commit_accepted == 2
+    assert row.scenario_grounding_commit_added_literals == 1
+    assert row.scenario_grounding_commit_changed is True

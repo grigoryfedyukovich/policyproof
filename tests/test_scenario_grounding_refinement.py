@@ -217,3 +217,166 @@ def test_write_grounding_pack_is_isolated_and_contains_no_question(arc, tmp_path
         prompt = zf.read(f"{arc.SCENARIO_GROUNDING_PHASE}.prompt.txt").decode()
     assert scenario in prompt
     assert '"question"' not in prompt
+
+
+def _write_grounding_commit_bundle(
+    arc, tmp_path, *, relation="entailed", desired=True, premise=None,
+    transition="SATISFIABLE_BUT_NOT_ENTAILED->SATISFIABLE_BUT_NOT_ENTAILED",
+):
+    import json
+
+    bd = tmp_path / "dev-commit"
+    bd.mkdir()
+    scenario_text = "I cannot afford this payment."
+    (bd / "formalize_car.json").write_text('{"atoms":[]}', encoding="utf-8")
+    (bd / "formalize_car.prompt.txt").write_text("car prompt", encoding="utf-8")
+    scenario_payload = {
+        "schema_version": "0.2",
+        "translator_id": "arc_bench_t0",
+        "policy_model_id": "p",
+        "policy_semantic_hash": "h",
+        "premise": premise or {"op": "bool", "bool_value": True},
+        "group_instantiations": [],
+        "ambiguities": [],
+        "unsupported_fragments": [],
+    }
+    (bd / "scenario.json").write_text(json.dumps(scenario_payload), encoding="utf-8")
+    (bd / "scenario.prompt.txt").write_text("scenario prompt", encoding="utf-8")
+    (bd / "question.json").write_text(
+        '{"matched":true,"conclusion":{"op":"bool","bool_value":true}}',
+        encoding="utf-8",
+    )
+    (bd / "question.prompt.txt").write_text("question prompt", encoding="utf-8")
+    (bd / "OPERATOR.md").write_text("operator", encoding="utf-8")
+    (bd / "manifest.json").write_text(json.dumps({
+        "protocol": "test",
+        "phases": {
+            arc.SCENARIO_GROUNDING_PHASE: {"prompt_sha256": "old"},
+            "refine_scenario": {"prompt_sha256": "generic"},
+        },
+    }), encoding="utf-8")
+    # Existing generic scenario refinement must be invalidated only when the
+    # grounding commit actually changes the premise.
+    (bd / "refine_scenario.json").write_text('{"some":"old refinement"}', encoding="utf-8")
+    (bd / "refine_scenario.prompt.txt").write_text("old generic refine", encoding="utf-8")
+
+    candidate = {
+        "candidate_id": "cannot_afford:true",
+        "symbol_id": "cannot_afford",
+        "desired": desired,
+        "proposition": "cannot afford payment",
+        "rule_ids": ["r1"],
+        "dependency_sources": ["antecedent"],
+        "evidence_sentences": [scenario_text],
+    }
+    review = {
+        "schema_version": "0.1",
+        "decisions": [{
+            "candidate_id": candidate["candidate_id"],
+            "relation": relation,
+            "evidence": scenario_text if relation in {"entailed", "contradicted"} else "",
+            "reason": "explicit" if relation in {"entailed", "contradicted"} else "not explicit",
+        }],
+    }
+    grounding_path = bd / f"{arc.SCENARIO_GROUNDING_PHASE}.json"
+    grounding_path.write_text(json.dumps(review), encoding="utf-8")
+    (bd / f"{arc.SCENARIO_GROUNDING_PHASE}.prompt.txt").write_text(
+        "grounding prompt", encoding="utf-8",
+    )
+
+    decisions = arc._validate_scenario_grounding_review(
+        review, [candidate], scenario_text=scenario_text,
+    )
+    rebuilt = arc.build_scenario_grounding_preview(
+        Expr.model_validate(scenario_payload["premise"]), decisions, expr_cls=Expr,
+    )
+    candidates = [candidate]
+    preview = {
+        "schema_version": "0.2",
+        "proposal_id": "p1",
+        "scenario_text_sha256": arc._sha256_text(scenario_text),
+        "base_phase_sha256": {
+            "car": arc._sha256_file(bd / "formalize_car.json"),
+            "scenario": arc._sha256_file(bd / "scenario.json"),
+            "question": arc._sha256_file(bd / "question.json"),
+        },
+        "review_sha256": arc._sha256_file(grounding_path),
+        "candidate_sha256": arc._sha256_text(json.dumps(
+            arc._canonical_json_value(candidates), ensure_ascii=False,
+            sort_keys=True, separators=(",", ":"),
+        )),
+        "candidates": candidates,
+        "validated_decisions": decisions,
+        "review_counts": {relation: 1},
+        "added_literals": rebuilt["added"],
+        "conflicts": rebuilt["conflicts"],
+        "old_finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "preview_finding": transition.split("->", 1)[-1],
+        "transition": transition,
+        "committed": False,
+    }
+    (bd / "scenario_grounding_preview.json").write_text(json.dumps(preview), encoding="utf-8")
+    return bd, scenario_text
+
+
+def test_apply_grounding_commits_source_validated_literal_even_without_solver_improvement(
+    arc, tmp_path,
+) -> None:
+    bd, scenario_text = _write_grounding_commit_bundle(
+        arc, tmp_path,
+        transition="SATISFIABLE_BUT_NOT_ENTAILED->SATISFIABLE_BUT_NOT_ENTAILED",
+    )
+    out = arc.apply_scenario_grounding_bundle(bd, scenario_text=scenario_text)
+    assert out["stage"] == "scenario_grounding_committed"
+    assert out["added_literals"] == 1
+
+    scenario = arc._read_json_maybe_fenced(bd / "scenario.json")
+    assert set(
+        arc._collect_symbol_ids(Expr.model_validate(scenario["premise"]))
+    ) == {"cannot_afford"}
+    history = Path(out["history_dir"])
+    assert (history / "originals" / "scenario.json").exists()
+    assert (history / "submitted_refinements" / f"{arc.SCENARIO_GROUNDING_PHASE}.json").exists()
+    assert (history / "commit.json").exists()
+    # A generic scenario repair authored against the old premise is stale now.
+    assert not (bd / "refine_scenario.json").exists()
+    assert (history / "invalidated_refinements" / "refine_scenario.json").exists()
+
+
+def test_apply_grounding_archives_reviewed_not_stated_as_noop(arc, tmp_path) -> None:
+    bd, scenario_text = _write_grounding_commit_bundle(
+        arc, tmp_path, relation="not_stated",
+    )
+    before = (bd / "scenario.json").read_bytes()
+    out = arc.apply_scenario_grounding_bundle(bd, scenario_text=scenario_text)
+    assert out["stage"] == "scenario_grounding_noop"
+    assert out["added_literals"] == 0
+    assert (bd / "scenario.json").read_bytes() == before
+    # No semantic scenario change => existing generic scenario refinement remains valid.
+    assert (bd / "refine_scenario.json").exists()
+    submitted = (
+        Path(out["history_dir"]) / "submitted_refinements"
+        / f"{arc.SCENARIO_GROUNDING_PHASE}.json"
+    )
+    assert submitted.exists()
+
+
+def test_apply_grounding_rejects_stale_base_before_mutation(arc, tmp_path) -> None:
+    bd, scenario_text = _write_grounding_commit_bundle(arc, tmp_path)
+    original = (bd / "scenario.json").read_text(encoding="utf-8")
+    (bd / "question.json").write_text('{"changed":true}', encoding="utf-8")
+    with pytest.raises(arc.BenchConfigError, match="question.json changed"):
+        arc.apply_scenario_grounding_bundle(bd, scenario_text=scenario_text)
+    assert (bd / "scenario.json").read_text(encoding="utf-8") == original
+    assert not (bd / "refinement_history").exists()
+
+
+def test_apply_grounding_rejects_premise_conflict(arc, tmp_path) -> None:
+    bd, scenario_text = _write_grounding_commit_bundle(
+        arc, tmp_path,
+        premise={"op": "not", "arg": {"op": "ref", "symbol_id": "cannot_afford"}},
+    )
+    # The dry-run correctly recorded a conflict; a controlled commit must fail closed.
+    with pytest.raises(arc.BenchConfigError, match="conflicts with the current explicit premise"):
+        arc.apply_scenario_grounding_bundle(bd, scenario_text=scenario_text)
+    assert not (bd / "refinement_history").exists()

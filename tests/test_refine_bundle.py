@@ -297,7 +297,11 @@ def _run_apply_refine(arc, ctx: dict) -> dict:
 
 @pytest.mark.parametrize(
     ("flag", "expected"),
-    [("apply_refine_car", "apply_refine_car"), ("apply_refine_all", "apply_refine_all")],
+    [
+        ("apply_refine_car", "apply_refine_car"),
+        ("apply_refine_all", "apply_refine_all"),
+        ("apply_scenario_grounding", "apply_scenario_grounding"),
+    ],
 )
 def test_split_apply_refine_flags_resolve_to_distinct_actions(arc, tmp_path, flag, expected) -> None:
     import argparse
@@ -305,7 +309,7 @@ def test_split_apply_refine_flags_resolve_to_distinct_actions(arc, tmp_path, fla
     kwargs = dict(
         emit_bundle=None, emit_phase=None, bundle_dir=None,
         advance_bundle=None, consume_bundle=None, refine_bundle=None,
-        apply_refine_car=None, apply_refine_all=None,
+        apply_refine_car=None, apply_refine_all=None, apply_scenario_grounding=None,
     )
     kwargs[flag] = str(tmp_path)
     action, resolved_dir = arc._resolve_frontier_bundle_args(argparse.Namespace(**kwargs))

@@ -197,13 +197,19 @@ gold answer, or desired verifier result. The review labels every candidate
 grounding decisions require an exact scenario substring; otherwise the runner
 downgrades the row to `uncertain`.
 
-Validated `entailed`/`contradicted` rows are applied only to a temporary premise
-and re-verified. Existing explicit premise polarity wins on conflict. The runner
-writes `scenario_grounding_preview.json` and logs the verifier transition, but
-does not modify `scenario.json`. The auxiliary generation is retained across
-repeat dry-runs, archived when stale, and retired before `--apply-refine-all`; it
-is not a promotable base phase. See `scenario_antecedent_grounding.md` for the
-research design and acceptance criteria.
+Validated `entailed`/`contradicted` rows are first applied only to a temporary
+premise and re-verified. Existing explicit premise polarity wins on conflict. The
+runner writes `scenario_grounding_preview.json` and logs the verifier transition.
+
+After a filled review has been dry-run under the Step-20 freshness contract,
+`--apply-scenario-grounding DIR` can commit its source-validated explicit literals
+to `scenario.json`. The commit does not select facts by verifier effect: all
+valid `entailed`/`contradicted` rows are handled uniformly, while `not_stated` and
+`uncertain` remain no-ops. Base phase/review fingerprints and evidence are
+rechecked before mutation, conflicts fail closed, and the old generation is
+archived under `refinement_history/`. The command then runs an ordinary consume
+pass for clean post-commit measurement. See `scenario_antecedent_grounding.md`
+for the research design, Step-19 results, and application protocol.
 
 
 ## 3. Non-flagged encoding risk (composition-level)
@@ -332,6 +338,31 @@ for i in 71 120 129 153 162 187 249; do
 done
 # inspect the plan, then repeat with --apply
 ```
+
+### 4.6 Controlled scenario-grounding application
+
+`refine_scenario_grounding` has its own application path and is not promoted by
+`--apply-refine-all`:
+
+```text
+filled refine_scenario_grounding.json
+    -> --refine-bundle DIR        # refresh Step-20 fingerprinted dry-run preview
+    -> --apply-scenario-grounding DIR
+```
+
+The dedicated apply command revalidates exact scenario evidence and binds the
+review to fingerprints of `formalize_car.json`, `scenario.json`,
+`question.json`, the grounding review, and the candidate set. It commits every
+source-valid `entailed`/`contradicted` literal uniformly; the dry-run verifier
+transition is recorded but never used as an acceptance gate. `not_stated` and
+`uncertain` are reviewed no-ops.
+
+A changed premise archives the full prior base generation plus **all currently
+visible query-guided refinement packs**, since those targets were selected
+against the old premise/verifier state. A no-op archives only the grounding
+review and leaves unrelated refinement work untouched. The command ends with an
+ordinary verifier pass rather than automatically emitting another refinement
+round.
 
 Restore only the round corresponding to the interrupted application (the
 default is the latest numbered `round-NNNN`). After restoration, rerun the

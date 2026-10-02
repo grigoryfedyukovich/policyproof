@@ -136,6 +136,12 @@ Isolated frontier protocol (car_monolithic only — never one zip of three promp
   #   apply-refine-all archives the old generation and immediately emits any
   #   refinement packs justified by the fresh verifier round.
 
+  # Evidence-validated scenario-grounding commit (after a filled dry-run review):
+  python bench/arc_bench.py --item dev-N --formalize-mode car_monolithic \
+      --apply-scenario-grounding work/dev-N
+  #   commits reviewed explicit literals, archives the prior generation, then
+  #   runs an ordinary verifier pass without automatically emitting new packs.
+
 Install (Gemini path — no OpenAI, no CUDA):
   cd policyproof && pip install -e ".[gemini]"
 """
@@ -1869,6 +1875,15 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _sha256_file(path: Path) -> str:
+    """Return a stable SHA-256 for one on-disk artifact."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _car_contract_metadata() -> dict[str, str]:
     """Fingerprints that separate prompt/schema changes from model changes."""
     from app.llm.services import CAR_LIST_PROMPT, render_car_atom_list_json_schema  # noqa: PLC0415
@@ -2023,6 +2038,7 @@ def _note_query_guided_refinement(
     refine_bundle: Any = None,
     apply_refine_car: Any = None,
     apply_refine_all: Any = None,
+    apply_scenario_grounding: Any = None,
     apply_refine: Any = None,
 ) -> None:
     """Warn, but do not block, the optional query-guided refinement workflow.
@@ -2058,6 +2074,13 @@ def _note_query_guided_refinement(
             "runs a fresh verifier/refinement round. Subsequent benchmark scores are "
             "adaptive to this item; report them separately from the one-pass score."
         )
+    if apply_scenario_grounding:
+        warn(
+            "--apply-scenario-grounding commits only evidence-validated explicit scenario "
+            "literals from the current grounding review, archives the prior generation, "
+            "and immediately runs a fresh ordinary verifier pass. The refined score is "
+            "adaptive to this item and must be reported separately from the one-pass score."
+        )
 
 
 def _resolve_frontier_bundle_args(
@@ -2072,6 +2095,7 @@ def _resolve_frontier_bundle_args(
     refine_bundle = getattr(args, "refine_bundle", None)
     apply_refine_car = getattr(args, "apply_refine_car", None)
     apply_refine_all = getattr(args, "apply_refine_all", None)
+    apply_scenario_grounding = getattr(args, "apply_scenario_grounding", None)
 
     actions: list[tuple[str, Path]] = []
     if emit_bundle:
@@ -2099,6 +2123,8 @@ def _resolve_frontier_bundle_args(
         actions.append(("apply_refine_car", Path(apply_refine_car)))
     if apply_refine_all:
         actions.append(("apply_refine_all", Path(apply_refine_all)))
+    if apply_scenario_grounding:
+        actions.append(("apply_scenario_grounding", Path(apply_scenario_grounding)))
 
     if len(actions) > 1:
         labels = [a[0] for a in actions]
@@ -2108,7 +2134,8 @@ def _resolve_frontier_bundle_args(
             return "consume", actions[0][1]
         raise BenchConfigError(
             "ERROR: use only one of --emit-bundle / --emit-phase, --advance-bundle, "
-            "--consume-bundle, --refine-bundle, --apply-refine-car, --apply-refine-all"
+            "--consume-bundle, --refine-bundle, --apply-refine-car, --apply-refine-all, "
+            "--apply-scenario-grounding"
         )
     if not actions:
         return None, None
@@ -8944,6 +8971,232 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
             shutil.move(str(zip_path), str(dst_dir / zip_path.name))
 
 
+def _move_scenario_grounding_commit_artifacts(bundle_dir: Path, dst_dir: Path) -> None:
+    """Retire exactly the auxiliary grounding generation used by one commit."""
+    bundle_dir = Path(bundle_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    for name in (
+        f"{SCENARIO_GROUNDING_PHASE}.json",
+        f"{SCENARIO_GROUNDING_PHASE}.prompt.txt",
+        "scenario_grounding_preview.json",
+    ):
+        path = bundle_dir / name
+        if path.exists() and path.is_file():
+            shutil.move(str(path), str(dst_dir / path.name))
+    zip_path = _isolated_zip_path(bundle_dir, SCENARIO_GROUNDING_PHASE)
+    if zip_path.exists() and zip_path.is_file():
+        shutil.move(str(zip_path), str(dst_dir / zip_path.name))
+
+
+def apply_scenario_grounding_bundle(
+    bundle_dir: Path,
+    *,
+    scenario_text: str,
+) -> dict[str, Any]:
+    """Commit one reviewed scenario-grounding generation transactionally.
+
+    The commit criterion is source evidence only. Every current review decision
+    classified as ``entailed`` or ``contradicted`` and backed by an exact
+    scenario substring contributes its explicit literal. ``not_stated`` and
+    ``uncertain`` are reviewed no-ops. The dry-run verifier transition is
+    recorded for analysis but is deliberately *not* an acceptance criterion.
+
+    A Step-20 preview binds the review to the exact CAR/scenario/question base
+    files. Any phase drift, changed review, stale candidate set, or premise
+    conflict aborts before mutation. The full live base generation is archived
+    so ``bench/restore_refinement_round.py`` can restore it.
+    """
+    bundle_dir = Path(bundle_dir)
+    grounding_json = bundle_dir / f"{SCENARIO_GROUNDING_PHASE}.json"
+    preview_json = bundle_dir / "scenario_grounding_preview.json"
+
+    if not _phase_filled(grounding_json):
+        print("  No filled refine_scenario_grounding.json; nothing to commit.")
+        return {"stage": "no_scenario_grounding", "reason": "no_filled_review"}
+    if not preview_json.exists():
+        raise BenchConfigError(
+            "ERROR: --apply-scenario-grounding requires a fresh "
+            "scenario_grounding_preview.json. Re-run --refine-bundle with the filled "
+            "review before applying it."
+        )
+
+    preview = _read_json_maybe_fenced(preview_json)
+    if not isinstance(preview, dict) or preview.get("schema_version") != "0.2":
+        raise BenchConfigError(
+            "ERROR: scenario grounding preview predates the controlled Step-20 commit "
+            "contract. Re-run --refine-bundle with the filled grounding review first."
+        )
+    if preview.get("committed") is True:
+        raise BenchConfigError(
+            "ERROR: scenario grounding preview is already marked committed; refusing "
+            "to apply the same review twice."
+        )
+    if _sha256_text(scenario_text) != str(preview.get("scenario_text_sha256") or ""):
+        raise BenchConfigError(
+            "ERROR: source scenario changed after the grounding review; re-run "
+            "--refine-bundle before applying it."
+        )
+
+    expected_phase_hashes = preview.get("base_phase_sha256")
+    if not isinstance(expected_phase_hashes, dict):
+        raise BenchConfigError("ERROR: grounding preview is missing base phase fingerprints.")
+    for phase, filename in (
+        ("car", "formalize_car.json"),
+        ("scenario", "scenario.json"),
+        ("question", "question.json"),
+    ):
+        path = bundle_dir / filename
+        if not _phase_filled(path):
+            raise BenchConfigError(
+                f"ERROR: live {filename} is missing or a placeholder; grounding commit aborted."
+            )
+        current = _sha256_file(path)
+        if current != str(expected_phase_hashes.get(phase) or ""):
+            raise BenchConfigError(
+                f"ERROR: {filename} changed after the grounding dry-run; no files were "
+                "modified. Re-run --refine-bundle to rebuild the grounding frontier."
+            )
+    if _sha256_file(grounding_json) != str(preview.get("review_sha256") or ""):
+        raise BenchConfigError(
+            "ERROR: refine_scenario_grounding.json changed after the dry-run; re-run "
+            "--refine-bundle before applying it."
+        )
+
+    candidates = preview.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise BenchConfigError("ERROR: grounding preview contains no candidate frontier.")
+    candidate_sha = _sha256_text(json.dumps(
+        _canonical_json_value(candidates),
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ))
+    if candidate_sha != str(preview.get("candidate_sha256") or ""):
+        raise BenchConfigError("ERROR: grounding preview candidate fingerprint is corrupt.")
+
+    review = _read_json_maybe_fenced(grounding_json)
+    decisions = _validate_scenario_grounding_review(
+        review, candidates, scenario_text=scenario_text,
+    )
+    # Evidence failures are fail-soft during review, but an application must not
+    # silently commit a downgraded row.
+    if any(d.get("validation_warning") for d in decisions):
+        raise BenchConfigError(
+            "ERROR: grounding review contains evidence-validation downgrades; re-review "
+            "the affected candidates before committing."
+        )
+
+    scenario_path = bundle_dir / "scenario.json"
+    scenario_payload = _read_json_maybe_fenced(scenario_path)
+    if not isinstance(scenario_payload, dict) or "premise" not in scenario_payload:
+        raise BenchConfigError("ERROR: scenario.json is not a valid premise envelope.")
+    from app.dsl.ast import Expr  # noqa: PLC0415
+    premise_expr = Expr.model_validate(scenario_payload["premise"])
+    rebuilt = build_scenario_grounding_preview(
+        premise_expr, decisions, expr_cls=Expr,
+    )
+    if rebuilt["conflicts"]:
+        raise BenchConfigError(
+            "ERROR: reviewed scenario grounding conflicts with the current explicit "
+            "premise for symbol(s): " + ", ".join(rebuilt["conflicts"])
+        )
+    if _canonical_json_value(rebuilt["added"]) != _canonical_json_value(
+        preview.get("added_literals") or []
+    ):
+        raise BenchConfigError(
+            "ERROR: grounding application no longer reproduces the reviewed dry-run; "
+            "no files were modified. Re-run --refine-bundle."
+        )
+
+    accepted = [
+        d for d in decisions if d.get("relation") in {"entailed", "contradicted"}
+    ]
+    history = _next_refinement_history_dir(bundle_dir)
+    originals_dir = history / "originals"
+    submitted_dir = history / "submitted_refinements"
+    for name in (
+        "formalize_car.json", "formalize_car.prompt.txt",
+        "scenario.json", "scenario.prompt.txt",
+        "question.json", "question.prompt.txt",
+        "manifest.json", "OPERATOR.md",
+    ):
+        _archive_file_if_present(bundle_dir / name, originals_dir)
+
+    changed = bool(rebuilt["added"])
+    if changed:
+        scenario_payload["premise"] = rebuilt["premise"].model_dump(
+            mode="json", exclude_none=True, exclude_defaults=True,
+        )
+        scenario_path.write_text(
+            json.dumps(scenario_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    _move_scenario_grounding_commit_artifacts(bundle_dir, submitted_dir)
+    if changed:
+        # Every top-level refinement pack was selected against the old premise.
+        # Do not allow a later command to consume that query-guided generation
+        # as though it were fresh after a semantic scenario change.
+        _move_top_level_refinement_artifacts(
+            bundle_dir, history / "invalidated_refinements",
+        )
+
+    manifest = _load_manifest(bundle_dir)
+    phases = dict(manifest.get("phases") or {})
+    phases.pop(SCENARIO_GROUNDING_PHASE, None)
+    if changed:
+        for phase in (
+            "refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE,
+            "refine_scenario", "refine_question",
+        ):
+            phases.pop(phase, None)
+        manifest.pop("pending_phase2_refinement", None)
+        manifest.pop("pending_policy_refinement", None)
+    manifest["phases"] = phases
+    manifest["last_scenario_grounding_commit"] = {
+        "history_round": history.name,
+        "accepted_decisions": len(accepted),
+        "added_literals": rebuilt["added"],
+        "source_only_acceptance": True,
+    }
+    _save_manifest(bundle_dir, manifest)
+
+    commit = {
+        "commit_type": "scenario_grounding",
+        "schema_version": "0.1",
+        "source_only_acceptance": True,
+        "accepted_decisions": accepted,
+        "added_literals": rebuilt["added"],
+        "changed": changed,
+        "dry_run_transition": str(preview.get("transition") or ""),
+        "dry_run_old_finding": str(preview.get("old_finding") or ""),
+        "dry_run_preview_finding": str(preview.get("preview_finding") or ""),
+        "base_phase_sha256": expected_phase_hashes,
+        "review_sha256": str(preview.get("review_sha256") or ""),
+    }
+    (history / "commit.json").write_text(
+        json.dumps(commit, ensure_ascii=False, indent=2), encoding="utf-8",
+    )
+
+    if changed:
+        print(
+            "  Scenario grounding committed: "
+            f"accepted={len(accepted)}; added_literals={len(rebuilt['added'])}."
+        )
+    else:
+        print(
+            "  Scenario grounding reviewed with no new explicit literals: "
+            f"accepted={len(accepted)}; added_literals=0."
+        )
+    print(f"  Archived grounding generation and prior base state: {history}")
+    print("  Acceptance used source evidence only; dry-run verifier transition was not a gate.")
+    return {
+        "stage": "scenario_grounding_committed" if changed else "scenario_grounding_noop",
+        "history_dir": str(history),
+        "accepted_decisions": len(accepted),
+        "added_literals": len(rebuilt["added"]),
+        "changed": changed,
+    }
+
+
 def _write_refine_phase_from_preview(
     bundle_dir: Path,
     preview_bundle: Path,
@@ -14164,6 +14417,19 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--apply-scenario-grounding",
+        default=None,
+        metavar="DIR",
+        help=(
+            "Commit the current filled refine_scenario_grounding review only when its "
+            "Step-20 preview is fresh. Every entailed/contradicted decision with exact "
+            "scenario evidence is applied as an explicit premise literal; not_stated "
+            "and uncertain decisions remain no-ops. No verifier-transition filtering "
+            "is used. The previous base generation and review are archived, then a "
+            "fresh ordinary verifier pass runs immediately."
+        ),
+    )
+    parser.add_argument(
         "--work-dir",
         default=None,
         help=(
@@ -14243,11 +14509,15 @@ def main() -> None:
     consume_bundle = bundle_dir if bundle_action == "consume" else None
     apply_refine_car_arg = bundle_dir if bundle_action == "apply_refine_car" else None
     apply_refine_all_arg = bundle_dir if bundle_action == "apply_refine_all" else None
+    apply_scenario_grounding_arg = (
+        bundle_dir if bundle_action == "apply_scenario_grounding" else None
+    )
     _REFINE_BUNDLE_MODE = bool(getattr(args, "refine_bundle", None))
     _note_query_guided_refinement(
         refine_bundle=getattr(args, "refine_bundle", None),
         apply_refine_car=apply_refine_car_arg,
         apply_refine_all=apply_refine_all_arg,
+        apply_scenario_grounding=apply_scenario_grounding_arg,
     )
     if work_dir is not None and replay_dir is not None:
         sys.exit("ERROR: use either --work-dir (staged emit/fill) or --replay-dir, not both")
@@ -14331,7 +14601,7 @@ def main() -> None:
     timeout_value: float
     if (
         work_dir is not None or emit_bundle or advance_bundle or consume_bundle
-        or apply_refine_car_arg or apply_refine_all_arg
+        or apply_refine_car_arg or apply_refine_all_arg or apply_scenario_grounding_arg
     ):
         if emit_bundle:
             header("EMIT BUNDLE — wave 1: formalize_car only (no LLM call)")
@@ -14348,6 +14618,9 @@ def main() -> None:
         elif apply_refine_all_arg:
             header("APPLY REFINE ALL — commit refinement batch + fresh refine round")
             field("Bundle dir", str(apply_refine_all_arg))
+        elif apply_scenario_grounding_arg:
+            header("APPLY SCENARIO GROUNDING — commit reviewed explicit facts + verify")
+            field("Bundle dir", str(apply_scenario_grounding_arg))
         else:
             header("STAGED WORK-DIR — no live LLM; emit prompts / load filled responses")
             field("Work dir", str(work_dir))
@@ -14538,6 +14811,17 @@ def main() -> None:
         # application-stage skips as crashed/incomplete benchmark runs.
         consume_bundle = Path(apply_refine_all_arg)
         _REFINE_BUNDLE_MODE = True
+
+    if apply_scenario_grounding_arg is not None:
+        apply_result = apply_scenario_grounding_bundle(
+            Path(apply_scenario_grounding_arg), scenario_text=item["scenario"],
+        )
+        # Controlled grounding application is followed by an ordinary consume
+        # pass, not automatic refinement emission. This gives a clean post-commit
+        # measurement and avoids immediately regenerating reviewed not_stated
+        # candidates in the same invocation.
+        consume_bundle = Path(apply_scenario_grounding_arg)
+        _REFINE_BUNDLE_MODE = False
 
     consume_manifest: dict[str, Any] = {}
     if consume_bundle is not None:
@@ -15282,8 +15566,26 @@ def main() -> None:
                         f"conflicts={len(grounding_preview['conflicts'])}; "
                         f"transition={grounding_transition}",
                     )
+                    base_phase_hashes = {
+                        phase: _sha256_file(Path(consume_bundle) / filename)
+                        for phase, filename in (
+                            ("car", "formalize_car.json"),
+                            ("scenario", "scenario.json"),
+                            ("question", "question.json"),
+                        )
+                    }
                     scenario_grounding_preview_report = {
-                        "schema_version": "0.1",
+                        "schema_version": "0.2",
+                        "proposal_id": proposal_id,
+                        "scenario_text_sha256": _sha256_text(scenario_text),
+                        "base_phase_sha256": base_phase_hashes,
+                        "review_sha256": _sha256_file(grounding_json),
+                        "candidate_sha256": _sha256_text(json.dumps(
+                            _canonical_json_value(scenario_grounding_candidates),
+                            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                        )),
+                        "candidates": scenario_grounding_candidates,
+                        "validated_decisions": scenario_grounding_decisions,
                         "review_counts": {
                             kind: int(grounding_counts.get(kind, 0))
                             for kind in ("entailed", "contradicted", "not_stated", "uncertain")
