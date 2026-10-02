@@ -990,3 +990,23 @@ def test_car_semantic_noop_ignores_atom_order(arc) -> None:
         "relation": "obligation", "unsupported": None,
     }
     assert arc._refinement_semantically_equal("car", {"atoms": [a, b]}, {"atoms": [b, a]})
+
+
+def test_apply_refine_all_retires_scenario_grounding_instead_of_rejecting_it(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    (bd / f"{arc.SCENARIO_GROUNDING_PHASE}.json").write_text(
+        json.dumps({"schema_version": "0.1", "decisions": []}), encoding="utf-8"
+    )
+    (bd / f"{arc.SCENARIO_GROUNDING_PHASE}.prompt.txt").write_text("review", encoding="utf-8")
+    (bd / "scenario_grounding_preview.json").write_text("{}", encoding="utf-8")
+    arc._isolated_zip_path(bd, arc.SCENARIO_GROUNDING_PHASE).write_bytes(b"zip")
+
+    result = arc.apply_refine_all_bundle(bd)
+    assert result == {"stage": "no_refinement", "reason": "no_filled_refinement"}
+    assert not (bd / f"{arc.SCENARIO_GROUNDING_PHASE}.json").exists()
+    archived = list(
+        (bd / arc._REFINEMENT_HISTORY_DIR / "consumed-before-apply-refine-all").glob("generation-*")
+    )
+    assert len(archived) == 1
+    assert (archived[0] / f"{arc.SCENARIO_GROUNDING_PHASE}.json").exists()

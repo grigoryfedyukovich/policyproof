@@ -259,6 +259,7 @@ _DOCUMENT_DERIVED_PAYLOAD_KEYS = frozenset({
     "outcome_candidate_rules",
     "outcome_modal_families",
     "policy_vocabulary",
+    "grounding_candidates",
 })
 
 # Secondary scenario/question calls may resend the output of the immediately
@@ -5507,6 +5508,266 @@ def sat_antecedent_blocker_diagnostics(
     }
 
 
+def _scenario_grounding_evidence_sentences(
+    scenario_text: str,
+    symbol_id: str,
+    *,
+    name_map: dict[str, str] | None = None,
+) -> list[str]:
+    """Return scenario sentences with strong lexical evidence for one symbol.
+
+    This is candidate generation only. A sentence appearing here does *not* mean
+    the proposition is true: thresholds, dates, eligibility, causation and other
+    qualifiers still require semantic review.
+    """
+    from app.policy_builder.discourse import split_sentences  # noqa: PLC0415
+
+    out: list[str] = []
+    for sentence in split_sentences(scenario_text or ""):
+        text = str(sentence or "").strip()
+        if not text:
+            continue
+        if _unsupported_fragments_overlapping_symbol_ids(
+            ({"text": text},), (symbol_id,), name_map=name_map or {},
+        ):
+            out.append(text)
+    return out
+
+
+def scenario_grounding_review_candidates(
+    blocker_diag: dict[str, Any],
+    scenario_text: str,
+    *,
+    name_map: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build the narrow SAT-frontier scenario-grounding review set.
+
+    Only dependencies already classified as ``scenario_near_miss`` are reviewed.
+    Plain ``open_input`` silence is intentionally excluded: the next LLM call is
+    justified only when the source scenario itself contains positive lexical
+    evidence for the missing antecedent. Duplicate dependencies shared by several
+    target rules are collapsed into one candidate.
+    """
+    name_map = name_map or {}
+    grouped: dict[tuple[str, bool], dict[str, Any]] = {}
+    for row in blocker_diag.get("rules") or []:
+        rid = str(row.get("rule_id") or "")
+        for dep in row.get("dependencies") or []:
+            if dep.get("kind") != "scenario_near_miss":
+                continue
+            sid = str(dep.get("symbol_id") or "")
+            if not sid:
+                continue
+            desired = bool(dep.get("desired"))
+            key = (sid, desired)
+            rec = grouped.setdefault(key, {
+                "candidate_id": f"{sid}:{'true' if desired else 'false'}",
+                "symbol_id": sid,
+                "desired": desired,
+                "proposition": str(name_map.get(sid) or sid),
+                "rule_ids": [],
+                "dependency_sources": [],
+                "evidence_sentences": _scenario_grounding_evidence_sentences(
+                    scenario_text, sid, name_map=name_map,
+                ),
+            })
+            if rid and rid not in rec["rule_ids"]:
+                rec["rule_ids"].append(rid)
+            source = str(dep.get("source") or "")
+            if source and source not in rec["dependency_sources"]:
+                rec["dependency_sources"].append(source)
+    return list(grouped.values())
+
+
+def build_refine_scenario_grounding_prompt() -> str:
+    return """You review whether a scenario explicitly grounds a small set of missing Boolean policy antecedents.
+
+This is a grounding task only. Do not answer the policy question, do not rewrite policy rules, and do not infer facts merely because they would make a rule fire. INPUT.scenario is the only authority for the factual situation. INPUT.grounding_candidates were selected mechanically because a target rule needs that literal, scenario.json did not contain it, and the scenario text has lexical overlap with the proposition. Lexical overlap is only a reason to review; it is NOT evidence that the proposition is true.
+
+For every candidate classify relation as exactly one of:
+  - entailed: the scenario explicitly states the requested literal, or states a clear paraphrase with every material qualifier preserved.
+  - contradicted: the scenario explicitly states the opposite of the requested literal, again with every material qualifier preserved.
+  - not_stated: the scenario is topically related but does not establish either polarity. Use this when a required threshold, date, duration, actor, object, eligibility status, causal relation, prior step, or other qualifier is missing.
+  - uncertain: the wording itself is genuinely ambiguous about whether the requested literal follows.
+
+Be conservative. Do not infer legal eligibility/status from descriptive facts. Do not infer a threshold from a merely related quantity. Do not infer a duration-qualified proposition from an event with no qualifying duration. Do not infer causation from co-occurrence. Do not infer that a prior procedural step happened merely because a later problem exists. Do not invent an unstated negative complement.
+
+For entailed or contradicted, evidence MUST be copied exactly from INPUT.scenario (prefer one complete sentence). For not_stated or uncertain, evidence may be empty.
+
+Return JSON only with this exact shape:
+{\"schema_version\":\"0.1\",\"decisions\":[{\"candidate_id\":\"<copy>\",\"relation\":\"entailed|contradicted|not_stated|uncertain\",\"evidence\":\"<exact scenario substring or empty>\",\"reason\":\"<brief source-based explanation>\"}]}
+
+Requirements:
+- Return exactly one decision for every INPUT grounding candidate and no extras.
+- Copy candidate_id exactly.
+- Judge the requested polarity in candidate.desired, not just the unsigned proposition.
+- Preserve all qualifiers in candidate.proposition. A partial lexical match is not enough.
+- Never use the policy question or a desired solver verdict; neither is supplied.
+"""
+
+
+def write_refine_scenario_grounding_bundle(
+    bundle_dir: Path,
+    *,
+    scenario_text: str,
+    candidates: list[dict[str, Any]],
+    proposal_id: str,
+) -> dict[str, Any]:
+    """Write one isolated SAT-frontier scenario-grounding review pack."""
+    if not candidates:
+        raise BenchConfigError("ERROR: scenario-grounding pack requested with no candidates")
+    bundle_dir = Path(bundle_dir)
+    manifest = _load_manifest(bundle_dir)
+    prev_phases = manifest.get("phases") or {}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase=SCENARIO_GROUNDING_PHASE,
+        system_prompt=build_refine_scenario_grounding_prompt(),
+        user_payload={
+            "proposal_id": proposal_id,
+            "scenario": scenario_text,
+            "grounding_candidates": candidates,
+        },
+        previous_prompt_sha256=(prev_phases.get(SCENARIO_GROUNDING_PHASE) or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, SCENARIO_GROUNDING_PHASE: pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+def _validate_scenario_grounding_review(
+    payload: Any,
+    candidates: list[dict[str, Any]],
+    *,
+    scenario_text: str,
+) -> list[dict[str, Any]]:
+    """Validate grounding review against the exact current blocker frontier.
+
+    Semantic/evidence mistakes are fail-soft: the affected decision is downgraded
+    to ``uncertain`` so one bad review row cannot discard the benchmark item.
+    Candidate-set mismatches remain hard errors because they indicate stale work.
+    """
+    if not isinstance(payload, dict) or payload.get("schema_version") != "0.1":
+        raise BenchConfigError(
+            "ERROR: refine_scenario_grounding.json must have schema_version='0.1'."
+        )
+    raw = payload.get("decisions")
+    if not isinstance(raw, list):
+        raise BenchConfigError(
+            "ERROR: refine_scenario_grounding.json must contain a decisions array."
+        )
+    expected = {str(c.get("candidate_id") or "") for c in candidates}
+    if len(expected) != len(candidates):
+        raise BenchConfigError("ERROR: duplicate internal scenario-grounding candidate ids.")
+    by_id = {str(c.get("candidate_id") or ""): c for c in candidates}
+    allowed = {"entailed", "contradicted", "not_stated", "uncertain"}
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise BenchConfigError(
+                f"ERROR: scenario-grounding decision #{index + 1} must be an object."
+            )
+        cid = str(item.get("candidate_id") or "")
+        if cid not in expected:
+            raise BenchConfigError(
+                f"ERROR: stale/unknown scenario-grounding candidate_id {cid!r}."
+            )
+        if cid in seen:
+            raise BenchConfigError(
+                f"ERROR: duplicate scenario-grounding decision for {cid!r}."
+            )
+        seen.add(cid)
+        relation = str(item.get("relation") or "")
+        if relation not in allowed:
+            raise BenchConfigError(
+                f"ERROR: invalid scenario-grounding relation {relation!r} for {cid}."
+            )
+        evidence = str(item.get("evidence") or "").strip()
+        warning = ""
+        if relation in {"entailed", "contradicted"}:
+            if not evidence:
+                warning = f"{relation} requires exact scenario evidence"
+            elif evidence not in scenario_text:
+                warning = f"{relation} evidence is not an exact substring of scenario"
+        if warning:
+            relation = "uncertain"
+        candidate = by_id[cid]
+        out.append({
+            "candidate_id": cid,
+            "symbol_id": candidate["symbol_id"],
+            "desired": bool(candidate["desired"]),
+            "relation": relation,
+            "evidence": evidence,
+            "reason": str(item.get("reason") or "").strip(),
+            "validation_warning": warning,
+        })
+    missing = sorted(expected - seen)
+    if missing:
+        raise BenchConfigError(
+            "ERROR: scenario-grounding review omitted candidate(s): " + ", ".join(missing)
+        )
+    return out
+
+
+def build_scenario_grounding_preview(
+    premise_expr: Any,
+    decisions: list[dict[str, Any]],
+    *,
+    expr_cls: Any,
+) -> dict[str, Any]:
+    """Add reviewed explicit literals to a temporary premise for dry-run only."""
+    premise_dict = premise_expr.model_dump() if hasattr(premise_expr, "model_dump") else dict(premise_expr)
+    existing = _premise_literal_assignments(premise_dict)
+    requested: dict[str, set[bool]] = {}
+    accepted: list[dict[str, Any]] = []
+    for decision in decisions:
+        relation = decision.get("relation")
+        if relation not in {"entailed", "contradicted"}:
+            continue
+        sid = str(decision.get("symbol_id") or "")
+        if not sid:
+            continue
+        desired = bool(decision.get("desired"))
+        value = desired if relation == "entailed" else not desired
+        requested.setdefault(sid, set()).add(value)
+        accepted.append({**decision, "assignment": value})
+
+    conflicts = sorted(
+        sid for sid, values in requested.items()
+        if len(values) > 1 or any((not value) in existing.get(sid, set()) for value in values)
+    )
+    terms = [
+        term for term in _top_level_premise_terms(premise_dict)
+        if not (term.get("op") == "bool" and term.get("bool_value") is True)
+    ]
+    added: list[dict[str, Any]] = []
+    for sid, values in requested.items():
+        if sid in conflicts:
+            continue
+        value = next(iter(values))
+        if value in existing.get(sid, set()):
+            continue
+        literal = {"op": "ref", "symbol_id": sid}
+        if not value:
+            literal = {"op": "not", "arg": literal}
+        terms.append(literal)
+        added.append({"symbol_id": sid, "value": value})
+    if not terms:
+        new_dict = {"op": "bool", "bool_value": True}
+    elif len(terms) == 1:
+        new_dict = terms[0]
+    else:
+        new_dict = {"op": "and", "args": terms}
+    return {
+        "premise": expr_cls.model_validate(new_dict),
+        "added": added,
+        "accepted": accepted,
+        "conflicts": conflicts,
+        "changed": bool(added),
+    }
+
+
 def _top_level_premise_terms(premise_expr: Any) -> list[dict[str, Any]]:
     if not isinstance(premise_expr, dict):
         try:
@@ -7144,6 +7405,7 @@ def _policy_text_from_formalize_pack(bundle_dir: Path) -> str:
 
 CORE_CHECK_PHASE = "core_check"
 ACTION_IDENTITY_PHASE = "refine_action_identity"
+SCENARIO_GROUNDING_PHASE = "refine_scenario_grounding"
 
 
 def build_core_check_prompt() -> str:
@@ -7586,7 +7848,7 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
     or core_check) that this round did NOT regenerate belongs to an earlier
     round, so a fill sitting in it must not be applied against today's
     atoms/verdict: reset it to a placeholder."""
-    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, "refine_scenario", "refine_question"):
         path = Path(bundle_dir) / f"{phase}.json"
         if phase in written:
             continue
@@ -7601,6 +7863,19 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
                 )
                 _archive_action_identity_generation(
                     Path(bundle_dir), bucket="stale-action-identity"
+                )
+            continue
+        if phase == SCENARIO_GROUNDING_PHASE:
+            prompt = Path(bundle_dir) / f"{phase}.prompt.txt"
+            preview = Path(bundle_dir) / "scenario_grounding_preview.json"
+            zip_path = _isolated_zip_path(Path(bundle_dir), phase)
+            if path.exists() or prompt.exists() or preview.exists() or zip_path.exists():
+                warn(
+                    "Retiring stale top-level scenario-grounding generation; any remaining "
+                    "refine_scenario_grounding artifacts after this run are current."
+                )
+                _archive_scenario_grounding_generation(
+                    Path(bundle_dir), bucket="stale-scenario-grounding"
                 )
             continue
         if _phase_filled(path):
@@ -8313,6 +8588,37 @@ def _archive_action_identity_generation(
         dst.rmdir()
 
 
+def _archive_scenario_grounding_generation(
+    bundle_dir: Path, *, bucket: str = "stale-scenario-grounding"
+) -> None:
+    """Move one top-level scenario-grounding review generation into history."""
+    bundle_dir = Path(bundle_dir)
+    root = bundle_dir / _REFINEMENT_HISTORY_DIR / bucket
+    root.mkdir(parents=True, exist_ok=True)
+    used = {p.name for p in root.iterdir() if p.is_dir()}
+    n = 1
+    while f"generation-{n:04d}" in used:
+        n += 1
+    dst = root / f"generation-{n:04d}"
+    dst.mkdir(parents=True, exist_ok=False)
+    moved = False
+    for name in (
+        f"{SCENARIO_GROUNDING_PHASE}.json",
+        f"{SCENARIO_GROUNDING_PHASE}.prompt.txt",
+        "scenario_grounding_preview.json",
+    ):
+        path = bundle_dir / name
+        if path.exists() and path.is_file():
+            shutil.move(str(path), str(dst / path.name))
+            moved = True
+    zip_path = _isolated_zip_path(bundle_dir, SCENARIO_GROUNDING_PHASE)
+    if zip_path.exists() and zip_path.is_file():
+        shutil.move(str(zip_path), str(dst / zip_path.name))
+        moved = True
+    if not moved:
+        dst.rmdir()
+
+
 def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
     """Retire a pre-v0.2 identity review so a fresh v0.2 pack can be emitted."""
     _archive_action_identity_generation(
@@ -8632,7 +8938,7 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
     # Isolated zips are written next to the bundle rather than inside it.
     # Retire the known refinement zips as part of the same generation so an
     # old upload pack cannot masquerade as output from the fresh round.
-    for phase in ("refine_car", ACTION_IDENTITY_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, "refine_scenario", "refine_question"):
         zip_path = _isolated_zip_path(Path(bundle_dir), phase)
         if zip_path.exists() and zip_path.is_file():
             shutil.move(str(zip_path), str(dst_dir / zip_path.name))
@@ -8711,16 +9017,22 @@ def apply_refine_car_only(
     # Retire any older top-level phase-2 refine artifacts before writing the new
     # generation.  They are not inspected or applied by this CAR-only command.
     retired = preview_dir / "retired_before_preview"
-    for phase in ("scenario", "question", "action_identity"):
+    for phase_name in ("refine_scenario", "refine_question", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE):
         for suffix in (".json", ".prompt.txt"):
-            path = bundle_dir / (f"refine_{phase}{suffix}" if phase != "action_identity" else f"{ACTION_IDENTITY_PHASE}{suffix}")
+            path = bundle_dir / f"{phase_name}{suffix}"
             if path.exists() and path.is_file():
                 retired.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(path), str(retired / path.name))
-    identity_zip = _isolated_zip_path(bundle_dir, ACTION_IDENTITY_PHASE)
-    if identity_zip.exists() and identity_zip.is_file():
-        retired.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(identity_zip), str(retired / identity_zip.name))
+    for phase_name in (ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE):
+        zip_path = _isolated_zip_path(bundle_dir, phase_name)
+        if zip_path.exists() and zip_path.is_file():
+            retired.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(zip_path), str(retired / zip_path.name))
+    for preview_name in ("action_identity_preview.json", "scenario_grounding_preview.json"):
+        preview_path = bundle_dir / preview_name
+        if preview_path.exists() and preview_path.is_file():
+            retired.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(preview_path), str(retired / preview_path.name))
 
     with tempfile.TemporaryDirectory(prefix="policyproof-refine-car-") as tmp:
         preview_bundle = Path(tmp) / "bundle"
@@ -8833,6 +9145,18 @@ def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
     if any(path.exists() for path in identity_artifacts):
         print("  Retiring auxiliary action-identity review before refinement commit.")
         _archive_action_identity_generation(
+            bundle_dir, bucket="consumed-before-apply-refine-all"
+        )
+
+    grounding_artifacts = [
+        bundle_dir / f"{SCENARIO_GROUNDING_PHASE}.json",
+        bundle_dir / f"{SCENARIO_GROUNDING_PHASE}.prompt.txt",
+        bundle_dir / "scenario_grounding_preview.json",
+        _isolated_zip_path(bundle_dir, SCENARIO_GROUNDING_PHASE),
+    ]
+    if any(path.exists() for path in grounding_artifacts):
+        print("  Retiring auxiliary scenario-grounding review before refinement commit.")
+        _archive_scenario_grounding_generation(
             bundle_dir, bucket="consumed-before-apply-refine-all"
         )
 
@@ -14847,6 +15171,11 @@ def main() -> None:
                 print(f"      premise = {antecedent_text}  [FALSE in SAT model]")
 
     # ── Progressive-frontier diagnostics (no verdict/refinement effect) ───────
+    scenario_grounding_candidates: list[dict[str, Any]] = []
+    scenario_grounding_decisions: list[dict[str, Any]] = []
+    scenario_grounding_preview_report: dict[str, Any] | None = None
+    scenario_grounding_review_current = False
+
     # These frontier analyses intentionally run only in --refine-bundle mode.
     # They never inspect gold answers/evidence and never change a verdict. The
     # stricter action-identity candidate subset may emit an isolated review pack;
@@ -14883,6 +15212,99 @@ def main() -> None:
                         + (", ".join(blockers) if blockers else "")
                         + (f"; complex_terms={row['complex_terms']}" if row["complex_terms"] else "")
                     )
+
+            scenario_grounding_candidates = scenario_grounding_review_candidates(
+                blocker_diag, scenario_text, name_map=name_map,
+            )
+            field("Scenario grounding candidates", str(len(scenario_grounding_candidates)))
+            for candidate in scenario_grounding_candidates:
+                print(
+                    "    SCENARIO_GROUNDING_CANDIDATE "
+                    f"id={candidate['candidate_id']} symbol={candidate['symbol_id']} "
+                    f"desired={int(bool(candidate['desired']))} "
+                    f"rules={','.join(candidate['rule_ids']) or '?'} "
+                    f"evidence_sentences={len(candidate['evidence_sentences'])}"
+                )
+
+            if consume_bundle is not None:
+                grounding_json = Path(consume_bundle) / f"{SCENARIO_GROUNDING_PHASE}.json"
+                grounding_preview_json = Path(consume_bundle) / "scenario_grounding_preview.json"
+                if scenario_grounding_candidates and _phase_filled(grounding_json):
+                    raw_grounding = _read_json_maybe_fenced(grounding_json)
+                    scenario_grounding_decisions = _validate_scenario_grounding_review(
+                        raw_grounding,
+                        scenario_grounding_candidates,
+                        scenario_text=scenario_text,
+                    )
+                    scenario_grounding_review_current = True
+                    grounding_counts = Counter(
+                        d["relation"] for d in scenario_grounding_decisions
+                    )
+                    grounding_downgraded = [
+                        d for d in scenario_grounding_decisions if d.get("validation_warning")
+                    ]
+                    field(
+                        "Scenario grounding review",
+                        "; ".join([
+                            *(
+                                f"{kind}={grounding_counts.get(kind, 0)}"
+                                for kind in ("entailed", "contradicted", "not_stated", "uncertain")
+                            ),
+                            f"downgraded={len(grounding_downgraded)}",
+                        ]),
+                    )
+                    for decision in grounding_downgraded:
+                        warn(
+                            "[SCENARIO_GROUNDING_REVIEW_DOWNGRADE] "
+                            f"{decision['candidate_id']}: {decision['validation_warning']}; "
+                            "treating as uncertain."
+                        )
+                    grounding_preview = build_scenario_grounding_preview(
+                        premise_expr, scenario_grounding_decisions, expr_cls=Expr,
+                    )
+                    grounding_preview_result = result
+                    if grounding_preview["changed"]:
+                        grounding_claim = claim.model_copy(
+                            update={"premise": grounding_preview["premise"]}
+                        )
+                        grounding_preview_result = verify_claim(
+                            claim=grounding_claim,
+                            module=verify_module,
+                            timeout_ms=args.solver_timeout_ms,
+                            smt_dump_session=None,
+                        )
+                    old_grounding_finding = _finding_value(result.finding)
+                    new_grounding_finding = _finding_value(grounding_preview_result.finding)
+                    grounding_transition = f"{old_grounding_finding}->{new_grounding_finding}"
+                    field(
+                        "Scenario grounding dry-run",
+                        f"added_literals={len(grounding_preview['added'])}; "
+                        f"conflicts={len(grounding_preview['conflicts'])}; "
+                        f"transition={grounding_transition}",
+                    )
+                    scenario_grounding_preview_report = {
+                        "schema_version": "0.1",
+                        "review_counts": {
+                            kind: int(grounding_counts.get(kind, 0))
+                            for kind in ("entailed", "contradicted", "not_stated", "uncertain")
+                        },
+                        "added_literals": grounding_preview["added"],
+                        "conflicts": grounding_preview["conflicts"],
+                        "old_finding": old_grounding_finding,
+                        "preview_finding": new_grounding_finding,
+                        "transition": grounding_transition,
+                        "committed": False,
+                    }
+                    grounding_preview_json.write_text(
+                        json.dumps(scenario_grounding_preview_report, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                    print(
+                        "  Scenario-grounding result was dry-run only; live scenario.json "
+                        "and premise remain unchanged."
+                    )
+                elif grounding_preview_json.exists() and not _phase_filled(grounding_json):
+                    grounding_preview_json.unlink()
 
         if matched_for_diag and result.finding in (Finding.VALID, Finding.INVALID):
             premise_diag = premise_core_grounding_diagnostics(
@@ -15315,12 +15737,48 @@ def main() -> None:
         unmatched_question_actionable=bool(unmatched_question_candidate_ids),
         conclusion_is_false_placeholder=conclusion_is_false_placeholder,
     )
-    if sat_scenario_near_miss_diagnostics:
+    # SAT-frontier scenario near-misses now have their own blocker-local review.
+    # Keep the legacy generic refine_scenario fallback only if the richer review
+    # could not construct a current candidate set.
+    if sat_scenario_near_miss_diagnostics and not scenario_grounding_candidates:
         phase2_refine_diagnostics.setdefault("scenario", []).extend(
             sat_scenario_near_miss_diagnostics
         )
     if _REFINE_BUNDLE_MODE and consume_bundle is not None:
         _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
+        scenario_grounding_pack: dict[str, Any] | None = None
+        if scenario_grounding_candidates:
+            try:
+                grounding_path = Path(consume_bundle) / f"{SCENARIO_GROUNDING_PHASE}.json"
+                if _phase_filled(grounding_path):
+                    field(
+                        "Scenario grounding refine pack",
+                        f"filled review retained; {len(scenario_grounding_candidates)} current candidate(s)",
+                    )
+                    print("  Filled refine_scenario_grounding.json was retained after dry-run.")
+                else:
+                    scenario_grounding_pack = write_refine_scenario_grounding_bundle(
+                        Path(consume_bundle),
+                        scenario_text=scenario_text,
+                        candidates=scenario_grounding_candidates,
+                        proposal_id=proposal_id,
+                    )
+                    field(
+                        "Scenario grounding refine pack",
+                        f"{len(scenario_grounding_candidates)} candidate(s)",
+                    )
+                    print(f"  Refine-scenario-grounding zip: {scenario_grounding_pack['zip']}")
+                    print(
+                        "  Fill this explicit-fact review, then rerun --refine-bundle for "
+                        "an in-memory premise dry-run. Do not apply it yet."
+                    )
+            except Exception as grounding_exc:  # noqa: BLE001
+                warn(
+                    "Scenario-grounding refinement pack skipped "
+                    f"({type(grounding_exc).__name__}: {grounding_exc})"
+                )
+                scenario_grounding_pack = None
+
         action_identity_pack: dict[str, Any] | None = None
         if identity_review_candidates:
             try:
@@ -15524,6 +15982,7 @@ def main() -> None:
                 ("refine_car", refine_car_pack),
                 (CORE_CHECK_PHASE, core_check_pack),
                 (ACTION_IDENTITY_PHASE, action_identity_pack),
+                (SCENARIO_GROUNDING_PHASE, scenario_grounding_pack),
                 ("refine_scenario", phase2_packs.get("scenario")),
                 ("refine_question", phase2_packs.get("question")),
             )
@@ -15534,9 +15993,11 @@ def main() -> None:
             # generation. Keep it available for repeat diagnostics / later
             # application instead of retiring it as an unwritten stale fill.
             written.add(ACTION_IDENTITY_PHASE)
+        if scenario_grounding_review_current:
+            written.add(SCENARIO_GROUNDING_PHASE)
         if not written:
             print(
-                "  Refinement routing: no actionable policy/action-identity/scenario/question evidence; "
+                "  Refinement routing: no actionable policy/action-identity/scenario-grounding/scenario/question evidence; "
                 "emitting no refinement pack."
             )
         _retire_unwritten_refine_fills(Path(consume_bundle), written)

@@ -35,6 +35,9 @@ Action identity candidates: 2
     ACTION_IDENTITY_CANDIDATE trigger=alternate_sink query=q neighbor=n2 shared=2 coverage=0.667 predicate_match=0 source_gap=30
 Action identity review: same_action=1; distinct_action=1; uncertain=0
 Action identity dry-run: same_pairs=1; components=1; ref_rewrites=1; rule_expr_rewrites=2; transition=SATISFIABLE_BUT_NOT_ENTAILED->VALID
+Scenario grounding candidates: 2
+Scenario grounding review: entailed=1; contradicted=0; not_stated=1; uncertain=0; downgraded=0
+Scenario grounding dry-run: added_literals=1; conflicts=0; transition=SATISFIABLE_BUT_NOT_ENTAILED->VALID
 DEFERRED verdict: abstain — item dev-x
 Ground truth: yes → ABSTENTION
 Score: ABSTAIN
@@ -56,6 +59,11 @@ Score: ABSTAIN
     assert row.action_identity_preview_ref_rewrites == 1
     assert row.action_identity_preview_rule_rewrites == 2
     assert row.action_identity_preview_transition == "SATISFIABLE_BUT_NOT_ENTAILED->VALID"
+    assert row.scenario_grounding_candidates == 2
+    assert row.scenario_grounding_review_entailed == 1
+    assert row.scenario_grounding_review_not_stated == 1
+    assert row.scenario_grounding_preview_added_literals == 1
+    assert row.scenario_grounding_preview_transition == "SATISFIABLE_BUT_NOT_ENTAILED->VALID"
 
 
 def test_parse_action_identity_v2_review_and_dry_run(tmp_path):

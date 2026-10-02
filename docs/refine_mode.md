@@ -27,16 +27,21 @@ defined in `docs/rule_encoding_semantics.md`.
 > even when translation diagnostics already force the final answer to DEFERRED.
 
 Bundle directory phases are `formalize_car` → `scenario` → `question` →
-consume/verify. Refine mode may add `refine_car`, `core_check`,
-`refine_scenario`, or `refine_question`. The localization order is:
+consume/verify. Refine mode may add `refine_car`, `core_check`, the auxiliary dry-run reviews
+`refine_action_identity` / `refine_scenario_grounding`, `refine_scenario`, or
+`refine_question`. The localization order is:
 
 1. SAT countermodel suspect rules → `refine_car`.
 2. UNSAT-core policy rules → `core_check`.
-3. If no formalized rule is localized, strongly query-relevant retained unsupported
+3. On a matched SAT/non-entailed target, direct antecedent dependencies with strong
+   scenario overlap may emit an auxiliary `refine_scenario_grounding` review. Plain
+   open inputs do not. This review is dry-run-only and does not compete with CAR repair.
+4. If no formalized rule is localized, strongly query-relevant retained unsupported
    policy source → `refine_car`.
-4. Only if no policy target exists, emit the scenario/question refinement pack(s)
-   already justified by phase-local translation diagnostics.
-5. If a policy audit/refinement returns unchanged atoms, any stored phase-local
+5. Only if no policy target exists, emit the scenario/question refinement pack(s)
+   already justified by phase-local translation diagnostics. SAT near-miss diagnostics
+   use the narrower grounding review instead of a generic whole-scenario retry.
+6. If a policy audit/refinement returns unchanged atoms, any stored phase-local
    diagnostics are emitted next; unrelated phases are not automatically refined.
 
 | command | reads | writes |
@@ -175,6 +180,32 @@ warning and never aborts the verdict run.
 (`refine_car` or `core_check`) it does not regenerate is from an earlier round,
 so a fill sitting in it is reset to a placeholder with a warning.
 
+### 2.5 Auxiliary scenario/antecedent-grounding review
+
+For a matched `SATISFIABLE_BUT_NOT_ENTAILED` conclusion,
+`sat_antecedent_blocker_diagnostics` inspects direct target rules and classifies
+simple prerequisites as `satisfied`, `contradicted`, `open_input`,
+`scenario_near_miss`, `policy_derived`, or `complex`. Only
+`scenario_near_miss` dependencies are candidates for the auxiliary
+`refine_scenario_grounding` phase. Ordinary `open_input` silence is not evidence
+that another translation call can help.
+
+The isolated grounding pack contains the scenario plus policy-derived candidate
+literals and their scenario-overlap sentences. It never contains the question,
+gold answer, or desired verifier result. The review labels every candidate
+`entailed`, `contradicted`, `not_stated`, or `uncertain`. Positive/negative
+grounding decisions require an exact scenario substring; otherwise the runner
+downgrades the row to `uncertain`.
+
+Validated `entailed`/`contradicted` rows are applied only to a temporary premise
+and re-verified. Existing explicit premise polarity wins on conflict. The runner
+writes `scenario_grounding_preview.json` and logs the verifier transition, but
+does not modify `scenario.json`. The auxiliary generation is retained across
+repeat dry-runs, archived when stale, and retired before `--apply-refine-all`; it
+is not a promotable base phase. See `scenario_antecedent_grounding.md` for the
+research design and acceptance criteria.
+
+
 ## 3. Non-flagged encoding risk (composition-level)
 
 `detect_ambiguous_same_outcome_sufficiency` (`rule_encoding_semantics.md`
@@ -223,9 +254,9 @@ pre-refinement generation until the final commit.
 ### 4.2 Semantic no-op test
 
 `--apply-refine-all` examines filled **top-level** CAR/scenario/question
-refinement files. A leftover top-level `refine_action_identity` generation is
-auxiliary verifier state; it is archived before promotable-phase validation and
-does not block the commit. Each promotable refinement is compared to its
+refinement files. Leftover top-level `refine_action_identity` and `refine_scenario_grounding`
+generations are auxiliary verifier state; they are archived before
+promotable-phase validation and do not block the commit. Each promotable refinement is compared to its
 corresponding live original:
 
 - `refine_car.json` -> `formalize_car.json`
