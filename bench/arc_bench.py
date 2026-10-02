@@ -1452,6 +1452,40 @@ def _withheld_key_path(obj: Any, withheld: frozenset[str], path: str = "$") -> s
     return None
 
 
+def _safe_validation_error_details(exc: Any) -> list[dict[str, Any]]:
+    """Return only repair-useful, leak-safe Pydantic validation diagnostics.
+
+    Pydantic v2's JSON serialization adds a documentation ``url`` field to
+    each error and may also include raw ``input`` / ``ctx`` values.  Those
+    fields are unnecessary for repair and can collide with the benchmark's
+    withheld-key guard (``url`` is intentionally forbidden on LLM payloads).
+    Keep only the structural location, human-readable message, and stable
+    error type.  This projection is JSON-serializable and contains no raw
+    exception objects or framework metadata.
+    """
+    try:
+        errors = exc.errors(include_url=False, include_context=False, include_input=False)
+    except TypeError:
+        # Compatibility with Pydantic versions whose ``errors`` method does
+        # not expose all of the v2 keyword switches.
+        errors = exc.errors()
+    safe: list[dict[str, Any]] = []
+    for entry in errors:
+        if not isinstance(entry, dict):
+            continue
+        loc = entry.get("loc", ())
+        if isinstance(loc, (list, tuple)):
+            safe_loc = [str(part) if not isinstance(part, (str, int)) else part for part in loc]
+        else:
+            safe_loc = [str(loc)]
+        safe.append({
+            "loc": safe_loc,
+            "msg": str(entry.get("msg", "validation failed"))[:1500],
+            "type": str(entry.get("type", "validation_error"))[:300],
+        })
+    return safe
+
+
 def assert_no_benchmark_leak(
     payload: dict[str, Any],
     *,
@@ -9731,7 +9765,7 @@ def _raw_validate_composition_node(
                     # would crash THIS repair pass before the repair LLM call
                     # ever went out (see the identical comment at the Phase
                     # 2a repair call site).
-                    "validation_error": json.loads(first_exc.json()),
+                    "validation_error": _safe_validation_error_details(first_exc),
                 }
                 repair_content = _raw_call(
                     raw_client,
@@ -12552,7 +12586,7 @@ def _raw_translate_scenario_atoms(
         repair_payload = {
             "original_text": scenario_text,
             "candidate_envelope": raw_dict,
-            "validation_error": json.loads(first_exc.json()),
+            "validation_error": _safe_validation_error_details(first_exc),
         }
         try:
             repair_content = _raw_call(
@@ -12801,7 +12835,7 @@ def _raw_translate_scenario(
             # the repair pass itself with "Object of type ValueError is
             # not JSON serializable", before the repair LLM call ever went
             # out, masking whatever the repair might otherwise have fixed.
-            "validation_error": json.loads(first_exc.json()),
+            "validation_error": _safe_validation_error_details(first_exc),
         }
         try:
             repair_content = _raw_call(
@@ -12945,7 +12979,7 @@ def _raw_encode_question_atoms(
         repair_payload = {
             "original_text": question_text,
             "candidate_envelope": raw_dict,
-            "validation_error": json.loads(first_exc.json()),
+            "validation_error": _safe_validation_error_details(first_exc),
         }
         try:
             repair_content = _raw_call(
@@ -13191,7 +13225,7 @@ def _raw_encode_question(
             "candidate_envelope": raw_dict,
             # See the identical fix + comment in _raw_translate_scenario's
             # scenario-repair path above -- same bug, same fix.
-            "validation_error": json.loads(first_exc.json()),
+            "validation_error": _safe_validation_error_details(first_exc),
         }
         try:
             repair_content = _raw_call(

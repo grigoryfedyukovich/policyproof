@@ -790,7 +790,7 @@ def test_raw_errors_are_not_json_serializable_confirming_the_bug_mechanism() -> 
             json.dumps({"validation_error": exc.errors()})
 
 
-def test_json_loads_exc_json_is_the_fix_and_stays_json_serializable() -> None:
+def test_safe_validation_error_details_are_json_serializable_and_strip_framework_metadata() -> None:
     import json
 
     from pydantic import ValidationError
@@ -801,28 +801,51 @@ def test_json_loads_exc_json_is_the_fix_and_stays_json_serializable() -> None:
         Expr(op="enum", enum_id=None, enum_member="x")
         raise AssertionError("expected a ValidationError")
     except ValidationError as exc:
-        safe = json.loads(exc.json())
+        safe = _arc_bench._safe_validation_error_details(exc)
         payload = json.dumps({"validation_error": safe})  # must not raise
         assert "enum requires enum_id and enum_member" in payload
-        # The raw exception must not survive into the serialized form --
-        # it's stringified, not dropped, so the diagnostic detail is kept.
-        assert isinstance(safe[0]["ctx"]["error"], str)
+        assert set(safe[0]) == {"loc", "msg", "type"}
+        assert "url" not in payload.lower()
+        assert "ctx" not in safe[0]
+        assert "input" not in safe[0]
 
 
-def test_arc_bench_repair_payload_sites_use_json_safe_validation_errors() -> None:
-    """Guards against a regression back to the raw .errors() call at any of
-    the five repair-payload construction sites in arc_bench.py: Phase 1's
-    formalize_repair, Phase 2a's scenario-encoding repair fallback, Phase
-    2b's question-encoding repair fallback, --validate-composition's
-    atom-list repair retry (_raw_validate_composition_node), and the two
-    CAR-atom-path repair fallbacks added alongside this guard's original
-    three (_raw_translate_scenario_atoms / _raw_encode_question_atoms --
-    same dev-14 bug class applies to their repair calls too, so they follow
-    the identical safe pattern from the start rather than reintroducing it).
+def test_safe_validation_error_details_prevent_dev224_url_key_leak() -> None:
+    from pydantic import BaseModel, ValidationError
+
+    class Ambiguity(BaseModel):
+        text: str
+
+    class Envelope(BaseModel):
+        ambiguities: list[Ambiguity]
+
+    try:
+        Envelope.model_validate({"ambiguities": ["plain string instead of object"]})
+        raise AssertionError("expected a ValidationError")
+    except ValidationError as exc:
+        # Pydantic's ordinary JSON form contains its documentation URL.  The
+        # repair payload must not, because `url` is a withheld benchmark key.
+        assert '"url"' in exc.json()
+        safe = _arc_bench._safe_validation_error_details(exc)
+        payload = {
+            "original_text": "Can I complain?",
+            "candidate_envelope": {"ambiguities": ["plain string instead of object"]},
+            "validation_error": safe,
+        }
+        _arc_bench.assert_no_benchmark_leak(
+            payload, trace_label="question_repair", leak_strings=[]
+        )
+        assert safe[0]["loc"] == ["ambiguities", 0]
+
+
+def test_arc_bench_repair_payload_sites_use_leak_safe_validation_errors() -> None:
+    """All repair-payload construction sites must use the minimal safe
+    diagnostic projection rather than raw Pydantic error serialization.
     """
     src = (Path(_arc_bench.__file__)).read_text(encoding="utf-8")
     assert '"validation_error": first_exc.errors()' not in src
-    assert src.count('"validation_error": json.loads(first_exc.json())') == 5
+    assert '"validation_error": json.loads(first_exc.json())' not in src
+    assert src.count('"validation_error": _safe_validation_error_details(first_exc)') == 5
 
 
 # ---------------------------------------------------------------------------
