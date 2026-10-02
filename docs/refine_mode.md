@@ -28,7 +28,7 @@ defined in `docs/rule_encoding_semantics.md`.
 
 Bundle directory phases are `formalize_car` → `scenario` → `question` →
 consume/verify. Refine mode may add `refine_car`, `core_check`, the auxiliary dry-run reviews
-`refine_action_identity` / `refine_scenario_grounding`, `refine_scenario`, or
+`refine_action_identity` / `refine_scenario_grounding` / `refine_policy_materiality`, `refine_scenario`, or
 `refine_question`. The localization order is:
 
 1. SAT countermodel suspect rules → `refine_car`.
@@ -36,12 +36,16 @@ consume/verify. Refine mode may add `refine_car`, `core_check`, the auxiliary dr
 3. On a matched SAT/non-entailed target, direct antecedent dependencies with strong
    scenario overlap may emit an auxiliary `refine_scenario_grounding` review. Plain
    open inputs do not. This review is dry-run-only and does not compete with CAR repair.
-4. If no formalized rule is localized, strongly query-relevant retained unsupported
+4. For a conclusive matched result hidden by the unsupported-policy overlap gate,
+   review the exact overlapping fragments with auxiliary `refine_policy_materiality` before
+   sending them through generic CAR repair. Only source-validated `unrelated` fragments are
+   ignored in the dry-run; material/uncertain/missing-rule fragments remain fail-closed.
+5. Outside that conclusive materiality cohort, strongly query-relevant retained unsupported
    policy source → `refine_car`.
-5. Only if no policy target exists, emit the scenario/question refinement pack(s)
+6. Only if no policy target exists, emit the scenario/question refinement pack(s)
    already justified by phase-local translation diagnostics. SAT near-miss diagnostics
    use the narrower grounding review instead of a generic whole-scenario retry.
-6. If a policy audit/refinement returns unchanged atoms, any stored phase-local
+7. If a policy audit/refinement returns unchanged atoms, any stored phase-local
    diagnostics are emitted next; unrelated phases are not automatically refined.
 
 | command | reads | writes |
@@ -219,6 +223,28 @@ for the research design, Step-19 results, and application protocol.
 single-condition sufficiency rules asserting the same outcome. They are
 printed (`[AMBIGUITY:review]`) but are **not** refine targets and do not
 affect `force_abstain`.
+
+
+## 3.6 Query-local unsupported-policy materiality (Step 21)
+
+When a matched query has a conclusive `VALID`/`INVALID` solver result but the answer
+layer would abstain because retained unsupported policy text overlaps the resolved
+action, refine mode emits an isolated `refine_policy_materiality` review. Candidates
+are exactly the fragments already selected by the existing fail-closed overlap gate;
+the stage does not broaden the lexical frontier.
+
+The reviewer classifies each fragment as `affects_query`, `unrelated`,
+`representable_missing_rule`, or `uncertain`, with exact source-context evidence
+required for every non-uncertain decision. Only `unrelated` is removed from the
+query-local overlap set in an in-memory preview. No policy/CAR/SMT file changes, and
+all other classifications retain the gate. The preview reports whether the overlap
+gate would disappear, the resulting yes/no/abstain answer-layer verdict, and any
+independent gate reasons that still defer the item.
+
+The first experiment intentionally excludes SAT/non-entailed and impossible-premise
+items: releasing a coverage gate cannot make those solver findings conclusive.
+`refine_policy_materiality` is auxiliary dry-run state and has no application command
+in Step 21. See `docs/query_local_policy_materiality.md`.
 
 ## 4. Applying refinement: preview, then atomic commit
 

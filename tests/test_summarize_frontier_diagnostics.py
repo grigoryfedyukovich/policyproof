@@ -98,3 +98,27 @@ Score: ABSTAIN
     assert row.scenario_grounding_commit_accepted == 2
     assert row.scenario_grounding_commit_added_literals == 1
     assert row.scenario_grounding_commit_changed is True
+
+
+def test_policy_materiality_review_is_parsed() -> None:
+    mod = _load_summary()
+    text = """
+ID              : dev-x
+Policy materiality candidates: 3
+Policy materiality review: affects_query=1; unrelated=1; representable_missing_rule=1; uncertain=0; downgraded=0
+Policy materiality dry-run: ignored=1; remaining=2; missing_rule=1; gate_released=false; preview_verdict=abstain
+Refine-policy-materiality zip: work/dev-x_refine_policy_materiality.zip
+DEFERRED verdict: abstain — item dev-x
+Ground truth: yes → ABSTENTION
+Score: ABSTAIN
+"""
+    row = mod.parse_log("dev-x.txt", text, len(text.encode()))
+    assert row.policy_materiality_candidates == 3
+    assert row.policy_materiality_review_affects == 1
+    assert row.policy_materiality_review_unrelated == 1
+    assert row.policy_materiality_review_missing_rule == 1
+    assert row.policy_materiality_preview_ignored == 1
+    assert row.policy_materiality_preview_remaining == 2
+    assert row.policy_materiality_preview_gate_released is False
+    assert row.policy_materiality_preview_verdict == "abstain"
+    assert row.refine_policy_materiality_emitted is True

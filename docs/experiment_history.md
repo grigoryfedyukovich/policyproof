@@ -952,3 +952,101 @@ committed TP/FP/TN/FN and answer coverage
 
 plus item-level transitions for all four accepted grounding facts, not only the
 two successful dry-runs.
+
+---
+
+# 19. Step 21: Query-local unsupported-policy materiality
+
+After the controlled scenario-grounding commit, the benchmark improved from
+`TP=22` to `TP=24` pre-gate and from `TP=9` to `TP=10` committed, with no new
+FP/FN regression. `dev-204` became `VALID` but stayed deferred because retained
+unsupported policy text still strongly overlapped its queried cancellation
+proposition.
+
+This motivates a new branch: determine whether each exact unsupported fragment
+that triggers the policy-overlap gate is actually capable of changing the
+resolved query. The branch does **not** relax unsupported-policy handling
+globally and does not modify the solver theory.
+
+## 19.1 Initial frontier
+
+The Step-20 aggregate contains 60 policy-overlap gates:
+
+```text
+VALID                           34
+INVALID                          2
+SATISFIABLE_BUT_NOT_ENTAILED    22
+IMPOSSIBLE_PREMISES              2
+```
+
+Step 21 begins only with the 36 conclusive (`VALID`/`INVALID`) items, because a
+query-local gate review can actually change commitment there. The remaining 24
+items cannot become committed merely by removing this gate and therefore do not
+justify another semantic review yet.
+
+Twenty of the 36 conclusive items are binary-answer cases. Their current
+pre-gate labels are 14 TP, 4 FP, 1 TN, and 1 FN. Those labels are evaluation
+metadata only and are not included in the review prompts.
+
+## 19.2 Review design
+
+Step 21 adds an isolated auxiliary phase:
+
+```text
+refine_policy_materiality.prompt.txt
+refine_policy_materiality.json
+```
+
+Candidates are exactly the unsupported fragments already selected by the
+existing `unsupported_fragments_overlapping_query` gate. The reviewer receives
+the exact unsupported text, its retention reason, bounded neighboring policy
+context, and the resolved formal query proposition. It does not receive the
+benchmark gold answer, desired verdict, question text, or scenario text.
+
+Each fragment is classified as:
+
+```text
+affects_query
+unrelated
+representable_missing_rule
+uncertain
+```
+
+Only `unrelated` is allowed to disappear from the query-local overlap set in the
+dry-run. Every other classification remains fail-closed. Non-uncertain decisions
+require an exact source-context quotation; invalid evidence is downgraded to
+`uncertain`.
+
+## 19.3 Dry-run effect
+
+No live source/CAR/translation file changes. The runner recomputes only the
+answer-layer gate with reviewed `unrelated` fragments excluded from this one
+query. It records:
+
+```text
+ignored fragments
+remaining fragments
+representable missing-rule fragments
+gate released or retained
+preview yes/no/abstain
+remaining independent gate reasons
+```
+
+The generic unsupported-policy CAR fallback is paused for this conclusive cohort
+until materiality review distinguishes false lexical overlap from a true missing
+rule. A `representable_missing_rule` decision remains blocked and becomes a
+principled future CAR-repair target.
+
+The lifecycle treats policy-materiality reviews as auxiliary verifier state:
+stale generations are archived, CAR preview/Phase-2 rebuilds retire them, and
+`--apply-refine-all` archives them rather than treating them as promotable base
+JSON. Step 21 deliberately has no application command.
+
+## 19.4 Decision criterion
+
+The next measurement should determine whether source-backed `unrelated`
+classifications recover correct committed answers without exposing current
+pre-gate false positives. `dev-204` is the primary positive control; genuine
+unsupported restrictions/exceptions are negative controls. Only after the
+full dry-run transition table is known should a persistent query-local gate
+exemption be considered.

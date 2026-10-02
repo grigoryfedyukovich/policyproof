@@ -4821,6 +4821,221 @@ def unsupported_fragments_overlapping_query(
     )
 
 
+def _policy_materiality_source_context(
+    policy_text: str, fragment_text: str, *, radius: int = 420,
+) -> str:
+    """Return a bounded exact source window around one unsupported fragment.
+
+    The materiality reviewer needs enough neighboring source wording to tell
+    whether a lexical overlap concerns the queried action or merely another
+    stage/object with the same topic noun.  This helper is diagnostic only and
+    never changes policy semantics.
+    """
+    source = str(policy_text or "")
+    fragment = str(fragment_text or "").strip()
+    if not source or not fragment:
+        return fragment
+    idx = source.find(fragment)
+    if idx < 0:
+        return fragment
+    start = max(0, idx - radius)
+    end = min(len(source), idx + len(fragment) + radius)
+    return source[start:end].strip()
+
+
+def policy_materiality_review_candidates(
+    fragments: Any,
+    overlapping_texts: Any,
+    *,
+    policy_text: str,
+    query_proposition: str,
+    conclusion_expr: Any,
+) -> list[dict[str, Any]]:
+    """Build the exact unsupported-fragment frontier for query materiality review.
+
+    Only fragments already selected by the existing fail-closed overlap gate are
+    eligible.  Duplicate text is collapsed.  The reviewer receives the resolved
+    proposition, never the benchmark gold answer or desired verdict.
+    """
+    wanted = {str(x or "").strip() for x in (overlapping_texts or ()) if str(x or "").strip()}
+    if not wanted:
+        return []
+    by_text: dict[str, dict[str, Any]] = {}
+    for fragment in fragments or ():
+        if isinstance(fragment, dict):
+            text_value = str(fragment.get("text", "") or "").strip()
+            reason = str(fragment.get("reason", "") or "").strip()
+        else:
+            text_value = str(getattr(fragment, "text", "") or "").strip()
+            reason = str(getattr(fragment, "reason", "") or "").strip()
+        if not text_value or text_value not in wanted or text_value in by_text:
+            continue
+        by_text[text_value] = {
+            "candidate_id": "pm-" + _sha256_text(text_value)[:16],
+            "fragment_text": text_value,
+            "fragment_reason": reason,
+            "source_context": _policy_materiality_source_context(policy_text, text_value),
+            "query_proposition": str(query_proposition or ""),
+            "query_symbol_ids": sorted(_conclusion_symbol_ids(conclusion_expr)),
+        }
+    return list(by_text.values())
+
+
+def build_refine_policy_materiality_prompt() -> str:
+    return """You review whether retained UNSUPPORTED policy source text is material to one already-resolved query proposition.
+
+This is a query-local source-faithfulness review, not an answer-generation task. You are not given the benchmark gold answer or desired verdict. The current solver result must not influence your classification. INPUT.candidates were selected mechanically because their unsupported source text has strong lexical overlap with the resolved proposition and therefore currently triggers a fail-closed answer gate.
+
+For every candidate classify relation as exactly one of:
+  - affects_query: the fragment governs, restricts, enables, prohibits, qualifies, excepts, or supplies a necessary condition for the same queried action/outcome, so omitting it could change the query answer.
+  - unrelated: despite lexical/topic overlap, the fragment clearly governs a different action, object, actor, procedural stage, document/certificate, timing event, or other outcome and cannot change the queried proposition.
+  - representable_missing_rule: the fragment is material to the query and contains policy content that should be representable in the CAR schema but was retained unsupported; it should be routed to targeted CAR repair rather than ignored.
+  - uncertain: the source does not justify a safe materiality decision.
+
+Be fail-closed. Shared nouns such as registration, application, payment, claim, account, or permit do not establish materiality by themselves. Conversely, do not call a restriction unrelated merely because its wording differs from the query. Preserve actor, object, modality, threshold, date/duration, exception, eligibility, and procedural-stage distinctions.
+
+For affects_query, unrelated, or representable_missing_rule, evidence MUST be copied exactly from INPUT candidate.source_context (normally the unsupported fragment itself or a neighboring sentence). For uncertain, evidence may be empty.
+
+Return JSON only with this exact shape:
+{"schema_version":"0.1","decisions":[{"candidate_id":"<copy>","relation":"affects_query|unrelated|representable_missing_rule|uncertain","evidence":"<exact source substring or empty>","reason":"<brief source-based explanation>"}]}
+
+Requirements:
+- Return exactly one decision for every INPUT candidate and no extras.
+- Copy candidate_id exactly.
+- Judge materiality only to candidate.query_proposition.
+- unrelated is query-local only: it never means the source fragment should be deleted from the policy.
+- representable_missing_rule remains fail-closed and is a repair-routing signal, not permission to ignore the source.
+- Never use or infer a benchmark answer; none is supplied.
+"""
+
+
+def write_refine_policy_materiality_bundle(
+    bundle_dir: Path,
+    *,
+    candidates: list[dict[str, Any]],
+    proposal_id: str,
+) -> dict[str, Any]:
+    """Write one isolated query-local unsupported-policy materiality review."""
+    if not candidates:
+        raise BenchConfigError("ERROR: policy-materiality pack requested with no candidates")
+    bundle_dir = Path(bundle_dir)
+    manifest = _load_manifest(bundle_dir)
+    prev_phases = manifest.get("phases") or {}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase=POLICY_MATERIALITY_PHASE,
+        system_prompt=build_refine_policy_materiality_prompt(),
+        user_payload={
+            "proposal_id": proposal_id,
+            "candidates": candidates,
+        },
+        previous_prompt_sha256=(prev_phases.get(POLICY_MATERIALITY_PHASE) or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, POLICY_MATERIALITY_PHASE: pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+def _validate_policy_materiality_review(
+    payload: Any,
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate one materiality review against the exact current fragment set.
+
+    Evidence mistakes are downgraded to ``uncertain``. Candidate-set mismatch is
+    a hard freshness error.
+    """
+    if not isinstance(payload, dict) or payload.get("schema_version") != "0.1":
+        raise BenchConfigError(
+            "ERROR: refine_policy_materiality.json must have schema_version='0.1'."
+        )
+    raw = payload.get("decisions")
+    if not isinstance(raw, list):
+        raise BenchConfigError(
+            "ERROR: refine_policy_materiality.json must contain a decisions array."
+        )
+    by_id = {str(c.get("candidate_id") or ""): c for c in candidates}
+    expected = set(by_id)
+    if len(expected) != len(candidates):
+        raise BenchConfigError("ERROR: duplicate internal policy-materiality candidate ids.")
+    allowed = {"affects_query", "unrelated", "representable_missing_rule", "uncertain"}
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise BenchConfigError(
+                f"ERROR: policy-materiality decision #{index + 1} must be an object."
+            )
+        cid = str(item.get("candidate_id") or "")
+        if cid not in expected:
+            raise BenchConfigError(f"ERROR: stale/unknown policy-materiality candidate_id {cid!r}.")
+        if cid in seen:
+            raise BenchConfigError(f"ERROR: duplicate policy-materiality decision for {cid!r}.")
+        seen.add(cid)
+        relation = str(item.get("relation") or "")
+        if relation not in allowed:
+            raise BenchConfigError(f"ERROR: invalid policy-materiality relation {relation!r} for {cid}.")
+        evidence = str(item.get("evidence") or "").strip()
+        candidate = by_id[cid]
+        context = str(candidate.get("source_context") or "")
+        warning = ""
+        if relation != "uncertain":
+            if not evidence:
+                warning = f"{relation} requires exact source evidence"
+            elif evidence not in context:
+                warning = f"{relation} evidence is not an exact substring of source context"
+        if warning:
+            relation = "uncertain"
+        out.append({
+            "candidate_id": cid,
+            "fragment_text": str(candidate.get("fragment_text") or ""),
+            "relation": relation,
+            "evidence": evidence,
+            "reason": str(item.get("reason") or "").strip(),
+            "validation_warning": warning,
+        })
+    missing = sorted(expected - seen)
+    if missing:
+        raise BenchConfigError(
+            "ERROR: policy-materiality review omitted candidate(s): " + ", ".join(missing)
+        )
+    return out
+
+
+def build_policy_materiality_preview(
+    overlapping_texts: Any,
+    decisions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Preview query-local gate suppression without changing policy or solver state."""
+    original = [str(x or "").strip() for x in (overlapping_texts or ()) if str(x or "").strip()]
+    unrelated = {
+        str(d.get("fragment_text") or "")
+        for d in decisions if d.get("relation") == "unrelated"
+    }
+    remaining = [text for text in original if text not in unrelated]
+    missing_rule = [
+        str(d.get("fragment_text") or "")
+        for d in decisions if d.get("relation") == "representable_missing_rule"
+    ]
+    affects = [
+        str(d.get("fragment_text") or "")
+        for d in decisions if d.get("relation") == "affects_query"
+    ]
+    uncertain = [
+        str(d.get("fragment_text") or "")
+        for d in decisions if d.get("relation") == "uncertain"
+    ]
+    return {
+        "ignored_unrelated": sorted(unrelated),
+        "remaining_matches": remaining,
+        "representable_missing_rule": missing_rule,
+        "affects_query": affects,
+        "uncertain": uncertain,
+        "gate_released": bool(original) and not remaining,
+        "changed": len(remaining) != len(original),
+    }
+
+
 _UNMATCHED_QUESTION_WEAK_EVIDENCE_TOKENS = frozenset({
     # Very common policy actions / nouns.  Sharing only these establishes a
     # topic, not the proposition the question asks about.
@@ -7433,6 +7648,7 @@ def _policy_text_from_formalize_pack(bundle_dir: Path) -> str:
 CORE_CHECK_PHASE = "core_check"
 ACTION_IDENTITY_PHASE = "refine_action_identity"
 SCENARIO_GROUNDING_PHASE = "refine_scenario_grounding"
+POLICY_MATERIALITY_PHASE = "refine_policy_materiality"
 
 
 def build_core_check_prompt() -> str:
@@ -7875,7 +8091,7 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
     or core_check) that this round did NOT regenerate belongs to an earlier
     round, so a fill sitting in it must not be applied against today's
     atoms/verdict: reset it to a placeholder."""
-    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, "refine_scenario", "refine_question"):
         path = Path(bundle_dir) / f"{phase}.json"
         if phase in written:
             continue
@@ -7903,6 +8119,19 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
                 )
                 _archive_scenario_grounding_generation(
                     Path(bundle_dir), bucket="stale-scenario-grounding"
+                )
+            continue
+        if phase == POLICY_MATERIALITY_PHASE:
+            prompt = Path(bundle_dir) / f"{phase}.prompt.txt"
+            preview = Path(bundle_dir) / "policy_materiality_preview.json"
+            zip_path = _isolated_zip_path(Path(bundle_dir), phase)
+            if path.exists() or prompt.exists() or preview.exists() or zip_path.exists():
+                warn(
+                    "Retiring stale top-level policy-materiality generation; any remaining "
+                    "refine_policy_materiality artifacts after this run are current."
+                )
+                _archive_policy_materiality_generation(
+                    Path(bundle_dir), bucket="stale-policy-materiality"
                 )
             continue
         if _phase_filled(path):
@@ -8646,6 +8875,37 @@ def _archive_scenario_grounding_generation(
         dst.rmdir()
 
 
+def _archive_policy_materiality_generation(
+    bundle_dir: Path, *, bucket: str = "stale-policy-materiality"
+) -> None:
+    """Move one top-level policy-materiality review generation into history."""
+    bundle_dir = Path(bundle_dir)
+    root = bundle_dir / _REFINEMENT_HISTORY_DIR / bucket
+    root.mkdir(parents=True, exist_ok=True)
+    used = {p.name for p in root.iterdir() if p.is_dir()}
+    n = 1
+    while f"generation-{n:04d}" in used:
+        n += 1
+    dst = root / f"generation-{n:04d}"
+    dst.mkdir(parents=True, exist_ok=False)
+    moved = False
+    for name in (
+        f"{POLICY_MATERIALITY_PHASE}.json",
+        f"{POLICY_MATERIALITY_PHASE}.prompt.txt",
+        "policy_materiality_preview.json",
+    ):
+        path = bundle_dir / name
+        if path.exists() and path.is_file():
+            shutil.move(str(path), str(dst / path.name))
+            moved = True
+    zip_path = _isolated_zip_path(bundle_dir, POLICY_MATERIALITY_PHASE)
+    if zip_path.exists() and zip_path.is_file():
+        shutil.move(str(zip_path), str(dst / zip_path.name))
+        moved = True
+    if not moved:
+        dst.rmdir()
+
+
 def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
     """Retire a pre-v0.2 identity review so a fresh v0.2 pack can be emitted."""
     _archive_action_identity_generation(
@@ -8965,10 +9225,18 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
     # Isolated zips are written next to the bundle rather than inside it.
     # Retire the known refinement zips as part of the same generation so an
     # old upload pack cannot masquerade as output from the fresh round.
-    for phase in ("refine_car", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, "refine_scenario", "refine_question"):
         zip_path = _isolated_zip_path(Path(bundle_dir), phase)
         if zip_path.exists() and zip_path.is_file():
             shutil.move(str(zip_path), str(dst_dir / zip_path.name))
+    for preview_name in (
+        "action_identity_preview.json",
+        "scenario_grounding_preview.json",
+        "policy_materiality_preview.json",
+    ):
+        preview_path = Path(bundle_dir) / preview_name
+        if preview_path.exists() and preview_path.is_file():
+            shutil.move(str(preview_path), str(dst_dir / preview_path.name))
 
 
 def _move_scenario_grounding_commit_artifacts(bundle_dir: Path, dst_dir: Path) -> None:
@@ -9145,7 +9413,7 @@ def apply_scenario_grounding_bundle(
     if changed:
         for phase in (
             "refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE,
-            "refine_scenario", "refine_question",
+            POLICY_MATERIALITY_PHASE, "refine_scenario", "refine_question",
         ):
             phases.pop(phase, None)
         manifest.pop("pending_phase2_refinement", None)
@@ -9270,18 +9538,18 @@ def apply_refine_car_only(
     # Retire any older top-level phase-2 refine artifacts before writing the new
     # generation.  They are not inspected or applied by this CAR-only command.
     retired = preview_dir / "retired_before_preview"
-    for phase_name in ("refine_scenario", "refine_question", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE):
+    for phase_name in ("refine_scenario", "refine_question", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE):
         for suffix in (".json", ".prompt.txt"):
             path = bundle_dir / f"{phase_name}{suffix}"
             if path.exists() and path.is_file():
                 retired.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(path), str(retired / path.name))
-    for phase_name in (ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE):
+    for phase_name in (ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE):
         zip_path = _isolated_zip_path(bundle_dir, phase_name)
         if zip_path.exists() and zip_path.is_file():
             retired.mkdir(parents=True, exist_ok=True)
             shutil.move(str(zip_path), str(retired / zip_path.name))
-    for preview_name in ("action_identity_preview.json", "scenario_grounding_preview.json"):
+    for preview_name in ("action_identity_preview.json", "scenario_grounding_preview.json", "policy_materiality_preview.json"):
         preview_path = bundle_dir / preview_name
         if preview_path.exists() and preview_path.is_file():
             retired.mkdir(parents=True, exist_ok=True)
@@ -9410,6 +9678,18 @@ def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
     if any(path.exists() for path in grounding_artifacts):
         print("  Retiring auxiliary scenario-grounding review before refinement commit.")
         _archive_scenario_grounding_generation(
+            bundle_dir, bucket="consumed-before-apply-refine-all"
+        )
+
+    materiality_artifacts = [
+        bundle_dir / f"{POLICY_MATERIALITY_PHASE}.json",
+        bundle_dir / f"{POLICY_MATERIALITY_PHASE}.prompt.txt",
+        bundle_dir / "policy_materiality_preview.json",
+        _isolated_zip_path(bundle_dir, POLICY_MATERIALITY_PHASE),
+    ]
+    if any(path.exists() for path in materiality_artifacts):
+        print("  Retiring auxiliary policy-materiality review before refinement commit.")
+        _archive_policy_materiality_generation(
             bundle_dir, bucket="consumed-before-apply-refine-all"
         )
 
@@ -16006,6 +16286,62 @@ def main() -> None:
     scenario_has_ambiguity = _has_explicit_blocking_ambiguity(premise_envelope)
     question_has_ambiguity = _has_explicit_blocking_ambiguity(question_envelope)
     has_ambiguity = scenario_has_ambiguity or question_has_ambiguity
+
+    # Step 21: query-local unsupported-policy materiality. Restrict the first
+    # experiment to cases where this gate is actually hiding a definite solver
+    # answer; inconclusive SAT cases cannot become committed merely by releasing
+    # the coverage gate and therefore are left for later policy repair.
+    policy_materiality_candidates: list[dict[str, Any]] = []
+    policy_materiality_decisions: list[dict[str, Any]] = []
+    policy_materiality_preview: dict[str, Any] | None = None
+    policy_materiality_review_current = False
+    if (
+        _REFINE_BUNDLE_MODE
+        and consume_bundle is not None
+        and question_matched
+        and finding_already_conclusive
+        and policy_unsupported_query_matches
+    ):
+        policy_materiality_candidates = policy_materiality_review_candidates(
+            policy_unsupported_fragments,
+            policy_unsupported_query_matches,
+            policy_text=evidence_text,
+            query_proposition=render_expr(conclusion_expr, name_map=name_map),
+            conclusion_expr=conclusion_expr,
+        )
+        field("Policy materiality candidates", str(len(policy_materiality_candidates)))
+        materiality_json = Path(consume_bundle) / f"{POLICY_MATERIALITY_PHASE}.json"
+        materiality_preview_json = Path(consume_bundle) / "policy_materiality_preview.json"
+        if policy_materiality_candidates and _phase_filled(materiality_json):
+            raw_materiality = _read_json_maybe_fenced(materiality_json)
+            policy_materiality_decisions = _validate_policy_materiality_review(
+                raw_materiality, policy_materiality_candidates
+            )
+            policy_materiality_review_current = True
+            relation_counts = Counter(d["relation"] for d in policy_materiality_decisions)
+            downgraded = [d for d in policy_materiality_decisions if d.get("validation_warning")]
+            field(
+                "Policy materiality review",
+                "; ".join([
+                    *(
+                        f"{kind}={relation_counts.get(kind, 0)}"
+                        for kind in ("affects_query", "unrelated", "representable_missing_rule", "uncertain")
+                    ),
+                    f"downgraded={len(downgraded)}",
+                ]),
+            )
+            for decision in downgraded:
+                warn(
+                    "[POLICY_MATERIALITY_REVIEW_DOWNGRADE] "
+                    f"{decision['candidate_id']}: {decision['validation_warning']}; "
+                    "treating as uncertain."
+                )
+            policy_materiality_preview = build_policy_materiality_preview(
+                policy_unsupported_query_matches, policy_materiality_decisions
+            )
+        elif materiality_preview_json.exists() and not _phase_filled(materiality_json):
+            materiality_preview_json.unlink()
+
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
         formalization_uncertain=formalization_uncertain,
@@ -16024,6 +16360,79 @@ def main() -> None:
         question_structural_issue=bool(question_structural_reasons),
         fragmentation_abstain=fragmentation_abstain,
     )
+
+    if policy_materiality_preview is not None and consume_bundle is not None:
+        preview_force_abstain, preview_reasons = _compute_force_abstain(
+            finding_already_conclusive=finding_already_conclusive,
+            formalization_uncertain=formalization_uncertain,
+            scenario_unsupported=scenario_unsupported,
+            question_unsupported=question_unsupported,
+            sink_load_bearing=sink_load_bearing,
+            audit_ok=_audit_ok,
+            question_matched=question_matched,
+            is_bool_true=is_bool_true,
+            has_ambiguity=has_ambiguity,
+            primary_polarity_abstain=primary_polarity_abstain,
+            narrow_permission_abstain=narrow_permission_abstain,
+            policy_unsupported=bool(policy_unsupported_fragments),
+            policy_unsupported_query_overlap=bool(policy_materiality_preview["remaining_matches"]),
+            scenario_structural_issue=bool(scenario_structural_reasons),
+            question_structural_issue=bool(question_structural_reasons),
+            fragmentation_abstain=fragmentation_abstain,
+        )
+        preview_verdict, _preview_color, preview_word = _verdict_from_primary_finding(
+            finding_value=_finding_value(result.finding),
+            force_abstain=preview_force_abstain,
+            sink_load_bearing=sink_load_bearing,
+        )
+        field(
+            "Policy materiality dry-run",
+            f"ignored={len(policy_materiality_preview['ignored_unrelated'])}; "
+            f"remaining={len(policy_materiality_preview['remaining_matches'])}; "
+            f"missing_rule={len(policy_materiality_preview['representable_missing_rule'])}; "
+            f"gate_released={str(policy_materiality_preview['gate_released']).lower()}; "
+            f"preview_verdict={preview_word}",
+        )
+        materiality_preview_report = {
+            "schema_version": "0.1",
+            "proposal_id": proposal_id,
+            "base_phase_sha256": {
+                phase: _sha256_file(Path(consume_bundle) / filename)
+                for phase, filename in (
+                    ("car", "formalize_car.json"),
+                    ("scenario", "scenario.json"),
+                    ("question", "question.json"),
+                )
+            },
+            "review_sha256": _sha256_file(Path(consume_bundle) / f"{POLICY_MATERIALITY_PHASE}.json"),
+            "candidate_sha256": _sha256_text(json.dumps(
+                _canonical_json_value(policy_materiality_candidates),
+                ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            )),
+            "candidates": policy_materiality_candidates,
+            "validated_decisions": policy_materiality_decisions,
+            "ignored_unrelated": policy_materiality_preview["ignored_unrelated"],
+            "remaining_matches": policy_materiality_preview["remaining_matches"],
+            "representable_missing_rule": policy_materiality_preview["representable_missing_rule"],
+            "gate_released": bool(policy_materiality_preview["gate_released"]),
+            "old_verdict": _verdict_from_primary_finding(
+                finding_value=_finding_value(result.finding),
+                force_abstain=force_abstain,
+                sink_load_bearing=sink_load_bearing,
+            )[2],
+            "preview_verdict": preview_word,
+            "preview_tier": preview_verdict,
+            "remaining_gate_reasons": preview_reasons,
+        }
+        (Path(consume_bundle) / "policy_materiality_preview.json").write_text(
+            json.dumps(materiality_preview_report, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(
+            "  Policy-materiality result was dry-run only; live unsupported policy "
+            "diagnostics and answer gate remain unchanged."
+        )
+
     phase2_refine_diagnostics = collect_phase2_refinement_diagnostics(
         scenario_unsupported=scenario_unsupported,
         scenario_unsupported_relevant=bool(scenario_unsupported_relevant_matches),
@@ -16081,6 +16490,38 @@ def main() -> None:
                 )
                 scenario_grounding_pack = None
 
+        policy_materiality_pack: dict[str, Any] | None = None
+        if policy_materiality_candidates:
+            try:
+                materiality_path = Path(consume_bundle) / f"{POLICY_MATERIALITY_PHASE}.json"
+                if _phase_filled(materiality_path):
+                    field(
+                        "Policy materiality refine pack",
+                        f"filled review retained; {len(policy_materiality_candidates)} current candidate(s)",
+                    )
+                    print("  Filled refine_policy_materiality.json was retained after dry-run.")
+                else:
+                    policy_materiality_pack = write_refine_policy_materiality_bundle(
+                        Path(consume_bundle),
+                        candidates=policy_materiality_candidates,
+                        proposal_id=proposal_id,
+                    )
+                    field(
+                        "Policy materiality refine pack",
+                        f"{len(policy_materiality_candidates)} candidate(s)",
+                    )
+                    print(f"  Refine-policy-materiality zip: {policy_materiality_pack['zip']}")
+                    print(
+                        "  Fill this query-local source materiality review, then rerun "
+                        "--refine-bundle for a gate-only dry-run. Do not apply it yet."
+                    )
+            except Exception as materiality_exc:  # noqa: BLE001
+                warn(
+                    "Policy-materiality refinement pack skipped "
+                    f"({type(materiality_exc).__name__}: {materiality_exc})"
+                )
+                policy_materiality_pack = None
+
         action_identity_pack: dict[str, Any] | None = None
         if identity_review_candidates:
             try:
@@ -16119,7 +16560,12 @@ def main() -> None:
         # solver-localized supported rules, but if a higher-priority stage keeps
         # the atoms unchanged we persist these source units as the next stage.
         unsupported_policy_refine_matches: list[str] = []
-        if policy_unsupported_query_matches:
+        if policy_materiality_candidates:
+            # Step 21 owns conclusive query-overlap cases first. Do not also send
+            # the same source fragment through generic CAR repair before the
+            # materiality review distinguishes unrelated text from a real missing rule.
+            unsupported_policy_refine_matches = []
+        elif policy_unsupported_query_matches:
             unsupported_policy_refine_matches = list(policy_unsupported_query_matches)
         elif not question_matched:
             unsupported_policy_refine_matches = unsupported_fragments_relevant_to_unmatched_question(
@@ -16285,6 +16731,7 @@ def main() -> None:
                 (CORE_CHECK_PHASE, core_check_pack),
                 (ACTION_IDENTITY_PHASE, action_identity_pack),
                 (SCENARIO_GROUNDING_PHASE, scenario_grounding_pack),
+                (POLICY_MATERIALITY_PHASE, policy_materiality_pack),
                 ("refine_scenario", phase2_packs.get("scenario")),
                 ("refine_question", phase2_packs.get("question")),
             )
@@ -16297,9 +16744,11 @@ def main() -> None:
             written.add(ACTION_IDENTITY_PHASE)
         if scenario_grounding_review_current:
             written.add(SCENARIO_GROUNDING_PHASE)
+        if policy_materiality_review_current:
+            written.add(POLICY_MATERIALITY_PHASE)
         if not written:
             print(
-                "  Refinement routing: no actionable policy/action-identity/scenario-grounding/scenario/question evidence; "
+                "  Refinement routing: no actionable policy/materiality/action-identity/scenario-grounding/scenario/question evidence; "
                 "emitting no refinement pack."
             )
         _retire_unwritten_refine_fills(Path(consume_bundle), written)
