@@ -16,6 +16,11 @@
 
 ## Research context
 
+- [Experiment history](experiment_history.md) — chronological progressive-refinement experiments and measured benchmark effects
+- [Scenario / antecedent grounding](scenario_grounding_direction_results_and_next_steps.md) — Steps 19–20 design, results, and downstream roadmap
+- [Query-local policy materiality](query_local_policy_materiality.md) — Step 21 design, measured dry-run results, and Step-22 proof-trust roadmap
+- [Proof trust / target fidelity](proof_trust_target_fidelity.md) — Step 22 source-backed acceptance layer for materiality-released conclusive proofs
+
 - [PolicyProof vs ARc](policyproof_vs_arc_analysis.md) — correspondence to the Automated Reasoning checks paper, scoped to the retained kernel and benchmark
 
 ## Scope of this documentation set

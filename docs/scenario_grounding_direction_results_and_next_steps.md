@@ -728,7 +728,9 @@ question-unmatched gates   : 152
 question-unsupported gates : 158
 ```
 
-The immediate next experiment should freeze the successful scenario-grounding mechanism and move to **query-local unsupported-policy materiality**, beginning in dry-run mode.
+Step 21 query-local unsupported-policy materiality has now been run in dry-run mode. It classified 89 gating fragments across 36 conclusive items and would release 24 policy-overlap gates. The review found substantial safe coverage opportunity, but a blanket release would expose one binary FP (`dev-132`) and one FN (`dev-28`) because the underlying conclusive proof can be wrong even when the unsupported fragment is genuinely unrelated.
+
+The immediate next experiment is therefore **Step 22 proof trust / target fidelity**. Materiality stays dry-run only; a gate release is previewed only when the selected question target and every load-bearing proof rule are independently source-faithful.
 
 ---
 

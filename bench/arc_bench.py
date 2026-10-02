@@ -5036,6 +5036,265 @@ def build_policy_materiality_preview(
     }
 
 
+
+
+def _proof_trust_target_support(
+    conclusion_expr: Any,
+    *,
+    source_candidates: Any,
+    name_map: dict[str, str] | None,
+) -> list[dict[str, Any]]:
+    """Describe whether each query symbol is direct source output or a modal sibling.
+
+    This is diagnostic context for Step 22.  A modal sibling is not rejected
+    automatically: permission questions can legitimately query ``may_X`` when
+    the source-backed sink is ``must_not_X`` and deontic coherence decides the
+    answer.  The semantic reviewer, not this helper, judges fidelity.
+    """
+    source_set = {str(x) for x in (source_candidates or ()) if x}
+    out: list[dict[str, Any]] = []
+    for sid in _conclusion_symbol_ids(conclusion_expr):
+        split = _deontic_split(sid)
+        family: list[str] = []
+        if split is not None:
+            _modality, stem = split
+            family = sorted(
+                candidate
+                for candidate in source_set
+                if (candidate_split := _deontic_split(candidate)) is not None
+                and candidate_split[1] == stem
+            )
+        out.append({
+            "symbol_id": sid,
+            "display": (name_map or {}).get(sid, sid),
+            "source_status": (
+                "direct_source_sink" if sid in source_set
+                else "modal_sibling" if family
+                else "not_source_backed"
+            ),
+            "source_family": [
+                {"symbol_id": candidate, "display": (name_map or {}).get(candidate, candidate)}
+                for candidate in family
+            ],
+        })
+    return out
+
+
+def build_proof_trust_input(
+    *,
+    module: Any,
+    conclusion_expr: Any,
+    question_text: str,
+    scenario_text: str,
+    policy_text: str,
+    question_kind: str,
+    name_map: dict[str, str] | None,
+    source_candidates: Any,
+    core_rule_ids: Any,
+    lexical_relevance_ok: bool,
+    lexical_irrelevant_sids: Any,
+) -> dict[str, Any]:
+    """Build the exact source/target/core packet for Step-22 trust review."""
+    from app.dsl.renderer import render_expr  # noqa: PLC0415
+
+    # Split policy rules from verification-only deontic axioms directly so the
+    # review payload never needs the solver's yes/no verdict.
+    ids = [str(rid) for rid in dict.fromkeys(core_rule_ids or ()) if rid]
+    policy_rule_ids = [rid for rid in ids if not rid.startswith(_DEONTIC_AXIOM_PREFIX)]
+    axiom_ids = [rid for rid in ids if rid.startswith(_DEONTIC_AXIOM_PREFIX)]
+
+    # The caller fills core_rules from the live bundle so rule-to-CAR mapping
+    # uses the exact current formalize_car.json.
+    core_rules: list[dict[str, Any]] = []
+    return {
+        "question_text": str(question_text or ""),
+        "scenario_text": str(scenario_text or ""),
+        "policy_text": str(policy_text or ""),
+        "question_kind": str(question_kind or ""),
+        "target": {
+            "proposition": render_expr(conclusion_expr, name_map=name_map),
+            "symbol_ids": list(_conclusion_symbol_ids(conclusion_expr)),
+            "source_support": _proof_trust_target_support(
+                conclusion_expr, source_candidates=source_candidates, name_map=name_map,
+            ),
+            "lexical_relevance_ok": bool(lexical_relevance_ok),
+            "lexically_irrelevant_symbol_ids": [str(x) for x in (lexical_irrelevant_sids or ())],
+        },
+        "policy_rule_ids": policy_rule_ids,
+        "background_axiom_ids": axiom_ids,
+        "core_rules": core_rules,
+    }
+
+
+def _proof_trust_core_entries_from_bundle(
+    bundle_dir: Path,
+    *,
+    module: Any,
+    core_rule_ids: Any,
+    name_map: dict[str, str] | None,
+) -> list[dict[str, Any]]:
+    """Resolve load-bearing policy rules back to exact CAR atoms when possible."""
+    raw_payload = _read_json_maybe_fenced(Path(bundle_dir) / "formalize_car.json")
+    raw_atoms = raw_payload.get("atoms") if isinstance(raw_payload, dict) else None
+    if not isinstance(raw_atoms, list):
+        raw_atoms = []
+    ids = [
+        str(rid) for rid in dict.fromkeys(core_rule_ids or ())
+        if rid and not str(rid).startswith(_DEONTIC_AXIOM_PREFIX)
+    ]
+    rules_by_id = {rule.rule_id: rule for rule in getattr(module, "rules", ()) or ()}
+    return build_core_rule_entries(
+        core_rule_ids=ids,
+        rules_by_id=rules_by_id,
+        raw_atoms=raw_atoms,
+        name_map=name_map,
+    )
+
+
+def build_refine_proof_trust_prompt() -> str:
+    return """You independently audit whether one definite formal policy answer is trustworthy enough to expose after a separate source-completeness gate was reviewed.
+
+This is NOT an answer-generation task. You are not given the benchmark gold answer or desired verdict. Do not infer whether the benchmark answer should be yes or no. Judge only two source-faithfulness questions:
+
+1. TARGET FIDELITY: Does INPUT.question_text, interpreted in the supplied scenario context when necessary, actually ask the proposition in INPUT.target? Preserve actor, object, action identity, modality, temporal/amount/eligibility qualifiers, and explicit alternatives. A modal sibling may be faithful (for example a permission query about an action whose source rule is a prohibition), but only if it denotes the same governed action. Lexical mismatch alone is not failure; genuine paraphrases are allowed.
+
+2. CORE FAITHFULNESS: For every INPUT.core_rules entry, does the compiled rule faithfully encode INPUT.policy_text? Check relation direction, complete conditions, polarity, modality, guards/exceptions, actor/object, thresholds/dates, and scope. If atom is null, use compiled_rule plus policy_text and be conservative.
+
+Classifications:
+- target.verdict: faithful | mismatch | uncertain
+- each core rule verdict: faithful | unfaithful | uncertain
+
+Evidence requirements:
+- For target faithful/mismatch, copy an exact substring from question_text or scenario_text that bears on the mapping.
+- For a core faithful/unfaithful verdict, copy an exact substring from policy_text that bears on that rule.
+- uncertain may use empty evidence.
+
+Return exactly:
+{"schema_version":"0.1","target":{"verdict":"faithful|mismatch|uncertain","evidence":"<exact substring or empty>","reason":"<brief>"},"core_reviews":[{"rule_id":"<copy>","verdict":"faithful|unfaithful|uncertain","evidence":"<exact policy substring or empty>","reason":"<brief>"}]}
+
+Return one core review for every INPUT.core_rules entry and no extras. Never change the policy, target, or rules. Never use the materiality classification to infer trust: source completeness and proof trust are independent."""
+
+
+def write_refine_proof_trust_bundle(
+    bundle_dir: Path,
+    *,
+    review_input: dict[str, Any],
+    proposal_id: str,
+) -> dict[str, Any]:
+    """Write one isolated Step-22 target/core trust audit pack."""
+    if not review_input.get("core_rules"):
+        raise BenchConfigError("ERROR: proof-trust pack requested with no load-bearing policy rules")
+    bundle_dir = Path(bundle_dir)
+    manifest = _load_manifest(bundle_dir)
+    prev_phases = manifest.get("phases") or {}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase=PROOF_TRUST_PHASE,
+        system_prompt=build_refine_proof_trust_prompt(),
+        user_payload={"proposal_id": proposal_id, **review_input},
+        previous_prompt_sha256=(prev_phases.get(PROOF_TRUST_PHASE) or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, PROOF_TRUST_PHASE: pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+def _validate_proof_trust_review(
+    payload: Any,
+    *,
+    review_input: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate target/core trust review; bad evidence downgrades to uncertain."""
+    if not isinstance(payload, dict) or payload.get("schema_version") != "0.1":
+        raise BenchConfigError("ERROR: refine_proof_trust.json must have schema_version='0.1'.")
+    target = payload.get("target")
+    if not isinstance(target, dict):
+        raise BenchConfigError("ERROR: refine_proof_trust.json must contain target object.")
+    target_verdict = str(target.get("verdict") or "")
+    if target_verdict not in {"faithful", "mismatch", "uncertain"}:
+        raise BenchConfigError(f"ERROR: invalid proof-trust target verdict {target_verdict!r}.")
+    target_evidence = str(target.get("evidence") or "").strip()
+    target_warning = ""
+    target_context = str(review_input.get("question_text") or "") + "\n" + str(review_input.get("scenario_text") or "")
+    if target_verdict != "uncertain":
+        if not target_evidence:
+            target_warning = f"{target_verdict} target verdict requires exact question/scenario evidence"
+        elif target_evidence not in target_context:
+            target_warning = f"{target_verdict} target evidence is not an exact question/scenario substring"
+    if target_warning:
+        target_verdict = "uncertain"
+
+    expected_rules = {str(x.get("rule_id") or ""): x for x in review_input.get("core_rules") or []}
+    raw_reviews = payload.get("core_reviews")
+    if not isinstance(raw_reviews, list):
+        raise BenchConfigError("ERROR: refine_proof_trust.json must contain core_reviews array.")
+    seen: set[str] = set()
+    rules: list[dict[str, Any]] = []
+    policy_text = str(review_input.get("policy_text") or "")
+    for index, item in enumerate(raw_reviews):
+        if not isinstance(item, dict):
+            raise BenchConfigError(f"ERROR: proof-trust core review #{index + 1} must be an object.")
+        rid = str(item.get("rule_id") or "")
+        if rid not in expected_rules:
+            raise BenchConfigError(f"ERROR: stale/unknown proof-trust rule_id {rid!r}.")
+        if rid in seen:
+            raise BenchConfigError(f"ERROR: duplicate proof-trust review for {rid!r}.")
+        seen.add(rid)
+        verdict = str(item.get("verdict") or "")
+        if verdict not in {"faithful", "unfaithful", "uncertain"}:
+            raise BenchConfigError(f"ERROR: invalid proof-trust core verdict {verdict!r} for {rid}.")
+        evidence = str(item.get("evidence") or "").strip()
+        warning = ""
+        if verdict != "uncertain":
+            if not evidence:
+                warning = f"{verdict} core verdict requires exact policy evidence"
+            elif evidence not in policy_text:
+                warning = f"{verdict} core evidence is not an exact policy substring"
+        if warning:
+            verdict = "uncertain"
+        rules.append({
+            "rule_id": rid,
+            "verdict": verdict,
+            "evidence": evidence,
+            "reason": str(item.get("reason") or "").strip(),
+            "validation_warning": warning,
+        })
+    missing = sorted(set(expected_rules) - seen)
+    if missing:
+        raise BenchConfigError("ERROR: proof-trust review omitted rule(s): " + ", ".join(missing))
+    return {
+        "target": {
+            "verdict": target_verdict,
+            "evidence": target_evidence,
+            "reason": str(target.get("reason") or "").strip(),
+            "validation_warning": target_warning,
+        },
+        "core_reviews": rules,
+    }
+
+
+def build_proof_trust_preview(review: dict[str, Any]) -> dict[str, Any]:
+    target = review.get("target") or {}
+    core = list(review.get("core_reviews") or [])
+    counts = Counter(str(x.get("verdict") or "") for x in core)
+    trusted = (
+        target.get("verdict") == "faithful"
+        and bool(core)
+        and all(x.get("verdict") == "faithful" for x in core)
+    )
+    downgraded = int(bool(target.get("validation_warning"))) + sum(
+        1 for x in core if x.get("validation_warning")
+    )
+    return {
+        "target_verdict": str(target.get("verdict") or "uncertain"),
+        "core_faithful": counts.get("faithful", 0),
+        "core_unfaithful": counts.get("unfaithful", 0),
+        "core_uncertain": counts.get("uncertain", 0),
+        "downgraded": downgraded,
+        "trusted": bool(trusted),
+    }
+
+
 _UNMATCHED_QUESTION_WEAK_EVIDENCE_TOKENS = frozenset({
     # Very common policy actions / nouns.  Sharing only these establishes a
     # topic, not the proposition the question asks about.
@@ -7649,6 +7908,7 @@ CORE_CHECK_PHASE = "core_check"
 ACTION_IDENTITY_PHASE = "refine_action_identity"
 SCENARIO_GROUNDING_PHASE = "refine_scenario_grounding"
 POLICY_MATERIALITY_PHASE = "refine_policy_materiality"
+PROOF_TRUST_PHASE = "refine_proof_trust"
 
 
 def build_core_check_prompt() -> str:
@@ -7808,14 +8068,24 @@ def map_rule_ids_to_atom_indices(raw_atoms: list[Any]) -> dict[str, int]:
 
 
 def _expected_rule_name(atom: Any) -> str | None:
-    """The Rule.name compose_envelope_from_atoms gives a condition+action atom."""
+    """The Rule.name compose_envelope_from_atoms gives a condition+action atom.
+
+    Boolean-tree CAR conditions intentionally have no ``label`` field; the
+    compiler names those rules with the literal ``Boolean condition``.  The
+    old mapper returned ``None`` for exactly those atoms, which made many
+    perfectly traceable core rules look unmappable and weakened downstream
+    proof audits.
+    """
     if not isinstance(atom, dict):
         return None
     cond, act = atom.get("condition"), atom.get("action")
     if not isinstance(cond, dict) or not isinstance(act, dict):
         return None
-    label_c, label_a = cond.get("label"), act.get("label")
-    if not isinstance(label_c, str) or not isinstance(label_a, str):
+    label_a = act.get("label")
+    if not isinstance(label_a, str):
+        return None
+    label_c = cond.get("label") or "Boolean condition"
+    if not isinstance(label_c, str):
         return None
     return (label_c + " / " + label_a)[:80]
 
@@ -8091,7 +8361,7 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
     or core_check) that this round did NOT regenerate belongs to an earlier
     round, so a fill sitting in it must not be applied against today's
     atoms/verdict: reset it to a placeholder."""
-    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, "refine_scenario", "refine_question"):
         path = Path(bundle_dir) / f"{phase}.json"
         if phase in written:
             continue
@@ -8132,6 +8402,19 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
                 )
                 _archive_policy_materiality_generation(
                     Path(bundle_dir), bucket="stale-policy-materiality"
+                )
+            continue
+        if phase == PROOF_TRUST_PHASE:
+            prompt = Path(bundle_dir) / f"{phase}.prompt.txt"
+            preview = Path(bundle_dir) / "proof_trust_preview.json"
+            zip_path = _isolated_zip_path(Path(bundle_dir), phase)
+            if path.exists() or prompt.exists() or preview.exists() or zip_path.exists():
+                warn(
+                    "Retiring stale top-level proof-trust generation; any remaining "
+                    "refine_proof_trust artifacts after this run are current."
+                )
+                _archive_proof_trust_generation(
+                    Path(bundle_dir), bucket="stale-proof-trust"
                 )
             continue
         if _phase_filled(path):
@@ -8893,12 +9176,46 @@ def _archive_policy_materiality_generation(
         f"{POLICY_MATERIALITY_PHASE}.json",
         f"{POLICY_MATERIALITY_PHASE}.prompt.txt",
         "policy_materiality_preview.json",
+        "proof_trust_preview.json",
     ):
         path = bundle_dir / name
         if path.exists() and path.is_file():
             shutil.move(str(path), str(dst / path.name))
             moved = True
     zip_path = _isolated_zip_path(bundle_dir, POLICY_MATERIALITY_PHASE)
+    if zip_path.exists() and zip_path.is_file():
+        shutil.move(str(zip_path), str(dst / zip_path.name))
+        moved = True
+    if not moved:
+        dst.rmdir()
+
+
+
+
+def _archive_proof_trust_generation(
+    bundle_dir: Path, *, bucket: str = "stale-proof-trust"
+) -> None:
+    """Move one top-level Step-22 proof-trust review generation into history."""
+    bundle_dir = Path(bundle_dir)
+    root = bundle_dir / _REFINEMENT_HISTORY_DIR / bucket
+    root.mkdir(parents=True, exist_ok=True)
+    used = {p.name for p in root.iterdir() if p.is_dir()}
+    n = 1
+    while f"generation-{n:04d}" in used:
+        n += 1
+    dst = root / f"generation-{n:04d}"
+    dst.mkdir(parents=True, exist_ok=False)
+    moved = False
+    for name in (
+        f"{PROOF_TRUST_PHASE}.json",
+        f"{PROOF_TRUST_PHASE}.prompt.txt",
+        "proof_trust_preview.json",
+    ):
+        path = bundle_dir / name
+        if path.exists() and path.is_file():
+            shutil.move(str(path), str(dst / path.name))
+            moved = True
+    zip_path = _isolated_zip_path(bundle_dir, PROOF_TRUST_PHASE)
     if zip_path.exists() and zip_path.is_file():
         shutil.move(str(zip_path), str(dst / zip_path.name))
         moved = True
@@ -9225,7 +9542,7 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
     # Isolated zips are written next to the bundle rather than inside it.
     # Retire the known refinement zips as part of the same generation so an
     # old upload pack cannot masquerade as output from the fresh round.
-    for phase in ("refine_car", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, "refine_scenario", "refine_question"):
         zip_path = _isolated_zip_path(Path(bundle_dir), phase)
         if zip_path.exists() and zip_path.is_file():
             shutil.move(str(zip_path), str(dst_dir / zip_path.name))
@@ -9233,6 +9550,7 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
         "action_identity_preview.json",
         "scenario_grounding_preview.json",
         "policy_materiality_preview.json",
+        "proof_trust_preview.json",
     ):
         preview_path = Path(bundle_dir) / preview_name
         if preview_path.exists() and preview_path.is_file():
@@ -9413,7 +9731,7 @@ def apply_scenario_grounding_bundle(
     if changed:
         for phase in (
             "refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE,
-            POLICY_MATERIALITY_PHASE, "refine_scenario", "refine_question",
+            POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, "refine_scenario", "refine_question",
         ):
             phases.pop(phase, None)
         manifest.pop("pending_phase2_refinement", None)
@@ -9538,18 +9856,18 @@ def apply_refine_car_only(
     # Retire any older top-level phase-2 refine artifacts before writing the new
     # generation.  They are not inspected or applied by this CAR-only command.
     retired = preview_dir / "retired_before_preview"
-    for phase_name in ("refine_scenario", "refine_question", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE):
+    for phase_name in ("refine_scenario", "refine_question", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE):
         for suffix in (".json", ".prompt.txt"):
             path = bundle_dir / f"{phase_name}{suffix}"
             if path.exists() and path.is_file():
                 retired.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(path), str(retired / path.name))
-    for phase_name in (ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE):
+    for phase_name in (ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE):
         zip_path = _isolated_zip_path(bundle_dir, phase_name)
         if zip_path.exists() and zip_path.is_file():
             retired.mkdir(parents=True, exist_ok=True)
             shutil.move(str(zip_path), str(retired / zip_path.name))
-    for preview_name in ("action_identity_preview.json", "scenario_grounding_preview.json", "policy_materiality_preview.json"):
+    for preview_name in ("action_identity_preview.json", "scenario_grounding_preview.json", "policy_materiality_preview.json", "proof_trust_preview.json"):
         preview_path = bundle_dir / preview_name
         if preview_path.exists() and preview_path.is_file():
             retired.mkdir(parents=True, exist_ok=True)
@@ -9690,6 +10008,18 @@ def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
     if any(path.exists() for path in materiality_artifacts):
         print("  Retiring auxiliary policy-materiality review before refinement commit.")
         _archive_policy_materiality_generation(
+            bundle_dir, bucket="consumed-before-apply-refine-all"
+        )
+
+    proof_trust_artifacts = [
+        bundle_dir / f"{PROOF_TRUST_PHASE}.json",
+        bundle_dir / f"{PROOF_TRUST_PHASE}.prompt.txt",
+        bundle_dir / "proof_trust_preview.json",
+        _isolated_zip_path(bundle_dir, PROOF_TRUST_PHASE),
+    ]
+    if any(path.exists() for path in proof_trust_artifacts):
+        print("  Retiring auxiliary proof-trust review before refinement commit.")
+        _archive_proof_trust_generation(
             bundle_dir, bucket="consumed-before-apply-refine-all"
         )
 
@@ -16342,6 +16672,74 @@ def main() -> None:
         elif materiality_preview_json.exists() and not _phase_filled(materiality_json):
             materiality_preview_json.unlink()
 
+
+    # Step 22: proof trust / question-target fidelity.  Materiality answers only
+    # whether unsupported source text is relevant; it cannot establish that the
+    # definite proof hidden behind that gate is itself faithful.  Audit only the
+    # cases where Step 21 would fully release the overlap gate.
+    proof_trust_review_input: dict[str, Any] | None = None
+    proof_trust_review: dict[str, Any] | None = None
+    proof_trust_preview: dict[str, Any] | None = None
+    proof_trust_review_current = False
+    if (
+        _REFINE_BUNDLE_MODE
+        and consume_bundle is not None
+        and policy_materiality_preview is not None
+        and policy_materiality_preview.get("gate_released")
+    ):
+        core_ids = tuple(getattr(getattr(result, "evidence", None), "sufficient_rule_ids", ()) or ())
+        core_entries = _proof_trust_core_entries_from_bundle(
+            Path(consume_bundle), module=module, core_rule_ids=core_ids, name_map=name_map,
+        )
+        proof_trust_review_input = build_proof_trust_input(
+            module=module,
+            conclusion_expr=conclusion_expr,
+            question_text=question_text,
+            scenario_text=scenario_text,
+            policy_text=evidence_text,
+            question_kind=str(getattr(question_envelope, "question_kind", "") or ""),
+            name_map=name_map,
+            source_candidates=outcome_candidates,
+            core_rule_ids=core_ids,
+            lexical_relevance_ok=relevance_ok,
+            lexical_irrelevant_sids=irrelevant_sids,
+        )
+        proof_trust_review_input["core_rules"] = core_entries
+        proof_trust_review_input["deterministic_diagnostics"] = {
+            "core_risk_reasons": core_check_risk_reasons(
+                core_rules=core_entries,
+                conclusion_expr=conclusion_expr,
+                source_candidates=outcome_candidates,
+            ),
+            "lexical_relevance_ok": bool(relevance_ok),
+            "lexically_irrelevant_symbol_ids": [str(x) for x in (irrelevant_sids or ())],
+        }
+        field(
+            "Proof trust candidates",
+            f"target=1; core_rules={len(core_entries)}; "
+            f"risk_reasons={len(proof_trust_review_input['deterministic_diagnostics']['core_risk_reasons'])}",
+        )
+        trust_json = Path(consume_bundle) / f"{PROOF_TRUST_PHASE}.json"
+        trust_preview_json = Path(consume_bundle) / "proof_trust_preview.json"
+        if core_entries and _phase_filled(trust_json):
+            raw_trust = _read_json_maybe_fenced(trust_json)
+            proof_trust_review = _validate_proof_trust_review(
+                raw_trust, review_input=proof_trust_review_input,
+            )
+            proof_trust_preview = build_proof_trust_preview(proof_trust_review)
+            proof_trust_review_current = True
+            field(
+                "Proof trust review",
+                f"target={proof_trust_preview['target_verdict']}; "
+                f"core_faithful={proof_trust_preview['core_faithful']}; "
+                f"core_unfaithful={proof_trust_preview['core_unfaithful']}; "
+                f"core_uncertain={proof_trust_preview['core_uncertain']}; "
+                f"downgraded={proof_trust_preview['downgraded']}; "
+                f"trusted={str(proof_trust_preview['trusted']).lower()}",
+            )
+        elif trust_preview_json.exists() and not _phase_filled(trust_json):
+            trust_preview_json.unlink()
+
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
         formalization_uncertain=formalization_uncertain,
@@ -16433,6 +16831,80 @@ def main() -> None:
             "diagnostics and answer gate remain unchanged."
         )
 
+
+    if (
+        proof_trust_preview is not None
+        and policy_materiality_preview is not None
+        and consume_bundle is not None
+    ):
+        release_allowed = bool(
+            policy_materiality_preview.get("gate_released")
+            and proof_trust_preview.get("trusted")
+        )
+        combined_force_abstain, combined_reasons = _compute_force_abstain(
+            finding_already_conclusive=finding_already_conclusive,
+            formalization_uncertain=formalization_uncertain,
+            scenario_unsupported=scenario_unsupported,
+            question_unsupported=question_unsupported,
+            sink_load_bearing=sink_load_bearing,
+            audit_ok=_audit_ok,
+            question_matched=question_matched,
+            is_bool_true=is_bool_true,
+            has_ambiguity=has_ambiguity,
+            primary_polarity_abstain=primary_polarity_abstain,
+            narrow_permission_abstain=narrow_permission_abstain,
+            policy_unsupported=bool(policy_unsupported_fragments),
+            policy_unsupported_query_overlap=(
+                False if release_allowed else bool(policy_unsupported_query_matches)
+            ),
+            scenario_structural_issue=bool(scenario_structural_reasons),
+            question_structural_issue=bool(question_structural_reasons),
+            fragmentation_abstain=fragmentation_abstain,
+        )
+        combined_tier, _combined_color, combined_word = _verdict_from_primary_finding(
+            finding_value=_finding_value(result.finding),
+            force_abstain=combined_force_abstain,
+            sink_load_bearing=sink_load_bearing,
+        )
+        field(
+            "Materiality + proof-trust dry-run",
+            f"trusted={str(bool(proof_trust_preview['trusted'])).lower()}; "
+            f"release_allowed={str(release_allowed).lower()}; "
+            f"preview_verdict={combined_word}",
+        )
+        proof_report = {
+            "schema_version": "0.1",
+            "proposal_id": proposal_id,
+            "base_phase_sha256": {
+                phase: _sha256_file(Path(consume_bundle) / filename)
+                for phase, filename in (
+                    ("car", "formalize_car.json"),
+                    ("scenario", "scenario.json"),
+                    ("question", "question.json"),
+                )
+            },
+            "materiality_review_sha256": _sha256_file(
+                Path(consume_bundle) / f"{POLICY_MATERIALITY_PHASE}.json"
+            ),
+            "proof_trust_review_sha256": _sha256_file(
+                Path(consume_bundle) / f"{PROOF_TRUST_PHASE}.json"
+            ),
+            "review_input": proof_trust_review_input,
+            "validated_review": proof_trust_review,
+            "trust_preview": proof_trust_preview,
+            "materiality_gate_released": bool(policy_materiality_preview.get("gate_released")),
+            "release_allowed": release_allowed,
+            "preview_verdict": combined_word,
+            "preview_tier": combined_tier,
+            "remaining_gate_reasons": combined_reasons,
+        }
+        (Path(consume_bundle) / "proof_trust_preview.json").write_text(
+            json.dumps(proof_report, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        print(
+            "  Step-22 proof-trust result was dry-run only; live policy-overlap gate remains unchanged."
+        )
+
     phase2_refine_diagnostics = collect_phase2_refinement_diagnostics(
         scenario_unsupported=scenario_unsupported,
         scenario_unsupported_relevant=bool(scenario_unsupported_relevant_matches),
@@ -16521,6 +16993,44 @@ def main() -> None:
                     f"({type(materiality_exc).__name__}: {materiality_exc})"
                 )
                 policy_materiality_pack = None
+
+
+        proof_trust_pack: dict[str, Any] | None = None
+        if (
+            proof_trust_review_input is not None
+            and policy_materiality_preview is not None
+            and policy_materiality_preview.get("gate_released")
+            and proof_trust_review_input.get("core_rules")
+        ):
+            try:
+                trust_path = Path(consume_bundle) / f"{PROOF_TRUST_PHASE}.json"
+                if _phase_filled(trust_path):
+                    field(
+                        "Proof trust refine pack",
+                        f"filled review retained; {len(proof_trust_review_input.get('core_rules') or [])} core rule(s)",
+                    )
+                    print("  Filled refine_proof_trust.json was retained after dry-run.")
+                else:
+                    proof_trust_pack = write_refine_proof_trust_bundle(
+                        Path(consume_bundle),
+                        review_input=proof_trust_review_input,
+                        proposal_id=proposal_id,
+                    )
+                    field(
+                        "Proof trust refine pack",
+                        f"1 target + {len(proof_trust_review_input.get('core_rules') or [])} core rule(s)",
+                    )
+                    print(f"  Refine-proof-trust zip: {proof_trust_pack['zip']}")
+                    print(
+                        "  Fill this target/core source-faithfulness review, then rerun "
+                        "--refine-bundle for the combined materiality + trust dry-run. Do not apply it yet."
+                    )
+            except Exception as trust_exc:  # noqa: BLE001
+                warn(
+                    "Proof-trust refinement pack skipped "
+                    f"({type(trust_exc).__name__}: {trust_exc})"
+                )
+                proof_trust_pack = None
 
         action_identity_pack: dict[str, Any] | None = None
         if identity_review_candidates:
@@ -16732,6 +17242,7 @@ def main() -> None:
                 (ACTION_IDENTITY_PHASE, action_identity_pack),
                 (SCENARIO_GROUNDING_PHASE, scenario_grounding_pack),
                 (POLICY_MATERIALITY_PHASE, policy_materiality_pack),
+                (PROOF_TRUST_PHASE, proof_trust_pack),
                 ("refine_scenario", phase2_packs.get("scenario")),
                 ("refine_question", phase2_packs.get("question")),
             )
@@ -16746,9 +17257,11 @@ def main() -> None:
             written.add(SCENARIO_GROUNDING_PHASE)
         if policy_materiality_review_current:
             written.add(POLICY_MATERIALITY_PHASE)
+        if proof_trust_review_current:
+            written.add(PROOF_TRUST_PHASE)
         if not written:
             print(
-                "  Refinement routing: no actionable policy/materiality/action-identity/scenario-grounding/scenario/question evidence; "
+                "  Refinement routing: no actionable policy/materiality/proof-trust/action-identity/scenario-grounding/scenario/question evidence; "
                 "emitting no refinement pack."
             )
         _retire_unwritten_refine_fills(Path(consume_bundle), written)

@@ -246,6 +246,57 @@ items: releasing a coverage gate cannot make those solver findings conclusive.
 `refine_policy_materiality` is auxiliary dry-run state and has no application command
 in Step 21. See `docs/query_local_policy_materiality.md`.
 
+## 3.7 Proof trust / question-target fidelity (Step 22)
+
+Step 21 showed that an unsupported fragment can be genuinely unrelated while the
+solver conclusion hidden behind the overlap gate is wrong for another reason. Step
+22 therefore adds a second independent audit before any materiality release can be
+considered safe.
+
+The stage is entered only when a filled `refine_policy_materiality.json` makes the
+query-local overlap set empty. The runner emits:
+
+```text
+refine_proof_trust.prompt.txt
+refine_proof_trust.json
+```
+
+The review receives the natural-language question, scenario context, the selected
+formal target, source-backed target-family metadata, the full policy source, and the
+policy rules in the UNSAT core. It never receives benchmark gold or a desired
+verdict.
+
+The reviewer classifies:
+
+```text
+target: faithful | mismatch | uncertain
+core rule: faithful | unfaithful | uncertain
+```
+
+Every non-uncertain target decision requires an exact question/scenario quotation;
+every non-uncertain core decision requires an exact policy quotation. Invalid
+evidence is downgraded to `uncertain`.
+
+The combined dry-run release rule is:
+
+```text
+materiality gate fully released
+AND target == faithful
+AND every load-bearing policy rule == faithful
+```
+
+Anything else remains deferred. The runner writes `proof_trust_preview.json` and
+prints the combined preview verdict, but does not modify any live policy, scenario,
+question, or gate state. Step 22 intentionally has no application command.
+
+Deterministic diagnostics such as lexical target mismatch, modal-sibling status, and
+core-risk reasons are included only as localization context. They are not automatic
+truth judgments: genuine paraphrases such as “opt out of VAT” vs “cancel your VAT
+registration” must remain reviewable.
+
+See `docs/proof_trust_target_fidelity.md` and
+`docs/query_local_policy_materiality.md`.
+
 ## 4. Applying refinement: preview, then atomic commit
 
 The old overloaded `--apply-refine` flag has been split so a CAR rewrite cannot

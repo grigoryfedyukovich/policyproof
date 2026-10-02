@@ -350,41 +350,237 @@ would expose them as committed false positives. Step 21 is successful only if
 source-backed classification preserves those protective gates where the omitted
 source is genuinely material.
 
-## 12. Decision rule after Step 21
+## 12. Measured Step-21 result
 
-### If unrelated reviews safely release correct answers
+All 36 isolated materiality packs were filled and consumed in dry-run mode.
+The 89 reviewed unsupported fragments were classified as:
 
-Add a Step-22 controlled query-local materiality application path. The commit
-would store the reviewed local exemption in history/manifest state without
-altering the policy source or CAR, and would revalidate fragment/review/base
-fingerprints before allowing a gate exemption.
+| Relation | Fragments |
+|---|---:|
+| `unrelated` | 71 |
+| `affects_query` | 10 |
+| `representable_missing_rule` | 8 |
+| `uncertain` | 0 |
+| validation downgrades | 0 |
+| **Total** | **89** |
 
-### If many candidates are `representable_missing_rule`
+At the item level, the query-local overlap gate would be fully released on
+**24/36** conclusive items. Preview verdicts were:
 
-Do not relax the gate. Route those exact fragments into a new targeted CAR
-repair that receives only the missing source unit and nearby context.
+```text
+yes      21
+no        2
+abstain  13
+```
 
-### If most candidates are `affects_query` or `uncertain`
-
-The current fail-closed overlap gate is doing useful work. Further lexical gate
-tuning should stop; policy extraction/representation is the real bottleneck.
-
-### If unrelated classifications expose false positives
-
-The semantic review is not safe enough for automatic gate release. Keep it as a
-diagnostic only or require a stronger deterministic/source-structural acceptance
+One released item (`dev-22`) remains blocked by an independent unsupported-
+question gate, so 23 items would actually become newly committed if the
+materiality preview were made persistent without any additional acceptance
 criterion.
 
-## 13. Research hypothesis
+The ordinary benchmark aggregate correctly remained unchanged because Step 21
+is dry-run only.
 
-Step 21 tests whether the successful progressive-refinement pattern generalizes
-from missing scenario facts to policy-completeness gates:
+### 12.1 Binary projected effect
 
-> verifier-localized uncertainty + exact source unit + narrow semantic review +
-> fail-closed validation + dry-run measurement
+Twenty reviewed items are binary-answer cases. Twelve of them would have their
+policy-overlap gate released. Comparing the preview with held-out gold *after*
+the review gives:
 
-The experiment is intentionally asymmetric. It is easy for a review to keep the
-gate; only a source-supported `unrelated` classification can weaken one local
-gate contribution. This preserves the main PolicyProof principle: a definite
-solver result is trustworthy only relative to the formalized theory, while
-source completeness must be established separately.
+```text
+new TP   9
+new TN   1
+new FP   1   (dev-132)
+new FN   1   (dev-28)
+```
+
+A blanket materiality commit would therefore move the committed binary state
+approximately from:
+
+```text
+TP=10 FP=2 TN=1 FN=0    11/13 correct = 0.846
+```
+
+to:
+
+```text
+TP=19 FP=3 TN=2 FN=1    21/25 correct = 0.840
+```
+
+Coverage would increase substantially, but two wrong answers would become
+committed. That violates the intended fail-closed safety criterion.
+
+### 12.2 What the materiality classifier got right
+
+The unsafe previews are **not** evidence that the materiality classifier itself
+failed. It correctly kept several known pre-gate false positives blocked:
+
+```text
+dev-19   -> affects_query -> gate retained
+dev-59   -> affects_query -> gate retained
+dev-281  -> affects_query -> gate retained
+```
+
+It also safely released a true-negative case (`dev-245`) and the Step-20
+positive control (`dev-204`).
+
+The failure is that source completeness and proof trust are independent. An
+unsupported fragment can genuinely be unrelated while the already-computed
+solver conclusion is wrong for another reason.
+
+### 12.3 Unsafe control: `dev-132`
+
+`dev-132` asks whether Annual Investment Allowance can still be used in the
+stated purchase/loan situation. The selected formal conclusion is:
+
+```text
+may You claim AIA on these items apart from cars
+```
+
+The runner already reports that this conclusion shares no content tokens with
+the question. The unsupported fragment reviewed by Step 21 is nevertheless
+query-unrelated, so the materiality gate would be released and expose the
+underlying pre-gate false positive.
+
+The policy-overlap gate was acting as an accidental safety net for a **question-
+target fidelity error**.
+
+### 12.4 Unsafe control: `dev-28`
+
+`dev-28` asks whether responsibility as a property-and-affairs deputy may be
+passed to the user's brother. The selected formal target is a generated
+permission sibling:
+
+```text
+may You hand over management of the account - only the Court of Protection can appoint a new deputy
+```
+
+The core diagnostics already flag:
+
+```text
+query target ... is a modal sibling, not a source-backed sink
+```
+
+and the load-bearing core rule also required audit. Step 21 correctly judged the
+unsupported fragment unrelated, but releasing the policy gate would expose a
+pre-gate false negative.
+
+This is a **proof/target trust** problem, not a materiality problem.
+
+## 13. Research conclusion from Step 21
+
+Step 21 successfully answers one narrow question:
+
+> Is the unsupported fragment itself material to this query?
+
+It does **not** establish the independent claim:
+
+> Is the definite solver conclusion trustworthy enough to commit once that
+> fragment is ignored?
+
+Therefore the correct release condition is conjunctive:
+
+```text
+all query-overlap fragments are safely reviewed unrelated
+AND
+question target + load-bearing proof are source-trustworthy
+```
+
+No persistent `--apply-policy-materiality` command should be added yet.
+Step 21 remains diagnostic/dry-run state.
+
+## 14. Step 22 proof trust / target fidelity
+
+Step 22 is now implemented as a second, independent dry-run acceptance layer for
+the 24 materiality-released items.
+
+It should review two things.
+
+### 14.1 Question-target fidelity
+
+Check whether the natural-language question actually asks the selected formal
+proposition, including:
+
+- action identity;
+- actor and object;
+- modality (`may`, `must`, `must_not`);
+- temporal/amount/eligibility qualifiers;
+- whether a generated modal sibling is a faithful query representation;
+- whether the target is merely topically related.
+
+A lexical mismatch is a diagnostic, not an automatic failure: `dev-204` is a
+known paraphrase case (`opt out of VAT` vs `cancel your registration`) and must
+remain reviewable rather than being rejected by token overlap alone.
+
+### 14.2 Load-bearing proof faithfulness
+
+For every policy rule in the UNSAT core, check whether the compiled rule is
+faithful to the source CAR/policy text:
+
+- correct source rule/action;
+- correct `enables` vs `necessary` direction;
+- complete condition and polarity;
+- correct modality;
+- guards/exceptions/qualifiers preserved;
+- no detached or synthetic rule path masquerading as source support.
+
+The existing core-check machinery and deterministic risk reasons should be
+reused rather than creating a second unrelated proof-audit vocabulary.
+
+### 14.3 Step-22 acceptance rule
+
+Step 22 remains dry-run only. A materiality release may preview a committed
+answer only when:
+
+```text
+materiality_gate_released == true
+AND target_fidelity == faithful
+AND every load-bearing policy rule == faithful
+```
+
+`mismatch`, `unfaithful`, and `uncertain` remain fail-closed.
+
+The immediate experimental goal is to retain the safe release opportunities
+while keeping at least `dev-132` and `dev-28` deferred.
+
+A successful result would recover most of:
+
+```text
+9 TP + 1 TN safe binary opportunities
+```
+
+without exposing:
+
+```text
+dev-132 -> FP
+dev-28  -> FN
+```
+
+The implementation emits isolated `refine_proof_trust` packs and a combined
+materiality+trust preview; there is still no persistent exemption command. Only
+after that dry-run is measured should a persistent query-local exemption mechanism
+be considered.
+
+## 15. Research takeaway
+
+The progressive-refinement sequence now exposes three distinct trust questions:
+
+```text
+scenario grounding:
+    did the scenario explicitly establish a missing antecedent?
+
+policy materiality:
+    can this untranslated source fragment change the query?
+
+proof trust / target fidelity:
+    is the already-definite formal answer itself a faithful representation
+    of the question and source policy?
+```
+
+These should remain separate. A positive answer to one is not evidence for the
+others.
+
+The main lesson from Step 21 is therefore:
+
+> **Removing one conservative gate is safe only when the proof it exposes has
+> been independently justified.**

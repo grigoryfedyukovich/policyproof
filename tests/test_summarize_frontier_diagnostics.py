@@ -122,3 +122,27 @@ Score: ABSTAIN
     assert row.policy_materiality_preview_gate_released is False
     assert row.policy_materiality_preview_verdict == "abstain"
     assert row.refine_policy_materiality_emitted is True
+
+
+def test_proof_trust_review_is_parsed() -> None:
+    mod = _load_summary()
+    text = """
+ID              : dev-x
+Proof trust candidates: target=1; core_rules=2; risk_reasons=1
+Proof trust review: target=faithful; core_faithful=2; core_unfaithful=0; core_uncertain=0; downgraded=0; trusted=true
+Materiality + proof-trust dry-run: trusted=true; release_allowed=true; preview_verdict=yes
+Refine-proof-trust zip: work/dev-x_refine_proof_trust.zip
+DEFERRED verdict: abstain — item dev-x
+Ground truth: yes → ABSTENTION
+Score: ABSTAIN
+"""
+    row = mod.parse_log("dev-x.txt", text, len(text.encode()))
+    assert row.proof_trust_target_candidates == 1
+    assert row.proof_trust_core_rule_candidates == 2
+    assert row.proof_trust_risk_reasons == 1
+    assert row.proof_trust_target_verdict == "faithful"
+    assert row.proof_trust_core_faithful == 2
+    assert row.proof_trust_trusted is True
+    assert row.proof_trust_release_allowed is True
+    assert row.proof_trust_preview_verdict == "yes"
+    assert row.refine_proof_trust_emitted is True

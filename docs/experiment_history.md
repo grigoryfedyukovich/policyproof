@@ -1050,3 +1050,109 @@ pre-gate false positives. `dev-204` is the primary positive control; genuine
 unsupported restrictions/exceptions are negative controls. Only after the
 full dry-run transition table is known should a persistent query-local gate
 exemption be considered.
+
+
+## 19.5 Step-21 measured materiality result
+
+All 36 materiality packs were filled and consumed in dry-run mode. Across 89
+exact gating fragments the reviews were:
+
+```text
+unrelated                    71
+affects_query                10
+representable_missing_rule    8
+uncertain                     0
+validation downgrades         0
+```
+
+The policy-overlap gate would be fully released on 24/36 items. Preview
+verdicts were 21 yes, 2 no, and 13 abstain. One released item (`dev-22`) still
+had an independent unsupported-question gate.
+
+Among the 20 binary cases, 12 gates would be released. Gold-conditioned
+*evaluation only after review* shows the projected newly committed outcomes:
+
+```text
+9 TP
+1 TN
+1 FP  (dev-132)
+1 FN  (dev-28)
+```
+
+So Step 21 is not safe to commit directly. It substantially increases coverage,
+but would expose two wrong conclusive solver results.
+
+The important diagnosis is that the materiality judgments themselves are not
+the main failure. They correctly retained gates for `dev-19`, `dev-59`, and
+`dev-281`, and safely released cases such as `dev-204` and `dev-245`.
+`dev-132` is instead a question-target fidelity problem, while `dev-28` uses a
+risky modal-sibling/core path. The policy gate was accidentally shielding those
+independent formalization defects.
+
+Therefore Step 21 remains dry-run only. No persistent materiality exemption is
+applied.
+
+# 20. Step 22: Proof trust and question-target fidelity
+
+The next experiment adds an independent acceptance layer on top of Step-21
+materiality. It is evaluated only where the materiality preview fully releases
+the policy-overlap gate.
+
+A preview may expose the solver verdict only when both are true:
+
+```text
+question target is source-faithful to the natural-language question
+AND
+all load-bearing policy rules in the proof are faithful to source
+```
+
+The review must remain gold-blind. The question text may be used because this is
+a post-verification query-guided audit, but benchmark answer/evidence labels are
+not supplied. Policy-rule review uses the source policy and the exact UNSAT-core
+rules/CAR atoms.
+
+The branch should reuse existing deterministic diagnostics (question lexical
+relevance, source-backed-vs-modal-sibling target status, core-rule risk reasons)
+as localization signals, not as automatic truth judgments. In particular,
+`dev-204` demonstrates that lexical mismatch alone cannot reject a target: “opt
+out of VAT” is a valid paraphrase of cancelling VAT registration.
+
+Step 22 remains dry-run only. The primary safety controls are:
+
+```text
+dev-132: materiality releases, but target fidelity should fail/uncertain
+dev-28 : materiality releases, but target/core trust should fail/uncertain
+```
+
+while safe opportunities such as `dev-204` and `dev-245` should remain eligible
+when their source-backed proof is judged faithful.
+
+
+## 20.1 Step-22 implementation
+
+Step 22 is implemented as a dry-run-only auxiliary phase:
+
+```text
+refine_proof_trust.prompt.txt
+refine_proof_trust.json
+proof_trust_preview.json
+```
+
+It is emitted only for Step-21 items whose filled materiality review fully releases
+the query-local policy-overlap gate. On the measured Step-21 frontier this is
+expected to be 24 items.
+
+The audit independently checks question-target fidelity and every load-bearing
+policy rule in the UNSAT core. Exact source evidence is required; invalid evidence
+is downgraded to `uncertain`. A combined preview releases the policy gate only when
+materiality is fully unrelated **and** target/core trust are all faithful.
+
+As part of this work, the core-rule-to-CAR mapper was corrected for Boolean-tree
+conditions: `compose_envelope_from_atoms` names those rules with the literal
+`Boolean condition`, while the old mapper expected a condition label and therefore
+incorrectly marked many load-bearing rules as unmappable.
+
+The branch remains diagnostic. No persistent proof-trust/materiality exemption is
+applied until the 24 reviews are filled and the safety controls (`dev-132`,
+`dev-28`) are shown to remain deferred without unnecessarily losing safe cases such
+as `dev-204` and `dev-245`.
