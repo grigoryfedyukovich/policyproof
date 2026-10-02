@@ -1988,6 +1988,7 @@ def _note_query_guided_refinement(
     refine_bundle: Any = None,
     apply_refine_car: Any = None,
     apply_refine_all: Any = None,
+    apply_refine: Any = None,
 ) -> None:
     """Warn, but do not block, the optional query-guided refinement workflow.
 
@@ -1998,6 +1999,11 @@ def _note_query_guided_refinement(
     adaptive to that benchmark item and must be reported separately from the
     leak-free one-pass score.
     """
+    # Backward-compatible keyword for older tests/tools that still name the
+    # pre-split application flag. It has the semantics of the final commit.
+    if apply_refine and not apply_refine_all:
+        apply_refine_all = apply_refine
+
     if refine_bundle:
         warn(
             "--refine-bundle runs the full --consume-bundle pipeline and then emits "
@@ -8716,6 +8722,32 @@ def apply_refine_car_only(
             for phase in ("scenario", "question")
         }
 
+        # The temporary advance_frontier_bundle call above also prints its own
+        # bundle_scenario.zip / bundle_question.zip paths inside the temporary
+        # directory. Those files disappear when this context exits. The real
+        # operator artifacts are the persistent isolated refine_* packs written
+        # next to the live bundle by _write_refine_phase_from_preview. Validate
+        # both phases before reporting preview success so a half-written preview
+        # cannot later fail mysteriously in --apply-refine-all.
+        missing_artifacts: list[str] = []
+        for phase in ("scenario", "question"):
+            pack = packs.get(phase) or {}
+            prompt_path = bundle_dir / f"refine_{phase}.prompt.txt"
+            json_path = bundle_dir / f"refine_{phase}.json"
+            zip_path = Path(str(pack.get("zip") or _isolated_zip_path(bundle_dir, f"refine_{phase}")))
+            for label, path in (
+                (f"refine_{phase}.prompt.txt", prompt_path),
+                (f"refine_{phase}.json", json_path),
+                (f"{bundle_dir.name}_refine_{phase}.zip", zip_path),
+            ):
+                if not path.exists() or not path.is_file():
+                    missing_artifacts.append(f"{label} ({path})")
+        if missing_artifacts:
+            raise BenchConfigError(
+                "ERROR: --apply-refine-car failed to persist the complete Phase-2 "
+                "preview; missing: " + ", ".join(missing_artifacts)
+            )
+
     car_bytes = json.dumps(refined_raw, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     (preview_dir / "preview_meta.json").write_text(
         json.dumps({
@@ -8726,7 +8758,9 @@ def apply_refine_car_only(
     )
     print("  CAR refinement previewed; live base files were not changed.")
     print("  refine_car.json was left intact.")
-    print("  Fill: refine_scenario.json and refine_question.json from the new isolated packs.")
+    for phase in ("scenario", "question"):
+        print(f"  Refine-{phase} zip: {packs[phase]['zip']}")
+        print(f"  Fill:             refine_{phase}.json")
     print("  Then run --apply-refine-all to commit the batch and start a fresh refine round.")
     return {"stage": "car_preview", "packs": packs, "preview_dir": str(preview_dir)}
 
@@ -8742,15 +8776,32 @@ def _load_refinement_preview_meta(bundle_dir: Path) -> dict[str, Any]:
 def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
     """Transactionally promote the current top-level filled refine_*.json batch.
 
-    Every filled refinement is compared to its live original while ignoring only
-    Phase-2 identity metadata.  If *all* filled refinements are semantic no-ops,
-    the command aborts with ``refinement failure`` and changes nothing.  If at
-    least one differs, every filled refinement in the batch is promoted, the old
-    base generation and submitted refine artifacts are archived under nested
-    refinement_history/round-NNNN, and no consumed top-level refine_* files are
-    left behind.  The CLI then continues as a fresh --refine-bundle run.
+    Every filled CAR/scenario/question refinement is compared to its live
+    original while ignoring only Phase-2 identity metadata. Auxiliary
+    action-identity reviews are verifier diagnostics, not promotable base phases;
+    any top-level generation left from the preceding dry-run is archived before
+    batch validation. Semantic no-op submissions are also successful outcomes:
+    they are archived as reviewed-but-unchanged and the caller may continue with
+    a fresh verifier round. If at least one promotable phase differs, every
+    filled promotable refinement in the batch is promoted atomically.
     """
     bundle_dir = Path(bundle_dir)
+
+    # Action-identity review is consumed by its own verifier dry-run and must not
+    # block the later CAR/scenario/question commit merely because its filled JSON
+    # remains visible at top level. Retire the complete generation first.
+    identity_artifacts = [
+        bundle_dir / f"{ACTION_IDENTITY_PHASE}.json",
+        bundle_dir / f"{ACTION_IDENTITY_PHASE}.prompt.txt",
+        bundle_dir / "action_identity_preview.json",
+        _isolated_zip_path(bundle_dir, ACTION_IDENTITY_PHASE),
+    ]
+    if any(path.exists() for path in identity_artifacts):
+        print("  Retiring auxiliary action-identity review before refinement commit.")
+        _archive_action_identity_generation(
+            bundle_dir, bucket="consumed-before-apply-refine-all"
+        )
+
     known = {
         "car": (bundle_dir / "refine_car.json", bundle_dir / "formalize_car.json"),
         "scenario": (bundle_dir / "refine_scenario.json", bundle_dir / "scenario.json"),
@@ -8792,11 +8843,42 @@ def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
         print("  No filled top-level refine_*.json files; nothing to commit. Live bundle left unchanged.")
         return {"stage": "no_refinement", "reason": "no_filled_refinement"}
     if all(comparisons.values()):
-        detail = ", ".join(f"refine_{p}.json" for p in filled)
-        raise BenchConfigError(
-            "ERROR: refinement failure: all filled refinement files are semantically "
-            f"identical to their originals ({detail})."
+        # A reviewer deciding that the current encoding is already faithful is a
+        # valid refinement result, not a pipeline failure. Preserve that result
+        # in history, retire the submitted top-level generation, and let the CLI
+        # continue with an ordinary fresh verifier/refinement round.
+        history = _next_refinement_history_dir(bundle_dir)
+        originals_dir = history / "originals"
+        submitted_dir = history / "submitted_refinements"
+        for name in (
+            "formalize_car.json", "formalize_car.prompt.txt",
+            "scenario.json", "scenario.prompt.txt",
+            "question.json", "question.prompt.txt",
+            "manifest.json", "OPERATOR.md",
+        ):
+            _archive_file_if_present(bundle_dir / name, originals_dir)
+        _move_top_level_refinement_artifacts(bundle_dir, submitted_dir)
+        preview_dir = _refinement_preview_dir(bundle_dir)
+        if preview_dir.exists():
+            shutil.move(str(preview_dir), str(history / "preview_state"))
+        (history / "commit.json").write_text(
+            json.dumps({
+                "semantic_equal": comparisons,
+                "promoted_phases": [],
+                "car_changed": False,
+                "noop": True,
+            }, ensure_ascii=False, indent=2),
+            encoding="utf-8",
         )
+        detail = ", ".join(f"refine_{p}.json" for p in filled)
+        print(f"  Refinement reviewed with no semantic changes: {detail}.")
+        print(f"  Archived no-op refinement batch: {history}")
+        return {
+            "stage": "refinement_noop",
+            "history_dir": str(history),
+            "semantic_equal": comparisons,
+            "car_changed": False,
+        }
 
     # A commit may only start from a complete live generation. In particular,
     # never let a question-only refinement commit on top of scenario/question
@@ -13714,13 +13796,13 @@ def main() -> None:
         default=None,
         metavar="DIR",
         help=(
-            "Transactionally apply the current filled top-level refine_*.json batch. "
-            "If none are filled, exit successfully without touching the bundle (safe for "
-            "bulk invocation). Abort with 'refinement failure' if every filled "
-            "refinement is semantically identical to its original. Otherwise archive "
-            "the old generation under refinement_history/, promote all filled "
-            "refinements, retire all consumed top-level refine_* artifacts, and "
-            "immediately run a fresh refine round."
+            "Transactionally apply the current filled top-level CAR/scenario/question "
+            "refinement batch. Auxiliary action-identity reviews are archived rather "
+            "than treated as unsupported. Empty and all-semantic-no-op batches are "
+            "successful outcomes; submitted no-ops are archived without changing the "
+            "live theory. Every path then runs a fresh verifier/refinement round so "
+            "bulk logs remain complete. Changed batches are promoted atomically and "
+            "the prior generation is archived under refinement_history/."
         ),
     )
     parser.add_argument(
@@ -14091,14 +14173,11 @@ def main() -> None:
 
     if apply_refine_all_arg is not None:
         apply_result = apply_refine_all_bundle(Path(apply_refine_all_arg))
-        if apply_result.get("stage") == "no_refinement":
-            # A bulk apply over an untouched bundle is a successful no-op.
-            # Do not reinterpret it as --refine-bundle: doing so would create
-            # new refinement artifacts for an item that had no submitted batch.
-            raise SystemExit(0)
-        # Commit succeeded. Continue in this same process as a fresh
-        # --refine-bundle run. Old top-level refine_* artifacts have already
-        # been archived, so anything emitted below is necessarily new.
+        # Whether the submitted batch changed the theory, was reviewed as a
+        # semantic no-op, or there was simply nothing to apply, finish this bulk
+        # invocation with a normal verifier/refinement pass. This keeps per-item
+        # logs complete and prevents summarizers from interpreting expected
+        # application-stage skips as crashed/incomplete benchmark runs.
         consume_bundle = Path(apply_refine_all_arg)
         _REFINE_BUNDLE_MODE = True
 

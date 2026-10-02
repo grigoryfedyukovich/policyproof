@@ -197,7 +197,13 @@ remove that file and it does not commit any live base JSON.
 The runner composes the refined CAR in a disposable copy of the bundle and
 builds Phase-2 prompts against the resulting provisional policy. Those prompts
 are exposed as isolated `refine_scenario.prompt.txt` /
-`refine_question.prompt.txt` packs with matching placeholder JSON files. The
+`refine_question.prompt.txt` packs with matching placeholder JSON files. Their
+persistent zips are written next to the bundle, e.g.
+`work/dev-7_refine_scenario.zip` and `work/dev-7_refine_question.zip`. Temporary
+`bundle_scenario.zip` / `bundle_question.zip` paths printed by the disposable
+preview are not operator artifacts and disappear when preview construction
+finishes. `--apply-refine-car` validates that both persistent phase files and
+zips exist and prints their exact paths before returning success. The
 provisional base prompts and manifest are retained only under the nested
 `.refinement_preview/` directory. Nested preview/history files are never
 searched as live refinement inputs.
@@ -216,8 +222,11 @@ pre-refinement generation until the final commit.
 
 ### 4.2 Semantic no-op test
 
-`--apply-refine-all` examines filled **top-level** `refine_*.json` files only.
-Each is compared to its corresponding live original:
+`--apply-refine-all` examines filled **top-level** CAR/scenario/question
+refinement files. A leftover top-level `refine_action_identity` generation is
+auxiliary verifier state; it is archived before promotable-phase validation and
+does not block the commit. Each promotable refinement is compared to its
+corresponding live original:
 
 - `refine_car.json` -> `formalize_car.json`
 - `refine_scenario.json` -> `scenario.json`
@@ -229,9 +238,13 @@ the semantic comparison. For CAR, atom order is treated as non-semantic and the
 atom list is compared as a canonical multiset.
 
 If **every** filled refinement is semantically identical to its original, the
-command changes nothing and aborts with `refinement failure`. If at least one is
-different, the whole filled batch is promoted; semantically unchanged siblings
-are promoted too so the generation stays internally consistent.
+review is recorded as a successful semantic no-op: the submitted refinement
+artifacts are archived, the live theory is left unchanged, and the command
+continues to a fresh verifier/refinement round. If no promotable refinement is
+filled at all, the command likewise leaves the live theory unchanged and runs
+the fresh verifier round. If at least one refinement is different, the whole
+filled batch is promoted; semantically unchanged siblings are promoted too so
+the generation stays internally consistent.
 
 If `refine_car.json` is semantically different, both rebuilt
 `refine_scenario.json` and `refine_question.json` are required and the stored
@@ -269,6 +282,29 @@ When `--refine-bundle` emits only `refine_scenario` and/or `refine_question`
 against an unchanged policy, no CAR preview is needed. Fill the emitted JSON and
 run `--apply-refine-all` directly. The same all-no-op check, nested history, and
 fresh-round cleanup rules apply.
+
+### 4.5 Recovering from a partially applied historical round
+
+If an older runner committed only some items before later items failed, restore
+the affected bundles from the `originals/` directory of the refinement-history
+round that performed the partial commit before rerunning the experiment. The
+repository includes `bench/restore_refinement_round.py`; it previews its actions
+by default and requires `--apply` to overwrite the live generation. It first
+backs up the current live/refinement state under
+`refinement_history/recovery-backups/`.
+
+For the seven bundles affected by the 2026-10-02 interrupted batch:
+
+```bash
+for i in 71 120 129 153 162 187 249; do
+  python bench/restore_refinement_round.py --bundle "work-gpt8/dev-$i"
+done
+# inspect the plan, then repeat with --apply
+```
+
+Restore only the round corresponding to the interrupted application (the
+default is the latest numbered `round-NNNN`). After restoration, rerun the
+repaired `--apply-refine-car` / Phase-2 fill / `--apply-refine-all` sequence.
 
 ## 5. Files and manifest
 

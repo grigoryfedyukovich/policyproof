@@ -828,6 +828,12 @@ def test_apply_refine_car_is_non_destructive_and_emits_phase2_rebuilds(arc, tmp_
     assert (bd / "refine_question.prompt.txt").exists()
     assert arc._read_json_maybe_fenced(bd / "refine_scenario.json").get("_fill_me") is True
     assert arc._read_json_maybe_fenced(bd / "refine_question.json").get("_fill_me") is True
+    # Persistent isolated packs are siblings of the bundle, not the temporary
+    # bundle_scenario.zip / bundle_question.zip printed while composing preview.
+    assert Path(result["packs"]["scenario"]["zip"]).exists()
+    assert Path(result["packs"]["question"]["zip"]).exists()
+    assert Path(result["packs"]["scenario"]["zip"]).name == f"{bd.name}_refine_scenario.zip"
+    assert Path(result["packs"]["question"]["zip"]).name == f"{bd.name}_refine_question.zip"
     assert (bd / arc._REFINEMENT_PREVIEW_DIR / "manifest.json").exists()
 
 
@@ -846,7 +852,7 @@ def test_apply_refine_all_no_fills_is_batch_safe_noop(arc, tmp_path) -> None:
     assert not (bd / arc._REFINEMENT_HISTORY_DIR).exists()
 
 
-def test_apply_refine_all_rejects_all_semantic_noops(arc, tmp_path) -> None:
+def test_apply_refine_all_archives_all_semantic_noops_as_success(arc, tmp_path) -> None:
     ctx = _seed_advanced_bundle_dir(arc, tmp_path)
     bd = ctx["bundle_dir"]
     original_car = arc._read_json_maybe_fenced(bd / "formalize_car.json")
@@ -860,12 +866,55 @@ def test_apply_refine_all_rejects_all_semantic_noops(arc, tmp_path) -> None:
     (bd / "refine_question.json").write_text(json.dumps(original_question), encoding="utf-8")
 
     base_before = _base_bundle_bytes(bd)
-    refine_before = {p.name: p.read_bytes() for p in bd.glob("refine_*.json")}
-    with pytest.raises(arc.BenchConfigError, match="refinement failure"):
-        arc.apply_refine_all_bundle(bd)
+    result = arc.apply_refine_all_bundle(bd)
+    assert result["stage"] == "refinement_noop"
+    assert result["car_changed"] is False
     assert _base_bundle_bytes(bd) == base_before
-    assert {p.name: p.read_bytes() for p in bd.glob("refine_*.json")} == refine_before
-    assert not (bd / arc._REFINEMENT_HISTORY_DIR).exists()
+    assert not list(bd.glob("refine_*"))
+    history = Path(result["history_dir"])
+    assert (history / "submitted_refinements" / "refine_car.json").exists()
+    assert (history / "submitted_refinements" / "refine_scenario.json").exists()
+    assert (history / "submitted_refinements" / "refine_question.json").exists()
+    commit = arc._read_json_maybe_fenced(history / "commit.json")
+    assert commit["noop"] is True
+    assert commit["promoted_phases"] == []
+
+
+
+
+def test_apply_refine_all_retires_action_identity_instead_of_rejecting_it(arc, tmp_path) -> None:
+    ctx = _seed_advanced_bundle_dir(arc, tmp_path)
+    bd = ctx["bundle_dir"]
+    # A consumed action-identity review may still be filled at top level when
+    # the CAR/scenario/question application stage starts. It is auxiliary state,
+    # not a promotable base phase.
+    (bd / f"{arc.ACTION_IDENTITY_PHASE}.json").write_text(
+        json.dumps({"schema_version": "0.2", "decisions": []}), encoding="utf-8"
+    )
+    (bd / f"{arc.ACTION_IDENTITY_PHASE}.prompt.txt").write_text("review", encoding="utf-8")
+    (bd / "action_identity_preview.json").write_text("{}", encoding="utf-8")
+    arc._isolated_zip_path(bd, arc.ACTION_IDENTITY_PHASE).write_bytes(b"zip")
+
+    result = arc.apply_refine_all_bundle(bd)
+    assert result == {"stage": "no_refinement", "reason": "no_filled_refinement"}
+    assert not (bd / f"{arc.ACTION_IDENTITY_PHASE}.json").exists()
+    archived = list(
+        (bd / arc._REFINEMENT_HISTORY_DIR / "consumed-before-apply-refine-all").glob("generation-*")
+    )
+    assert len(archived) == 1
+    assert (archived[0] / f"{arc.ACTION_IDENTITY_PHASE}.json").exists()
+
+
+def test_apply_refine_all_main_no_longer_exits_early_on_empty_or_noop_batch(arc) -> None:
+    import inspect
+
+    source = inspect.getsource(arc.main)
+    marker = 'if apply_refine_all_arg is not None:'
+    start = source.index(marker)
+    tail = source[start:start + 1200]
+    assert 'raise SystemExit(0)' not in tail
+    assert '_REFINE_BUNDLE_MODE = True' in tail
+    assert 'consume_bundle = Path(apply_refine_all_arg)' in tail
 
 
 def test_apply_refine_all_refuses_commit_on_preexisting_incomplete_live_bundle(arc, tmp_path) -> None:
