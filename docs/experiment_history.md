@@ -1250,3 +1250,41 @@ should fill the new target-fidelity packs and rerun the same `--refine-bundle` p
 The success criterion is zero newly exposed binary FP/FN controls, specifically
 keeping `dev-132` and `dev-28` deferred while retaining safe opportunities such as
 `dev-6`, `dev-204`, `dev-244`, and `dev-245`.
+
+# 22. Independent Step-23 audit and Step-24 consolidation
+
+An independent audit of the Step-23 code/docs changed the next action. It correctly
+identified that the original deterministic provenance check mostly compared CAR
+metadata with compiler metadata derived from the same CAR, that Step-22 core semantic
+faithfulness had dropped out of the release rule, and that the named Step-23 controls
+had become development examples rather than unbiased evaluation cases. We therefore
+did **not** add a persistent policy-release command.
+
+The measured Step-23 dry run had 24 materiality-release candidates: provenance was
+trusted for 9, target fidelity was faithful for 12, and 6 passed the combined preview.
+On binary items only `dev-6` and `dev-204` passed; `dev-28` and `dev-132` remained
+blocked. Those outcomes are retained as development diagnostics, not held-out evidence.
+
+Step 24 consolidates the branch. The CAR safeguard now rejects action labels that
+swallow restrictions such as `apart from` or a punctuation-delimited `only/...`
+clause. The monolithic compiler records exact source lineage on every emitted rule
+(`source_atom_index`, exact `source_quote`, exact span offsets, and
+`source_transform`). Proof-lineage validation checks those fields against the current
+policy text. The existing `core_check` source-semantic review is load-bearing again
+and is automatically requested for materiality-release candidates. The separate
+Step-23 target-fidelity runtime is retired; a narrow deterministic target-structure
+check rejects source action identities that still contain embedded scope.
+
+The consolidated release condition remains dry-run only:
+
+```text
+materiality released
+AND exact compiler/source lineage
+AND clean source-backed target structure
+AND every load-bearing core rule reviewed faithful against source
+```
+
+Before any apply path, freeze this condition and evaluate it on a pre-registered
+held-out item set. All repeatedly inspected controls are excluded from the fresh
+estimate. Report release precision/recall and confidence intervals, plus a
+fully-deterministic baseline. See `docs/step24_consolidation_and_heldout_protocol.md`.

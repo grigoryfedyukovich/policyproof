@@ -114,3 +114,13 @@ retain if source-faithful:
 
 Only after a dry run shows no unsafe FP/FN exposure should a persistent query-local
 release mechanism be considered.
+
+## Superseded by Step 24 consolidation
+
+The Step-23 release design is retained here for experiment history, but it is no
+longer the current runtime acceptance rule. An independent audit found that its
+provenance check was mostly self-consistency rather than source faithfulness, that
+core semantic faithfulness had dropped out of the release rule, and that the named
+controls had become development examples. Current behavior is documented in
+`step24_consolidation_and_heldout_protocol.md`; no persistent Step-23 release was
+implemented.

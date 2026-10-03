@@ -485,3 +485,20 @@ After filling `refine_target_fidelity.json`, rerun `--refine-bundle`. The runner
 a release only when materiality is released, all load-bearing rules have trusted
 compiler lineage, and the question-target review is `faithful`. This remains dry-run
 only; there is no Step-23 apply command.
+
+## Step 24 consolidation
+
+Current refinement rounds no longer emit new `refine_proof_trust` or
+`refine_target_fidelity` packs. Those artifacts remain readable as historical
+experiment state and are retired by the normal stale-generation lifecycle.
+
+For a conclusive answer whose Step-21 materiality review would release the policy
+overlap gate, the current dry-run trust path uses:
+
+1. compiler-native exact source lineage;
+2. deterministic target-structure cleanliness; and
+3. the existing `core_check` source-semantic review.
+
+Such cases force a `core_check` audit even when the core has no prior structural risk
+reason. A missing/unfilled core review keeps the consolidated preview fail-closed.
+No Step-24 apply flag exists.

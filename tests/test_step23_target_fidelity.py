@@ -34,14 +34,18 @@ def arc():
 def _rule(action_label: str = "claim support") -> Rule:
     ant = Expr.ref("has_eligible")
     out = Expr.ref("may_claim_support")
+    quote = "Eligible people may claim support."
     return Rule(
         rule_id="r-001",
         name=f"eligible / {action_label}",
         source_relation="enables",
         source_condition=ant,
         source_outcome=out,
+        source_atom_index=0,
+        source_quote=quote,
+        source_transform="car:enables",
         assertion=Expr(op="implies", antecedent=ant, consequent=out),
-        provenance=(SourceRef(span_id="span-source", start=0, end=100),),
+        provenance=(SourceRef(span_id="span-source", start=0, end=len(quote) - 1),),
     )
 
 
@@ -73,6 +77,7 @@ def test_core_provenance_is_deterministic_and_trusted_when_atom_matches(arc) -> 
         }],
         rules_by_id={"r-001": rule},
         name_map={"has_eligible": "eligible", "may_claim_support": "may claim support"},
+        policy_text="Eligible people may claim support.",
     )
     assert provenance["trusted"] is True
     assert provenance["mapped"] == 1
@@ -92,6 +97,7 @@ def test_core_provenance_fails_closed_on_mapping_mismatch(arc) -> None:
         core_rules=[{"rule_id": "r-001", "atom_index": 0, "atom": atom, "compiled_rule": "x"}],
         rules_by_id={"r-001": rule},
         name_map=None,
+        policy_text="Eligible people may claim support.",
     )
     assert provenance["trusted"] is False
     assert "CAR atom name does not match compiled rule name" in provenance["core_rules"][0]["failures"]
@@ -168,6 +174,34 @@ def test_step23_release_requires_materiality_provenance_and_faithful_target(arc)
     )["release_allowed"] is False
 
 
+def test_step24_release_requires_core_semantic_and_structural_target(arc) -> None:
+    base = dict(materiality_gate_released=True, provenance={"trusted": True})
+    assert arc.build_step23_release_preview(
+        **base, target_structural_trusted=True, core_semantic_trusted=True,
+    )["release_allowed"] is True
+    assert arc.build_step23_release_preview(
+        **base, target_structural_trusted=False, core_semantic_trusted=True,
+    )["release_allowed"] is False
+    assert arc.build_step23_release_preview(
+        **base, target_structural_trusted=True, core_semantic_trusted=False,
+    )["release_allowed"] is False
+
+
+def test_deterministic_target_structure_blocks_scope_contaminated_action(arc) -> None:
+    module = SimpleNamespace(rules=(), declarations=())
+    result = arc.deterministic_target_structure_audit(
+        module=module,
+        conclusion_expr=Expr.ref("may_transfer"),
+        source_candidates=["must_not_transfer"],
+        name_map={
+            "may_transfer": "may hand over management - only the court can appoint a deputy",
+            "must_not_transfer": "must not hand over management - only the court can appoint a deputy",
+        },
+    )
+    assert result["trusted"] is False
+    assert any("embedded scope" in reason for reason in result["reasons"])
+
+
 def test_target_fidelity_pack_is_isolated_and_gold_blind(arc, tmp_path) -> None:
     bd = tmp_path / "dev-x"
     bd.mkdir()
@@ -209,3 +243,26 @@ def test_retire_unwritten_target_fidelity_archives_generation(arc, tmp_path) -> 
     hist = bd / arc._REFINEMENT_HISTORY_DIR / "stale-target-fidelity"
     generations = list(hist.glob("generation-*"))
     assert len(generations) == 1
+
+
+def test_core_semantic_bundle_requires_all_faithful_exact_evidence(arc, tmp_path) -> None:
+    bd = tmp_path / "dev-core"
+    bd.mkdir()
+    current = {"atoms": [{"condition": {"label": "eligible"}, "action": {"label": "claim", "modality": "may"}, "relation": "enables"}]}
+    (bd / "formalize_car.json").write_text(__import__("json").dumps(current), encoding="utf-8")
+    faithful = {
+        "reviews": [{"rule_id": "r-001", "verdict": "faithful", "evidence": "may claim", "issue": ""}],
+        "atoms": current["atoms"],
+    }
+    (bd / "core_check.json").write_text(__import__("json").dumps(faithful), encoding="utf-8")
+    got = arc.core_semantic_faithfulness_from_bundle(
+        bd, required_rule_ids=["r-001"], policy_text="Eligible people may claim support.",
+    )
+    assert got["trusted"] is True
+
+    faithful["reviews"][0]["verdict"] = "uncertain"
+    (bd / "core_check.json").write_text(__import__("json").dumps(faithful), encoding="utf-8")
+    got = arc.core_semantic_faithfulness_from_bundle(
+        bd, required_rule_ids=["r-001"], policy_text="Eligible people may claim support.",
+    )
+    assert got["trusted"] is False

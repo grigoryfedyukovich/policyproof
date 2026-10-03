@@ -375,3 +375,37 @@ def test_car_safeguard_preserves_exception_fact_for_phase2_vocabulary() -> None:
         "has_the_vaccination_was_against_coronavirus_covid_19" in json.dumps(rule)
         for rule in envelope["rules"]
     )
+
+
+def test_car_safeguard_downgrades_embedded_only_clause_in_action_label() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {
+                "label": "hand over management of the account - only the Court can appoint a new deputy",
+                "modality": "may",
+            },
+            "relation": "enables",
+        }]
+    })
+    source = "You can hand over management of the account, but only the Court can appoint a new deputy."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None
+    assert "condition/restriction" in checked.atoms[0].unsupported.reason
+
+
+def test_car_safeguard_downgrades_apart_from_qualifier_in_action_label() -> None:
+    atoms = AtomListEnvelope.model_validate({
+        "atoms": [{
+            "kind": "mixed",
+            "condition": {"expression": {"op": "bool", "bool_value": True}},
+            "action": {"label": "claim AIA on these items apart from cars", "modality": "may"},
+            "relation": "enables",
+        }]
+    })
+    source = "You can claim AIA on these items apart from cars."
+    checked, diagnostics = apply_initial_car_safeguards(atoms, source)
+    assert diagnostics
+    assert checked.atoms[0].unsupported is not None

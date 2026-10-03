@@ -42,7 +42,7 @@ def _rule_payload(rule: Rule) -> dict[str, Any]:
     return canonical.model_dump(
         mode="json",
         exclude_none=True,
-        exclude={"name", "provenance", "review_status", "author", "rule_id", "source_relation", "source_condition", "source_outcome"},
+        exclude={"name", "provenance", "review_status", "author", "rule_id", "source_relation", "source_condition", "source_outcome", "source_atom_index", "source_quote", "source_transform"},
     )
 
 

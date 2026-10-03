@@ -369,6 +369,12 @@ class Rule(FrozenModel):
     source_relation: Literal["enables", "necessary"] | None = None
     source_condition: Expr | None = None
     source_outcome: Expr | None = None
+    # Compiler-native lineage. These fields are diagnostic/provenance metadata,
+    # not logical semantics: they identify the exact CAR record and source text
+    # from which this emitted rule was deterministically produced.
+    source_atom_index: int | None = Field(default=None, ge=0)
+    source_quote: str | None = None
+    source_transform: str | None = None
     rule_id: str
     name: str
     guard: Expr = Field(default_factory=lambda: Expr.boolean(True))

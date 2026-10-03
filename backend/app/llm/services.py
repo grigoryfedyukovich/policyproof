@@ -1017,7 +1017,9 @@ def retain_quantitative_coverage_gaps(
 
 
 _CAR_SCOPE_MARKER_RE = re.compile(
-    r"\b(?:if|when|unless|provided\s+that|only\s+if|except(?:\s+if|\s+when)?|subject\s+to)\b",
+    r"\b(?:if|when|unless|provided\s+that|only\s+if|except(?:\s+if|\s+when)?|"
+    r"subject\s+to|apart\s+from|other\s+than)\b"
+    r"|(?:\s[-–—:;]\s+)(?:only|unless|except|because|if|when|provided\s+that|subject\s+to)\b",
     re.IGNORECASE,
 )
 _CAR_RESTRICTION_MARKER_RE = re.compile(
@@ -1575,7 +1577,7 @@ class PolicyUnitFormalizationService:
 
             composed = relation_rules.compose_envelope_from_atoms(
                 atoms, proposal_id=proposal_id, document_id=document.document_id,
-                span_id=span_id, proposer_id=proposer_id,
+                span_id=span_id, proposer_id=proposer_id, source_text=span.text,
             )
             all_declaration_lists.append(composed["declarations"])
             for rule in composed["rules"]:

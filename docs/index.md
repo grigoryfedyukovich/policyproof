@@ -33,3 +33,5 @@ The middle-path transition audit that informed the 0.12 deletion sequence is an 
 working document, not a repository documentation artifact.
 
 - `proof_provenance_target_fidelity_step23.md` — Step-23 deterministic proof lineage and target-only fidelity dry-run design.
+
+- [Step 24 consolidation and held-out protocol](step24_consolidation_and_heldout_protocol.md) — source-native proof lineage, upstream action-scope fixes, restored core semantic checking, and the pre-registered evaluation plan before any release command.

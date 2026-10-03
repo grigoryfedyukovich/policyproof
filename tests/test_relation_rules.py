@@ -2219,3 +2219,22 @@ def test_car_condition_does_not_guess_inability_as_boolean_negation() -> None:
     assert env["rules"][0]["assertion"]["antecedent"] == {
         "op": "ref", "symbol_id": default_condition_id(label)
     }
+
+
+def test_monolithic_compiler_records_exact_source_lineage() -> None:
+    source = "Intro sentence. If you are eligible, you may claim support. Final note."
+    atoms = [{
+        "condition": {"label": "you are eligible", "polarity": "positive"},
+        "action": {"label": "claim support", "modality": "may"},
+        "relation": "enables",
+    }]
+    env = compose_envelope_from_atoms(
+        atoms, proposal_id="p-lineage", document_id="d-lineage", span_id="s-lineage",
+        source_text=source,
+    )
+    rule = env["rules"][0]
+    assert rule["source_atom_index"] == 0
+    assert rule["source_transform"] == "car:enables"
+    assert rule["source_quote"] == "If you are eligible, you may claim support."
+    ref0 = rule["provenance"][0]
+    assert source[ref0["start"]:ref0["end"] + 1] == rule["source_quote"]

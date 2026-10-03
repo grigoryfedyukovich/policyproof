@@ -171,3 +171,17 @@ Score: ABSTAIN
     assert row.step23_release_allowed is True
     assert row.step23_preview_verdict == "yes"
     assert row.refine_target_fidelity_emitted is True
+
+
+def test_step24_consolidated_trust_is_parsed() -> None:
+    mod = _load_summary()
+    text = """
+Proof provenance            : core_rules=1; mapped=1; trusted_rules=1; failures=0; trusted=true
+Materiality + consolidated trust dry-run: lineage=true; target_structure=true; core_semantic=true; release_allowed=true; preview_verdict=yes
+"""
+    row = mod.parse_log("dev-x-staged.txt", text, len(text.encode()))
+    assert row.consolidated_lineage_trusted is True
+    assert row.consolidated_target_structure_trusted is True
+    assert row.consolidated_core_semantic_trusted is True
+    assert row.consolidated_release_allowed is True
+    assert row.consolidated_preview_verdict == "yes"

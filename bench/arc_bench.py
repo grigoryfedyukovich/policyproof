@@ -2300,12 +2300,18 @@ def _compose_module_from_atoms(
     from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
 
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
+    source_text = None
+    try:
+        source_text = norm_doc.span_map()[span_id].text
+    except Exception:
+        source_text = None
     composed = compose_envelope_from_atoms(
         atoms,
         proposal_id=proposal_id,
         document_id=document_id,
         span_id=span_id,
         proposer_id="arc_bench",
+        source_text=source_text,
     )
     envelope = PolicyUnitEnvelope.model_validate(composed)
     _envelope_out, diagnostics, module = diagnose_policy_unit(
@@ -5313,14 +5319,15 @@ def build_core_provenance_lineage(
     core_rules: list[dict[str, Any]],
     rules_by_id: dict[str, Any],
     name_map: dict[str, str] | None,
+    policy_text: str = "",
 ) -> dict[str, Any]:
     """Deterministically audit verifier-core lineage back to the CAR atoms.
 
-    Step 23 deliberately removes semantic LLM judgment from proof provenance.
-    The compiler itself already records source_condition/source_outcome and rule
-    provenance; the raw CAR atom position is deterministic as well.  A core is
-    provenance-trusted only when every load-bearing policy rule can be mapped to
-    the exact raw atom and the compiler metadata agrees with that atom.
+    This is a compiler-lineage check, not a semantic faithfulness judgment.
+    A rule is lineage-trusted only when the compiler records the exact CAR atom,
+    exact source quote/span, and deterministic transformation, and those records
+    agree with the current bundle/source. Semantic faithfulness is checked
+    separately by core_check.
     """
     from app.dsl.renderer import render_expr  # noqa: PLC0415
 
@@ -5368,6 +5375,25 @@ def build_core_provenance_lineage(
         if rule is not None and not provenance:
             failures.append("compiled rule has no source provenance")
 
+        compiler_atom_index = getattr(rule, "source_atom_index", None) if rule is not None else None
+        if compiler_atom_index is None or atom_index is None or compiler_atom_index != atom_index:
+            failures.append("compiler source_atom_index does not match current CAR atom")
+        source_quote = str(getattr(rule, "source_quote", "") or "") if rule is not None else ""
+        source_transform = str(getattr(rule, "source_transform", "") or "") if rule is not None else ""
+        if not source_quote:
+            failures.append("compiled rule has no exact source quote")
+        elif policy_text and source_quote not in policy_text:
+            failures.append("compiled source quote is not an exact substring of current policy text")
+        if not source_transform:
+            failures.append("compiled rule has no source transformation lineage")
+        if provenance and source_quote and policy_text:
+            ref0 = provenance[0] if isinstance(provenance[0], dict) else {}
+            start, end = ref0.get("start"), ref0.get("end")
+            if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end < start:
+                failures.append("compiled source span is invalid")
+            elif end >= len(policy_text) or policy_text[start:end + 1] != source_quote:
+                failures.append("compiled source span does not reproduce source quote")
+
         rows.append({
             "rule_id": rid,
             "atom_index": atom_index,
@@ -5392,6 +5418,9 @@ def build_core_provenance_lineage(
             "source_outcome_modalities": outcome_modalities,
             "modality_match": modality_match,
             "source_provenance": provenance,
+            "compiler_source_atom_index": compiler_atom_index,
+            "source_quote": source_quote,
+            "source_transform": source_transform,
             "failures": failures,
             "trusted": not failures,
         })
@@ -5588,20 +5617,100 @@ def build_step23_release_preview(
     *,
     materiality_gate_released: bool,
     provenance: dict[str, Any],
-    target_review: dict[str, Any] | None,
+    target_review: dict[str, Any] | None = None,
+    target_structural_trusted: bool | None = None,
+    core_semantic_trusted: bool | None = None,
 ) -> dict[str, Any]:
+    """Consolidated Step-24 release preview.
+
+    ``target_review`` remains accepted for archived Step-23 tests/artifacts, but
+    current runtime uses the deterministic structural target gate.  Source
+    semantic core faithfulness is load-bearing again.
+    """
     target_verdict = str((target_review or {}).get("verdict") or "uncertain")
     provenance_trusted = bool(provenance.get("trusted"))
+    if target_structural_trusted is None:
+        target_trusted = target_verdict == "faithful"
+    else:
+        target_trusted = bool(target_structural_trusted)
+        target_verdict = "faithful" if target_trusted else "mismatch"
+    core_trusted = (True if core_semantic_trusted is None else bool(core_semantic_trusted))
     release_allowed = bool(
         materiality_gate_released
         and provenance_trusted
-        and target_verdict == "faithful"
+        and target_trusted
+        and core_trusted
     )
     return {
         "provenance_trusted": provenance_trusted,
         "target_verdict": target_verdict,
+        "target_structural_trusted": target_trusted,
+        "core_semantic_trusted": core_trusted,
         "release_allowed": release_allowed,
     }
+
+
+def deterministic_target_structure_audit(
+    *, module: Any, conclusion_expr: Any, source_candidates: Any, name_map: dict[str, str] | None,
+) -> dict[str, Any]:
+    """Fail closed on malformed action identities before query-local release.
+
+    This does not compare benchmark labels and does not attempt general NL
+    equivalence. It rejects action identities that still contain condition,
+    exception, explanation, or restriction syntax that belongs outside the
+    action atom. Such symbols should be repaired upstream rather than trusted
+    via a modal sibling.
+    """
+    support = _proof_trust_target_support(
+        conclusion_expr, source_candidates=source_candidates, name_map=name_map,
+    )
+    bad: list[str] = []
+    restrictive = re.compile(
+        r"\b(?:apart\s+from|other\s+than|only|unless|except|because|if|when|"
+        r"before|after|provided\s+that|subject\s+to)\b|\s[-–—:;]\s", re.I
+    )
+    for item in support:
+        display = _strip_modal_display(str(item.get("display") or item.get("symbol_id") or ""))
+        if restrictive.search(display):
+            bad.append(f"{item.get('symbol_id')}: action identity contains embedded scope/restriction text")
+        if item.get("source_status") not in {"direct_source_sink", "modal_sibling"}:
+            bad.append(f"{item.get('symbol_id')}: target is not tied to a source-backed action family")
+    return {"trusted": bool(support) and not bad, "reasons": bad, "symbols": support}
+
+
+def core_semantic_faithfulness_from_bundle(
+    bundle_dir: Path, *, required_rule_ids: list[str] | tuple[str, ...], policy_text: str,
+) -> dict[str, Any]:
+    """Read the existing core_check artifact as a source-semantic trust gate.
+
+    A core is trusted only when every current load-bearing rule has a faithful
+    review with exact source evidence and the reviewer returned the current CAR
+    atoms unchanged. Missing/uncertain/revise reviews fail closed.
+    """
+    path = Path(bundle_dir) / f"{CORE_CHECK_PHASE}.json"
+    if not _phase_filled(path):
+        return {"trusted": False, "reason": "core_check review missing", "reviewed": 0}
+    raw = _read_json_maybe_fenced(path)
+    reviews = raw.get("reviews") if isinstance(raw, dict) else None
+    atoms = raw.get("atoms") if isinstance(raw, dict) else None
+    current = _read_json_maybe_fenced(Path(bundle_dir) / "formalize_car.json")
+    current_atoms = current.get("atoms") if isinstance(current, dict) else None
+    if not isinstance(reviews, list) or not isinstance(atoms, list) or atoms != current_atoms:
+        return {"trusted": False, "reason": "core_check changed/malformed CAR atoms", "reviewed": 0}
+    by_rule = {str(r.get("rule_id") or ""): r for r in reviews if isinstance(r, dict)}
+    failures: list[str] = []
+    for rid in dict.fromkeys(str(x) for x in required_rule_ids if x and not str(x).startswith(_DEONTIC_AXIOM_PREFIX)):
+        review = by_rule.get(rid)
+        if review is None:
+            failures.append(f"{rid}: no semantic review")
+            continue
+        verdict = str(review.get("verdict") or "")
+        evidence = str(review.get("evidence") or "").strip()
+        if verdict != "faithful":
+            failures.append(f"{rid}: semantic verdict {verdict or 'missing'}")
+        if not evidence or evidence not in policy_text:
+            failures.append(f"{rid}: evidence is not an exact policy substring")
+    return {"trusted": not failures, "reason": "; ".join(failures), "reviewed": len(by_rule)}
 
 
 _UNMATCHED_QUESTION_WEAK_EVIDENCE_TOKENS = frozenset({
@@ -8223,6 +8332,10 @@ TARGET_FIDELITY_PHASE = "refine_target_fidelity"
 # old helpers/schema for history compatibility and archived reviews, but do not
 # emit or consume new Step-22 packs in current refinement rounds.
 _LEGACY_STEP22_PROOF_TRUST_RUNTIME = False
+# Step 24 also retires the separate Step-23 target-fidelity prompt. Keep the
+# archived schema/helpers readable for history compatibility, but current
+# rounds use deterministic target-structure checks plus core_check instead.
+_LEGACY_STEP23_TARGET_FIDELITY_RUNTIME = False
 
 
 def build_core_check_prompt() -> str:
@@ -11152,7 +11265,7 @@ def _raw_formalize_car_monolithic(
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
     composed = compose_envelope_from_atoms(
         atoms, proposal_id=proposal_id, document_id=document_id,
-        span_id=span_id, proposer_id="arc_bench",
+        span_id=span_id, proposer_id="arc_bench", source_text=evidence_text,
     )
     return PolicyUnitEnvelope.model_validate(composed)
 
@@ -17116,15 +17229,19 @@ def main() -> None:
         elif trust_preview_json.exists() and not _phase_filled(trust_json):
             trust_preview_json.unlink()
 
-    # Step 23: split Step-22 trust into deterministic compiler provenance and
-    # a target-only semantic review.  The proof core no longer goes through an
-    # LLM: verifier rule -> raw CAR atom -> compiler metadata is checked from
-    # the actual current bundle.  Only question/target semantic fidelity is
-    # reviewed by the model.
+    # Step 24 consolidation: unsupported-source materiality is independent of
+    # whether the hidden proof is trustworthy.  Trust now has three explicit
+    # owners: compiler-native source lineage, deterministic target structure,
+    # and the existing source-semantic core_check review.  Step-22 proof-trust
+    # and Step-23 target-fidelity prompts are historical only and are no longer
+    # emitted by current rounds.
     proof_provenance: dict[str, Any] | None = None
-    target_fidelity_review_input: dict[str, Any] | None = None
-    target_fidelity_review: dict[str, Any] | None = None
-    target_fidelity_preview: dict[str, Any] | None = None
+    target_structure: dict[str, Any] | None = None
+    core_semantic_status: dict[str, Any] | None = None
+    step24_core_ids: tuple[str, ...] = ()
+    target_fidelity_review_input = None
+    target_fidelity_review = None
+    target_fidelity_preview = None
     target_fidelity_review_current = False
     if (
         _REFINE_BUNDLE_MODE
@@ -17132,61 +17249,43 @@ def main() -> None:
         and policy_materiality_preview is not None
         and policy_materiality_preview.get("gate_released")
     ):
-        step23_core_ids = tuple(
+        step24_core_ids = tuple(
             getattr(getattr(result, "evidence", None), "sufficient_rule_ids", ()) or ()
         )
-        step23_core_entries = _proof_trust_core_entries_from_bundle(
-            Path(consume_bundle), module=module, core_rule_ids=step23_core_ids, name_map=name_map,
+        step24_core_entries = _proof_trust_core_entries_from_bundle(
+            Path(consume_bundle), module=module, core_rule_ids=step24_core_ids, name_map=name_map,
         )
-        step23_rules_by_id = {
-            rule.rule_id: rule for rule in getattr(module, "rules", ()) or ()
-        }
+        step24_rules_by_id = {rule.rule_id: rule for rule in getattr(module, "rules", ()) or ()}
         proof_provenance = build_core_provenance_lineage(
-            core_rules=step23_core_entries,
-            rules_by_id=step23_rules_by_id,
+            core_rules=step24_core_entries,
+            rules_by_id=step24_rules_by_id,
             name_map=name_map,
+            policy_text=evidence_text,
+        )
+        target_structure = deterministic_target_structure_audit(
+            module=module, conclusion_expr=conclusion_expr,
+            source_candidates=outcome_candidates, name_map=name_map,
+        )
+        core_semantic_status = core_semantic_faithfulness_from_bundle(
+            Path(consume_bundle), required_rule_ids=step24_core_ids, policy_text=evidence_text,
         )
         field(
             "Proof provenance",
-            f"core_rules={len(step23_core_entries)}; "
-            f"mapped={proof_provenance['mapped']}; "
-            f"trusted_rules={proof_provenance['trusted_rules']}; "
-            f"failures={proof_provenance['failures']}; "
+            f"core_rules={len(step24_core_entries)}; mapped={proof_provenance['mapped']}; "
+            f"trusted_rules={proof_provenance['trusted_rules']}; failures={proof_provenance['failures']}; "
             f"trusted={str(proof_provenance['trusted']).lower()}",
         )
-        target_fidelity_review_input = build_target_fidelity_input(
-            module=module,
-            conclusion_expr=conclusion_expr,
-            question_text=question_text,
-            scenario_text=scenario_text,
-            policy_text=evidence_text,
-            question_kind=str(getattr(question_envelope, "question_kind", "") or ""),
-            name_map=name_map,
-            source_candidates=outcome_candidates,
-            lexical_relevance_ok=relevance_ok,
-            lexical_irrelevant_sids=irrelevant_sids,
+        field(
+            "Target structure",
+            f"trusted={str(target_structure['trusted']).lower()}; "
+            f"reasons={len(target_structure['reasons'])}",
         )
-        target_path = Path(consume_bundle) / f"{TARGET_FIDELITY_PHASE}.json"
-        target_preview_path = Path(consume_bundle) / "target_fidelity_preview.json"
-        if _phase_filled(target_path):
-            raw_target = _read_json_maybe_fenced(target_path)
-            target_fidelity_review = _validate_target_fidelity_review(
-                raw_target, review_input=target_fidelity_review_input,
-            )
-            target_fidelity_review_current = True
-            target_fidelity_preview = build_step23_release_preview(
-                materiality_gate_released=True,
-                provenance=proof_provenance,
-                target_review=target_fidelity_review,
-            )
-            field(
-                "Target fidelity review",
-                f"verdict={target_fidelity_review['verdict']}; "
-                f"scope_cues={sum(len(s.get('scope_cues') or []) for s in target_fidelity_review_input['target']['symbols'])}; "
-                f"downgraded={len(target_fidelity_review['validation_warnings'])}",
-            )
-        elif target_preview_path.exists():
-            target_preview_path.unlink()
+        field(
+            "Core semantic faithfulness",
+            f"trusted={str(core_semantic_status['trusted']).lower()}; "
+            f"reviewed={core_semantic_status['reviewed']}; "
+            f"reason={core_semantic_status['reason'] or 'all current core rules faithful'}",
+        )
 
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
@@ -17431,6 +17530,66 @@ def main() -> None:
             "live policy-overlap gate remains unchanged."
         )
 
+    if (
+        proof_provenance is not None
+        and target_structure is not None
+        and core_semantic_status is not None
+        and policy_materiality_preview is not None
+        and consume_bundle is not None
+    ):
+        step24_preview = build_step23_release_preview(
+            materiality_gate_released=bool(policy_materiality_preview.get("gate_released")),
+            provenance=proof_provenance,
+            target_structural_trusted=bool(target_structure.get("trusted")),
+            core_semantic_trusted=bool(core_semantic_status.get("trusted")),
+        )
+        step24_force_abstain, step24_reasons = _compute_force_abstain(
+            finding_already_conclusive=finding_already_conclusive,
+            formalization_uncertain=formalization_uncertain,
+            scenario_unsupported=scenario_unsupported,
+            question_unsupported=question_unsupported,
+            sink_load_bearing=sink_load_bearing,
+            audit_ok=_audit_ok, question_matched=question_matched, is_bool_true=is_bool_true,
+            has_ambiguity=has_ambiguity, primary_polarity_abstain=primary_polarity_abstain,
+            narrow_permission_abstain=narrow_permission_abstain,
+            policy_unsupported=bool(policy_unsupported_fragments),
+            policy_unsupported_query_overlap=(
+                False if step24_preview["release_allowed"] else bool(policy_unsupported_query_matches)
+            ),
+            scenario_structural_issue=bool(scenario_structural_reasons),
+            question_structural_issue=bool(question_structural_reasons),
+            fragmentation_abstain=fragmentation_abstain,
+        )
+        step24_tier, _step24_color, step24_word = _verdict_from_primary_finding(
+            finding_value=_finding_value(result.finding), force_abstain=step24_force_abstain,
+            sink_load_bearing=sink_load_bearing,
+        )
+        field(
+            "Materiality + consolidated trust dry-run",
+            f"lineage={str(step24_preview['provenance_trusted']).lower()}; "
+            f"target_structure={str(step24_preview['target_structural_trusted']).lower()}; "
+            f"core_semantic={str(step24_preview['core_semantic_trusted']).lower()}; "
+            f"release_allowed={str(step24_preview['release_allowed']).lower()}; "
+            f"preview_verdict={step24_word}",
+        )
+        (Path(consume_bundle) / "consolidated_trust_preview.json").write_text(
+            json.dumps({
+                "schema_version": "0.1",
+                "proposal_id": proposal_id,
+                "materiality_gate_released": bool(policy_materiality_preview.get("gate_released")),
+                "proof_provenance": proof_provenance,
+                "target_structure": target_structure,
+                "core_semantic": core_semantic_status,
+                "release_allowed": bool(step24_preview["release_allowed"]),
+                "preview_verdict": step24_word,
+                "preview_tier": step24_tier,
+                "remaining_gate_reasons": step24_reasons,
+            }, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        print(
+            "  Consolidated trust result is dry-run only; no policy-overlap gate was changed."
+        )
+
     phase2_refine_diagnostics = collect_phase2_refinement_diagnostics(
         scenario_unsupported=scenario_unsupported,
         scenario_unsupported_relevant=bool(scenario_unsupported_relevant_matches),
@@ -17561,8 +17720,12 @@ def main() -> None:
                 proof_trust_pack = None
 
         target_fidelity_pack: dict[str, Any] | None = None
+        # Step 24 retires the separate target-fidelity prompt. Target structural
+        # cleanliness is checked deterministically upstream; stale Step-23 fills
+        # are retired by the normal lifecycle below.
         if (
-            target_fidelity_review_input is not None
+            _LEGACY_STEP23_TARGET_FIDELITY_RUNTIME
+            and target_fidelity_review_input is not None
             and policy_materiality_preview is not None
             and policy_materiality_preview.get("gate_released")
         ):
@@ -17725,7 +17888,11 @@ def main() -> None:
                     core_rule_ids=tuple(result.evidence.sufficient_rule_ids),
                     refine_car_written=refine_car_pack is not None,
                     source_candidates=outcome_candidates,
-                    audit_all=bool(getattr(args, "core_check_all", False)),
+                    audit_all=bool(
+                        getattr(args, "core_check_all", False)
+                        or (policy_materiality_preview is not None
+                            and policy_materiality_preview.get("gate_released"))
+                    ),
                 )
             except Exception as core_exc:  # noqa: BLE001
                 warn(f"Core check skipped ({type(core_exc).__name__}: {core_exc})")

@@ -1820,6 +1820,88 @@ def compose_envelope_from_trees(
     }
 
 
+
+
+_LINEAGE_TOKEN_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
+_LINEAGE_STOP = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have",
+    "if", "in", "is", "it", "may", "must", "not", "of", "on", "or", "that", "the",
+    "their", "to", "was", "were", "will", "with", "you", "your", "when", "unless",
+}
+
+
+def _lineage_tokens(value: Any) -> set[str]:
+    import json as _json
+    text = value if isinstance(value, str) else _json.dumps(value, ensure_ascii=False, default=str)
+    return {t.lower() for t in _LINEAGE_TOKEN_RE.findall(text or "") if len(t) > 2 and t.lower() not in _LINEAGE_STOP}
+
+
+def _source_units_with_offsets(source_text: str) -> list[tuple[str, int, int]]:
+    """Return conservative source units with exact inclusive offsets.
+
+    The returned quote is always an exact substring of ``source_text``.  Units
+    are sentence- or line-sized; this is provenance localization only, never a
+    semantic rewrite of the source.
+    """
+    text = source_text or ""
+    if not text:
+        return []
+    spans: list[tuple[str, int, int]] = []
+    for m in re.finditer(r"[^\n.!?]+(?:[.!?]+|(?=\n|$))", text):
+        raw = m.group(0)
+        left = len(raw) - len(raw.lstrip(" \t\r•*-"))
+        right = len(raw.rstrip())
+        if right <= left:
+            continue
+        start = m.start() + left
+        end_exclusive = m.start() + right
+        quote = text[start:end_exclusive]
+        if quote:
+            spans.append((quote, start, end_exclusive - 1))
+    if not spans and text.strip():
+        start = len(text) - len(text.lstrip())
+        end_exclusive = len(text.rstrip())
+        spans.append((text[start:end_exclusive], start, end_exclusive - 1))
+    return spans
+
+
+def _best_source_lineage(atom: dict[str, Any], source_text: str | None) -> tuple[str, int, int] | None:
+    """Best exact source unit for one CAR atom, for audit lineage only."""
+    if not source_text:
+        return None
+    atom_tokens = _lineage_tokens(atom)
+    action_tokens = _lineage_tokens((atom.get("action") or {}).get("label", "")) if isinstance(atom, dict) else set()
+    best: tuple[float, tuple[str, int, int]] | None = None
+    for unit in _source_units_with_offsets(source_text):
+        unit_tokens = _lineage_tokens(unit[0])
+        if not unit_tokens:
+            continue
+        overlap = len(atom_tokens & unit_tokens)
+        action_overlap = len(action_tokens & unit_tokens)
+        if not overlap and not action_overlap:
+            continue
+        overall = overlap / max(1, min(len(atom_tokens), len(unit_tokens)))
+        action = action_overlap / max(1, len(action_tokens)) if action_tokens else overall
+        score = 0.7 * action + 0.3 * overall
+        if best is None or score > best[0]:
+            best = (score, unit)
+    return best[1] if best is not None else None
+
+
+def _lineage_fields(atom: dict[str, Any], index: int, source_text: str | None, span_id: str) -> dict[str, Any]:
+    relation = str(atom.get("relation") or "")
+    fields: dict[str, Any] = {
+        "source_atom_index": index,
+        "source_transform": f"car:{relation or 'declaration'}",
+    }
+    located = _best_source_lineage(atom, source_text)
+    if located is not None:
+        quote, start, end = located
+        fields["source_quote"] = quote
+        fields["provenance"] = [{"span_id": span_id, "start": start, "end": end}]
+    return fields
+
+
 # ---------------------------------------------------------------------------
 # Monolithic composition: flat, self-contained CAR atoms, no discourse tree
 # ---------------------------------------------------------------------------
@@ -1894,6 +1976,7 @@ def compile_car_condition(condition: dict, ensure_condition: Callable[..., str])
 def compose_envelope_from_atoms(
     atoms: list[dict], *, proposal_id: str, document_id: str, span_id: str,
     proposer_id: str = "policyproof",
+    source_text: str | None = None,
     canonical_condition_id: Callable[[str], str] = default_condition_id,
     canonical_action_id: Callable[[str, str], str] = default_action_id,
     canonical_group_id: Callable[[str], str] = default_group_id,
@@ -2005,11 +2088,15 @@ def compose_envelope_from_atoms(
                      if atom.get("guard") is not None else {"op": "bool", "bool_value": True})
             exceptions = [compile_car_condition(e, ensure_condition) for e in atom.get("exceptions", [])]
             name = str(condition.get("label") or "Boolean condition") + " / " + action["label"]
+            lineage = _lineage_fields(atom, index, source_text, span_id)
             rules.append({"rule_id": f"r-{len(rules)+1:03d}", "name": name,
                           "source_relation": "necessary" if relation == "necessary" else "enables",
                           "source_condition": ant, "source_outcome": ref(aid),
                           "guard": guard, "exceptions": exceptions, "assertion": assertion,
-                          "provenance": [{"span_id": span_id, "start": 0, "end": 0}]})
+                          "provenance": lineage.get("provenance", [{"span_id": span_id, "start": 0, "end": 0}]),
+                          "source_atom_index": lineage["source_atom_index"],
+                          "source_quote": lineage.get("source_quote"),
+                          "source_transform": lineage["source_transform"]})
         except (ValueError, TypeError, KeyError) as error:
             declarations, identities = before, before_ids
             unsupported.append({"text": json.dumps(atom, ensure_ascii=False, default=str)[:2000],

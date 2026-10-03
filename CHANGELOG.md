@@ -322,3 +322,11 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
 - Initial typed PolicyDSL and solver-backed verification kernel.
 
 - Add Step-23 deterministic verifier-rule-to-CAR provenance checks and target-only fidelity review; fix long compiler rule names being falsely marked unmappable.
+
+## Step 24 — source-native trust consolidation
+
+- Added compiler-native CAR rule lineage (`source_atom_index`, exact `source_quote`, exact source span, `source_transform`) without changing logical semantic hashes.
+- Hardened CAR safeguards against restrictions swallowed into action labels (`apart from`, `other than`, and punctuation-delimited scope clauses).
+- Restored `core_check` source-semantic faithfulness as a required component of policy-materiality release previews.
+- Retired new Step-22 proof-trust / Step-23 target-fidelity prompt emission; current trust preview uses exact lineage, deterministic target structure, and the existing core audit.
+- Added a held-out evaluation protocol; no persistent policy-overlap release command is enabled.
