@@ -31,3 +31,5 @@ Retired web/server, tenancy, database, authentication, review/annotation, and sk
 
 The middle-path transition audit that informed the 0.12 deletion sequence is an external
 working document, not a repository documentation artifact.
+
+- `proof_provenance_target_fidelity_step23.md` — Step-23 deterministic proof lineage and target-only fidelity dry-run design.

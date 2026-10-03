@@ -146,3 +146,28 @@ Score: ABSTAIN
     assert row.proof_trust_release_allowed is True
     assert row.proof_trust_preview_verdict == "yes"
     assert row.refine_proof_trust_emitted is True
+
+
+def test_step23_provenance_and_target_fidelity_are_parsed() -> None:
+    mod = _load_summary()
+    text = """
+ID              : dev-x
+Proof provenance: core_rules=2; mapped=2; trusted_rules=2; failures=0; trusted=true
+Target fidelity review: verdict=faithful; scope_cues=1; downgraded=0
+Materiality + Step-23 trust dry-run: provenance_trusted=true; target=faithful; release_allowed=true; preview_verdict=yes
+Refine-target-fidelity zip: work/dev-x_refine_target_fidelity.zip
+DEFERRED verdict: abstain — item dev-x
+Ground truth: yes → ABSTENTION
+Score: ABSTAIN
+"""
+    row = mod.parse_log("dev-x.txt", text, len(text.encode()))
+    assert row.proof_provenance_core_rules == 2
+    assert row.proof_provenance_mapped == 2
+    assert row.proof_provenance_trusted_rules == 2
+    assert row.proof_provenance_failures == 0
+    assert row.proof_provenance_trusted is True
+    assert row.target_fidelity_verdict == "faithful"
+    assert row.target_fidelity_scope_cues == 1
+    assert row.step23_release_allowed is True
+    assert row.step23_preview_verdict == "yes"
+    assert row.refine_target_fidelity_emitted is True

@@ -5295,6 +5295,315 @@ def build_proof_trust_preview(review: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _normalize_lineage_relation(relation: Any) -> str:
+    """Return the relation class the CAR compiler records on Rule.source_relation."""
+    return "necessary" if str(relation or "") == "necessary" else "enables"
+
+
+def _model_dump_jsonable(value: Any) -> Any:
+    if value is None:
+        return None
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json", exclude_none=True)
+    return value
+
+
+def build_core_provenance_lineage(
+    *,
+    core_rules: list[dict[str, Any]],
+    rules_by_id: dict[str, Any],
+    name_map: dict[str, str] | None,
+) -> dict[str, Any]:
+    """Deterministically audit verifier-core lineage back to the CAR atoms.
+
+    Step 23 deliberately removes semantic LLM judgment from proof provenance.
+    The compiler itself already records source_condition/source_outcome and rule
+    provenance; the raw CAR atom position is deterministic as well.  A core is
+    provenance-trusted only when every load-bearing policy rule can be mapped to
+    the exact raw atom and the compiler metadata agrees with that atom.
+    """
+    from app.dsl.renderer import render_expr  # noqa: PLC0415
+
+    rows: list[dict[str, Any]] = []
+    for entry in core_rules:
+        rid = str(entry.get("rule_id") or "")
+        rule = rules_by_id.get(rid)
+        atom = entry.get("atom")
+        atom_index = entry.get("atom_index")
+        failures: list[str] = []
+
+        if rule is None:
+            failures.append("compiled rule is missing")
+        if not isinstance(atom, dict) or atom_index is None:
+            failures.append("raw CAR atom is not deterministically mapped")
+
+        expected_name = _expected_rule_name(atom) if isinstance(atom, dict) else None
+        actual_name = str(getattr(rule, "name", "") or "") if rule is not None else ""
+        name_match = bool(expected_name) and expected_name == actual_name
+        if rule is not None and isinstance(atom, dict) and not name_match:
+            failures.append("CAR atom name does not match compiled rule name")
+
+        atom_relation = _normalize_lineage_relation(atom.get("relation")) if isinstance(atom, dict) else ""
+        compiled_relation = str(getattr(rule, "source_relation", "") or "") if rule is not None else ""
+        relation_match = bool(atom_relation) and atom_relation == compiled_relation
+        if rule is not None and isinstance(atom, dict) and not relation_match:
+            failures.append("CAR relation does not match compiler source_relation")
+
+        outcome_ids = sorted(_collect_symbol_ids(getattr(rule, "source_outcome", None))) if rule is not None else []
+        outcome_modalities = sorted({
+            split[0]
+            for sid in outcome_ids
+            if (split := _deontic_split(sid)) is not None
+        })
+        atom_action = atom.get("action") if isinstance(atom, dict) else None
+        atom_modality = str((atom_action or {}).get("modality") or "") if isinstance(atom_action, dict) else ""
+        modality_match = bool(atom_modality) and outcome_modalities == [atom_modality]
+        if rule is not None and isinstance(atom, dict) and not modality_match:
+            failures.append("CAR action modality does not match compiler source_outcome")
+
+        provenance = [
+            _model_dump_jsonable(ref)
+            for ref in (getattr(rule, "provenance", ()) or ())
+        ] if rule is not None else []
+        if rule is not None and not provenance:
+            failures.append("compiled rule has no source provenance")
+
+        rows.append({
+            "rule_id": rid,
+            "atom_index": atom_index,
+            "mapping_status": "exact" if not failures else "untrusted",
+            "expected_rule_name": expected_name,
+            "compiled_rule_name": actual_name,
+            "name_match": name_match,
+            "atom_relation": atom_relation,
+            "compiled_source_relation": compiled_relation,
+            "relation_match": relation_match,
+            "atom_action": atom_action,
+            "source_outcome_symbol_ids": outcome_ids,
+            "source_outcome": (
+                render_expr(getattr(rule, "source_outcome", None), name_map=name_map)
+                if rule is not None and getattr(rule, "source_outcome", None) is not None else ""
+            ),
+            "source_condition": (
+                render_expr(getattr(rule, "source_condition", None), name_map=name_map)
+                if rule is not None and getattr(rule, "source_condition", None) is not None else ""
+            ),
+            "atom_modality": atom_modality,
+            "source_outcome_modalities": outcome_modalities,
+            "modality_match": modality_match,
+            "source_provenance": provenance,
+            "failures": failures,
+            "trusted": not failures,
+        })
+
+    return {
+        "core_rules": rows,
+        "mapped": sum(1 for row in rows if row["atom_index"] is not None),
+        "trusted_rules": sum(1 for row in rows if row["trusted"]),
+        "failures": sum(len(row["failures"]) for row in rows),
+        "trusted": bool(rows) and all(row["trusted"] for row in rows),
+    }
+
+
+_TARGET_SCOPE_CUE_RE = re.compile(
+    r"(?:\s[-–—:;]\s|\b(?:only|unless|except|provided\s+that|subject\s+to|"
+    r"because|if|when|until|before|after|where|who)\b)",
+    re.I,
+)
+
+
+def _strip_modal_display(display: str) -> str:
+    text = re.sub(r"\s+", " ", str(display or "")).strip()
+    return re.sub(r"^(?:may|must\s+not|must_not|must)\s+", "", text, flags=re.I).strip()
+
+
+def _target_scope_cues(action_text: str) -> list[str]:
+    text = str(action_text or "")
+    cues: list[str] = []
+    for match in _TARGET_SCOPE_CUE_RE.finditer(text):
+        cue = match.group(0).strip()
+        if cue and cue not in cues:
+            cues.append(cue)
+    return cues
+
+
+def build_target_fidelity_input(
+    *,
+    module: Any,
+    conclusion_expr: Any,
+    question_text: str,
+    scenario_text: str,
+    policy_text: str,
+    question_kind: str,
+    name_map: dict[str, str] | None,
+    source_candidates: Any,
+    lexical_relevance_ok: bool,
+    lexical_irrelevant_sids: Any,
+) -> dict[str, Any]:
+    """Build Step-23 target-only semantic review input.
+
+    Unlike Step 22, this packet contains no proof verdict and asks no model to
+    judge compiler provenance.  It exposes the base action and source-backed
+    modal family explicitly so actor/object/scope drift can be audited.
+    """
+    from app.dsl.renderer import render_expr  # noqa: PLC0415
+
+    support = _proof_trust_target_support(
+        conclusion_expr, source_candidates=source_candidates, name_map=name_map,
+    )
+    source_family_ids = list(dict.fromkeys(
+        family["symbol_id"]
+        for item in support
+        for family in (item.get("source_family") or [])
+        if family.get("symbol_id")
+    ))
+    direct_ids = [
+        item["symbol_id"] for item in support
+        if item.get("source_status") == "direct_source_sink"
+    ]
+    context_ids = list(dict.fromkeys(direct_ids + source_family_ids))
+    rule_context = outcome_candidate_context(module, context_ids) if context_ids else {}
+
+    target_symbols: list[dict[str, Any]] = []
+    for item in support:
+        display = str(item.get("display") or item.get("symbol_id") or "")
+        base_action = _strip_modal_display(display)
+        families = []
+        for family in item.get("source_family") or []:
+            family_display = str(family.get("display") or family.get("symbol_id") or "")
+            families.append({
+                **family,
+                "base_action": _strip_modal_display(family_display),
+                "scope_cues": _target_scope_cues(_strip_modal_display(family_display)),
+                "governing_rules": rule_context.get(str(family.get("symbol_id") or ""), []),
+            })
+        if item.get("source_status") == "direct_source_sink":
+            families.append({
+                "symbol_id": item.get("symbol_id"),
+                "display": display,
+                "base_action": base_action,
+                "scope_cues": _target_scope_cues(base_action),
+                "governing_rules": rule_context.get(str(item.get("symbol_id") or ""), []),
+            })
+        target_symbols.append({
+            **item,
+            "base_action": base_action,
+            "scope_cues": _target_scope_cues(base_action),
+            "source_family_details": families,
+        })
+
+    return {
+        "question_text": str(question_text or ""),
+        "scenario_text": str(scenario_text or ""),
+        "policy_text": str(policy_text or ""),
+        "question_kind": str(question_kind or ""),
+        "target": {
+            "proposition": render_expr(conclusion_expr, name_map=name_map),
+            "symbols": target_symbols,
+            "lexical_relevance_ok": bool(lexical_relevance_ok),
+            "lexically_irrelevant_symbol_ids": [str(x) for x in (lexical_irrelevant_sids or ())],
+        },
+    }
+
+
+def build_refine_target_fidelity_prompt() -> str:
+    return """You independently audit whether INPUT.question_text asks exactly INPUT.target.
+
+This is a TARGET-FIDELITY task only. You are not given the benchmark gold answer or desired verdict. Do not judge whether the solver's answer is correct. Do not judge whether unsupported policy fragments are material. Do not audit compiler provenance.
+
+Compare these dimensions explicitly:
+- actor / decision-maker;
+- governed action predicate;
+- object, recipient, beneficiary, or counterparty;
+- temporal, amount, eligibility, procedural-stage, and other qualifiers;
+- exception / restriction scope;
+- modality or speech act actually asked by the question.
+
+For a generated modal sibling, compare the BASE ACTION to its source-backed modal family. A permission question may legitimately target may_X when the source-backed rule is must_not_X, but only when X is exactly the same governed action. Do not let a prohibition or obligation about a narrower, broader, differently scoped, or differently acted-on proposition answer the question merely because the words overlap.
+
+Pay special attention to INPUT.target.symbols[*].scope_cues and source_family_details. Clauses introduced by punctuation or words such as only, unless, except, because, if, when, before, after, subject to, or provided that can be conditions, explanations, actor restrictions, or other scope that should not be swallowed into the base action. A scope cue is diagnostic, not an automatic mismatch: decide whether the question actually asks that same qualified action.
+
+Return exactly:
+{"schema_version":"0.1","verdict":"faithful|mismatch|uncertain","question_evidence":"<exact substring or empty>","policy_evidence":"<exact substring or empty>","reason":"<brief>","dimensions":{"actor":"<brief>","action":"<brief>","object":"<brief>","qualifiers":"<brief>","modality":"<brief>"}}
+
+For faithful or mismatch, both evidence fields must be exact substrings of the corresponding INPUT text. If the mapping cannot be established source-faithfully, return uncertain. Return JSON only."""
+
+
+def write_refine_target_fidelity_bundle(
+    bundle_dir: Path,
+    *,
+    review_input: dict[str, Any],
+    proposal_id: str,
+) -> dict[str, Any]:
+    bundle_dir = Path(bundle_dir)
+    manifest = _load_manifest(bundle_dir)
+    prev_phases = manifest.get("phases") or {}
+    pack = _write_isolated_phase_pack(
+        bundle_dir,
+        phase=TARGET_FIDELITY_PHASE,
+        system_prompt=build_refine_target_fidelity_prompt(),
+        user_payload={"proposal_id": proposal_id, **review_input},
+        previous_prompt_sha256=(prev_phases.get(TARGET_FIDELITY_PHASE) or {}).get("prompt_sha256"),
+    )
+    manifest["phases"] = {**prev_phases, TARGET_FIDELITY_PHASE: pack}
+    _save_manifest(bundle_dir, manifest)
+    return pack
+
+
+def _validate_target_fidelity_review(
+    payload: Any,
+    *,
+    review_input: dict[str, Any],
+) -> dict[str, Any]:
+    if not isinstance(payload, dict) or payload.get("schema_version") != "0.1":
+        raise BenchConfigError("ERROR: refine_target_fidelity.json must have schema_version='0.1'.")
+    verdict = str(payload.get("verdict") or "")
+    if verdict not in {"faithful", "mismatch", "uncertain"}:
+        raise BenchConfigError(f"ERROR: invalid target-fidelity verdict {verdict!r}.")
+    question_evidence = str(payload.get("question_evidence") or "").strip()
+    policy_evidence = str(payload.get("policy_evidence") or "").strip()
+    warnings: list[str] = []
+    if verdict != "uncertain":
+        if not question_evidence or question_evidence not in str(review_input.get("question_text") or ""):
+            warnings.append("question_evidence is not an exact question substring")
+        if not policy_evidence or policy_evidence not in str(review_input.get("policy_text") or ""):
+            warnings.append("policy_evidence is not an exact policy substring")
+    if warnings:
+        verdict = "uncertain"
+    dimensions = payload.get("dimensions") if isinstance(payload.get("dimensions"), dict) else {}
+    return {
+        "verdict": verdict,
+        "question_evidence": question_evidence,
+        "policy_evidence": policy_evidence,
+        "reason": str(payload.get("reason") or "").strip(),
+        "dimensions": {
+            key: str(dimensions.get(key) or "").strip()
+            for key in ("actor", "action", "object", "qualifiers", "modality")
+        },
+        "validation_warnings": warnings,
+    }
+
+
+def build_step23_release_preview(
+    *,
+    materiality_gate_released: bool,
+    provenance: dict[str, Any],
+    target_review: dict[str, Any] | None,
+) -> dict[str, Any]:
+    target_verdict = str((target_review or {}).get("verdict") or "uncertain")
+    provenance_trusted = bool(provenance.get("trusted"))
+    release_allowed = bool(
+        materiality_gate_released
+        and provenance_trusted
+        and target_verdict == "faithful"
+    )
+    return {
+        "provenance_trusted": provenance_trusted,
+        "target_verdict": target_verdict,
+        "release_allowed": release_allowed,
+    }
+
+
 _UNMATCHED_QUESTION_WEAK_EVIDENCE_TOKENS = frozenset({
     # Very common policy actions / nouns.  Sharing only these establishes a
     # topic, not the proposition the question asks about.
@@ -7909,6 +8218,11 @@ ACTION_IDENTITY_PHASE = "refine_action_identity"
 SCENARIO_GROUNDING_PHASE = "refine_scenario_grounding"
 POLICY_MATERIALITY_PHASE = "refine_policy_materiality"
 PROOF_TRUST_PHASE = "refine_proof_trust"
+TARGET_FIDELITY_PHASE = "refine_target_fidelity"
+# Step 23 supersedes the combined Step-22 LLM proof-trust runtime.  Keep the
+# old helpers/schema for history compatibility and archived reviews, but do not
+# emit or consume new Step-22 packs in current refinement rounds.
+_LEGACY_STEP22_PROOF_TRUST_RUNTIME = False
 
 
 def build_core_check_prompt() -> str:
@@ -8087,7 +8401,10 @@ def _expected_rule_name(atom: Any) -> str | None:
     label_c = cond.get("label") or "Boolean condition"
     if not isinstance(label_c, str):
         return None
-    return (label_c + " / " + label_a)[:80]
+    # Keep this byte-for-byte aligned with compose_envelope_from_atoms().
+    # The compiler stores the full rule name.  Truncating here made long but
+    # otherwise perfectly traceable rules appear unmappable in proof audits.
+    return label_c + " / " + label_a
 
 
 def build_core_rule_entries(
@@ -8361,7 +8678,7 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
     or core_check) that this round did NOT regenerate belongs to an earlier
     round, so a fill sitting in it must not be applied against today's
     atoms/verdict: reset it to a placeholder."""
-    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, TARGET_FIDELITY_PHASE, "refine_scenario", "refine_question"):
         path = Path(bundle_dir) / f"{phase}.json"
         if phase in written:
             continue
@@ -8415,6 +8732,19 @@ def _retire_unwritten_refine_fills(bundle_dir: Path, written: set[str]) -> None:
                 )
                 _archive_proof_trust_generation(
                     Path(bundle_dir), bucket="stale-proof-trust"
+                )
+            continue
+        if phase == TARGET_FIDELITY_PHASE:
+            prompt = Path(bundle_dir) / f"{phase}.prompt.txt"
+            preview = Path(bundle_dir) / "target_fidelity_preview.json"
+            zip_path = _isolated_zip_path(Path(bundle_dir), phase)
+            if path.exists() or prompt.exists() or preview.exists() or zip_path.exists():
+                warn(
+                    "Retiring stale top-level target-fidelity generation; any remaining "
+                    "refine_target_fidelity artifacts after this run are current."
+                )
+                _archive_target_fidelity_generation(
+                    Path(bundle_dir), bucket="stale-target-fidelity"
                 )
             continue
         if _phase_filled(path):
@@ -9223,6 +9553,37 @@ def _archive_proof_trust_generation(
         dst.rmdir()
 
 
+def _archive_target_fidelity_generation(
+    bundle_dir: Path, *, bucket: str = "stale-target-fidelity"
+) -> None:
+    """Move one top-level Step-23 target-fidelity review generation into history."""
+    bundle_dir = Path(bundle_dir)
+    root = bundle_dir / _REFINEMENT_HISTORY_DIR / bucket
+    root.mkdir(parents=True, exist_ok=True)
+    used = {p.name for p in root.iterdir() if p.is_dir()}
+    n = 1
+    while f"generation-{n:04d}" in used:
+        n += 1
+    dst = root / f"generation-{n:04d}"
+    dst.mkdir(parents=True, exist_ok=False)
+    moved = False
+    for name in (
+        f"{TARGET_FIDELITY_PHASE}.json",
+        f"{TARGET_FIDELITY_PHASE}.prompt.txt",
+        "target_fidelity_preview.json",
+    ):
+        path = bundle_dir / name
+        if path.exists() and path.is_file():
+            shutil.move(str(path), str(dst / path.name))
+            moved = True
+    zip_path = _isolated_zip_path(bundle_dir, TARGET_FIDELITY_PHASE)
+    if zip_path.exists() and zip_path.is_file():
+        shutil.move(str(zip_path), str(dst / zip_path.name))
+        moved = True
+    if not moved:
+        dst.rmdir()
+
+
 def _archive_legacy_action_identity_review(bundle_dir: Path) -> None:
     """Retire a pre-v0.2 identity review so a fresh v0.2 pack can be emitted."""
     _archive_action_identity_generation(
@@ -9542,7 +9903,7 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
     # Isolated zips are written next to the bundle rather than inside it.
     # Retire the known refinement zips as part of the same generation so an
     # old upload pack cannot masquerade as output from the fresh round.
-    for phase in ("refine_car", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, "refine_scenario", "refine_question"):
+    for phase in ("refine_car", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, TARGET_FIDELITY_PHASE, "refine_scenario", "refine_question"):
         zip_path = _isolated_zip_path(Path(bundle_dir), phase)
         if zip_path.exists() and zip_path.is_file():
             shutil.move(str(zip_path), str(dst_dir / zip_path.name))
@@ -9551,6 +9912,7 @@ def _move_top_level_refinement_artifacts(bundle_dir: Path, dst_dir: Path) -> Non
         "scenario_grounding_preview.json",
         "policy_materiality_preview.json",
         "proof_trust_preview.json",
+        "target_fidelity_preview.json",
     ):
         preview_path = Path(bundle_dir) / preview_name
         if preview_path.exists() and preview_path.is_file():
@@ -9731,7 +10093,7 @@ def apply_scenario_grounding_bundle(
     if changed:
         for phase in (
             "refine_car", CORE_CHECK_PHASE, ACTION_IDENTITY_PHASE,
-            POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, "refine_scenario", "refine_question",
+            POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, TARGET_FIDELITY_PHASE, "refine_scenario", "refine_question",
         ):
             phases.pop(phase, None)
         manifest.pop("pending_phase2_refinement", None)
@@ -9856,18 +10218,18 @@ def apply_refine_car_only(
     # Retire any older top-level phase-2 refine artifacts before writing the new
     # generation.  They are not inspected or applied by this CAR-only command.
     retired = preview_dir / "retired_before_preview"
-    for phase_name in ("refine_scenario", "refine_question", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE):
+    for phase_name in ("refine_scenario", "refine_question", ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, TARGET_FIDELITY_PHASE):
         for suffix in (".json", ".prompt.txt"):
             path = bundle_dir / f"{phase_name}{suffix}"
             if path.exists() and path.is_file():
                 retired.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(path), str(retired / path.name))
-    for phase_name in (ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE):
+    for phase_name in (ACTION_IDENTITY_PHASE, SCENARIO_GROUNDING_PHASE, POLICY_MATERIALITY_PHASE, PROOF_TRUST_PHASE, TARGET_FIDELITY_PHASE):
         zip_path = _isolated_zip_path(bundle_dir, phase_name)
         if zip_path.exists() and zip_path.is_file():
             retired.mkdir(parents=True, exist_ok=True)
             shutil.move(str(zip_path), str(retired / zip_path.name))
-    for preview_name in ("action_identity_preview.json", "scenario_grounding_preview.json", "policy_materiality_preview.json", "proof_trust_preview.json"):
+    for preview_name in ("action_identity_preview.json", "scenario_grounding_preview.json", "policy_materiality_preview.json", "proof_trust_preview.json", "target_fidelity_preview.json"):
         preview_path = bundle_dir / preview_name
         if preview_path.exists() and preview_path.is_file():
             retired.mkdir(parents=True, exist_ok=True)
@@ -10020,6 +10382,18 @@ def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
     if any(path.exists() for path in proof_trust_artifacts):
         print("  Retiring auxiliary proof-trust review before refinement commit.")
         _archive_proof_trust_generation(
+            bundle_dir, bucket="consumed-before-apply-refine-all"
+        )
+
+    target_fidelity_artifacts = [
+        bundle_dir / f"{TARGET_FIDELITY_PHASE}.json",
+        bundle_dir / f"{TARGET_FIDELITY_PHASE}.prompt.txt",
+        bundle_dir / "target_fidelity_preview.json",
+        _isolated_zip_path(bundle_dir, TARGET_FIDELITY_PHASE),
+    ]
+    if any(path.exists() for path in target_fidelity_artifacts):
+        print("  Retiring auxiliary target-fidelity review before refinement commit.")
+        _archive_target_fidelity_generation(
             bundle_dir, bucket="consumed-before-apply-refine-all"
         )
 
@@ -16682,6 +17056,8 @@ def main() -> None:
     proof_trust_preview: dict[str, Any] | None = None
     proof_trust_review_current = False
     if (
+        _LEGACY_STEP22_PROOF_TRUST_RUNTIME
+        and
         _REFINE_BUNDLE_MODE
         and consume_bundle is not None
         and policy_materiality_preview is not None
@@ -16739,6 +17115,78 @@ def main() -> None:
             )
         elif trust_preview_json.exists() and not _phase_filled(trust_json):
             trust_preview_json.unlink()
+
+    # Step 23: split Step-22 trust into deterministic compiler provenance and
+    # a target-only semantic review.  The proof core no longer goes through an
+    # LLM: verifier rule -> raw CAR atom -> compiler metadata is checked from
+    # the actual current bundle.  Only question/target semantic fidelity is
+    # reviewed by the model.
+    proof_provenance: dict[str, Any] | None = None
+    target_fidelity_review_input: dict[str, Any] | None = None
+    target_fidelity_review: dict[str, Any] | None = None
+    target_fidelity_preview: dict[str, Any] | None = None
+    target_fidelity_review_current = False
+    if (
+        _REFINE_BUNDLE_MODE
+        and consume_bundle is not None
+        and policy_materiality_preview is not None
+        and policy_materiality_preview.get("gate_released")
+    ):
+        step23_core_ids = tuple(
+            getattr(getattr(result, "evidence", None), "sufficient_rule_ids", ()) or ()
+        )
+        step23_core_entries = _proof_trust_core_entries_from_bundle(
+            Path(consume_bundle), module=module, core_rule_ids=step23_core_ids, name_map=name_map,
+        )
+        step23_rules_by_id = {
+            rule.rule_id: rule for rule in getattr(module, "rules", ()) or ()
+        }
+        proof_provenance = build_core_provenance_lineage(
+            core_rules=step23_core_entries,
+            rules_by_id=step23_rules_by_id,
+            name_map=name_map,
+        )
+        field(
+            "Proof provenance",
+            f"core_rules={len(step23_core_entries)}; "
+            f"mapped={proof_provenance['mapped']}; "
+            f"trusted_rules={proof_provenance['trusted_rules']}; "
+            f"failures={proof_provenance['failures']}; "
+            f"trusted={str(proof_provenance['trusted']).lower()}",
+        )
+        target_fidelity_review_input = build_target_fidelity_input(
+            module=module,
+            conclusion_expr=conclusion_expr,
+            question_text=question_text,
+            scenario_text=scenario_text,
+            policy_text=evidence_text,
+            question_kind=str(getattr(question_envelope, "question_kind", "") or ""),
+            name_map=name_map,
+            source_candidates=outcome_candidates,
+            lexical_relevance_ok=relevance_ok,
+            lexical_irrelevant_sids=irrelevant_sids,
+        )
+        target_path = Path(consume_bundle) / f"{TARGET_FIDELITY_PHASE}.json"
+        target_preview_path = Path(consume_bundle) / "target_fidelity_preview.json"
+        if _phase_filled(target_path):
+            raw_target = _read_json_maybe_fenced(target_path)
+            target_fidelity_review = _validate_target_fidelity_review(
+                raw_target, review_input=target_fidelity_review_input,
+            )
+            target_fidelity_review_current = True
+            target_fidelity_preview = build_step23_release_preview(
+                materiality_gate_released=True,
+                provenance=proof_provenance,
+                target_review=target_fidelity_review,
+            )
+            field(
+                "Target fidelity review",
+                f"verdict={target_fidelity_review['verdict']}; "
+                f"scope_cues={sum(len(s.get('scope_cues') or []) for s in target_fidelity_review_input['target']['symbols'])}; "
+                f"downgraded={len(target_fidelity_review['validation_warnings'])}",
+            )
+        elif target_preview_path.exists():
+            target_preview_path.unlink()
 
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
@@ -16905,6 +17353,84 @@ def main() -> None:
             "  Step-22 proof-trust result was dry-run only; live policy-overlap gate remains unchanged."
         )
 
+    if (
+        target_fidelity_review is not None
+        and proof_provenance is not None
+        and policy_materiality_preview is not None
+        and consume_bundle is not None
+    ):
+        step23_preview = build_step23_release_preview(
+            materiality_gate_released=bool(policy_materiality_preview.get("gate_released")),
+            provenance=proof_provenance,
+            target_review=target_fidelity_review,
+        )
+        step23_force_abstain, step23_reasons = _compute_force_abstain(
+            finding_already_conclusive=finding_already_conclusive,
+            formalization_uncertain=formalization_uncertain,
+            scenario_unsupported=scenario_unsupported,
+            question_unsupported=question_unsupported,
+            sink_load_bearing=sink_load_bearing,
+            audit_ok=_audit_ok,
+            question_matched=question_matched,
+            is_bool_true=is_bool_true,
+            has_ambiguity=has_ambiguity,
+            primary_polarity_abstain=primary_polarity_abstain,
+            narrow_permission_abstain=narrow_permission_abstain,
+            policy_unsupported=bool(policy_unsupported_fragments),
+            policy_unsupported_query_overlap=(
+                False if step23_preview["release_allowed"]
+                else bool(policy_unsupported_query_matches)
+            ),
+            scenario_structural_issue=bool(scenario_structural_reasons),
+            question_structural_issue=bool(question_structural_reasons),
+            fragmentation_abstain=fragmentation_abstain,
+        )
+        step23_tier, _step23_color, step23_word = _verdict_from_primary_finding(
+            finding_value=_finding_value(result.finding),
+            force_abstain=step23_force_abstain,
+            sink_load_bearing=sink_load_bearing,
+        )
+        field(
+            "Materiality + Step-23 trust dry-run",
+            f"provenance_trusted={str(step23_preview['provenance_trusted']).lower()}; "
+            f"target={step23_preview['target_verdict']}; "
+            f"release_allowed={str(step23_preview['release_allowed']).lower()}; "
+            f"preview_verdict={step23_word}",
+        )
+        target_report = {
+            "schema_version": "0.1",
+            "proposal_id": proposal_id,
+            "base_phase_sha256": {
+                phase: _sha256_file(Path(consume_bundle) / filename)
+                for phase, filename in (
+                    ("car", "formalize_car.json"),
+                    ("scenario", "scenario.json"),
+                    ("question", "question.json"),
+                )
+            },
+            "materiality_review_sha256": _sha256_file(
+                Path(consume_bundle) / f"{POLICY_MATERIALITY_PHASE}.json"
+            ),
+            "target_fidelity_review_sha256": _sha256_file(
+                Path(consume_bundle) / f"{TARGET_FIDELITY_PHASE}.json"
+            ),
+            "review_input": target_fidelity_review_input,
+            "validated_review": target_fidelity_review,
+            "proof_provenance": proof_provenance,
+            "materiality_gate_released": bool(policy_materiality_preview.get("gate_released")),
+            "release_allowed": bool(step23_preview["release_allowed"]),
+            "preview_verdict": step23_word,
+            "preview_tier": step23_tier,
+            "remaining_gate_reasons": step23_reasons,
+        }
+        (Path(consume_bundle) / "target_fidelity_preview.json").write_text(
+            json.dumps(target_report, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+        print(
+            "  Step-23 target-fidelity/provenance result was dry-run only; "
+            "live policy-overlap gate remains unchanged."
+        )
+
     phase2_refine_diagnostics = collect_phase2_refinement_diagnostics(
         scenario_unsupported=scenario_unsupported,
         scenario_unsupported_relevant=bool(scenario_unsupported_relevant_matches),
@@ -16997,6 +17523,8 @@ def main() -> None:
 
         proof_trust_pack: dict[str, Any] | None = None
         if (
+            target_fidelity_review_input is None
+            and
             proof_trust_review_input is not None
             and policy_materiality_preview is not None
             and policy_materiality_preview.get("gate_released")
@@ -17031,6 +17559,40 @@ def main() -> None:
                     f"({type(trust_exc).__name__}: {trust_exc})"
                 )
                 proof_trust_pack = None
+
+        target_fidelity_pack: dict[str, Any] | None = None
+        if (
+            target_fidelity_review_input is not None
+            and policy_materiality_preview is not None
+            and policy_materiality_preview.get("gate_released")
+        ):
+            try:
+                target_path = Path(consume_bundle) / f"{TARGET_FIDELITY_PHASE}.json"
+                if _phase_filled(target_path):
+                    field(
+                        "Target fidelity refine pack",
+                        "filled review retained; Step-23 target-only review is current",
+                    )
+                    print("  Filled refine_target_fidelity.json was retained after dry-run.")
+                else:
+                    target_fidelity_pack = write_refine_target_fidelity_bundle(
+                        Path(consume_bundle),
+                        review_input=target_fidelity_review_input,
+                        proposal_id=proposal_id,
+                    )
+                    field("Target fidelity refine pack", "1 target")
+                    print(f"  Refine-target-fidelity zip: {target_fidelity_pack['zip']}")
+                    print(
+                        "  Fill this question-to-target source-fidelity review, then rerun "
+                        "--refine-bundle for the Step-23 materiality + provenance + target dry-run. "
+                        "Do not apply it yet."
+                    )
+            except Exception as target_exc:  # noqa: BLE001
+                warn(
+                    "Target-fidelity refinement pack skipped "
+                    f"({type(target_exc).__name__}: {target_exc})"
+                )
+                target_fidelity_pack = None
 
         action_identity_pack: dict[str, Any] | None = None
         if identity_review_candidates:
@@ -17243,6 +17805,7 @@ def main() -> None:
                 (SCENARIO_GROUNDING_PHASE, scenario_grounding_pack),
                 (POLICY_MATERIALITY_PHASE, policy_materiality_pack),
                 (PROOF_TRUST_PHASE, proof_trust_pack),
+                (TARGET_FIDELITY_PHASE, target_fidelity_pack),
                 ("refine_scenario", phase2_packs.get("scenario")),
                 ("refine_question", phase2_packs.get("question")),
             )
@@ -17259,6 +17822,8 @@ def main() -> None:
             written.add(POLICY_MATERIALITY_PHASE)
         if proof_trust_review_current:
             written.add(PROOF_TRUST_PHASE)
+        if target_fidelity_review_current:
+            written.add(TARGET_FIDELITY_PHASE)
         if not written:
             print(
                 "  Refinement routing: no actionable policy/materiality/proof-trust/action-identity/scenario-grounding/scenario/question evidence; "

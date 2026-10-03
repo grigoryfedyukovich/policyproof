@@ -1156,3 +1156,97 @@ The branch remains diagnostic. No persistent proof-trust/materiality exemption i
 applied until the 24 reviews are filled and the safety controls (`dev-132`,
 `dev-28`) are shown to remain deferred without unnecessarily losing safe cases such
 as `dev-204` and `dev-245`.
+
+# 21. Step 22 measured result and Step 23 redesign
+
+## 21.1 Step-22 result
+
+The 24 materiality-release candidates were reviewed with the Step-22 combined
+question-target/core trust audit. Results:
+
+```text
+target: faithful 17, mismatch 7
+core:   faithful 12, unfaithful 12, uncertain 0
+trusted items: 10/24
+preview: yes 8, no 2, abstain 14
+```
+
+On the binary subset, Step 22 would release:
+
+```text
+TP: dev-6, dev-204, dev-244
+TN: dev-245
+FN: dev-28
+```
+
+It successfully keeps `dev-132` deferred, but still exposes the wrong `dev-28`
+NO and over-prunes several correct TP opportunities. Consequently Step 22 remains
+dry-run only.
+
+Two independent causes were identified:
+
+1. **Core provenance was being treated as a semantic review problem.** Many rules
+   can be traced deterministically through compiler metadata; asking an LLM to
+   re-establish that lineage creates avoidable false uncertainty.
+2. **Target fidelity for modal siblings was too coarse.** `dev-28` demonstrates
+   that a generated `may_X` sibling can share words with a source prohibition
+   while `X` itself contains swallowed actor/scope/restriction language that does
+   not faithfully represent the natural-language question.
+
+## 21.2 Step-23 implementation
+
+Step 23 separates the two concerns.
+
+### Deterministic proof provenance
+
+For every load-bearing policy rule, the runner now records and checks:
+
+```text
+verifier rule id
+raw CAR atom index
+full compiler rule name
+CAR relation vs Rule.source_relation
+CAR action modality vs Rule.source_outcome
+Rule.source_condition / Rule.source_outcome
+Rule.provenance span ids
+```
+
+The core is trusted only when all load-bearing policy rules pass these deterministic
+checks. The audit also fixes the long-rule-name mapping bug: expected rule names are
+no longer truncated to 80 characters.
+
+### Target-only semantic fidelity
+
+A new isolated phase is emitted:
+
+```text
+refine_target_fidelity.prompt.txt
+refine_target_fidelity.json
+```
+
+It receives the question/scenario, policy source, selected target, source-backed
+modal family, governing rule context, and structural scope cues. It does not receive
+gold, desired verdict, materiality classification, or solver correctness labels.
+
+The review classifies only:
+
+```text
+faithful | mismatch | uncertain
+```
+
+with exact question and policy evidence for non-uncertain decisions.
+
+### Step-23 dry-run rule
+
+```text
+release policy-overlap gate only if:
+  materiality gate fully released
+  AND deterministic proof provenance trusted
+  AND target fidelity faithful
+```
+
+No live policy/CAR/question/scenario files or gates are changed. The next experiment
+should fill the new target-fidelity packs and rerun the same `--refine-bundle` pass.
+The success criterion is zero newly exposed binary FP/FN controls, specifically
+keeping `dev-132` and `dev-28` deferred while retaining safe opportunities such as
+`dev-6`, `dev-204`, `dev-244`, and `dev-245`.

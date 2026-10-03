@@ -584,3 +584,13 @@ The main lesson from Step 21 is therefore:
 
 > **Removing one conservative gate is safe only when the proof it exposes has
 > been independently justified.**
+
+## 16. Step-22 result and revised roadmap
+
+Step 22 was measured and is not safe to apply. It blocked `dev-132` but still
+released `dev-28`, and it rejected several correct TP opportunities. The projected
+binary releases were 3 TP, 1 TN, and 1 FN.
+
+The next acceptance layer is therefore Step 23, which separates deterministic proof
+provenance from semantic target fidelity. The persistent materiality exemption remains
+deferred until the Step-23 dry run shows no newly exposed FP/FN controls.

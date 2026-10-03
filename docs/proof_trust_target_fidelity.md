@@ -253,3 +253,108 @@ work-gpt8/dev-N/refine_proof_trust.json
 Then rerun the same `--refine-bundle` loop. Do **not** apply anything. The next
 measurement is the combined proof-trust dry-run distribution and its projected binary
 TP/FP/TN/FN effect.
+
+## 12. Measured Step-22 result
+
+The 24 Step-21 release candidates were reviewed. Step 22 improved safety but did
+not justify a persistent release path.
+
+Across the 24 candidates:
+
+```text
+target fidelity:
+  faithful   17
+  mismatch    7
+
+core review:
+  faithful    12
+  unfaithful  12
+  uncertain    0
+
+overall trusted:
+  true        10
+  false       14
+
+combined preview:
+  yes          8
+  no           2
+  abstain     14
+```
+
+For binary items, only five answers would be released:
+
+```text
+TP: dev-6, dev-204, dev-244
+TN: dev-245
+FN: dev-28
+```
+
+Step 22 correctly blocks the Step-21 false-positive control `dev-132` by
+classifying its question-target mapping as untrusted. However, it still trusts
+`dev-28`, which would expose a false negative. It also blocks several otherwise
+correct TP opportunities because proof-core provenance was being judged
+semantically instead of reconstructed deterministically.
+
+Therefore Step 22 remains dry-run only. No persistent materiality/proof-trust
+release is applied.
+
+## 13. Step 23: split provenance from semantic target fidelity
+
+Step 23 replaces the combined proof-trust judgment with two independent checks:
+
+```text
+A. deterministic proof provenance
+   verifier rule
+     -> exact raw CAR atom
+     -> compiler source_condition/source_outcome
+     -> source provenance
+
+B. semantic question-target fidelity
+   question
+     <-> target base action
+     <-> source-backed modal family
+     <-> actor/object/qualifier/scope/modality
+```
+
+The proof core is no longer sent to an LLM for a faithfulness verdict. The runner
+uses compiler lineage directly. A load-bearing rule is provenance-trusted only
+when it maps to the exact CAR atom and compiler metadata agrees on rule identity,
+relation, action modality, and source provenance.
+
+Step 23 also fixes a second deterministic mapping bug: the old audit helper
+truncated expected rule names to 80 characters, while the compiler stores full
+rule names. Long rules could therefore be falsely reported as unmappable. The
+mapper now mirrors the compiler exactly.
+
+The only new semantic review is `refine_target_fidelity`. It exposes the target's
+base action, source-backed modal family, governing rule context, and scope cues.
+The reviewer must explicitly compare actor, action, object/recipient, qualifiers,
+restriction/exception scope, and modality. For generated modal siblings, the
+base action must match exactly enough that a prohibition or obligation about a
+narrower/broader/differently scoped action cannot answer a broader permission
+question merely through modal closure.
+
+The Step-23 release rule is:
+
+```text
+materiality_gate_released
+AND deterministic_provenance_trusted
+AND target_fidelity == faithful
+```
+
+Step 23 is also dry-run only. The immediate controls remain:
+
+```text
+must remain blocked:
+  dev-132
+  dev-28
+
+should remain releasable if source-faithful:
+  dev-6
+  dev-204
+  dev-244
+  dev-245
+```
+
+A persistent query-local release command should be implemented only after this
+combined dry run yields no new binary FP/FN controls and recovers useful TPs/TNs.

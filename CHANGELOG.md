@@ -320,3 +320,5 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
 ## 0.1.0
 
 - Initial typed PolicyDSL and solver-backed verification kernel.
+
+- Add Step-23 deterministic verifier-rule-to-CAR provenance checks and target-only fidelity review; fix long compiler rule names being falsely marked unmappable.

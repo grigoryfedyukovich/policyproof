@@ -474,3 +474,14 @@ repaired `--apply-refine-car` / Phase-2 fill / `--apply-refine-all` sequence.
   rather than mis-attributing.
 - The core check is skipped when a `refine_car` pack is written in the same run
   (§2.4, Precedence).
+
+## Step 23 target-fidelity dry run
+
+When a filled Step-21 materiality review fully releases the query-local policy-overlap
+gate, the runner now computes deterministic proof provenance and emits
+`refine_target_fidelity` instead of relying on a new combined core/target trust review.
+
+After filling `refine_target_fidelity.json`, rerun `--refine-bundle`. The runner previews
+a release only when materiality is released, all load-bearing rules have trusted
+compiler lineage, and the question-target review is `faithful`. This remains dry-run
+only; there is no Step-23 apply command.
