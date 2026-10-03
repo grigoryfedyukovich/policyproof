@@ -8336,6 +8336,11 @@ _LEGACY_STEP22_PROOF_TRUST_RUNTIME = False
 # archived schema/helpers readable for history compatibility, but current
 # rounds use deterministic target-structure checks plus core_check instead.
 _LEGACY_STEP23_TARGET_FIDELITY_RUNTIME = False
+# Step 24 retires action-identity as an active refinement phase. Historical
+# reviews remain readable under refinement_history, but a stale top-level fill
+# must never abort a current benchmark run or influence the consolidated trust
+# decision. Current runs may still print diagnostic action-neighbor candidates.
+_LEGACY_ACTION_IDENTITY_RUNTIME = False
 
 
 def build_core_check_prompt() -> str:
@@ -16792,7 +16797,21 @@ def main() -> None:
         identity_review_decisions: list[dict[str, Any]] = []
         identity_preview_report: dict[str, Any] | None = None
         identity_review_current = False
-        if consume_bundle is not None:
+        if consume_bundle is not None and not _LEGACY_ACTION_IDENTITY_RUNTIME:
+            identity_bundle = Path(consume_bundle)
+            identity_json = identity_bundle / f"{ACTION_IDENTITY_PHASE}.json"
+            identity_prompt = identity_bundle / f"{ACTION_IDENTITY_PHASE}.prompt.txt"
+            identity_preview = identity_bundle / "action_identity_preview.json"
+            identity_zip = _isolated_zip_path(identity_bundle, ACTION_IDENTITY_PHASE)
+            if any(path.exists() for path in (identity_json, identity_prompt, identity_preview, identity_zip)):
+                warn(
+                    "Retiring top-level action-identity artifacts: Step 24 no longer "
+                    "consumes action-identity reviews."
+                )
+                _archive_action_identity_generation(
+                    identity_bundle, bucket="retired-action-identity-step24"
+                )
+        if consume_bundle is not None and _LEGACY_ACTION_IDENTITY_RUNTIME:
             identity_json = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
             preview_json = Path(consume_bundle) / "action_identity_preview.json"
             if _phase_filled(identity_json):
@@ -17131,31 +17150,55 @@ def main() -> None:
         materiality_preview_json = Path(consume_bundle) / "policy_materiality_preview.json"
         if policy_materiality_candidates and _phase_filled(materiality_json):
             raw_materiality = _read_json_maybe_fenced(materiality_json)
-            policy_materiality_decisions = _validate_policy_materiality_review(
-                raw_materiality, policy_materiality_candidates
-            )
-            policy_materiality_review_current = True
-            relation_counts = Counter(d["relation"] for d in policy_materiality_decisions)
-            downgraded = [d for d in policy_materiality_decisions if d.get("validation_warning")]
-            field(
-                "Policy materiality review",
-                "; ".join([
-                    *(
-                        f"{kind}={relation_counts.get(kind, 0)}"
-                        for kind in ("affects_query", "unrelated", "representable_missing_rule", "uncertain")
-                    ),
-                    f"downgraded={len(downgraded)}",
-                ]),
-            )
-            for decision in downgraded:
-                warn(
-                    "[POLICY_MATERIALITY_REVIEW_DOWNGRADE] "
-                    f"{decision['candidate_id']}: {decision['validation_warning']}; "
-                    "treating as uncertain."
+            try:
+                policy_materiality_decisions = _validate_policy_materiality_review(
+                    raw_materiality, policy_materiality_candidates
                 )
-            policy_materiality_preview = build_policy_materiality_preview(
-                policy_unsupported_query_matches, policy_materiality_decisions
-            )
+            except BenchConfigError as materiality_exc:
+                # Candidate-set changes are ordinary lifecycle churn after CAR/question
+                # updates. A stale historical review must not abort the item; archive
+                # the generation and let the pack emitter below create a fresh one.
+                msg = str(materiality_exc)
+                freshness_error = (
+                    "stale/unknown policy-materiality candidate_id" in msg
+                    or "policy-materiality review omitted candidate(s)" in msg
+                )
+                if not freshness_error:
+                    raise
+                warn(
+                    "Retiring stale policy-materiality review after candidate-set "
+                    f"change ({msg.removeprefix('ERROR: ').strip()})"
+                )
+                _archive_policy_materiality_generation(
+                    Path(consume_bundle), bucket="stale-policy-materiality"
+                )
+                policy_materiality_decisions = []
+                policy_materiality_review_current = False
+                if materiality_preview_json.exists():
+                    materiality_preview_json.unlink()
+            else:
+                policy_materiality_review_current = True
+                relation_counts = Counter(d["relation"] for d in policy_materiality_decisions)
+                downgraded = [d for d in policy_materiality_decisions if d.get("validation_warning")]
+                field(
+                    "Policy materiality review",
+                    "; ".join([
+                        *(
+                            f"{kind}={relation_counts.get(kind, 0)}"
+                            for kind in ("affects_query", "unrelated", "representable_missing_rule", "uncertain")
+                        ),
+                        f"downgraded={len(downgraded)}",
+                    ]),
+                )
+                for decision in downgraded:
+                    warn(
+                        "[POLICY_MATERIALITY_REVIEW_DOWNGRADE] "
+                        f"{decision['candidate_id']}: {decision['validation_warning']}; "
+                        "treating as uncertain."
+                    )
+                policy_materiality_preview = build_policy_materiality_preview(
+                    policy_unsupported_query_matches, policy_materiality_decisions
+                )
         elif materiality_preview_json.exists() and not _phase_filled(materiality_json):
             materiality_preview_json.unlink()
 
@@ -17758,7 +17801,7 @@ def main() -> None:
                 target_fidelity_pack = None
 
         action_identity_pack: dict[str, Any] | None = None
-        if identity_review_candidates:
+        if _LEGACY_ACTION_IDENTITY_RUNTIME and identity_review_candidates:
             try:
                 identity_path = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
                 trigger_counts = Counter(row["trigger"] for row in identity_review_candidates)
