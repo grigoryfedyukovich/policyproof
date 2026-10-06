@@ -1,0 +1,11 @@
+{
+  "schema_version": "0.1",
+  "decisions": [
+    {
+      "candidate_id": "has_you_live_part_of_the_year_abroad:true",
+      "relation": "not_stated",
+      "evidence": "",
+      "reason": "The scenario says the person lives abroad, but it does not state that they live only part of the year abroad; the duration/part-year qualifier is missing."
+    }
+  ]
+}

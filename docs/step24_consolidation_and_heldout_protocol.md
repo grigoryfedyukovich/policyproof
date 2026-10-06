@@ -224,3 +224,43 @@ python bench/make_heldout_split.py \
 
 Commit the resulting manifest before inspecting held-out Step-24 outcomes. The salt
 hash is stored in the manifest so accidental repartitioning is visible.
+
+<!-- step24-2026-10-06-controlled-car-commit -->
+## Controlled frontier/commit checkpoint — 2026-10-06
+
+The post-sanitization frontier contained 86 current packs: 14 core checks,
+7 CAR reviews, 19 policy-materiality reviews, 41 question reviews, and
+5 scenario-grounding reviews. The seven CAR reviews produced four semantic
+no-ops and three real CAR changes (`dev-3`, `dev-236`, `dev-255`). After fresh
+Phase-2 rebuilds were filled, all three complete batches were committed.
+
+All three adaptive post-commit runs still abstained. This is important negative
+evidence: the current frontier is no longer dominated by straightforward CAR
+omissions.
+
+- `dev-3` remains blocked by an open scenario input for severe disability / vaccine
+  causation plus strict unsupported-overlap gates.
+- `dev-236` now exposes a verifier-relevant scenario-grounding candidate; grounding
+  should be tested before another generic CAR rewrite.
+- `dev-255` asks for a factual status (`is this person an agency worker`) for which
+  the normative-heads-only policy vocabulary has no equivalent outcome symbol.
+  Under the current fragment, abstention is the expected safe behavior.
+
+No new release rule or new LLM review phase is justified by these three cases.
+The Step-24 acceptance design remains frozen. The next decision point is the
+ordinary full-corpus measurement after the current manifest-defined state has
+stabilized.
+
+### Roadmap after this checkpoint
+
+1. Regenerate the active frontier from live bundle state; do not use historical
+   ZIP filenames as a work list.
+2. Do not immediately refill the new adaptive `dev-3` / `dev-236` CAR packs merely
+   because `--apply-refine-all` emitted them.
+3. Process only reviews that remain current after regeneration, using each phase's
+   proper lifecycle (dry-run-only materiality/core checks, controlled scenario
+   grounding, and explicit commit paths for semantic translation changes).
+4. Run an ordinary 285-item benchmark with no apply/refinement flag.
+5. Compare aggregate and per-item transitions with the stable pre-Step-24 state.
+6. Only then decide whether descriptive/status predicates deserve a principled
+   fragment extension; do not add them solely to recover `dev-255`.

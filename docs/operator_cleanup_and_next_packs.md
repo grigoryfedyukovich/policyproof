@@ -53,3 +53,29 @@ next-fill-packs/
 Each zip under `packs/` must still be filled in an isolated model session. After copying each completed JSON to the `destination_json` listed in the manifest, rerun `prepare_next_fill_packs.py`. It will move the corpus to the next currently valid frontier.
 
 This workflow intentionally avoids `ls work-gpt8/*_core_check.zip` or other cumulative directory listings as a workload signal: old isolated zips can remain from previous generations, while the manifest and current JSON placeholder state define what is actually pending.
+
+<!-- step24-2026-10-06-controlled-car-commit -->
+## Operator note from the 2026-10-06 controlled round
+
+A second controlled run confirmed the intended safe workflow:
+
+- the manifest identified 7 current `refine_car` packs;
+- `--apply-refine-car` showed 4 semantic no-ops and 3 actual CAR changes;
+- only those 3 changed items generated fresh Phase-2 rebuild work;
+- only those 3 items were later passed to `--apply-refine-all`.
+
+The three committed items were `dev-3`, `dev-236`, and `dev-255`.
+
+`--apply-refine-all` immediately performs a fresh adaptive refinement round, so
+new `*_refine_car.zip` or grounding packs may appear as a consequence. Their
+appearance is not an instruction to enter an unbounded repair loop. Regenerate
+the authoritative manifest and decide from the current phase state.
+
+The operational invariant remains:
+
+```text
+current manifest / live phase state  = authoritative
+historical sibling ZIP files         = transport/archive only
+```
+
+Never build an application item set by globbing accumulated ZIP files.

@@ -1288,3 +1288,87 @@ Before any apply path, freeze this condition and evaluate it on a pre-registered
 held-out item set. All repeatedly inspected controls are excluded from the fresh
 estimate. Report release precision/recall and confidence intervals, plus a
 fully-deterministic baseline. See `docs/step24_consolidation_and_heldout_protocol.md`.
+
+<!-- step24-2026-10-06-controlled-car-commit -->
+# 23. Step-24 controlled CAR commit after frontier cleanup (2026-10-06)
+
+After sanitizing stale refinement state and regenerating an authoritative
+manifest-defined frontier, the current workload contained 86 isolated packs:
+
+```text
+core_check:                  14
+refine_car:                   7
+refine_policy_materiality:   19
+refine_question:             41
+refine_scenario_grounding:    5
+total:                       86
+failures:                     0
+```
+
+All current packs were filled. The seven current CAR reviews were then handled
+separately through `--apply-refine-car`, using the manifest rather than
+historical sibling ZIP files. Four were semantic no-ops (`dev-34`, `dev-62`,
+`dev-188`, `dev-217`). Three changed the formalized policy and therefore
+required fresh Phase-2 rebuilds: `dev-3`, `dev-236`, and `dev-255`.
+
+The six fresh Phase-2 scenario/question files were filled and the three batches
+were committed with `--apply-refine-all`. All three CAR promotions succeeded.
+`dev-3` changed CAR and scenario while its question stayed semantically
+unchanged; `dev-236` and `dev-255` changed CAR, scenario, and question.
+
+The immediate adaptive post-commit runs produced no committed benchmark gain:
+
+```text
+dev-3    gold=yes  -> ABSTAIN
+dev-236  gold=yes  -> ABSTAIN
+dev-255  gold=no   -> ABSTAIN
+```
+
+These are adaptive item-local runs and must not be treated as a new corpus-level
+accuracy measurement.
+
+## What the three cases show
+
+### `dev-3`: remaining bottleneck is scenario evidence, not CAR syntax
+
+The solver still has an open-input blocker for the eligibility rule requiring
+severe disability and vaccine causation. The scenario describes symptoms but
+does not explicitly establish the formal severe-disability/cause proposition.
+The strict gate also sees unsupported policy/scenario overlap. The fresh run
+emitted another CAR-repair pack, but repeatedly rewriting CAR cannot manufacture
+missing scenario facts. This item is evidence against continuing generic CAR
+repair as the default response to every abstention.
+
+### `dev-236`: scenario grounding remains the actionable branch
+
+The committed rewrite still abstains, but the verifier now exposes one
+scenario-grounding candidate. This is exactly the failure class targeted by the
+Step-19/20 grounding mechanism and should be handled there before another CAR
+rewrite is considered. The run also selected an unsupported witness-related
+policy fragment as overlapping the pension-bank-account query; this is a useful
+materiality/overlap diagnostic and should not by itself justify another CAR
+rewrite.
+
+### `dev-255`: factual-status questions expose a representation boundary
+
+The question asks whether the person *counts as an agency worker*. The current
+policy vocabulary contains normative permissions, duties, and prohibitions, but
+no source-backed factual status predicate equivalent to `is_an_agency_worker`.
+The question translator therefore remains unmatched and the strict gate
+abstains. This is not primarily a CAR-repair failure. Under the current
+normative-heads-only design it is a principled abstention; answering such cases
+would require an explicit extension for descriptive/status heads rather than a
+query-local workaround.
+
+## Updated interpretation
+
+The controlled round reinforces the existing Step-24 conclusion: refinement is
+now mostly finding representation and grounding boundaries rather than simple
+missing CAR rewrites. Of seven current CAR reviews, only three changed policy
+semantics, and none of those three changes yielded an immediate committed
+answer. More adaptive CAR cycling is therefore low priority.
+
+The next meaningful experiment is to stabilize the current manifest-defined
+frontier and then run an ordinary 285-item measurement with no apply/refinement
+flag. Only that ordinary run should be compared with the stable benchmark
+checkpoint.

@@ -36,3 +36,5 @@ working document, not a repository documentation artifact.
 
 - [Step 24 consolidation and held-out protocol](step24_consolidation_and_heldout_protocol.md) — source-native proof lineage, upstream action-scope fixes, restored core semantic checking, and the pre-registered evaluation plan before any release command.
 - [Step 24 operator cleanup and next-fill packs](operator_cleanup_and_next_packs.md)
+- [Global results, roadmap, and audit checkpoint (2026-10-06)](policyproof_global_results_roadmap_audit_2026-10-06.md) — exact measured/dry-run/adaptive results, roadmap alignment, resolved `dev-236` grounding no-op, and remaining final-evaluation work.
+- [2026-10-06 raw audit evidence](audit_evidence/2026-10-06/README.md) — final CAR-application/no-op logs, zero-frontier traversal, and the terminal `dev-236` grounding review.
