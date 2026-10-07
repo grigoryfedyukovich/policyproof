@@ -4798,8 +4798,16 @@ def unsupported_fragments_overlapping_query(
     conclusion_expr: Any,
     *,
     name_map: dict[str, str] | None = None,
+    overlap_mode: str = "lexical",
+    policy_text: str = "",
 ) -> list[str]:
     """Return unsupported policy texts that can materially affect the resolved action.
+
+    ``overlap_mode="lexical"`` (default, and what every pre-existing caller
+    gets) is the token-overlap gate. ``"defeater"`` additionally keeps a match
+    only if the fragment or a bounded source window around it contains a
+    defeater cue (see ``_policy_overlap_defeater_filter``); it needs
+    ``policy_text`` to look at that window and fails closed without it.
 
     The answer-layer gate is anchored to declared conclusion symbols, never to
     arbitrary question words. For deontic sinks, source units explicitly retained
@@ -4820,11 +4828,16 @@ def unsupported_fragments_overlapping_query(
             fragment for fragment in effective_fragments
             if not _unsupported_fragment_clearly_nonbinding(fragment)
         ]
-    return _unsupported_fragments_overlapping_symbol_ids(
+    matches = _unsupported_fragments_overlapping_symbol_ids(
         effective_fragments,
         symbol_ids,
         name_map=name_map,
     )
+    if overlap_mode == "lexical":
+        return matches
+    if overlap_mode == "defeater":
+        return _policy_overlap_defeater_filter(matches, policy_text)
+    raise ValueError(f"unknown policy-overlap mode: {overlap_mode!r}")
 
 
 def _policy_materiality_source_context(
@@ -13452,18 +13465,50 @@ def _compute_force_abstain(
     scenario_structural_issue: bool = False,
     question_structural_issue: bool = False,
     fragmentation_abstain: bool = False,
+    ablate: Any = frozenset(),
+    legacy_answer_gates: bool = False,
+    fired_out: list[str] | None = None,
 ) -> tuple[bool, list[str]]:
     """Source-answer validity is independent of a model-relative SAT proof.
 
     Only explicit translation failures block the answer. Formula shapes and
     alternative-policy robustness diagnostics never change the logical result.
+
+    Diagnostic hooks (all default to the behavior described above):
+
+    * ``ablate`` -- names of *ablatable* answer-layer gates to switch off for a
+      diagnostic run (see ``--ablate-gate``). Names outside the ablatable set
+      are ignored, so the hard gates (``formalization``, ``sink_load_bearing``,
+      ``audit``, ``question_matched``) can never be disabled through it. In
+      particular ``question_matched`` is what keeps a vacuous INVALID (an
+      unmatched question compiled to the placeholder conclusion ``false``) from
+      being committed as a "no".
+    * ``legacy_answer_gates`` -- precision probe only: additionally lets the
+      older tautology / polarity / narrow-permission checks veto.
+    * ``fired_out`` -- optional out-list; when given, it receives the names of
+      every *ablatable-or-not* reason-producing gate that fired, **before**
+      ablation, in the same order as ``reasons``. This is how the runner logs
+      which gate blocked a conclusive answer without a second code path that
+      could drift from this one.
+
+    This function is deliberately self-contained (no module-level names) so
+    the AST-extraction test harness can load it on its own.
     """
-    _ = is_bool_true, primary_polarity_abstain, narrow_permission_abstain
-    reasons: list[str] = []
-    if formalization_uncertain:
-        reasons.append("formalization diagnostics")
-    if policy_unsupported_query_overlap:
-        reasons.append("unsupported policy fragment overlaps queried action")
+    reason_text = {
+        "formalization": "formalization diagnostics",
+        "policy_overlap": "unsupported policy fragment overlaps queried action",
+        "scenario_unsupported": "unsupported scenario fragment",
+        "scenario_structural": "scenario structural validation issue",
+        "question_unsupported": "unsupported question fragment",
+        "question_structural": "question structural validation issue",
+        "fragmentation": "load-bearing fragmented-sufficiency ambiguity",
+        "ambiguity": "ambiguous translation",
+    }
+    ablatable = frozenset({
+        "policy_overlap", "scenario_structural", "question_unsupported",
+        "question_structural", "fragmentation", "ambiguity",
+    })
+    off = frozenset(ablate or ()) & ablatable
     # Non-overlapping unsupported policy text remains visible in metrics/traces
     # but does not by itself veto a committed answer. Lexical non-overlap is not
     # a proof of independence; this is an answer-layer coverage policy, not a
@@ -13476,19 +13521,244 @@ def _compute_force_abstain(
     # unsupported scenario remainder is a refinement diagnostic, not a veto on
     # an already-conclusive solver result. For an inconclusive result it remains
     # visible as an abstention reason (the verdict would defer anyway).
-    if scenario_unsupported and not finding_already_conclusive:
-        reasons.append("unsupported scenario fragment")
-    if scenario_structural_issue:
-        reasons.append("scenario structural validation issue")
-    if question_unsupported:
-        reasons.append("unsupported question fragment")
-    if question_structural_issue:
-        reasons.append("question structural validation issue")
-    if fragmentation_abstain:
-        reasons.append("load-bearing fragmented-sufficiency ambiguity")
-    if has_ambiguity:
-        reasons.append("ambiguous translation")
-    return (bool(reasons) or sink_load_bearing or not audit_ok or not question_matched), reasons
+    # Ordered exactly like the historical ``reasons`` list (tests assert it).
+    ordered = (
+        ("formalization", formalization_uncertain),
+        ("policy_overlap", policy_unsupported_query_overlap),
+        ("scenario_unsupported", scenario_unsupported and not finding_already_conclusive),
+        ("scenario_structural", scenario_structural_issue),
+        ("question_unsupported", question_unsupported),
+        ("question_structural", question_structural_issue),
+        ("fragmentation", fragmentation_abstain),
+        ("ambiguity", has_ambiguity),
+    )
+    fired = [name for name, on in ordered if on]
+    if fired_out is not None:
+        fired_out.extend(fired)
+    reasons: list[str] = [reason_text[name] for name in fired if name not in off]
+    legacy_veto = False
+    if legacy_answer_gates:
+        legacy_reasons = (
+            (is_bool_true, "legacy gate: tautological conclusion"),
+            (primary_polarity_abstain, "legacy gate: ambiguous conclusion polarity"),
+            (narrow_permission_abstain, "legacy gate: narrow permission variant"),
+        )
+        for on, text in legacy_reasons:
+            if on:
+                legacy_veto = True
+                reasons.append(text)
+    return (
+        bool(reasons) or legacy_veto or sink_load_bearing or not audit_ok or not question_matched,
+        reasons,
+    )
+
+
+# ── Answer-layer gate controls (flag-gated; every default == prior behavior) ──
+#
+# These are *diagnostic/experimental* switches for studying which answer-layer
+# gate blocks a conclusive solver result. None of them changes the solver's
+# logical finding, and none is enabled by default. Runs that use any of them
+# are labelled in the log and run manifest and must not be reported as
+# ordinary benchmark results.
+
+ABLATABLE_GATES = frozenset({
+    "policy_overlap", "scenario_structural", "question_unsupported",
+    "question_structural", "fragmentation", "ambiguity",
+})
+# Hard gates: reported in the "Gate reasons" log line but never ablatable.
+HARD_GATES = ("sink_load_bearing", "audit", "question_matched")
+
+QUESTION_UNSUPPORTED_GATE_MODES = ("strict", "relevant", "invalid-ok")
+AMBIGUITY_GATE_MODES = ("always", "non-conclusive")
+POLICY_OVERLAP_GATE_MODES = ("lexical", "defeater")
+
+
+def _question_unsupported_gate(
+    mode: str,
+    *,
+    question_unsupported: bool,
+    relevant_matches: Any,
+    finding_value: str,
+    conclusion_is_bool_literal: bool,
+) -> bool:
+    """Decide whether leftover question text vetoes the answer.
+
+    ``strict`` (default) vetoes on any leftover. ``relevant`` vetoes only when a
+    leftover overlaps the queried symbol; note it also releases VALID, so measure
+    rather than assume. ``invalid-ok`` releases only an INVALID finding whose
+    leftovers do not overlap the queried symbol: an unmodeled *restricting*
+    qualifier cannot rescue a refuted conclusion (``C and F`` is UNSAT whenever
+    ``C`` is), but for VALID a dropped qualifier can mean the proved claim is
+    weaker than the one asked. A bare Boolean-literal conclusion is never
+    released: an unmatched question compiles to the placeholder ``false``, whose
+    INVALID is vacuous.
+    """
+    if not question_unsupported:
+        return False
+    if mode == "strict":
+        return True
+    if mode == "relevant":
+        return bool(relevant_matches)
+    if mode == "invalid-ok":
+        return not (
+            finding_value == "INVALID"
+            and not conclusion_is_bool_literal
+            and not relevant_matches
+        )
+    raise ValueError(f"unknown question-unsupported gate mode: {mode!r}")
+
+
+def _ambiguity_gate(mode: str, *, has_ambiguity: bool, finding_already_conclusive: bool) -> bool:
+    """``always`` (default): ambiguity always vetoes. ``non-conclusive``: a
+    conclusive VALID/INVALID finding is not vetoed by ambiguity (earlier
+    behavior); it still vetoes when the finding is inconclusive."""
+    if mode == "always":
+        return bool(has_ambiguity)
+    if mode == "non-conclusive":
+        return bool(has_ambiguity) and not finding_already_conclusive
+    raise ValueError(f"unknown ambiguity gate mode: {mode!r}")
+
+
+def _expression_op_value(expr: Any) -> str:
+    op = getattr(expr, "op", None)
+    if op is None and isinstance(expr, dict):
+        op = expr.get("op")
+    return str(getattr(op, "value", op) or "")
+
+
+_DEFEATER_CUE_RE = re.compile(
+    r"\b(?:unless|except(?:ion|ions)?|apart\s+from|other\s+than|but\s+not|only\s+if|"
+    r"only\s+when|provided\s+that|as\s+long\s+as|cannot|can[\'\u2019]t|must\s+not|"
+    r"not\s+allowed|not\s+eligible|ineligible|does\s+not\s+apply|"
+    r"doesn[\'\u2019]t\s+apply)\b",
+    re.I,
+)
+
+
+def _collapse_ws(text: str) -> str:
+    return " ".join(str(text or "").split())
+
+
+def _policy_overlap_defeater_filter(
+    matches: Any, policy_text: str, *, radius: int = 200,
+) -> list[str]:
+    """Keep only lexical policy-overlap matches that could be a defeater.
+
+    A match survives (keeps vetoing) when a defeater cue (unless / except /
+    cannot / only if ...) appears in the fragment itself or in a bounded source
+    window around it. Fail-closed: a fragment that cannot be located in
+    ``policy_text`` (after whitespace normalisation) cannot be checked, so it is
+    kept. This is deliberately conservative: a cue in a *neighbouring* clause
+    keeps the veto, and a defeater cue outside the window releases it.
+    """
+    source = _collapse_ws(policy_text)
+    kept: list[str] = []
+    for match in matches or ():
+        text_value = _collapse_ws(match)
+        if not text_value:
+            continue
+        if _DEFEATER_CUE_RE.search(text_value):
+            kept.append(match)
+            continue
+        if not source or text_value not in source:
+            kept.append(match)  # cannot verify -> stay fail-closed
+            continue
+        window = _policy_materiality_source_context(source, text_value, radius=radius)
+        if _DEFEATER_CUE_RE.search(window):
+            kept.append(match)
+    return kept
+
+
+def _legacy_answer_gate_flags(
+    *,
+    conclusion: Any,
+    finding_value: str,
+    question_text: str,
+    outcome_candidates: Any,
+    is_bool_true: bool,
+) -> dict[str, bool]:
+    """Compute the older answer-layer vetoes without enforcing them.
+
+    Reconstructed from the helpers' own documented contracts (the earlier
+    main() wiring is not in this tree), so it is a *probe*, not a restored
+    reference implementation:
+
+    * polarity: a VALID bare ``ref(must_not_X)`` for a question with no
+      negation cue, or any conclusive finding on a bare ``not(ref(must_X/may_X))``;
+    * narrow permission: INVALID on a single ``may_*directly*`` symbol that has a
+      broader ``may_*`` sibling among the candidates.
+    """
+    plain: Any = conclusion
+    if not isinstance(plain, dict):
+        try:
+            plain = conclusion.model_dump()
+        except Exception:
+            plain = None
+    polarity = False
+    narrow = False
+    conclusive = finding_value in ("VALID", "INVALID")
+    if isinstance(plain, dict):
+        if (
+            finding_value == "VALID"
+            and _bare_negative_modality_ref(plain)
+            and not _question_text_has_negation_cue(question_text)
+        ):
+            polarity = True
+        if conclusive and _negated_positive_modality_ref(plain):
+            polarity = True
+    if finding_value == "INVALID":
+        narrow = _should_abstain_invalid_narrow_permission(
+            _conclusion_symbol_ids(conclusion), list(outcome_candidates or [])
+        )
+    return {
+        "tautology": bool(is_bool_true),
+        "polarity": bool(polarity),
+        "narrow_permission": bool(narrow),
+    }
+
+
+def _gate_log_lines(
+    *,
+    fired: Any,
+    hard: Any,
+    finding_value: str,
+    question_matched: bool,
+    conclusion_kind: str,
+    legacy: dict[str, bool] | None = None,
+) -> list[tuple[str, str]]:
+    """(label, value) pairs for the machine-readable gate lines that
+    ``bench/gate_ablation_table.py`` parses. Values are single-line."""
+    lines = [
+        ("Gate reasons", ",".join([*fired, *hard]) or "none"),
+        (
+            "Gate context",
+            f"finding={finding_value} matched={str(bool(question_matched)).lower()} "
+            f"conclusion_kind={conclusion_kind}",
+        ),
+    ]
+    if legacy is not None:
+        lines.append((
+            "Legacy gates",
+            " ".join(f"{k}={str(bool(v)).lower()}" for k, v in sorted(legacy.items())),
+        ))
+    return lines
+
+
+def _gate_config_manifest(args: Any) -> dict[str, Any]:
+    """Non-default answer-gate settings for the run manifest ({} when all default),
+    so diagnostic runs can never be mistaken for ordinary measurements."""
+    out: dict[str, Any] = {}
+    if getattr(args, "ablate_gate", None):
+        out["ablated_gates"] = sorted(set(args.ablate_gate))
+    if getattr(args, "question_unsupported_gate", "strict") != "strict":
+        out["question_unsupported_gate"] = args.question_unsupported_gate
+    if getattr(args, "ambiguity_gate", "always") != "always":
+        out["ambiguity_gate"] = args.ambiguity_gate
+    if getattr(args, "policy_overlap_gate", "lexical") != "lexical":
+        out["policy_overlap_gate"] = args.policy_overlap_gate
+    if getattr(args, "legacy_answer_gates", False):
+        out["legacy_answer_gates"] = True
+    return out
 
 
 def _finding_value(finding: Any) -> str:
@@ -15286,6 +15556,40 @@ def main() -> None:
               "under a conjunctive reading. Default 'abstain' defers/refines when the proof "
               "is sensitive; 'warn' is diagnostic-only; 'off' disables the check."),
     )
+    parser.add_argument(
+        "--ablate-gate", action="append", default=[], choices=sorted(ABLATABLE_GATES),
+        metavar="GATE",
+        help=("DIAGNOSTIC: disable one answer-layer gate (repeatable; one of "
+              + ", ".join(sorted(ABLATABLE_GATES))
+              + "). Hard gates (formalization, sink_load_bearing, audit, question_matched) "
+              "cannot be ablated. Output is NOT an ordinary benchmark result."),
+    )
+    parser.add_argument(
+        "--question-unsupported-gate", choices=QUESTION_UNSUPPORTED_GATE_MODES, default="strict",
+        help=("How leftover question text vetoes the answer. 'strict' (default): any leftover. "
+              "'relevant': only leftovers overlapping the queried symbol (also releases VALID). "
+              "'invalid-ok': release INVALID findings whose leftovers do not overlap the "
+              "queried symbol and whose conclusion is not a bare Boolean literal. EXPERIMENTAL."),
+    )
+    parser.add_argument(
+        "--ambiguity-gate", choices=AMBIGUITY_GATE_MODES, default="always",
+        help=("'always' (default): translation ambiguity always vetoes. 'non-conclusive': "
+              "it vetoes only when the solver finding is not VALID/INVALID. EXPERIMENTAL."),
+    )
+    parser.add_argument(
+        "--policy-overlap-gate", choices=POLICY_OVERLAP_GATE_MODES, default="lexical",
+        help=("'lexical' (default): unsupported policy text overlapping the queried symbol vetoes. "
+              "'defeater': additionally require a defeater cue (unless/except/cannot/...) in the "
+              "fragment or a +-200 char source window, fail-closed when the fragment cannot be "
+              "located. Affects only the answer gate, not materiality review or refine routing. "
+              "EXPERIMENTAL."),
+    )
+    parser.add_argument(
+        "--legacy-answer-gates", action="store_true",
+        help=("PRECISION PROBE: also let the older tautology / polarity / narrow-permission "
+              "vetoes block conclusive answers. Their verdict is always logged on a 'Legacy "
+              "gates' line whether or not this flag is set. EXPERIMENTAL."),
+    )
     parser.add_argument("--necessity-diagnostic", action="store_true",
                         help="Report independent necessity discharge without changing the logical finding.")
     parser.add_argument(
@@ -16298,7 +16602,8 @@ def main() -> None:
     if question_unsupported and not question_unsupported_relevant_matches:
         field(
             "Question leftovers",
-            "unsupported text is not query-target relevant; advisory only for refinement routing",
+            "unsupported text is not query-target relevant (refinement-routing signal; whether it "
+            f"vetoes the answer is decided by --question-unsupported-gate={args.question_unsupported_gate})",
         )
     ok("conclusion encoded")
     # Independent of the LLM ``question_semantic_audit`` that already ran
@@ -16322,6 +16627,21 @@ def main() -> None:
     policy_unsupported_query_matches = unsupported_fragments_overlapping_query(
         policy_unsupported_fragments, question_text, conclusion_expr, name_map=name_map
     )
+    # The answer gate may use a narrower overlap definition than the lexical one
+    # that feeds materiality review and refine routing (those stay lexical).
+    if args.policy_overlap_gate == "lexical":
+        policy_gate_matches = list(policy_unsupported_query_matches)
+    else:
+        policy_gate_matches = unsupported_fragments_overlapping_query(
+            policy_unsupported_fragments, question_text, conclusion_expr,
+            name_map=name_map, overlap_mode=args.policy_overlap_gate,
+            policy_text=evidence_text,
+        )
+        field(
+            "Policy overlap gate",
+            f"mode={args.policy_overlap_gate}; lexical_matches={len(policy_unsupported_query_matches)}; "
+            f"kept_after_filter={len(policy_gate_matches)}",
+        )
     if policy_unsupported_query_matches:
         warn(
             "Unsupported policy text strongly overlaps the resolved queried action; "
@@ -17330,24 +17650,92 @@ def main() -> None:
             f"reason={core_semantic_status['reason'] or 'all current core rules faithful'}",
         )
 
+    # Effective gate inputs. With every gate flag at its default these equal the
+    # raw values, i.e. prior behavior.
+    _gate_finding_value = _finding_value(result.finding)
+    gate_question_unsupported = _question_unsupported_gate(
+        args.question_unsupported_gate,
+        question_unsupported=question_unsupported,
+        relevant_matches=question_unsupported_relevant_matches,
+        finding_value=_gate_finding_value,
+        conclusion_is_bool_literal=_expression_op_value(conclusion_expr) == "bool",
+    )
+    gate_has_ambiguity = _ambiguity_gate(
+        args.ambiguity_gate,
+        has_ambiguity=has_ambiguity,
+        finding_already_conclusive=finding_already_conclusive,
+    )
+    if question_unsupported:
+        field(
+            "Question gate",
+            f"mode={args.question_unsupported_gate}; "
+            f"{'vetoes' if gate_question_unsupported else 'released'}",
+        )
+    # Legacy checks are computed and logged on every run (so one log set can
+    # answer "what would they have caught") but only enforced with the flag.
+    try:
+        _legacy_flags = _legacy_answer_gate_flags(
+            conclusion=conclusion_expr,
+            finding_value=_gate_finding_value,
+            question_text=question_text,
+            outcome_candidates=outcome_candidates,
+            is_bool_true=is_bool_true,
+        )
+    except Exception as legacy_exc:
+        # Logging-only unless --legacy-answer-gates is set; never let the probe
+        # change or break an ordinary run, but never silently skip enforcement.
+        if args.legacy_answer_gates:
+            raise
+        warn(f"legacy answer-gate probe failed ({type(legacy_exc).__name__}: {legacy_exc}); not logged")
+        _legacy_flags = {"tautology": False, "polarity": False, "narrow_permission": False}
+    primary_polarity_abstain = _legacy_flags["polarity"]
+    narrow_permission_abstain = _legacy_flags["narrow_permission"]
+    _ablated_gates = frozenset(args.ablate_gate)
+    _all_fired: list[str] = []
     force_abstain, strict_translation_reasons = _compute_force_abstain(
         finding_already_conclusive=finding_already_conclusive,
         formalization_uncertain=formalization_uncertain,
         scenario_unsupported=scenario_unsupported,
-        question_unsupported=question_unsupported,
+        question_unsupported=gate_question_unsupported,
         sink_load_bearing=sink_load_bearing,
         audit_ok=_audit_ok,
         question_matched=question_matched,
         is_bool_true=is_bool_true,
-        has_ambiguity=has_ambiguity,
+        has_ambiguity=gate_has_ambiguity,
         primary_polarity_abstain=primary_polarity_abstain,
         narrow_permission_abstain=narrow_permission_abstain,
         policy_unsupported=bool(policy_unsupported_fragments),
-        policy_unsupported_query_overlap=bool(policy_unsupported_query_matches),
+        policy_unsupported_query_overlap=bool(policy_gate_matches),
         scenario_structural_issue=bool(scenario_structural_reasons),
         question_structural_issue=bool(question_structural_reasons),
         fragmentation_abstain=fragmentation_abstain,
+        ablate=_ablated_gates,
+        legacy_answer_gates=args.legacy_answer_gates,
+        fired_out=_all_fired,
     )
+    _hard_fired = [
+        name for name, on in (
+            ("sink_load_bearing", sink_load_bearing),
+            ("audit", not _audit_ok),
+            ("question_matched", not question_matched),
+        ) if on
+    ]
+    for _label, _value in _gate_log_lines(
+        fired=_all_fired,
+        hard=_hard_fired,
+        finding_value=_gate_finding_value,
+        question_matched=question_matched,
+        conclusion_kind=_expression_op_value(conclusion_expr),
+        legacy=_legacy_flags,
+    ):
+        field(_label, _value)
+    _gate_config_meta = _gate_config_manifest(args)
+    if _gate_config_meta:
+        warn(
+            "DIAGNOSTIC gate configuration in effect ("
+            + json.dumps(_gate_config_meta, sort_keys=True)
+            + "): this output is NOT an ordinary benchmark result."
+        )
 
     if policy_materiality_preview is not None and consume_bundle is not None:
         preview_force_abstain, preview_reasons = _compute_force_abstain(
@@ -18149,6 +18537,7 @@ def main() -> None:
                 "policy_unsupported_fragment_count": len(policy_unsupported_fragments),
                 "policy_unsupported_query_overlap_count": len(policy_unsupported_query_matches),
                 **_RUN_LEAK_META,
+                **({"gate_config": _gate_config_meta} if _gate_config_meta else {}),
             },
         )
         store.log_run(
@@ -18180,6 +18569,7 @@ def main() -> None:
                 "policy_unsupported_fragment_count": len(policy_unsupported_fragments),
                 "policy_unsupported_query_overlap_count": len(policy_unsupported_query_matches),
                 **_RUN_LEAK_META,
+                **({"gate_config": _gate_config_meta} if _gate_config_meta else {}),
             }
         )
         field("Report", str(report_path))

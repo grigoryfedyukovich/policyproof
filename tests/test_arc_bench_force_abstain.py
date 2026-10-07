@@ -228,5 +228,157 @@ class TestMergeSourceInvariants(unittest.TestCase):
             self.assertIn("unsupported question fragment", reasons)
 
 
-if __name__ == "__main__":
+
+# ── Gate instrumentation / ablation (flag-gated; defaults == prior behavior) ──
+
+import itertools  # noqa: E402
+
+_GATE_FLAGS = (
+    "formalization_uncertain", "policy_unsupported_query_overlap", "scenario_unsupported",
+    "scenario_structural_issue", "question_unsupported", "question_structural_issue",
+    "fragmentation_abstain", "has_ambiguity",
+)
+_LEGACY_ORDER = (
+    "formalization diagnostics",
+    "unsupported policy fragment overlaps queried action",
+    "unsupported scenario fragment",
+    "scenario structural validation issue",
+    "unsupported question fragment",
+    "question structural validation issue",
+    "load-bearing fragmented-sufficiency ambiguity",
+    "ambiguous translation",
+)
+
+
+class TestGateInstrumentation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        ns = _load_fns("_compute_force_abstain")
+        cls._force = ns["_compute_force_abstain"]  # type: ignore[assignment]
+
+    def _call(self, **overrides):
+        return type(self)._force(**{**_COMMIT, **overrides})
+
+    def test_default_reasons_match_pre_instrumentation_logic_for_every_combination(self):
+        # Reference = the historical inline logic, reproduced verbatim.
+        def reference(**kw):
+            reasons = []
+            if kw["formalization_uncertain"]:
+                reasons.append(_LEGACY_ORDER[0])
+            if kw["policy_unsupported_query_overlap"]:
+                reasons.append(_LEGACY_ORDER[1])
+            if kw["scenario_unsupported"] and not kw["finding_already_conclusive"]:
+                reasons.append(_LEGACY_ORDER[2])
+            if kw["scenario_structural_issue"]:
+                reasons.append(_LEGACY_ORDER[3])
+            if kw["question_unsupported"]:
+                reasons.append(_LEGACY_ORDER[4])
+            if kw["question_structural_issue"]:
+                reasons.append(_LEGACY_ORDER[5])
+            if kw["fragmentation_abstain"]:
+                reasons.append(_LEGACY_ORDER[6])
+            if kw["has_ambiguity"]:
+                reasons.append(_LEGACY_ORDER[7])
+            return (bool(reasons) or kw["sink_load_bearing"] or not kw["audit_ok"]
+                    or not kw["question_matched"]), reasons
+
+        for conclusive in (True, False):
+            for bits in itertools.product((False, True), repeat=len(_GATE_FLAGS)):
+                kw = {**_COMMIT, "finding_already_conclusive": conclusive,
+                      **dict(zip(_GATE_FLAGS, bits))}
+                self.assertEqual(type(self)._force(**kw), reference(**kw), msg=str(kw))
+
+    def test_fired_out_lists_gates_in_legacy_reason_order(self):
+        fired: list[str] = []
+        _, reasons = self._call(
+            finding_already_conclusive=False,
+            **{name: True for name in _GATE_FLAGS},
+            fired_out=fired,
+        )
+        self.assertEqual(
+            fired,
+            ["formalization", "policy_overlap", "scenario_unsupported", "scenario_structural",
+             "question_unsupported", "question_structural", "fragmentation", "ambiguity"],
+        )
+        self.assertEqual(tuple(reasons), _LEGACY_ORDER)
+
+    def test_fired_out_excludes_conclusive_scenario_leftovers(self):
+        fired: list[str] = []
+        self._call(scenario_unsupported=True, fired_out=fired)
+        self.assertEqual(fired, [])
+
+    def test_ablate_removes_only_that_reason(self):
+        fired: list[str] = []
+        force, reasons = self._call(
+            question_unsupported=True, policy_unsupported_query_overlap=True,
+            ablate=frozenset({"question_unsupported"}), fired_out=fired,
+        )
+        self.assertTrue(force)
+        self.assertEqual(reasons, ["unsupported policy fragment overlaps queried action"])
+        self.assertIn("question_unsupported", fired)  # fired_out is pre-ablation
+
+    def test_ablating_the_sole_blocker_commits(self):
+        for flag, gate in (
+            ("policy_unsupported_query_overlap", "policy_overlap"),
+            ("scenario_structural_issue", "scenario_structural"),
+            ("question_unsupported", "question_unsupported"),
+            ("question_structural_issue", "question_structural"),
+            ("fragmentation_abstain", "fragmentation"),
+            ("has_ambiguity", "ambiguity"),
+        ):
+            force, _ = self._call(**{flag: True})
+            self.assertTrue(force, flag)
+            force, reasons = self._call(**{flag: True}, ablate=frozenset({gate}))
+            self.assertFalse(force, flag)
+            self.assertEqual(reasons, [])
+
+    def test_hard_gates_are_not_ablatable(self):
+        everything = frozenset({
+            "formalization", "sink_load_bearing", "audit", "question_matched",
+            "policy_overlap", "scenario_structural", "question_unsupported",
+            "question_structural", "fragmentation", "ambiguity",
+        })
+        self.assertTrue(self._call(sink_load_bearing=True, ablate=everything)[0])
+        self.assertTrue(self._call(audit_ok=False, ablate=everything)[0])
+        self.assertTrue(self._call(question_matched=False, ablate=everything)[0])
+        force, reasons = self._call(formalization_uncertain=True, ablate=everything)
+        self.assertTrue(force)
+        self.assertEqual(reasons, ["formalization diagnostics"])
+
+    def test_legacy_answer_gates_default_off_and_probe_when_on(self):
+        probes = dict(is_bool_true=True, primary_polarity_abstain=True, narrow_permission_abstain=True)
+        self.assertEqual(self._call(**probes), (False, []))
+        for key in probes:
+            force, reasons = self._call(**{key: True}, legacy_answer_gates=True)
+            self.assertTrue(force, key)
+            self.assertEqual(len(reasons), 1)
+            self.assertTrue(reasons[0].startswith("legacy gate:"))
+        self.assertEqual(self._call(legacy_answer_gates=True), (False, []))
+
+    def test_ablatable_set_matches_module_constant(self):
+        tree = ast.parse(_source())
+        consts = [
+            n for n in tree.body
+            if isinstance(n, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "ABLATABLE_GATES" for t in n.targets)
+        ]
+        self.assertEqual(len(consts), 1)
+        declared = set(ast.literal_eval(consts[0].value.args[0]))  # frozenset({...})
+        every = {"policy_overlap", "scenario_structural", "question_unsupported",
+                 "question_structural", "fragmentation", "ambiguity"}
+        self.assertEqual(declared, every)
+        flag_for = {
+            "policy_overlap": "policy_unsupported_query_overlap",
+            "scenario_structural": "scenario_structural_issue",
+            "question_unsupported": "question_unsupported",
+            "question_structural": "question_structural_issue",
+            "fragmentation": "fragmentation_abstain",
+            "ambiguity": "has_ambiguity",
+        }
+        for gate in declared:  # the inline copy inside the function agrees
+            force, _ = self._call(**{flag_for[gate]: True}, ablate=frozenset({gate}))
+            self.assertFalse(force, gate)
+
+
+if __name__ == "__main__":  # re-run guard for direct execution after the additions
     unittest.main()
