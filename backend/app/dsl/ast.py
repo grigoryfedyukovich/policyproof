@@ -125,6 +125,10 @@ class SymbolDecl(FrozenModel):
     description: str
     action_id: str | None = None
     modality: Literal["may", "must", "must_not"] | None = None
+    # B0+ typed actor. None == applicant, omitted from the semantic hash.
+    actor: Literal["applicant", "employer", "agency", "court", "authority", "other"] | None = None
+    actor_label: str | None = None
+    exclusive: bool | None = None
 
     @model_validator(mode="after")
     def action_identity_valid(self) -> SymbolDecl:

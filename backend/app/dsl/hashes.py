@@ -18,6 +18,11 @@ def _declaration_payload(item: EnumDecl | SymbolDecl | AliasDecl | GroupDecl) ->
         payload["members"] = sorted(payload["members"])
     elif isinstance(item, SymbolDecl):
         payload["aliases"] = sorted(payload.get("aliases", []), key=str.casefold)
+        # Actor/exclusive are matching diagnostics, not solver-visible. Non-
+        # applicant actors already change the symbol_id (may_court_X).
+        for key in ("actor", "actor_label", "exclusive"):
+            payload.pop(key, None)
+
     elif isinstance(item, GroupDecl):
         # Attribute order is likewise non-semantic -- forall/exists reference
         # attributes by name, never by position.

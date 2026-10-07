@@ -35,7 +35,8 @@ Never trusted as authority: free-form model prose, unvalidated identifiers, unre
 | Compiler | Z3 terms, SMT-LIB, model decode, AST evaluator | `app.compiler.*` |
 | Solvers | Optional cvc5 validity recheck | `app.solvers.cvc5_runner` |
 | Verifier | Findings, `verify_claim`, alignment/ensemble/bundles (library) | `app.verifier.*` |
-| Formalize helpers | Discourse split, CAR compose, lint, unit intake | `app.policy_builder.{discourse,relation_rules,composition,linting,intake}` |
+| Formalize helpers | Discourse split, CAR compose, lint, unit intake, B0+ protections | `app.policy_builder.{discourse,relation_rules,composition,linting,intake,b0plus}` |
+
 | Documents | Normalization and span model | `app.documents.{models,normalization}` |
 | LLM | Structured providers and closed schemas | `app.llm.*` |
 | Bench | One-shot QA experiments, reports, run log | `bench/arc_bench.py`, `report.py`, `experiment_store.py` |

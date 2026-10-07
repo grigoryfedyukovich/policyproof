@@ -140,6 +140,10 @@ python bench/arc_bench.py \
 
 Formalize modes: `monolithic` | `car_monolithic` | `preprocess`.
 
+`--exception-default {classical,normal-case}` (default `classical`) controls how
+unmentioned exception symbols are treated at premise construction. See
+[docs/b0plus.md](docs/b0plus.md).
+
 ### Batch runs
 
 `bench/batch_run.py` drives `arc_bench.py` over many items, each in its own

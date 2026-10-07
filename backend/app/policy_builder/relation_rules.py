@@ -600,9 +600,16 @@ def close_action_modalities(
             if split is None:
                 continue
             modality, stem = split
-        info = actions.setdefault(str(stem), {"modalities": set(), "explicit": False})
+        info = actions.setdefault(str(stem), {
+            "modalities": set(), "explicit": False,
+            "actor": None, "actor_label": None, "exclusive": None,
+        })
         info["modalities"].add(str(modality))
         info["explicit"] = info["explicit"] or explicit
+        if decl.get("actor") and not info["actor"]:
+            info["actor"] = decl.get("actor")
+            info["actor_label"] = decl.get("actor_label")
+            info["exclusive"] = decl.get("exclusive")
 
     prefixes = {"may": "may_", "must": "must_", "must_not": "must_not_"}
     labels = labels or {}
@@ -623,6 +630,12 @@ def close_action_modalities(
             )
             if info["explicit"]:
                 decl.update(action_id=stem, modality=modality)
+            if info.get("actor"):
+                decl["actor"] = info["actor"]
+                if info.get("actor_label"):
+                    decl["actor_label"] = info["actor_label"]
+                if info.get("exclusive"):
+                    decl["exclusive"] = True
             out.append(decl)
             taken_ids.add(sid)
             taken_names.add(name.casefold().strip())
@@ -1894,6 +1907,20 @@ def _lineage_fields(atom: dict[str, Any], index: int, source_text: str | None, s
         "source_atom_index": index,
         "source_transform": f"car:{relation or 'declaration'}",
     }
+    quote = atom.get("source_quote")
+    if isinstance(quote, str) and quote.strip():
+        from app.policy_builder.b0plus import locate_source_quote, PROVENANCE_UNRESOLVED
+        located_quote = locate_source_quote(quote, source_text)
+        if located_quote is not None:
+            q, start, end = located_quote
+            fields["source_quote"] = q
+            fields["provenance"] = [{"span_id": span_id, "start": start, "end": end}]
+            return fields
+        fields["source_quote"] = quote.strip()
+        fields["provenance_unresolved"] = True
+        fields["provenance"] = [{"span_id": span_id, "start": 0, "end": 0}]
+        fields["provenance_note"] = PROVENANCE_UNRESOLVED
+        return fields
     located = _best_source_lineage(atom, source_text)
     if located is not None:
         quote, start, end = located
@@ -2040,6 +2067,9 @@ def compose_envelope_from_atoms(
         label, modality, sid = resolved_action_identity(
             action["label"], modality, relation=relation, symbol_id=action.get("symbol_id"),
             canonical_action_id=canonical_action_id)
+        from app.policy_builder.b0plus import with_actor_in_action_id, normalize_actor
+        actor, actor_label = normalize_actor(action.get("actor"), action.get("actor_label"))
+        sid = with_actor_in_action_id(sid, actor, actor_label)
         declaration = bool_symbol_decl(sid, name=action_display_name(label, modality),
                                       description=f"Whether {modality} {label}.", span_id=span_id,
                                       display=display_name_lookup(sid) if display_name_lookup else None)
@@ -2047,9 +2077,28 @@ def compose_envelope_from_atoms(
                               if action.get("action_id") else "")
         semantic_action_id = explicit_action_id or deontic_split(sid)[1]
         declaration.update(action_id=semantic_action_id, modality=modality)
+        if actor != "applicant":
+            declaration["actor"] = actor
+            if actor_label:
+                declaration["actor_label"] = actor_label
+        if action.get("exclusive"):
+            declaration["exclusive"] = True
         action_labels[semantic_action_id] = label
-        return register(sid, ("action", label.casefold().strip(), modality), declaration,
+        return register(sid, ("action", label.casefold().strip(), modality, actor), declaration,
                         explicit=bool(action.get("symbol_id")) or canonical_action_id is not default_action_id)
+
+    from app.policy_builder.b0plus import (
+        UNATTACHED_EXCEPTION_REASON,
+        combine_condition_exprs,
+        exclusive_diagnostic,
+        fold_conditions,
+        label_has_swallowed_scope,
+    )
+
+    pending_exceptions: list[tuple[int, dict, dict]] = []
+    rule_by_atom_index: dict[int, dict] = {}
+    action_sid_to_rules: dict[str, list[dict]] = {}
+    ambiguities: list[dict] = []
 
     for index, atom in enumerate(atoms):
         if isinstance(atom, dict) and atom.get("unsupported"):
@@ -2063,47 +2112,117 @@ def compose_envelope_from_atoms(
         try:
             if not isinstance(atom, dict):
                 raise ValueError("CAR record must be an object")
-            # ``kind=procedure`` describes the source unit; it is not a reason
-            # to discard a complete CAR norm. Diagnostic-only procedures arrive
-            # above with an explicit ``unsupported`` object and are never compiled.
-            condition, action, relation = atom.get("condition"), atom.get("action"), atom.get("relation")
-            if condition is not None and action is None and relation is None:
-                compile_car_condition(condition, ensure_condition)
+            condition_list = fold_conditions(atom)
+            action, relation = atom.get("action"), atom.get("relation")
+            logic = atom.get("condition_logic") or "all"
+            if condition_list and action is None and relation is None and atom.get("overrides") is None:
+                for cond in condition_list:
+                    compile_car_condition(cond, ensure_condition)
                 continue  # Declared factual vocabulary; not an asserted fact.
-            if condition is None or action is None or relation is None:
-                raise ValueError("supported norm requires condition, action and explicit relation; use bool true for unconditional norms")
+            if relation == "exception" or (
+                atom.get("overrides") is not None
+                and relation not in ("enables", "necessary", "prohibits", "obligation", "alternative")
+            ):
+                if not condition_list and not atom.get("exceptions"):
+                    raise ValueError("exception clause requires a condition")
+                compiled_conds = [
+                    compile_car_condition(c, ensure_condition)
+                    for c in (condition_list or list(atom.get("exceptions") or []))
+                ]
+                pending_exceptions.append((index, atom, {"conds": compiled_conds}))
+                continue
+            if not condition_list or action is None or relation is None:
+                raise ValueError("supported norm requires condition, action and explicit relation; use bool true for an unconditional norms")
             if relation not in ("enables", "necessary", "prohibits", "obligation", "alternative", "exception"):
                 raise ValueError(f"unsupported relation {relation!r}")
-            ant = compile_car_condition(condition, ensure_condition)
+            if isinstance(action, dict) and label_has_swallowed_scope(str(action.get("label") or "")):
+                quote = str(atom.get("source_quote") or action.get("label") or "")
+                unsupported.append({
+                    "text": (quote or str(action.get("label")))[:2000],
+                    "reason": "action label contains swallowed scope/restriction; not accepted as an unconditional action",
+                })
+                continue
+            cond_exprs = [compile_car_condition(c, ensure_condition) for c in condition_list]
+            ant = combine_condition_exprs(cond_exprs, logic)
+            primary = condition_list[0]
             aid = ensure_action(action, relation)
             modality = deontic_split(aid)[0]
             if relation == "alternative":
-                # Explicit legacy alias: complement of the positive condition.
-                ant = ant if condition.get("polarity") == "negative" else negate_expr(ant)
+                ant = ant if primary.get("polarity") == "negative" else negate_expr(ant)
                 assertion = implies(ant, ref(aid))
             else:
                 assertion = relation_expr(ant, ref(aid), "", relation,
-                                          condition.get("polarity", "positive"), modality)
+                                          primary.get("polarity", "positive"), modality)
             guard = (compile_car_condition(atom["guard"], ensure_condition)
                      if atom.get("guard") is not None else {"op": "bool", "bool_value": True})
             exceptions = [compile_car_condition(e, ensure_condition) for e in atom.get("exceptions", [])]
-            name = str(condition.get("label") or "Boolean condition") + " / " + action["label"]
+            name = str(primary.get("label") or "Boolean condition") + " / " + action["label"]
             lineage = _lineage_fields(atom, index, source_text, span_id)
-            rules.append({"rule_id": f"r-{len(rules)+1:03d}", "name": name,
-                          "source_relation": "necessary" if relation == "necessary" else "enables",
-                          "source_condition": ant, "source_outcome": ref(aid),
-                          "guard": guard, "exceptions": exceptions, "assertion": assertion,
-                          "provenance": lineage.get("provenance", [{"span_id": span_id, "start": 0, "end": 0}]),
-                          "source_atom_index": lineage["source_atom_index"],
-                          "source_quote": lineage.get("source_quote"),
-                          "source_transform": lineage["source_transform"]})
+            if lineage.get("provenance_unresolved"):
+                ambiguities.append({
+                    "ambiguity_id": f"provenance-unresolved-{index+1}",
+                    "message": f"provenance_unresolved: quote not found in source for atom {index}",
+                    "blocking": False,
+                    "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
+                })
+            rule = {"rule_id": f"r-{len(rules)+1:03d}", "name": name,
+                    "source_relation": "necessary" if relation == "necessary" else "enables",
+                    "source_condition": ant, "source_outcome": ref(aid),
+                    "guard": guard, "exceptions": exceptions, "assertion": assertion,
+                    "provenance": lineage.get("provenance", [{"span_id": span_id, "start": 0, "end": 0}]),
+                    "source_atom_index": lineage["source_atom_index"],
+                    "source_quote": lineage.get("source_quote"),
+                    "source_transform": lineage["source_transform"]}
+            rules.append(rule)
+            rule_by_atom_index[index] = rule
+            action_sid_to_rules.setdefault(aid, []).append(rule)
+            diag = exclusive_diagnostic(action, aid)
+            if diag:
+                unsupported.append(diag)
         except (ValueError, TypeError, KeyError) as error:
             declarations, identities = before, before_ids
             unsupported.append({"text": json.dumps(atom, ensure_ascii=False, default=str)[:2000],
                                 "reason": f"CAR record {index + 1}: {error}"[:500]})
+
+    for index, atom, payload in pending_exceptions:
+        compiled_conds: list[dict] = list(payload.get("conds") or [])
+        targets: list[dict] = []
+        overrides = atom.get("overrides")
+        if isinstance(overrides, int) and overrides in rule_by_atom_index:
+            targets = [rule_by_atom_index[overrides]]
+        if not targets and isinstance(atom.get("action"), dict):
+            try:
+                aid = ensure_action(atom["action"], "enables")
+            except (ValueError, TypeError, KeyError):
+                aid = None
+            if aid:
+                targets = list(action_sid_to_rules.get(aid) or [])
+        if not targets and len(rule_by_atom_index) == 1:
+            targets = list(rule_by_atom_index.values())
+        if not targets:
+            action_label = ""
+            taint_sid = ""
+            if isinstance(atom.get("action"), dict):
+                action_label = str(atom["action"].get("label") or "")
+                try:
+                    taint_sid = ensure_action(atom["action"], "enables")
+                except (ValueError, TypeError, KeyError):
+                    taint_sid = ""
+            quote = str(atom.get("source_quote") or action_label
+                        or json.dumps(atom, ensure_ascii=False, default=str)[:500])
+            reason = UNATTACHED_EXCEPTION_REASON
+            if taint_sid:
+                reason = f"{UNATTACHED_EXCEPTION_REASON}; taints {taint_sid}"
+            unsupported.append({"text": quote[:2000], "reason": reason[:500]})
+            continue
+        for rule in targets:
+            existing = list(rule.get("exceptions") or [])
+            existing.extend(compiled_conds)
+            rule["exceptions"] = existing
+
     return {"schema_version": "0.2", "proposal_id": proposal_id, "proposer_id": proposer_id,
             "document_id": document_id, "span_ids": [span_id],
             "declarations": close_action_modalities(
                 list(declarations.values()), span_id=span_id, labels=action_labels),
             "rules": rules,
-            "ambiguities": [], "unsupported_fragments": unsupported}
+            "ambiguities": ambiguities, "unsupported_fragments": unsupported}

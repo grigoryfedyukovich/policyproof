@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.dsl.ast import Ambiguity, Claim, Declaration, Rule, UnsupportedFragment
 
 
+Actor = Literal["applicant", "employer", "agency", "court", "authority", "other"]
+
+
 class AtomGroup(BaseModel):
     """A quantified role a condition/action attribute is being asserted over.
 
@@ -61,6 +64,8 @@ class AtomCondition(BaseModel):
     polarity: Literal["positive", "negative"] = "positive"
     group: AtomGroup | None = None
     expression: ConditionExpression | None = None
+    actor: Actor = "applicant"
+    actor_label: str | None = None
 
     @model_validator(mode="after")
     def content(self) -> AtomCondition:
@@ -68,6 +73,8 @@ class AtomCondition(BaseModel):
             raise ValueError("condition requires a fact label or Boolean expression")
         if self.group is not None and self.expression is not None:
             raise ValueError("group metadata belongs to an atomic condition")
+        if self.actor == "other" and not (self.actor_label and self.actor_label.strip()):
+            raise ValueError("actor_label is required when actor is other")
         return self
 
 
@@ -76,6 +83,15 @@ class AtomAction(BaseModel):
     label: str = Field(min_length=1, max_length=200)
     modality: Literal["may", "must", "must_not"]
     group: AtomGroup | None = None
+    actor: Actor = "applicant"
+    actor_label: str | None = None
+    exclusive: bool = False
+
+    @model_validator(mode="after")
+    def actor_other_needs_label(self) -> AtomAction:
+        if self.actor == "other" and not (self.actor_label and self.actor_label.strip()):
+            raise ValueError("actor_label is required when actor is other")
+        return self
 
 
 class AtomUnsupported(BaseModel):
@@ -98,6 +114,8 @@ class AtomEnvelope(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["condition", "action", "procedure", "mixed"] = "mixed"
     condition: AtomCondition | None = None
+    conditions: list[AtomCondition] = Field(default_factory=list)
+    condition_logic: Literal["all", "any"] = "all"
     action: AtomAction | None = None
     relation: (
         Literal["necessary", "enables", "prohibits", "alternative", "exception", "obligation"] | None
@@ -105,6 +123,8 @@ class AtomEnvelope(BaseModel):
     unsupported: AtomUnsupported | None = None
     guard: AtomCondition | None = None
     exceptions: list[AtomCondition] = Field(default_factory=list)
+    overrides: int | None = Field(default=None, ge=0)
+    source_quote: str | None = None
 
     @model_validator(mode="after")
     def supported_relation(self) -> AtomEnvelope:
@@ -115,13 +135,25 @@ class AtomEnvelope(BaseModel):
         # "after you apply, send form C1"). Only records carrying ``unsupported``
         # are diagnostic-only; otherwise the ordinary condition/action/relation
         # invariants below decide whether the record is compilable.
-        if self.kind == "procedure" and self.condition is None and self.action is None:
+        has_condition = self.condition is not None or bool(self.conditions)
+        if self.kind == "procedure" and not has_condition and self.action is None:
             raise ValueError("procedure without logical content must report unsupported content")
-        if self.condition is not None and self.action is not None and self.relation is None:
+        if has_condition and self.action is not None and self.relation is None:
             raise ValueError("a condition/action record requires an explicit relation")
-        if self.relation is not None and (self.condition is None or self.action is None):
+        if self.relation == "exception":
+            # An exception clause may attach via ``overrides`` or by sharing an
+            # action with a previously emitted rule; it must still name the
+            # defeating condition.
+            if not has_condition and not self.exceptions:
+                raise ValueError("an exception record requires a condition")
+            return self
+        if self.overrides is not None and (has_condition or self.exceptions):
+            # Separate exception clause pointing at another atom: no relation
+            # of its own is required.
+            return self
+        if self.relation is not None and (not has_condition or self.action is None):
             raise ValueError("a relation requires both condition and action; use bool true for an unconditional norm")
-        if (self.guard is not None or self.exceptions) and self.relation is None:
+        if (self.guard is not None or self.exceptions) and self.relation is None and self.overrides is None:
             raise ValueError("guard and exceptions require a relation-bearing record")
         return self
 

@@ -158,6 +158,11 @@ _CAR_ATOM_HARD_CONSTRAINTS = """Boolean structure:
   hold. An exception to a grant does not by itself create a prohibition, and
   an exception to an obligation does not by itself create a permission.
   Encode a separate contrary rule only when the source actually states it.
+- B0+: a clause with several eligibility conditions is ONE atom. Use the
+  conditions list plus condition_logic ("all" or "any"), or one
+  condition.expression tree. Never split AND+enables across atoms (that
+  compiles to OR and is the conjunction-collapse bug). The legacy single
+  condition field remains valid.
 - Synthetic nested-tree + exception example (not from the evaluation corpus):
   "If a museum conservator is trained and assigned, they may enter the storage
   room unless a fire alarm is active" becomes one record with
@@ -279,20 +284,24 @@ def atom_group_to_answer_dict(group: AtomGroup | None) -> dict[str, Any] | None:
     }
 
 
+def _condition_to_answer_dict(condition: AtomCondition) -> dict[str, Any]:
+    return {
+        "label": condition.label,
+        "expression": None if condition.expression is None else condition.expression.model_dump(exclude_none=True),
+        "polarity": condition.polarity,
+        "symbol_id": None,
+        "group": atom_group_to_answer_dict(condition.group),
+        "actor": condition.actor,
+        "actor_label": condition.actor_label,
+    }
+
+
 def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
     """Adapt one AtomEnvelope into the plain-dict shape
     app.policy_builder.relation_rules.compose_envelope_from_trees expects
     per discourse-tree-leaf answer.
     """
-    condition = None
-    if atom.condition is not None:
-        condition = {
-            "label": atom.condition.label,
-            "expression": None if atom.condition.expression is None else atom.condition.expression.model_dump(exclude_none=True),
-            "polarity": atom.condition.polarity,
-            "symbol_id": None,
-            "group": atom_group_to_answer_dict(atom.condition.group),
-        }
+    condition = None if atom.condition is None else _condition_to_answer_dict(atom.condition)
     action = None
     if atom.action is not None:
         action = {
@@ -300,6 +309,9 @@ def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
             "modality": atom.action.modality,
             "symbol_id": None,
             "group": atom_group_to_answer_dict(atom.action.group),
+            "actor": atom.action.actor,
+            "actor_label": atom.action.actor_label,
+            "exclusive": atom.action.exclusive,
         }
     unsupported = None
     if atom.unsupported is not None:
@@ -309,6 +321,10 @@ def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
         "guard": None if atom.guard is None else atom.guard.model_dump(exclude_none=True),
         "exceptions": [x.model_dump(exclude_none=True) for x in atom.exceptions],
         "condition": condition,
+        "conditions": [_condition_to_answer_dict(c) for c in atom.conditions],
+        "condition_logic": atom.condition_logic,
+        "overrides": atom.overrides,
+        "source_quote": atom.source_quote,
         "action": action,
         "relation": atom.relation,
         "declarations": [],
@@ -372,13 +388,14 @@ def _coerce_condition_dict(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     return {k: v for k, v in raw.items()
-            if k in {"label", "polarity", "group", "expression"}}
+            if k in {"label", "polarity", "group", "expression", "actor", "actor_label"}}
 
 
 def _coerce_action_dict(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    return {k: v for k, v in raw.items() if k in {"label", "modality", "group"}}
+    return {k: v for k, v in raw.items()
+            if k in {"label", "modality", "group", "actor", "actor_label", "exclusive"}}
 
 
 def _coerce_unsupported_dict(raw: Any) -> dict[str, Any] | None:
@@ -634,7 +651,7 @@ def _coerce_single_atom_dict(raw: Any) -> dict[str, Any]:
     import json
     candidate = _reshape_single_atom_dict(raw)
     if isinstance(candidate, dict) and isinstance(raw, dict):
-        for key in ("guard", "exceptions"):
+        for key in ("guard", "exceptions", "conditions", "condition_logic", "overrides", "source_quote"):
             if key in raw:
                 candidate[key] = raw[key]
     try:
@@ -723,6 +740,19 @@ STRUCTURED BOOLEAN CAR (authoritative):
   "bool_value":true}, action and relation=enables. No absent-condition guessing.
 - A record may have a Boolean guard and an exceptions list, each in the same
   condition format. A rule applies iff guard holds and no exception holds.
+- B0+ fields (additive; do not change any guidance above):
+  * actor on condition/action is applicant (default), employer, agency, court,
+    authority, or other. actor_label is required when actor is other. Applicant
+    atoms omit actor or set applicant so existing applicant symbol ids stay
+    unchanged. "Only the Court may X" sets action.actor=court and
+    action.exclusive=true; do not fold the actor into the action label.
+  * A clause with several conditions is ONE atom: use conditions (a list) and
+    condition_logic ("all" or "any"). Never split a conjunction across atoms.
+    The legacy single condition field remains valid and is folded into conditions.
+  * Inline "unless C" goes on this atom's exceptions list. A separate exception
+    clause uses relation=exception and/or overrides (the 0-based index of the
+    atom it defeats). Do not encode an exception as a standalone alternative grant.
+  * source_quote is a verbatim substring of the source unit for this atom.
 - Unsupported or ambiguous units must have unsupported={text,reason}; no part
   of such a unit will be asserted. Retain every unsupported unit. Unsupported is
   NOT a convenience escape hatch for difficult but representable text: first use
@@ -911,7 +941,8 @@ Both text and reason must be nonempty strings. Keep the original source text
 and explain the actual unresolved issue; do not pretend a repair succeeded.
 
 MISTAKE 4 — invented content fields:
-action permits label, modality and group, not value, unit, date or form_number.
+action permits label, modality, group, actor, actor_label and exclusive;
+not value, unit, date or form_number.
 WRONG: {"action":{"label":"application cost","value":"50","unit":"USD"}}.
 If source says "You must pay the $50 fee", encode an explicitly unconditional
 norm with bool true condition, action={"label":"pay $50 fee","modality":"must"}
@@ -921,10 +952,16 @@ retain unsupported. Never drop a qualification to eliminate an extra field.
 
 Allowed record structure:
 - kind: condition, action, procedure or mixed.
-- condition: null or an atomic label/polarity/group or typed expression.
-- action: null or label/modality/group. group has role_label/attribute_label.
+- condition: null or an atomic label/polarity/group/actor or typed expression.
+- conditions: optional list of conditions; condition_logic is "all" or "any".
+- action: null or label/modality/group/actor/exclusive.
+  group has role_label/attribute_label. actor is applicant by default.
 - relation: enables/necessary for supported complete condition/action pairs.
-- guard: optional condition; exceptions: list of conditions.
+  relation=exception attaches to another atom via overrides or a shared action;
+  it is not a standalone alternative grant.
+- guard: optional condition; exceptions: list of conditions (inline "unless").
+- overrides: 0-based index of the atom an exception clause defeats.
+- source_quote: verbatim substring of the source unit for this atom.
 - unsupported: null or text/reason strings. A procedure may be a supported
   logical record when it has a faithful condition/action/relation; structural or
   unrepresentable procedures carry unsupported and are diagnostic-only.
@@ -1541,6 +1578,7 @@ class PolicyUnitFormalizationService:
         all_declaration_lists: list[list[dict]] = []
         all_rules: list[dict] = []
         all_unsupported: list[dict] = []
+        all_ambiguities: list[dict] = []
         rule_n = 0
         call_count = 0
         quantitative_gap_count = 0
@@ -1570,9 +1608,16 @@ class PolicyUnitFormalizationService:
             safeguard_gap_count += len(safeguard_diagnostics)
             atoms = [atom_to_answer_dict(atom) for atom in parsed_atoms.atoms]
             for atom in atoms:
-                if atom.get("condition") and atom["condition"].get("label") and atom["condition"]["label"] not in known_condition_labels:
-                    known_condition_labels.append(atom["condition"]["label"])
-                if atom.get("action") and atom["action"]["label"] not in known_action_labels:
+                labels: list[str] = []
+                if atom.get("condition") and atom["condition"].get("label"):
+                    labels.append(atom["condition"]["label"])
+                for cond in atom.get("conditions") or []:
+                    if isinstance(cond, dict) and cond.get("label"):
+                        labels.append(cond["label"])
+                for label in labels:
+                    if label not in known_condition_labels:
+                        known_condition_labels.append(label)
+                if atom.get("action") and atom["action"].get("label") and atom["action"]["label"] not in known_action_labels:
                     known_action_labels.append(atom["action"]["label"])
 
             composed = relation_rules.compose_envelope_from_atoms(
@@ -1586,6 +1631,7 @@ class PolicyUnitFormalizationService:
                 rule["rule_id"] = f"r-{rule_n:03d}"
                 all_rules.append(rule)
             all_unsupported.extend(composed["unsupported_fragments"])
+            all_ambiguities.extend(composed.get("ambiguities") or [])
 
         envelope_payload: dict[str, Any] = {
             "schema_version": "0.2",
@@ -1595,7 +1641,7 @@ class PolicyUnitFormalizationService:
             "span_ids": list(span_ids),
             "declarations": relation_rules.merge_declarations(all_declaration_lists),
             "rules": all_rules,
-            "ambiguities": [],
+            "ambiguities": all_ambiguities,
             "unsupported_fragments": all_unsupported,
         }
         if base_module is not None:

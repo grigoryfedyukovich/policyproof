@@ -44,6 +44,17 @@ def arc():
 
 
 def _compiled_assertion(relation: str | None, cond_polarity: str, action_modality: str = "may") -> dict:
+    if relation == "exception":
+        # B0+ no longer emits a standalone exception rule. The unused
+        # relation_expr("exception") encoding is still the historical
+        # implies(¬C, A) shape; compose attaches or taints instead.
+        from app.policy_builder.relation_rules import relation_expr
+        ant = (
+            {"op": "ref", "symbol_id": "has_x"}
+            if cond_polarity == "positive"
+            else {"op": "not", "arg": {"op": "ref", "symbol_id": "has_x"}}
+        )
+        return relation_expr(ant, {"op": "ref", "symbol_id": "may_y"}, "has_x", "exception", cond_polarity, action_modality)
     atom = {
         "condition": {"label": "X", "polarity": cond_polarity, "symbol_id": None, "group": None},
         "action": {"label": "Y", "modality": action_modality, "symbol_id": None, "group": None},

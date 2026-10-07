@@ -1,0 +1,636 @@
+{
+  "title": "PolicyProof B0+ mechanism fixtures",
+  "hypothesis": "A small, expressive representation with a few structural soundness constraints can outperform a heavily gated refinement pipeline.",
+  "passed": true,
+  "fixtures": [
+    {
+      "id": "m1-actor",
+      "mechanism": "M1 actor collapse",
+      "protection": "P1 typed actor/role",
+      "policy": "Only the Court can hand over management.",
+      "scenario": "Applicant asks: can I hand over management?",
+      "expected": "not a committed yes (actor_mismatch or no sink)",
+      "observed": "actor_mismatch: question actor 'applicant' vs sink may_court_hand_over_management actor 'court'",
+      "pass": true,
+      "envelope": {
+        "rules": [
+          {
+            "rule_id": "r-001",
+            "name": "Boolean condition / hand over management",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "bool",
+                "bool_value": true
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_court_hand_over_management"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": "Only the Court can hand over management.",
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 40
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_court_hand_over_management",
+            "name": "may hand over management",
+            "actor": "court"
+          },
+          {
+            "symbol_id": "must_court_hand_over_management",
+            "name": "must hand over management",
+            "actor": "court"
+          },
+          {
+            "symbol_id": "must_not_court_hand_over_management",
+            "name": "must not hand over management",
+            "actor": "court"
+          }
+        ],
+        "unsupported": [
+          {
+            "text": "hand over management",
+            "reason": "exclusive actor recorded on may_court_hand_over_management: only court may perform this act (v1 does not emit negative rules for other actors)"
+          }
+        ],
+        "ambiguities": []
+      },
+      "b0_envelope": {
+        "rules": [
+          {
+            "rule_id": "b0-r-001",
+            "name": "Boolean condition / hand over management",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "bool",
+                "bool_value": true
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_hand_over_management"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": null,
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 0
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_hand_over_management",
+            "name": "may hand over management",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_hand_over_management",
+            "name": "must hand over management",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_hand_over_management",
+            "name": "must not hand over management",
+            "actor": null
+          }
+        ],
+        "unsupported": [],
+        "ambiguities": []
+      },
+      "notes": "v1 records exclusive=true as a diagnostic; it does not emit negative rules for other actors."
+    },
+    {
+      "id": "m2-conjunction",
+      "mechanism": "M2 conjunction collapse",
+      "protection": "P2 guarded eligibility",
+      "policy": "You can claim if you are over 18 and a UK resident.",
+      "scenario": "Applicant is over 18 only.",
+      "expected": "not VALID (one conjunct is not enough)",
+      "observed": "over-18 only \u2192 SATISFIABLE_BUT_NOT_ENTAILED; both \u2192 VALID",
+      "pass": true,
+      "envelope": {
+        "rules": [
+          {
+            "rule_id": "r-001",
+            "name": "over 18 / claim",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "ref",
+                    "symbol_id": "has_over_18"
+                  },
+                  {
+                    "op": "ref",
+                    "symbol_id": "has_uk_resident"
+                  }
+                ]
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": "You can claim if you are over 18 and a UK resident.",
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 51
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_claim",
+            "name": "may claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_claim",
+            "name": "must claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_claim",
+            "name": "must not claim",
+            "actor": null
+          }
+        ],
+        "unsupported": [],
+        "ambiguities": []
+      },
+      "b0_envelope": {
+        "rules": [
+          {
+            "rule_id": "b0-r-001",
+            "name": "over 18 / claim",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "ref",
+                "symbol_id": "has_over_18"
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": null,
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 0
+              }
+            ]
+          },
+          {
+            "rule_id": "b0-r-002",
+            "name": "UK resident / claim",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "ref",
+                "symbol_id": "has_uk_resident"
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": null,
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 0
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_claim",
+            "name": "may claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_claim",
+            "name": "must claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_claim",
+            "name": "must not claim",
+            "actor": null
+          }
+        ],
+        "unsupported": [],
+        "ambiguities": []
+      },
+      "runs": {
+        "one_conjunct": {
+          "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+          "assumed_absent": [],
+          "assumptions": "exception_default=classical; assumed_absent={}",
+          "mode": "classical"
+        },
+        "both_conjuncts": {
+          "finding": "VALID",
+          "assumed_absent": [],
+          "assumptions": "exception_default=classical; assumed_absent={}",
+          "mode": "classical"
+        },
+        "b0_one_conjunct": {
+          "finding": "VALID",
+          "assumed_absent": [],
+          "assumptions": "exception_default=classical; assumed_absent={}",
+          "mode": "classical"
+        }
+      },
+      "notes": "B0 on the same atoms with one conjunct \u2192 VALID (OR collapse)."
+    },
+    {
+      "id": "m3-exception",
+      "mechanism": "M3 exception becomes an alternative",
+      "protection": "P3 explicit exception attachment",
+      "policy": "You can claim if B. You cannot claim if C.",
+      "scenario": "B and C both hold; then B only under classical vs normal-case.",
+      "expected": "B\u2227C not VALID; classical B-only not VALID; normal-case B-only VALID with assumed_absent={C}",
+      "observed": "B\u2227C \u2192 SATISFIABLE_BUT_NOT_ENTAILED; classical B \u2192 SATISFIABLE_BUT_NOT_ENTAILED; normal-case B \u2192 VALID (exception_default=normal-case; assumed_absent={has_c})",
+      "pass": true,
+      "envelope": {
+        "rules": [
+          {
+            "rule_id": "r-001",
+            "name": "B / claim",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "ref",
+                "symbol_id": "has_b"
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [
+              {
+                "op": "ref",
+                "symbol_id": "has_c"
+              }
+            ],
+            "source_quote": "You can claim if B.",
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 19
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_claim",
+            "name": "may claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_claim",
+            "name": "must claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_claim",
+            "name": "must not claim",
+            "actor": null
+          }
+        ],
+        "unsupported": [],
+        "ambiguities": []
+      },
+      "b0_envelope": {
+        "rules": [
+          {
+            "rule_id": "b0-r-001",
+            "name": "B / claim",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "ref",
+                "symbol_id": "has_b"
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": null,
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 0
+              }
+            ]
+          },
+          {
+            "rule_id": "b0-r-002",
+            "name": "C / claim",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "not",
+                "arg": {
+                  "op": "ref",
+                  "symbol_id": "has_c"
+                }
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": null,
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 0
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_claim",
+            "name": "may claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_claim",
+            "name": "must claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_claim",
+            "name": "must not claim",
+            "actor": null
+          }
+        ],
+        "unsupported": [],
+        "ambiguities": []
+      },
+      "runs": {
+        "b_and_c": {
+          "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+          "assumed_absent": [],
+          "assumptions": "exception_default=classical; assumed_absent={}",
+          "mode": "classical"
+        },
+        "classical": {
+          "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+          "assumed_absent": [],
+          "assumptions": "exception_default=classical; assumed_absent={}",
+          "mode": "classical"
+        },
+        "normal_case": {
+          "finding": "VALID",
+          "assumed_absent": [
+            "has_c"
+          ],
+          "assumptions": "exception_default=normal-case; assumed_absent={has_c}",
+          "mode": "normal-case"
+        },
+        "b0_b_and_c": {
+          "finding": "VALID",
+          "assumed_absent": [],
+          "assumptions": "exception_default=classical; assumed_absent={}",
+          "mode": "classical"
+        }
+      },
+      "notes": "B0 on B\u2227C \u2192 VALID (exception never defeats the grant)."
+    },
+    {
+      "id": "m4-scope",
+      "mechanism": "M4 scope swallowed into the label",
+      "protection": "P5 scope-swallow guard",
+      "policy": "Claim AIA on any equipment apart from cars.",
+      "scenario": "any",
+      "expected": "label rejected into unsupported; no unconditional rule",
+      "observed": "0 rules, 1 unsupported",
+      "pass": true,
+      "envelope": {
+        "rules": [],
+        "declarations": [],
+        "unsupported": [
+          {
+            "text": "Claim AIA on any equipment apart from cars.",
+            "reason": "action label contains swallowed scope/restriction; not accepted as an unconditional action"
+          }
+        ],
+        "ambiguities": []
+      },
+      "b0_envelope": {
+        "rules": [
+          {
+            "rule_id": "b0-r-001",
+            "name": "Boolean condition / claim AIA on any equipment apart from cars",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "bool",
+                "bool_value": true
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim_aia_on_any_equipment_apart_from_cars"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": null,
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 0
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_claim_aia_on_any_equipment_apart_from_cars",
+            "name": "may claim AIA on any equipment apart from cars",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_claim_aia_on_any_equipment_apart_from_cars",
+            "name": "must claim AIA on any equipment apart from cars",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_claim_aia_on_any_equipment_apart_from_cars",
+            "name": "must not claim AIA on any equipment apart from cars",
+            "actor": null
+          }
+        ],
+        "unsupported": [],
+        "ambiguities": []
+      },
+      "notes": "B0 accepts the label and emits 1 unconditional rule(s)."
+    },
+    {
+      "id": "m3-unattached",
+      "mechanism": "M3 unattached exception",
+      "protection": "P3 taint + item-local abstention",
+      "policy": "Late applications are an exception, but the main grant is in another document.",
+      "scenario": "queried action is claim",
+      "expected": "abstain on the queried action with unattached_exception",
+      "observed": "unattached_exception: Late applications cannot claim.",
+      "pass": true,
+      "envelope": {
+        "rules": [],
+        "declarations": [
+          {
+            "symbol_id": "may_claim",
+            "name": "may claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_claim",
+            "name": "must claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_claim",
+            "name": "must not claim",
+            "actor": null
+          }
+        ],
+        "unsupported": [
+          {
+            "text": "Late applications cannot claim.",
+            "reason": "exception without attachable target; taints may_claim"
+          }
+        ],
+        "ambiguities": []
+      },
+      "b0_envelope": {
+        "rules": [
+          {
+            "rule_id": "b0-r-001",
+            "name": "late application / claim",
+            "assertion": {
+              "op": "implies",
+              "antecedent": {
+                "op": "not",
+                "arg": {
+                  "op": "ref",
+                  "symbol_id": "has_late_application"
+                }
+              },
+              "consequent": {
+                "op": "ref",
+                "symbol_id": "may_claim"
+              }
+            },
+            "guard": {
+              "op": "bool",
+              "bool_value": true
+            },
+            "exceptions": [],
+            "source_quote": null,
+            "provenance": [
+              {
+                "span_id": "s",
+                "start": 0,
+                "end": 0
+              }
+            ]
+          }
+        ],
+        "declarations": [
+          {
+            "symbol_id": "may_claim",
+            "name": "may claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_claim",
+            "name": "must claim",
+            "actor": null
+          },
+          {
+            "symbol_id": "must_not_claim",
+            "name": "must not claim",
+            "actor": null
+          }
+        ],
+        "unsupported": [],
+        "ambiguities": []
+      }
+    }
+  ]
+}

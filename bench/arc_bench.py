@@ -4060,41 +4060,21 @@ def _group_is_valid(group: Any) -> bool:
 
 def _coerce_atom_condition(raw: Any) -> dict[str, Any] | None:
     """Coerce a candidate condition sub-object. None (not a dict, or no
-    usable label) means "nothing salvageable" -- caller drops it."""
+    usable label/expression) means "nothing salvageable" -- caller drops it.
+    """
     if not isinstance(raw, dict):
         return None
-    label = raw.get("label")
-    if not isinstance(label, str) or not label.strip():
-        return None
-    out: dict[str, Any] = {"label": label}
-    # MISTAKE 2: null instead of omitted for a field with a schema default --
-    # both AtomCondition.polarity and AtomAction.modality below default to a
-    # real value if the key is left out entirely, so a null (which neither
-    # accepts) is dropped rather than passed through to fail validation.
-    polarity = raw.get("polarity")
-    if polarity in _ATOM_POLARITY_VALUES:
-        out["polarity"] = polarity
-    group = raw.get("group")
-    if _group_is_valid(group):
-        out["group"] = {"role_label": group["role_label"], "attribute_label": group["attribute_label"]}
-    return out
+    return {k: v for k, v in raw.items()
+            if k in {"label", "polarity", "group", "expression", "actor", "actor_label"}}
 
 
 def _coerce_atom_action(raw: Any) -> dict[str, Any] | None:
     """Coerce a candidate action sub-object. See _coerce_atom_condition."""
     if not isinstance(raw, dict):
         return None
-    label = raw.get("label")
-    if not isinstance(label, str) or not label.strip():
-        return None
-    out: dict[str, Any] = {"label": label}
-    modality = raw.get("modality")
-    if modality in _ATOM_MODALITY_VALUES:
-        out["modality"] = modality
-    group = raw.get("group")
-    if _group_is_valid(group):
-        out["group"] = {"role_label": group["role_label"], "attribute_label": group["attribute_label"]}
-    return out
+    return {k: v for k, v in raw.items()
+            if k in {"label", "modality", "group", "actor", "actor_label", "exclusive"}}
+
 
 
 def _coerce_atom_unsupported(raw: Any) -> dict[str, Any] | None:
@@ -14966,6 +14946,7 @@ def _raw_encode_question(
     run_dir: Path | None,
     call_counter: list[int],
     replay_dir: Path | None = None,
+    unsupported_fragments: Any = None,
 ) -> Any:
     """Phase 2b: question → conclusion Expr (Answer(Question) factor)."""
     from app.dsl.ast import Expr  # noqa: PLC0415
@@ -15061,6 +15042,7 @@ def _raw_encode_question(
         """
         det_ok, det_reason = _deterministic_semantic_audit(
             question_text, envelope.conclusion, outcome_candidates, module,
+            unsupported_fragments=unsupported_fragments,
         )
         if not det_ok:
             warn(f"deterministic semantic audit: {det_reason}")
@@ -15614,6 +15596,13 @@ def main() -> None:
     )
     parser.add_argument("--solver-timeout-ms", type=int, default=3_000,
                         help="Z3 solver timeout per claim in milliseconds")
+    parser.add_argument(
+        "--exception-default", choices=("classical", "normal-case"), default="classical",
+        help=("How unmentioned exception symbols are treated at premise construction. "
+              "'classical' (default, sound): leave them free, so a silent scenario does "
+              "not entail the grant. 'normal-case': assume each unmentioned exception is "
+              "absent. Every committed answer is tagged with its assumption set."),
+    )
     parser.add_argument(
         "--model", default=None,
         help=(
@@ -16577,6 +16566,7 @@ def main() -> None:
             run_dir=run_dir,
             call_counter=call_counter,
             replay_dir=replay_dir,
+            unsupported_fragments=policy_unsupported_fragments,
         )
     except (ValidationError, TimeoutError, OSError, ConnectionError, ValueError, json.JSONDecodeError, OfflineSecondarySkip) as exc:
         gt = ""
@@ -16611,6 +16601,7 @@ def main() -> None:
     # half of the semantic gate: no LLM, fail-closed, must pass before Z3.
     _audit_ok, _audit_reason = _deterministic_semantic_audit(
         question_text, conclusion_expr, outcome_candidates, module,
+        unsupported_fragments=policy_unsupported_fragments,
     )
     field("Deterministic semantic audit", _audit_reason)
     if not _audit_ok:
@@ -16771,6 +16762,14 @@ def main() -> None:
     if deontic_axiom_ids:
         field("Deontic axioms", f"{len(deontic_axiom_ids)} added for verification "
               "(ban excludes permission/obligation of the same action)")
+
+    from app.policy_builder.b0plus import apply_exception_default_to_claim, assumption_tag
+    exception_default = getattr(args, "exception_default", "classical")
+    claim, assumed_absent = apply_exception_default_to_claim(
+        claim, verify_module, mode=exception_default,
+    )
+    assumption_line = assumption_tag(exception_default, assumed_absent)
+    field("Assumptions", assumption_line)
 
     result = verify_claim(
         claim=claim,
@@ -18441,6 +18440,8 @@ def main() -> None:
     )
 
     print(_c(f"  {verdict_str}  verdict: {verdict_word}  —  item {args.item}", verdict_color))
+    if verdict_str in ("PASS", "FAIL"):
+        print(f"  Assumptions: {assumption_line}")
 
     if ground_truth:
         scored = _score_against_ground_truth(verdict_str, ground_truth)
@@ -18631,6 +18632,7 @@ def _negative_obligation_refs(expr: Any, negative: bool = False) -> set[str]:
 def _deterministic_semantic_audit(
     question_text: str, conclusion_expr: Any, outcome_candidates: list[str] | None,
     module: Any,
+    unsupported_fragments: Any = None,
 ) -> tuple[bool, str]:
     """Validate the closed typed interface, without claiming to judge prose.
 
@@ -18639,6 +18641,11 @@ def _deterministic_semantic_audit(
     except that a permission- or refusal-framed question is the proposition
     may_X, so a conclusion mentioning a ban (must_not_*) or a negated
     obligation (not must_*) is a different speech act and is rejected.
+
+    B0+ adds two item-local abstention reasons: ``actor_mismatch`` when the
+    queried sink's actor is not the question's actor, and
+    ``unattached_exception`` when the queried action was tainted by an
+    exception that could not be attached to a rule.
     """
     _ = question_text, outcome_candidates
     try:
@@ -18657,6 +18664,20 @@ def _deterministic_semantic_audit(
                 )
         env = validate_module(module)
         validate_claim_expressions(Expr.boolean(True), conclusion, env)
+        from app.policy_builder.b0plus import actor_mismatch_reason, unattached_exception_reason
+        mismatch = actor_mismatch_reason(
+            question_text=question_text, conclusion_expr=conclusion, module=module,
+        )
+        if mismatch:
+            return False, mismatch
+        fragments = unsupported_fragments
+        if fragments is None:
+            fragments = getattr(module, "unsupported_fragments", None)
+        unattached = unattached_exception_reason(
+            conclusion_expr=conclusion, unsupported=fragments,
+        )
+        if unattached:
+            return False, unattached
         return True, "deterministic_semantic_audit:typed_declared_vocabulary"
     except Exception as exc:
         return False, f"deterministic_semantic_audit:invalid:{type(exc).__name__}:{exc}"

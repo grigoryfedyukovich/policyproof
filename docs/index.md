@@ -14,7 +14,8 @@
 - [Refine mode](refine_mode.md) — pack formats and query-guided refinement mechanics
 - [Verifier-first refinement](VERIFIER_FIRST_REFINEMENT.md) — current control flow: verify provisional typed claims first, then localize policy/phase-2 refinement from solver evidence and translation diagnostics
 
-## Research context
+- [B0+ structural protections](b0plus.md) — typed actors, guarded conjunctions, attached exceptions, clause provenance, and the scope-swallow guard, with fixture results and remaining operator steps
+- [B0+ design plan](b0plus_design.md) — the 2026-10-07 architecture note this work implements
 
 - [Experiment history](experiment_history.md) — chronological progressive-refinement experiments and measured benchmark effects
 - [Scenario / antecedent grounding](scenario_grounding_direction_results_and_next_steps.md) — Steps 19–20 design, results, and downstream roadmap

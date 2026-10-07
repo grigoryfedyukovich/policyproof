@@ -1,0 +1,7 @@
+{
+  "artifacts": "artifacts/b0-sep16",
+  "present": false,
+  "items": [],
+  "counts": {},
+  "note": "B0 Sep-16 run artifacts were not in the uploaded workspace. Place per-item formalize_car.json files (and optional summary.csv) under this directory and re-run. Until then the ceiling for classical coverage is unknown; the six mechanism fixtures are the soundness evidence."
+}

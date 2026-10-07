@@ -19,10 +19,12 @@ from app.llm.services import (
 
 
 def test_gpt7_prompt_fields_exist_in_live_atom_schema() -> None:
-    assert {"condition", "action", "relation", "unsupported", "guard", "exceptions"} <= set(AtomEnvelope.model_fields)
-    assert {"label", "polarity", "group", "expression"} <= set(AtomCondition.model_fields)
-    assert {"label", "modality", "group"} <= set(AtomAction.model_fields)
+    assert {"condition", "action", "relation", "unsupported", "guard", "exceptions",
+            "conditions", "condition_logic", "overrides", "source_quote"} <= set(AtomEnvelope.model_fields)
+    assert {"label", "polarity", "group", "expression", "actor", "actor_label"} <= set(AtomCondition.model_fields)
+    assert {"label", "modality", "group", "actor", "actor_label", "exclusive"} <= set(AtomAction.model_fields)
     assert {"op", "label", "bool_value", "arg", "args", "antecedent", "consequent"} <= set(ConditionExpression.model_fields)
+
 
 
 def test_offline_schema_card_is_generated_from_exact_live_schema() -> None:
