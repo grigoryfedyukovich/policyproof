@@ -2,9 +2,9 @@
 
 **Date:** 2026-10-07
 **Hypothesis:** a small, expressive representation with a few structural soundness constraints can outperform a heavily gated refinement pipeline, and the Sep-15 run (30/3/4/0) is existing evidence that this is plausible.
-**Base:** commit `20bc2b52bea2f7c3b9c393c9428d74e13ed2360b` (B0). Branch from it, not from `main`.
+**Implementation base:** `main`. Commit `20bc2b52bea2f7c3b9c393c9428d74e13ed2360b` (B0) is retained as the historical comparison baseline, not as the branch point.
 
-**Evidence labels used below.** *Verified* means read directly in the B0 code in the uploaded zip. *Inferred* means derived from verified code but not observed in a run. *Unknown* means it needs data I don't have. Nothing here was executed: the review environment had no z3, no pytest, no network, and no B0 run artifacts.
+**Evidence labels used below.** *Verified* means read directly in code or observed in the archived Sep-15 run. *Inferred* means derived from verified structure but not yet measured in a fresh B0+ corpus run. *Unknown* means it still requires that run. The non-solver prompt/coercion/metadata tests are executable independently; full Z3 fixtures require the project solver dependency.
 
 ---
 
@@ -21,11 +21,11 @@ The direction is sound, and B0's own code shows why. B0's IR already supports th
 
 So the work is mostly in the **composer and the atom prompt**, not the solver. That fits "keep the solver simple."
 
-### Three caveats before building
+### Three caveats before corpus evaluation
 
-1. **B0's 30 TPs may partly depend on the collapses you want to fix (inferred).** An "A unless C" clause is split into two atoms: `B → A` and `¬C → A`. Together they say `B ∨ ¬C → A`, so an exception can never block the main rule. Correct exception handling will remove some TPs that B0 got by this route. Whether that is 2 or 15 of the 30 is **unknown** until the TP-at-risk analysis (Section 4, Step 1). The "recover ~30 TP / 3 TN" target should be treated as a hypothesis, not a requirement.
-2. **I could not identify B0's four FPs.** The docs name FPs only for later states: committed `dev-47`, `dev-202`, `dev-281`; pre-gate `dev-132`, `dev-19`, `dev-59`; and the `dev-28` FN. From their one-line descriptions, `dev-202` (payment-method restriction) and `dev-281` (12-month limit on a permission) look like guard/exception cases, `dev-132` ("apart from cars") like scope swallowed into a label, and `dev-28` ("only the Court…") like an actor collapse. That classification is mine, not yours. The per-item results of the Sep-16 run are needed to confirm which four FPs B0 actually had.
-3. **Precision at B0 scale is not statistically settled.** 33/37 = 89.2% (Wilson 95% interval 75–96%). A smaller, honest claim ("each demonstrated mechanism is fixed and fixture-tested; no new gate was added") is more defensible than a precision claim.
+1. **The 30 B0 TPs were not all scenario-conditioned proofs (verified).** Log audit found 21 policy-only/unconditional proof cores and 9 scenario-dependent TP cores. Recovering the raw count of 30 is therefore not the objective; B0+ should recover correct answers for source-faithful reasons.
+2. **The four B0 FPs are now identified (verified).** `dev-65` lost an exception, `dev-125` lost actor/role identity, `dev-167` detached eligibility/list scope from the permission, and `dev-281` omitted a load-bearing 12-month restriction. See `b0plus_sep15_decision_drivers.md`. These directly motivate P1–P5.
+3. **Precision at B0 scale is not statistically settled.** 33/37 = 89.2% (Wilson 95% interval roughly 75–96%). A smaller claim ("each demonstrated mechanism is fixed and fixture-tested; no new B0+ gate was added") remains more defensible until the fresh B0+ corpus run.
 
 ---
 
@@ -66,7 +66,7 @@ class AtomAction(BaseModel):
     exclusive: bool = False              # "only <actor> may ..."
 ```
 
-Composer: include the actor in the canonical id only when it is not `applicant`, e.g. `may_court_hand_over_management`. Applicant ids stay byte-identical to B0.
+Composer: include the actor in the canonical id only when it is not `applicant`, e.g. `may_court_hand_over_management` for actions and `has_employer_approval_received` for facts. Applicant ids stay byte-identical to B0. A condition-level actor on a Boolean expression scopes every fact node in that expression; if different facts have different actors they must be represented as separate typed conditions rather than one actor-scoped tree.
 
 Matching: the question's actor defaults to `applicant`. A candidate sink whose actor differs is not a match, and the result is an abstention with the concrete reason `actor_mismatch`. This belongs in the existing deterministic semantic audit (`_deterministic_semantic_audit` in `arc_bench.py`; confirm it exists in B0 before editing).
 
@@ -158,9 +158,9 @@ An answer may abstain only when the reason names a **specific item-local artifac
 
 ### Step 0 — Setup
 
-1. `git checkout -b b0plus 20bc2b52bea2f7c3b9c393c9428d74e13ed2360b`.
-2. Restore the Sep-16 run artifacts: per-item logs or `summary.csv`, plus the cached bundles (`formalize_car.json` etc.).
-3. Produce the item-level B0 table: id, gold, finding, verdict, score (TP/TN/FP/FN/abstain). The four FPs come from this.
+1. Continue on `main`; tag or record the exact main SHA used for each B0+ experiment.
+2. Keep `20bc2b52bea2f7c3b9c393c9428d74e13ed2360b` as immutable B0 comparison data rather than rebasing implementation work onto it.
+3. Preserve the audited Sep-15 item table and decision-driver report as the historical baseline for per-item transition analysis.
 
 ### Step 1 — TP-at-risk analysis on B0 artifacts (before writing P1–P4)
 
@@ -236,4 +236,5 @@ These are the "eliminate each mechanism individually" tests. Add one per FP once
 - No code was run, including the existing tests.
 - That `arc_bench.py`'s `car_monolithic` path uses `compose_envelope_from_atoms` with no other pass attaching exceptions. Check by reading the call chain from `services.py` (≈ line 943) to the composer.
 - That B0's `arc_bench.py` contains `_deterministic_semantic_audit`. It exists in the current repo; confirm in B0 before wiring P1.
-- Which four FPs B0 had, and how many TPs depend on M2/M3. Both need the Sep-16 artifacts.
+- Exact corpus-level B0+ TP/TN/FP/FN under `classical` and `normal-case`; this requires one fresh B0+ extraction/replay.
+- Which of the 21 policy-only B0 TPs remain source-faithful after P1–P5, and which were artifacts of structural collapse.

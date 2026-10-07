@@ -411,3 +411,25 @@ def test_car_safeguard_downgrades_apart_from_qualifier_in_action_label() -> None
     checked, diagnostics = apply_initial_car_safeguards(atoms, source)
     assert diagnostics
     assert checked.atoms[0].unsupported is not None
+
+
+def test_b0plus_prompt_and_repair_contract_actor_fields_are_aligned() -> None:
+    from app.llm.services import CAR_LIST_PROMPT, CAR_LIST_REPAIR_PROMPT
+
+    for prompt in (CAR_LIST_PROMPT, CAR_LIST_REPAIR_PROMPT):
+        assert 'actor="other"' in prompt
+        assert "actor_label" in prompt
+        assert "never at the atom top level" in prompt
+        assert "exclusive" in prompt
+
+
+def test_b0plus_coercion_preserves_unlisted_roles_as_other() -> None:
+    from app.llm.services import _coerce_single_atom_dict
+
+    fixed = _coerce_single_atom_dict({
+        "condition": {"expression": {"op": "bool", "bool_value": True}},
+        "action": {"label": "pay duty", "modality": "must", "actor": "customer"},
+        "relation": "enables",
+    })
+    assert fixed["action"]["actor"] == "other"
+    assert fixed["action"]["actor_label"] == "customer"

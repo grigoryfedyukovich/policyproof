@@ -102,6 +102,9 @@ def test_question_actor_reads_subject_position_role() -> None:
     assert question_actor("can the Court hand over management?") == "court"
     assert question_actor("May my employer refuse the request?") == "employer"
     assert question_actor("Is the agency allowed to disclose the file?") == "agency"
+    assert question_actor("Are employers required to keep records?") == "employer"
+    assert question_actor("Can the local authority inspect the premises?") == "authority"
+    assert question_actor("Do agencies have to register?") == "agency"
 
 
 def test_question_actor_ignores_role_mentioned_in_a_condition() -> None:
@@ -113,7 +116,31 @@ def test_question_actor_ignores_role_mentioned_in_a_condition() -> None:
     ) == "applicant"
 
 
-def test_semantic_hash_ignores_actor_metadata() -> None:
+def test_other_actor_label_must_be_question_subject() -> None:
+    env = _env([{
+        "condition": {"expression": {"op": "bool", "bool_value": True}},
+        "action": {
+            "label": "collect gambling duty",
+            "modality": "must",
+            "actor": "other",
+            "actor_label": "gambling operator",
+        },
+        "relation": "enables",
+    }])
+    module = _module(env)
+    conclusion = Expr.ref("must_gambling_operator_collect_gambling_duty")
+    assert actor_mismatch_reason(
+        question_text="Does the gambling operator collect gambling duty?",
+        conclusion_expr=conclusion, module=module,
+    ) is None
+    mismatch = actor_mismatch_reason(
+        question_text="Do I collect gambling duty?",
+        conclusion_expr=conclusion, module=module,
+    )
+    assert mismatch and ACTOR_MISMATCH in mismatch
+
+
+def test_semantic_hash_normalizes_redundant_actor_metadata() -> None:
     from app.dsl.ast import PolicyModule
     from app.dsl.hashes import module_semantic_hash
 
@@ -136,7 +163,29 @@ def test_semantic_hash_ignores_actor_metadata() -> None:
         item.pop("exclusive", None)
         stripped.append(item)
     other = PolicyModule(module_id="h", declarations=stripped, rules=env["rules"])
+    # may_court_* already carries the same effective actor, so redundant actor
+    # metadata and diagnostic-only exclusive do not perturb the hash.
     assert module_semantic_hash(module) == module_semantic_hash(other)
+
+
+def test_semantic_hash_changes_when_actor_matching_semantics_change() -> None:
+    from app.dsl.ast import PolicyModule
+    from app.dsl.hashes import module_semantic_hash
+
+    env = _env([{
+        "condition": {"expression": {"op": "bool", "bool_value": True}},
+        "action": {"label": "claim", "modality": "may"},
+        "relation": "enables",
+    }])
+    module = PolicyModule(module_id="h", declarations=env["declarations"], rules=env["rules"])
+    changed = []
+    for decl in module.declarations:
+        if getattr(decl, "symbol_id", "") == "may_claim":
+            changed.append(decl.model_copy(update={"actor": "court"}))
+        else:
+            changed.append(decl)
+    other = module.model_copy(update={"declarations": tuple(changed)})
+    assert module_semantic_hash(module) != module_semantic_hash(other)
 
 
 def test_coerce_preserves_b0plus_fields() -> None:
@@ -161,6 +210,46 @@ def test_coerce_preserves_b0plus_fields() -> None:
     assert fixed["condition_logic"] == "all"
     assert fixed["source_quote"].startswith("Only the Court")
     AtomEnvelope.model_validate(fixed)
+
+
+def test_coerce_preserves_unknown_actor_as_other_label() -> None:
+    from app.llm.services import _coerce_single_atom_dict
+
+    fixed = _coerce_single_atom_dict({
+        "condition": {"expression": {"op": "bool", "bool_value": True}},
+        "action": {"label": "pay duty", "modality": "must", "actor": "customer"},
+        "relation": "enables",
+    })
+    assert fixed["action"]["actor"] == "other"
+    assert fixed["action"]["actor_label"] == "customer"
+
+
+def test_coerce_rejects_ambiguous_top_level_actor() -> None:
+    from app.llm.services import _coerce_single_atom_dict
+
+    fixed = _coerce_single_atom_dict({
+        "condition": {"label": "approval received", "polarity": "positive"},
+        "action": {"label": "claim", "modality": "may"},
+        "relation": "enables",
+        "actor": "employer",
+    })
+    assert fixed["unsupported"] is not None
+    assert "ambiguous between condition and action" in fixed["unsupported"]["reason"]
+
+
+def test_coerce_normalizes_actors_inside_conditions_and_exceptions() -> None:
+    from app.llm.services import _coerce_single_atom_dict
+
+    fixed = _coerce_single_atom_dict({
+        "conditions": [{"label": "operator licensed", "actor": "operator"}],
+        "action": {"label": "enter", "modality": "may"},
+        "relation": "enables",
+        "exceptions": [{"label": "HMRC objects", "actor": "HMRC"}],
+    })
+    assert fixed["conditions"][0]["actor"] == "other"
+    assert fixed["conditions"][0]["actor_label"] == "operator"
+    assert fixed["exceptions"][0]["actor"] == "other"
+    assert fixed["exceptions"][0]["actor_label"] == "HMRC"
 
 
 def test_exception_default_cli_flag_defaults_classical() -> None:
@@ -266,6 +355,18 @@ def test_p4_unresolved_quote_is_diagnostic_not_a_gate() -> None:
     assert len(env["rules"]) == 1
     assert env["ambiguities"]
     assert env["ambiguities"][0]["blocking"] is False
+    assert "provenance_unresolved" in env["ambiguities"][0]["message"]
+
+
+def test_p4_whitespace_normalized_quote_does_not_fabricate_source_offsets() -> None:
+    env = _env([{
+        "condition": {"label": "over 18", "polarity": "positive"},
+        "action": {"label": "claim", "modality": "may"},
+        "relation": "enables",
+        "source_quote": "You can claim if you are over 18.",
+    }], source_text="You  can claim if you are over 18.")
+    assert len(env["rules"]) == 1
+    assert env["ambiguities"]
     assert "provenance_unresolved" in env["ambiguities"][0]["message"]
 
 

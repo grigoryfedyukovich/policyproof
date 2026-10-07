@@ -1054,17 +1054,29 @@ def compose_envelope_from_trees(
                 span_id=span_id,
             )
 
-    def ensure_condition(label: str, symbol_id: str | None = None, group: dict | None = None) -> str:
+    def ensure_condition(
+        label: str, symbol_id: str | None = None, group: dict | None = None,
+        actor: str | None = None, actor_label: str | None = None,
+    ) -> str:
         ensure_group(group)
+        from app.policy_builder.b0plus import normalize_actor, with_actor_in_condition_id
+
+        actor, actor_label = normalize_actor(actor, actor_label)
         sid = symbol_id or canonical_condition_id(label)
+        sid = with_actor_in_condition_id(sid, actor, actor_label)
         if sid not in decls_by_id:
-            decls_by_id[sid] = bool_symbol_decl(
+            decl = bool_symbol_decl(
                 sid,
                 name=label.strip() or sid,
                 description=f"Whether {label.strip()}." if label else sid,
                 span_id=span_id,
                 display=_display_for(sid),
             )
+            if actor != "applicant":
+                decl["actor"] = actor
+                if actor_label:
+                    decl["actor_label"] = actor_label
+            decls_by_id[sid] = decl
         return sid
 
     def ensure_action(
@@ -1961,9 +1973,11 @@ def _normalize_simple_negative_fact_label(label: str) -> tuple[str, bool]:
 
 
 def compile_car_condition(condition: dict, ensure_condition: Callable[..., str]) -> dict:
-    """Compile an explicit Boolean condition, normalizing only safe lexical negation."""
+    """Compile an explicit Boolean condition, preserving typed actor identity."""
     if not isinstance(condition, dict):
         raise ValueError("CAR condition must be an object")
+    actor = condition.get("actor", "applicant")
+    actor_label = condition.get("actor_label")
     polarity = condition.get("polarity", "positive")
     if polarity not in ("positive", "negative"):
         raise ValueError(f"unsupported condition polarity: {polarity!r}")
@@ -1977,7 +1991,7 @@ def compile_car_condition(condition: dict, ensure_condition: Callable[..., str])
             op = node["op"]
             if op == "fact":
                 label, lexically_negative = _normalize_simple_negative_fact_label(node["label"])
-                atom = ref(ensure_condition(label, None, None))
+                atom = ref(ensure_condition(label, None, None, actor, actor_label))
                 return negate_expr(atom) if lexically_negative else atom
             if op == "bool":
                 return {"op": "bool", "bool_value": node["bool_value"]}
@@ -1993,7 +2007,8 @@ def compile_car_condition(condition: dict, ensure_condition: Callable[..., str])
             raise ValueError("atomic condition requires a nonempty label")
         normalized_label, lexically_negative = _normalize_simple_negative_fact_label(label)
         out = ref(ensure_condition(
-            normalized_label, condition.get("symbol_id"), condition.get("group")
+            normalized_label, condition.get("symbol_id"), condition.get("group"),
+            actor, actor_label,
         ))
         if lexically_negative:
             out = negate_expr(out)
@@ -2049,13 +2064,28 @@ def compose_envelope_from_atoms(
             declarations[gid] = group_decl(gid, name=role, attributes=[aid],
                                            description=f"Members of {role}.", span_id=span_id)
 
-    def ensure_condition(label: str, sid: str | None = None, group: dict | None = None) -> str:
+    def ensure_condition(
+        label: str, sid: str | None = None, group: dict | None = None,
+        actor: str | None = None, actor_label: str | None = None,
+    ) -> str:
         ensure_group(group)
+        from app.policy_builder.b0plus import normalize_actor, with_actor_in_condition_id
+
+        actor, actor_label = normalize_actor(actor, actor_label)
         explicit = bool(sid) or canonical_condition_id is not default_condition_id
         sid = sid or canonical_condition_id(label)
-        return register(sid, ("fact", label.casefold().strip()), bool_symbol_decl(
+        sid = with_actor_in_condition_id(sid, actor, actor_label)
+        declaration = bool_symbol_decl(
             sid, name=label, description=f"Whether {label}.", span_id=span_id,
-            display=display_name_lookup(sid) if display_name_lookup else None), explicit=explicit)
+            display=display_name_lookup(sid) if display_name_lookup else None)
+        if actor != "applicant":
+            declaration["actor"] = actor
+            if actor_label:
+                declaration["actor_label"] = actor_label
+        return register(
+            sid, ("fact", label.casefold().strip(), actor, actor_label or ""),
+            declaration, explicit=explicit,
+        )
 
     def ensure_action(action: dict, relation: str | None) -> str:
         if not isinstance(action.get("label"), str) or not action["label"].strip():
@@ -2084,8 +2114,11 @@ def compose_envelope_from_atoms(
         if action.get("exclusive"):
             declaration["exclusive"] = True
         action_labels[semantic_action_id] = label
-        return register(sid, ("action", label.casefold().strip(), modality, actor), declaration,
-                        explicit=bool(action.get("symbol_id")) or canonical_action_id is not default_action_id)
+        return register(
+            sid, ("action", label.casefold().strip(), modality, actor, actor_label or ""),
+            declaration,
+            explicit=bool(action.get("symbol_id")) or canonical_action_id is not default_action_id,
+        )
 
     from app.policy_builder.b0plus import (
         UNATTACHED_EXCEPTION_REASON,

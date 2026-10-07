@@ -18,10 +18,24 @@ def _declaration_payload(item: EnumDecl | SymbolDecl | AliasDecl | GroupDecl) ->
         payload["members"] = sorted(payload["members"])
     elif isinstance(item, SymbolDecl):
         payload["aliases"] = sorted(payload.get("aliases", []), key=str.casefold)
-        # Actor/exclusive are matching diagnostics, not solver-visible. Non-
-        # applicant actors already change the symbol_id (may_court_X).
-        for key in ("actor", "actor_label", "exclusive"):
-            payload.pop(key, None)
+        # ``exclusive`` is diagnostic-only in B0+ v1, so it is intentionally
+        # non-semantic. Actor identity, however, participates in deterministic
+        # answer matching. Canonicalize it against the symbol id so redundant
+        # metadata (e.g. may_court_X with or without actor="court") hashes the
+        # same, while a genuinely conflicting actor annotation changes the hash.
+        from app.policy_builder.b0plus import actor_from_symbol_id
+
+        sid = str(payload.get("symbol_id") or "")
+        inferred_actor = actor_from_symbol_id(sid)
+        effective_actor = str(payload.get("actor") or inferred_actor or "applicant")
+        if effective_actor == "applicant":
+            payload.pop("actor", None)
+            payload.pop("actor_label", None)
+        else:
+            payload["actor"] = effective_actor
+            if effective_actor != "other":
+                payload.pop("actor_label", None)
+        payload.pop("exclusive", None)
 
     elif isinstance(item, GroupDecl):
         # Attribute order is likewise non-semantic -- forall/exists reference

@@ -365,8 +365,13 @@ _ATOM_RELATION_VALUES = frozenset({
     "necessary", "enables", "prohibits", "alternative", "exception", "obligation",
 })
 _ATOM_SHAPE_HINT_FIELDS = frozenset(
-    {"kind", "condition", "action", "relation", "unsupported", "label", "polarity", "modality", "type"}
+    {
+        "kind", "condition", "conditions", "condition_logic", "action", "relation",
+        "guard", "exceptions", "overrides", "source_quote", "unsupported",
+        "label", "polarity", "modality", "actor", "actor_label", "exclusive", "type",
+    }
 )
+_ATOM_ACTOR_VALUES = frozenset({"applicant", "employer", "agency", "court", "authority", "other"})
 
 
 def _group_is_valid(group: Any) -> bool:
@@ -384,18 +389,46 @@ def _group_is_valid(group: Any) -> bool:
     )
 
 
+def _coerce_actor_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    """Normalize actor syntax without erasing an unfamiliar role.
+
+    The live schema has a closed actor enum plus ``other``/``actor_label``.
+    Providers occasionally emit the concrete role directly (for example
+    ``actor="customer"``).  Preserve that distinction by converting it to
+    ``actor="other", actor_label="customer"`` rather than rejecting or
+    silently defaulting it to the applicant.
+    """
+    out = dict(payload)
+    if "actor" not in out or out.get("actor") is None:
+        return out
+    raw_actor = str(out.get("actor") or "").strip()
+    actor = raw_actor.casefold()
+    if actor in _ATOM_ACTOR_VALUES:
+        out["actor"] = actor
+        if actor != "other":
+            out.pop("actor_label", None)
+        return out
+    if raw_actor:
+        out["actor"] = "other"
+        if not str(out.get("actor_label") or "").strip():
+            out["actor_label"] = raw_actor
+    return out
+
+
 def _coerce_condition_dict(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    return {k: v for k, v in raw.items()
-            if k in {"label", "polarity", "group", "expression", "actor", "actor_label"}}
+    payload = {k: v for k, v in raw.items()
+               if k in {"label", "polarity", "group", "expression", "actor", "actor_label"}}
+    return _coerce_actor_fields(payload)
 
 
 def _coerce_action_dict(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    return {k: v for k, v in raw.items()
-            if k in {"label", "modality", "group", "actor", "actor_label", "exclusive"}}
+    payload = {k: v for k, v in raw.items()
+               if k in {"label", "modality", "group", "actor", "actor_label", "exclusive"}}
+    return _coerce_actor_fields(payload)
 
 
 def _coerce_unsupported_dict(raw: Any) -> dict[str, Any] | None:
@@ -497,6 +530,45 @@ def _reshape_single_atom_dict(raw: Any) -> dict[str, Any] | None:
         # (label, modality) flattened alongside it.
         if has_flattened_label and atom_type != "condition" and "polarity" not in raw:
             action_raw = raw
+
+    # B0+ actor metadata belongs on the condition/action sub-object.  If a
+    # provider flattens it, repair only when the intended side is unambiguous.
+    # With both sides present, a top-level actor could describe either the fact
+    # or the governed action; guessing would recreate the actor-collapse bug.
+    top_actor_keys = {k for k in ("actor", "actor_label", "exclusive") if k in raw}
+    if top_actor_keys:
+        condition_has_actor = isinstance(condition_raw, dict) and any(
+            k in condition_raw for k in ("actor", "actor_label")
+        )
+        action_has_actor = isinstance(action_raw, dict) and any(
+            k in action_raw for k in ("actor", "actor_label", "exclusive")
+        )
+        if isinstance(action_raw, dict) and not isinstance(condition_raw, dict):
+            action_raw = dict(action_raw)
+            for key in top_actor_keys:
+                action_raw.setdefault(key, raw[key])
+        elif isinstance(condition_raw, dict) and not isinstance(action_raw, dict):
+            condition_raw = dict(condition_raw)
+            for key in top_actor_keys - {"exclusive"}:
+                condition_raw.setdefault(key, raw[key])
+        elif isinstance(action_raw, dict) and isinstance(condition_raw, dict):
+            if "exclusive" in top_actor_keys and not action_has_actor:
+                action_raw = dict(action_raw)
+                action_raw.setdefault("exclusive", raw["exclusive"])
+                for key in ("actor", "actor_label"):
+                    if key in raw:
+                        action_raw.setdefault(key, raw[key])
+            elif not condition_has_actor and not action_has_actor and ("actor" in top_actor_keys or "actor_label" in top_actor_keys):
+                return {
+                    "kind": "procedure",
+                    "condition": None,
+                    "action": None,
+                    "relation": None,
+                    "unsupported": {
+                        "text": _describe_atom_for_unsupported(raw),
+                        "reason": "top-level actor metadata is ambiguous between condition and action",
+                    },
+                }
 
     # A "group" that's PRESENT but not a valid AtomGroup shape (role_label
     # + attribute_label) is a different kind of mistake than a missing
@@ -651,7 +723,17 @@ def _coerce_single_atom_dict(raw: Any) -> dict[str, Any]:
     import json
     candidate = _reshape_single_atom_dict(raw)
     if isinstance(candidate, dict) and isinstance(raw, dict):
-        for key in ("guard", "exceptions", "conditions", "condition_logic", "overrides", "source_quote"):
+        if "guard" in raw:
+            candidate["guard"] = _coerce_condition_dict(raw["guard"])
+        if "exceptions" in raw and isinstance(raw["exceptions"], list):
+            candidate["exceptions"] = [
+                item for item in (_coerce_condition_dict(x) for x in raw["exceptions"]) if item is not None
+            ]
+        if "conditions" in raw and isinstance(raw["conditions"], list):
+            candidate["conditions"] = [
+                item for item in (_coerce_condition_dict(x) for x in raw["conditions"]) if item is not None
+            ]
+        for key in ("condition_logic", "overrides", "source_quote"):
             if key in raw:
                 candidate[key] = raw[key]
     try:
@@ -741,11 +823,17 @@ STRUCTURED BOOLEAN CAR (authoritative):
 - A record may have a Boolean guard and an exceptions list, each in the same
   condition format. A rule applies iff guard holds and no exception holds.
 - B0+ fields (additive; do not change any guidance above):
-  * actor on condition/action is applicant (default), employer, agency, court,
-    authority, or other. actor_label is required when actor is other. Applicant
-    atoms omit actor or set applicant so existing applicant symbol ids stay
-    unchanged. "Only the Court may X" sets action.actor=court and
-    action.exclusive=true; do not fold the actor into the action label.
+  * actor belongs INSIDE condition/action, never at the atom top level. It is
+    applicant (default), employer, agency, court, authority, or other. For any
+    concrete role outside that enum (for example customer, operator, HMRC), use
+    actor="other" and actor_label with the exact role text; never silently map an
+    unfamiliar role to applicant. Applicant atoms omit actor or set applicant so
+    existing applicant symbol ids stay unchanged. On a condition with an
+    expression tree, the condition-level actor scopes every fact node in that tree;
+    use separate condition records when different actors own different facts.
+    "Only the Court may X" sets action.actor=court and action.exclusive=true;
+    exclusive belongs on action only, and the actor must not be folded into the
+    action label.
   * A clause with several conditions is ONE atom: use conditions (a list) and
     condition_logic ("all" or "any"). Never split a conjunction across atoms.
     The legacy single condition field remains valid and is folded into conditions.
@@ -954,8 +1042,10 @@ Allowed record structure:
 - kind: condition, action, procedure or mixed.
 - condition: null or an atomic label/polarity/group/actor or typed expression.
 - conditions: optional list of conditions; condition_logic is "all" or "any".
-- action: null or label/modality/group/actor/exclusive.
-  group has role_label/attribute_label. actor is applicant by default.
+- action: null or label/modality/group/actor/actor_label/exclusive.
+  group has role_label/attribute_label. actor is applicant by default. Put actor
+  metadata inside action/condition, never at atom top level. For an unlisted role
+  use actor="other" plus actor_label; do not collapse it to applicant.
 - relation: enables/necessary for supported complete condition/action pairs.
   relation=exception attaches to another atom via overrides or a shared action;
   it is not a standalone alternative grant.

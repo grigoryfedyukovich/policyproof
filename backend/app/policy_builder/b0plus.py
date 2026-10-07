@@ -78,6 +78,26 @@ def with_actor_in_action_id(symbol_id: str, actor: str, actor_label: str | None 
     return f"{modality}_{token}_{stem}"
 
 
+def with_actor_in_condition_id(symbol_id: str, actor: str, actor_label: str | None = None) -> str:
+    """Applicant fact ids stay unchanged; non-applicant facts retain role identity.
+
+    Default condition ids are ``has_<stem>``.  Insert the actor after ``has_``
+    so the original label stem remains readable: ``has_employer_approved``.
+    """
+    token = actor_token(actor, actor_label)
+    if not token:
+        return symbol_id
+    for prefix in ("has_", "is_"):
+        if symbol_id.startswith(prefix):
+            stem = symbol_id[len(prefix):]
+            if stem.startswith(f"{token}_"):
+                return symbol_id
+            return f"{prefix}{token}_{stem}"
+    if symbol_id.startswith(f"{token}_"):
+        return symbol_id
+    return f"{token}_{symbol_id}"
+
+
 def actor_from_symbol_id(symbol_id: str) -> str:
     """Best-effort actor recovered from a B0+ action id. Applicant if unmarked."""
     from app.dsl.deontic import deontic_split
@@ -100,24 +120,66 @@ def actor_from_declaration(decl: Any) -> str:
     return actor_from_symbol_id(str(sid or ""))
 
 
-def question_actor(question_text: str) -> str:
-    """Question actor defaults to applicant; a named role in subject position wins.
+def actor_label_from_declaration(decl: Any) -> str | None:
+    value = getattr(decl, "actor_label", None)
+    if value:
+        return str(value)
+    if isinstance(decl, dict) and decl.get("actor_label"):
+        return str(decl["actor_label"])
+    return None
 
-    Only modal/subject cues count ("can the Court…", "may my employer…"). A
-    mention of a role inside a condition ("if the court has issued an order")
-    must not re-attribute the asked act.
+
+_QUESTION_AUX_RE = re.compile(
+    r"^(?:what|when|where|why|how|who\s+)?"
+    r"(?:can|may|must|could|should|does|do|did|is|are|am|will|would|has|have)\s+"
+    r"(?P<tail>.+)$",
+    re.I,
+)
+
+_ROLE_FORMS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:local\s+)?courts?\b", re.I), "court"),
+    (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?employers?\b", re.I), "employer"),
+    (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:employment\s+)?agenc(?:y|ies)\b", re.I), "agency"),
+    (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:local\s+)?authorit(?:y|ies)\b", re.I), "authority"),
+)
+
+
+def _question_subject_tail(question_text: str) -> str | None:
+    text = re.sub(r"\s+", " ", str(question_text or "").strip())
+    match = _QUESTION_AUX_RE.match(text)
+    return match.group("tail").strip() if match else None
+
+
+def question_actor(question_text: str) -> str:
+    """Return the explicit subject actor, defaulting to the applicant.
+
+    Matching is anchored to grammatical subject position after the question
+    auxiliary.  This accepts singular/plural role forms and ``local authority``
+    while ignoring role mentions later in conditions or objects.
     """
-    text = f" {question_text or ''} "
-    match = re.search(
-        r"\b(?:can|may|must|could|should|does|is|will)\s+"
-        r"(?:only\s+)?(?:the\s+|a\s+|an\s+|my\s+|your\s+)?"
-        r"(court|employer|agency|authority)\b",
-        text,
-        flags=re.I,
-    )
-    if match:
-        return match.group(1).lower()
+    tail = _question_subject_tail(question_text)
+    if not tail:
+        return "applicant"
+    if re.match(r"^(?:i|we|you)\b", tail, flags=re.I):
+        return "applicant"
+    for pattern, actor in _ROLE_FORMS:
+        if pattern.search(tail):
+            return actor
     return "applicant"
+
+
+def _question_subject_matches_label(question_text: str, actor_label: str | None) -> bool:
+    """Whether a generic ``other`` actor label is the question subject.
+
+    We deliberately do not search the full question: a label mentioned only in
+    a condition/object must not be mistaken for the actor performing the query.
+    """
+    label = re.sub(r"\s+", " ", str(actor_label or "").strip())
+    tail = _question_subject_tail(question_text)
+    if not label or not tail:
+        return False
+    tail = re.sub(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)", "", tail, flags=re.I)
+    return bool(re.match(rf"^{re.escape(label)}\b", tail, flags=re.I))
 
 
 
@@ -152,18 +214,17 @@ def combine_condition_exprs(exprs: list[dict], logic: str) -> dict:
 
 
 def locate_source_quote(quote: str | None, source_text: str | None) -> tuple[str, int, int] | None:
-    """Exact ``str.find`` of a verbatim quote. None if missing or not found."""
+    """Locate a verbatim quote using offsets into the original source text.
+
+    ``source_quote`` is an audit artifact, so normalized/collapsed matching must
+    never fabricate offsets that index a transformed copy of the source.  A
+    non-verbatim quote is therefore unresolved and remains a diagnostic.
+    """
     if not quote or not source_text:
         return None
     start = source_text.find(quote)
     if start < 0:
-        collapsed_src = " ".join(source_text.split())
-        collapsed_q = " ".join(quote.split())
-        start = collapsed_src.find(collapsed_q)
-        if start < 0:
-            return None
-        # Offsets on the collapsed string are still useful as a diagnostic span.
-        return collapsed_q, start, start + len(collapsed_q)
+        return None
     return quote, start, start + len(quote)
 
 
@@ -294,6 +355,14 @@ def actor_mismatch_reason(
     for sid in collect_symbol_ids(conclusion_expr):
         decl = decl_by_id.get(sid)
         sink_actor = actor_from_declaration(decl) if decl is not None else actor_from_symbol_id(sid)
+        if sink_actor == "other":
+            label = actor_label_from_declaration(decl) if decl is not None else None
+            if not _question_subject_matches_label(question_text, label):
+                return (
+                    f"{ACTOR_MISMATCH}: question actor subject does not match "
+                    f"sink {sid} actor {label or 'other'!r}"
+                )
+            continue
         if sink_actor != asked:
             return (
                 f"{ACTOR_MISMATCH}: question actor {asked!r} vs sink {sid} actor {sink_actor!r}"
@@ -402,8 +471,12 @@ def compose_b0_collapse(
         declarations.setdefault(sid, declaration)
         return sid
 
-    def ensure_condition(label: str, sid: str | None = None, group: dict | None = None) -> str:
-        _ = group
+    def ensure_condition(
+        label: str, sid: str | None = None, group: dict | None = None,
+        actor: str | None = None, actor_label: str | None = None,
+    ) -> str:
+        # Historical B0 simulation intentionally ignores typed actors.
+        _ = group, actor, actor_label
         sid = sid or default_condition_id(label)
         return register(sid, bool_symbol_decl(
             sid, name=label, description=f"Whether {label}.", span_id=span_id,

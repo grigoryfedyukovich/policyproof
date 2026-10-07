@@ -16,6 +16,7 @@
 
 - [B0+ structural protections](b0plus.md) — typed actors, guarded conjunctions, attached exceptions, clause provenance, and the scope-swallow guard, with fixture results and remaining operator steps
 - [B0+ design plan](b0plus_design.md) — the 2026-10-07 architecture note this work implements
+- [B0 Sep-15 decision drivers](b0plus_sep15_decision_drivers.md) — item-level audit of what actually produced the historical 30/3/4/0 result
 
 - [Experiment history](experiment_history.md) — chronological progressive-refinement experiments and measured benchmark effects
 - [Scenario / antecedent grounding](scenario_grounding_direction_results_and_next_steps.md) — Steps 19–20 design, results, and downstream roadmap
