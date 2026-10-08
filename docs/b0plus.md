@@ -2,7 +2,9 @@
 
 **Status:** implemented on top of `main` (composer, schema, prompt, audit, fixtures).
 B0 (`20bc2b52bea2f7c3b9c393c9428d74e13ed2360b`) is the historical comparison
-point, not the implementation branch. The 143-item B0 logs have now been audited;
+point, not the implementation branch. The Sep-16 archived benchmark does not
+record its Git SHA, so this commit must not be represented as the verified
+execution state. The 143-item B0 logs have now been audited;
 full B0+ re-extraction still requires a fresh CAR extraction pass over ConditionalQA.
 
 The hypothesis and the four mechanisms are in
@@ -102,6 +104,13 @@ The hand-written mechanism fixtures cover actor identity, conjunction, attached
 exception semantics and defaults, swallowed scope, unattached exceptions, exact
 provenance, coercion alignment, and actor/hash metadata. Corpus-level claims still
 wait for the fresh Step-4 B0+ run.
+
+## Local operator scripts
+
+Use [b0plus_local_run.md](b0plus_local_run.md) for solver-backed preflight, fresh
+isolated Phase-1/Phase-2 fills, frozen paired replay, assumption tracking, and
+the 143-item B0 transition report. See also the repository root
+`B0PLUS_FOLLOWUP_FIXES.md` for confirmed October 7 review fixes.
 
 ## Next steps (ordered)
 

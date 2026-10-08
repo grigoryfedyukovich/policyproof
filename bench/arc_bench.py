@@ -1114,6 +1114,11 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "be preserved by the chosen proposition/rule.",
         "Never substitute a related actor's duty/permission for the actor asked about.",
         "Never answer a permission question with a ban literal or with absence of a duty.",
+        "Never encode a permission question with a ban literal: for example,",
+        "Can I camp after dark? means conclusion=ref(may_camp_after_dark),",
+        "not a negation of must_not_camp_after_dark.",
+        "May they refuse Z? targets may_refuse_Z. The absence of a duty to Z",
+        "is NOT a sound encoding of it either; never substitute not(must_Z).",
         "If no candidate faithfully expresses the asked proposition, set matched=false and",
         'use {"op":"bool","bool_value":false} only as the protocol placeholder.',
         "Do not encode scenario facts here and do not invent symbols.",
@@ -4058,23 +4063,8 @@ def _group_is_valid(group: Any) -> bool:
     )
 
 
-def _coerce_atom_condition(raw: Any) -> dict[str, Any] | None:
-    """Coerce a candidate condition sub-object. None (not a dict, or no
-    usable label/expression) means "nothing salvageable" -- caller drops it.
-    """
-    if not isinstance(raw, dict):
-        return None
-    return {k: v for k, v in raw.items()
-            if k in {"label", "polarity", "group", "expression", "actor", "actor_label"}}
-
-
-def _coerce_atom_action(raw: Any) -> dict[str, Any] | None:
-    """Coerce a candidate action sub-object. See _coerce_atom_condition."""
-    if not isinstance(raw, dict):
-        return None
-    return {k: v for k, v in raw.items()
-            if k in {"label", "modality", "group", "actor", "actor_label", "exclusive"}}
-
+# Live CAR condition/action normalization is in app.llm.services.
+# Do not duplicate its actor-aware coercion here.
 
 
 def _coerce_atom_unsupported(raw: Any) -> dict[str, Any] | None:

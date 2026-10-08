@@ -136,8 +136,11 @@ def test_compose_prohibits_with_default_may_uses_must_not_symbol() -> None:
     )
     assertion = env["rules"][0]["assertion"]
     assert assertion == implies(ref("has_prior_conviction"), ref("must_not_hold_licence"))
+    # Modal closure declares query siblings without introducing extra rules.
     assert {d["symbol_id"] for d in env["declarations"]} == {
         "has_prior_conviction",
+        "may_hold_licence",
+        "must_hold_licence",
         "must_not_hold_licence",
     }
 

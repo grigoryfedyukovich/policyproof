@@ -2097,7 +2097,9 @@ def compose_envelope_from_atoms(
         label, modality, sid = resolved_action_identity(
             action["label"], modality, relation=relation, symbol_id=action.get("symbol_id"),
             canonical_action_id=canonical_action_id)
-        from app.policy_builder.b0plus import with_actor_in_action_id, normalize_actor
+        from app.policy_builder.b0plus import (
+            with_actor_in_action_id, normalize_actor, actor_from_symbol_id,
+        )
         actor, actor_label = normalize_actor(action.get("actor"), action.get("actor_label"))
         sid = with_actor_in_action_id(sid, actor, actor_label)
         declaration = bool_symbol_decl(sid, name=action_display_name(label, modality),
@@ -2107,7 +2109,11 @@ def compose_envelope_from_atoms(
                               if action.get("action_id") else "")
         semantic_action_id = explicit_action_id or deontic_split(sid)[1]
         declaration.update(action_id=semantic_action_id, modality=modality)
-        if actor != "applicant":
+        if actor != "applicant" or actor_from_symbol_id(sid) != "applicant":
+            # Action labels sometimes start with a role word: e.g. an
+            # applicant may request a "court review". Its B0-compatible
+            # symbol may_court_review looks like a court-scoped action, but
+            # is not. Record applicant explicitly rather than guessing.
             declaration["actor"] = actor
             if actor_label:
                 declaration["actor_label"] = actor_label
@@ -2162,7 +2168,7 @@ def compose_envelope_from_atoms(
                     compile_car_condition(c, ensure_condition)
                     for c in (condition_list or list(atom.get("exceptions") or []))
                 ]
-                pending_exceptions.append((index, atom, {"conds": compiled_conds}))
+                pending_exceptions.append((index, atom, {"conds": compiled_conds, "logic": logic}))
                 continue
             if not condition_list or action is None or relation is None:
                 raise ValueError("supported norm requires condition, action and explicit relation; use bool true for an unconditional norms")
@@ -2219,6 +2225,10 @@ def compose_envelope_from_atoms(
 
     for index, atom, payload in pending_exceptions:
         compiled_conds: list[dict] = list(payload.get("conds") or [])
+        # A single exception clause has one trigger: ALL conditions must
+        # hold together (or ANY when explicitly requested). Separate clauses
+        # remain independent exceptions and are ORed by the compiler.
+        trigger = combine_condition_exprs(compiled_conds, payload.get("logic", "all"))
         targets: list[dict] = []
         overrides = atom.get("overrides")
         if isinstance(overrides, int) and overrides in rule_by_atom_index:
@@ -2230,7 +2240,10 @@ def compose_envelope_from_atoms(
                 aid = None
             if aid:
                 targets = list(action_sid_to_rules.get(aid) or [])
-        if not targets and len(rule_by_atom_index) == 1:
+        if (not targets and atom.get("overrides") is None
+                and atom.get("action") is None and len(rule_by_atom_index) == 1):
+            # An actionless exception may unambiguously target the sole rule;
+            # a named but different action MUST NOT silently attach to it.
             targets = list(rule_by_atom_index.values())
         if not targets:
             action_label = ""
@@ -2250,7 +2263,7 @@ def compose_envelope_from_atoms(
             continue
         for rule in targets:
             existing = list(rule.get("exceptions") or [])
-            existing.extend(compiled_conds)
+            existing.append(trigger)
             rule["exceptions"] = existing
 
     return {"schema_version": "0.2", "proposal_id": proposal_id, "proposer_id": proposer_id,

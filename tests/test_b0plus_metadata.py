@@ -174,3 +174,59 @@ def test_compound_condition_actor_scopes_each_fact() -> None:
         "has_gambling_operator_licensed",
         "has_gambling_operator_registered",
     }
+
+
+def test_applicant_action_named_like_actor_prefix_is_not_retyped() -> None:
+    module = _module([{
+        "condition": {"expression": {"op": "bool", "bool_value": True}},
+        "action": {"label": "court review", "modality": "may"},
+        "relation": "enables",
+    }])
+    by_id = {d.symbol_id: d for d in module.declarations if getattr(d, "symbol_id", None)}
+    assert by_id["may_court_review"].actor == "applicant"
+    assert by_id["must_court_review"].actor == "applicant"
+    assert actor_mismatch_reason(
+        question_text="Can I request court review?",
+        conclusion_expr=Expr.ref("may_court_review"), module=module,
+    ) is None
+    stripped = tuple(
+        d.model_copy(update={"actor": None}) if d.symbol_id == "may_court_review" else d
+        for d in module.declarations
+    )
+    ambiguous = module.model_copy(update={"declarations": stripped})
+    assert module_semantic_hash(module) != module_semantic_hash(ambiguous)
+
+
+def test_multi_condition_separate_exception_is_one_boolean_trigger() -> None:
+    grant = {"condition": {"label": "eligible"},
+             "action": {"label": "claim", "modality": "may"}, "relation": "enables"}
+    exception = {"conditions": [{"label": "fraud"}, {"label": "prior conviction"}],
+                 "relation": "exception", "overrides": 0}
+    all_env = compose_envelope_from_atoms(
+        [grant, {**exception, "condition_logic": "all"}],
+        proposal_id="p", document_id="d", span_id="s")
+    any_env = compose_envelope_from_atoms(
+        [grant, {**exception, "condition_logic": "any"}],
+        proposal_id="p", document_id="d", span_id="s")
+    assert [e["op"] for e in all_env["rules"][0]["exceptions"]] == ["and"]
+    assert [e["op"] for e in any_env["rules"][0]["exceptions"]] == ["or"]
+    assert len(all_env["rules"]) == len(any_env["rules"]) == 1
+
+
+def test_named_exception_for_other_action_does_not_defeat_only_rule() -> None:
+    env = compose_envelope_from_atoms([
+        {"condition": {"label": "eligible"},
+         "action": {"label": "claim", "modality": "may"}, "relation": "enables"},
+        {"condition": {"label": "fraud"},
+         "action": {"label": "appeal", "modality": "may"},
+         "relation": "exception"},
+    ], proposal_id="p", document_id="d", span_id="s")
+    assert env["rules"][0]["exceptions"] == []
+    assert any("taints may_appeal" in x["reason"] for x in env["unsupported_fragments"])
+
+
+def test_wh_question_actor_keeps_full_wh_prefix():
+    assert question_actor("How can the court handle the appeal?") == "court"
+    assert question_actor("What can the employer refuse?") == "employer"
+    assert question_actor("When can an employer issue notice?") == "employer"
+    assert question_actor("Where can local authorities inspect a site?") == "authority"

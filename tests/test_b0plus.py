@@ -573,3 +573,54 @@ def test_m3_unattached_abstains_on_queried_action() -> None:
         unsupported=env["unsupported_fragments"],
     )
     assert reason and "unattached_exception" in reason
+
+
+def test_separate_exception_conditions_preserve_all_vs_any() -> None:
+    base = {
+        "condition": {"label": "B", "polarity": "positive"},
+        "action": {"label": "claim", "modality": "may"},
+        "relation": "enables",
+    }
+    exception = {
+        "conditions": [
+            {"label": "C", "polarity": "positive"},
+            {"label": "D", "polarity": "positive"},
+        ],
+        "relation": "exception",
+        "overrides": 0,
+    }
+    both = _env([base, {**exception, "condition_logic": "all"}])
+    either = _env([base, {**exception, "condition_logic": "any"}])
+    both_trigger = both["rules"][0]["exceptions"][0]
+    either_trigger = either["rules"][0]["exceptions"][0]
+    assert both_trigger["op"] == "and"
+    assert either_trigger["op"] == "or"
+    assert {x["symbol_id"] for x in both_trigger["args"]} == {cid("C"), cid("D")}
+    assert {x["symbol_id"] for x in either_trigger["args"]} == {cid("C"), cid("D")}
+
+
+def test_different_named_exception_cannot_attach_to_sole_rule() -> None:
+    env = _env([
+        {"condition": {"label": "B"},
+         "action": {"label": "claim", "modality": "may"},
+         "relation": "enables"},
+        {"condition": {"label": "Z"},
+         "action": {"label": "appeal", "modality": "may"},
+         "relation": "exception", "source_quote": "Cannot appeal when Z"},
+    ])
+    assert not env["rules"][0]["exceptions"]
+    assert any("taints may_appeal" in x["reason"] for x in env["unsupported_fragments"])
+    assert unattached_exception_reason(
+        conclusion_expr=Expr.ref("may_appeal"), unsupported=env["unsupported_fragments"]
+    )
+    assert unattached_exception_reason(
+        conclusion_expr=Expr.ref("may_claim"), unsupported=env["unsupported_fragments"]
+    ) is None
+
+
+def test_question_actor_interrogative_prefix_keeps_subject() -> None:
+    assert question_actor("How can the court review the application?") == "court"
+    assert question_actor("What can the employer refuse?") == "employer"
+    assert question_actor("When can an employer issue a notice?") == "employer"
+    assert question_actor("Where may local authorities inspect property?") == "authority"
+    assert question_actor("Can I appeal?") == "applicant"

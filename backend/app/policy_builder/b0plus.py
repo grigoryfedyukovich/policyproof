@@ -130,7 +130,7 @@ def actor_label_from_declaration(decl: Any) -> str | None:
 
 
 _QUESTION_AUX_RE = re.compile(
-    r"^(?:what|when|where|why|how|who\s+)?"
+    r"^(?:(?:what|when|where|why|how|who)\s+)?"
     r"(?:can|may|must|could|should|does|do|did|is|are|am|will|would|has|have)\s+"
     r"(?P<tail>.+)$",
     re.I,

@@ -29,7 +29,13 @@ def _declaration_payload(item: EnumDecl | SymbolDecl | AliasDecl | GroupDecl) ->
         inferred_actor = actor_from_symbol_id(sid)
         effective_actor = str(payload.get("actor") or inferred_actor or "applicant")
         if effective_actor == "applicant":
-            payload.pop("actor", None)
+            if inferred_actor == "applicant":
+                payload.pop("actor", None)
+            else:
+                # Explicit applicant overrides an ambiguous role-like stem.
+                # Keep this distinction in the hash because it changes
+                # deterministic question matching.
+                payload["actor"] = "applicant"
             payload.pop("actor_label", None)
         else:
             payload["actor"] = effective_actor

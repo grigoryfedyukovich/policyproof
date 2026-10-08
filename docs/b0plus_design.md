@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-07
 **Hypothesis:** a small, expressive representation with a few structural soundness constraints can outperform a heavily gated refinement pipeline, and the Sep-15 run (30/3/4/0) is existing evidence that this is plausible.
-**Implementation base:** `main`. Commit `20bc2b52bea2f7c3b9c393c9428d74e13ed2360b` (B0) is retained as the historical comparison baseline, not as the branch point.
+**Implementation base:** `main`. Commit `20bc2b52bea2f7c3b9c393c9428d74e13ed2360b` (B0) is a historical code comparator candidate, not the branch point. The archived Sep-16 30/3/4/0 execution does not record its exact Git SHA.
 
 **Evidence labels used below.** *Verified* means read directly in code or observed in the archived Sep-15 run. *Inferred* means derived from verified structure but not yet measured in a fresh B0+ corpus run. *Unknown* means it still requires that run. The non-solver prompt/coercion/metadata tests are executable independently; full Z3 fixtures require the project solver dependency.
 
