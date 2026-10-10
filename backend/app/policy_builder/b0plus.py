@@ -32,6 +32,41 @@ SCOPE_IN_LABEL_RE = re.compile(
     re.I,
 )
 
+# Conservative, local source-language guards; these do not infer missing
+# eligibility constraints or attempt to decide what a document means.
+TENTATIVE_GRANT_RE = re.compile(
+    r"\b(?:may|might)\s+be\s+(?:able\s+to|eligible\s+for)\b|"
+    r"\bcould\s+(?:be\s+eligible\s+for|get\b)", re.I,
+)
+QUALIFIED_PROHIBITION_RE = re.compile(
+    r"\b(?:usually|normally|generally|in\s+most\s+cases)\s+"
+    r"(?:you\s+|they\s+|the\s+applicant\s+)?(?:cannot|can\s+not|can't)\b",
+    re.I,
+)
+CONDITIONAL_INABILITY_RE = re.compile(
+    r"^\s*if\s+(?:you|they|the\s+applicant|a\s+person)\s+cannot\b", re.I,
+)
+
+
+def source_modal_risk(atom: dict[str, Any]) -> str | None:
+    """Block demonstrably tentative grants and miscast conditional inability.
+
+    Requires verbatim source_quote evidence; do not guess from action labels.
+    """
+    quote = str(atom.get("source_quote") or "")
+    action = atom.get("action") or {}
+    if not isinstance(action, dict):
+        return None
+    if atom.get("relation") in ("enables", "alternative") and action.get("modality") == "may":
+        if TENTATIVE_GRANT_RE.search(quote):
+            return "tentative policy language is not a definite permission"
+    if action.get("modality") == "must_not":
+        if CONDITIONAL_INABILITY_RE.search(quote):
+            return "conditional inability is not a source-backed prohibition"
+        if QUALIFIED_PROHIBITION_RE.search(quote):
+            return "qualified or discretionary prohibition cannot be unconditional"
+    return None
+
 UNATTACHED_EXCEPTION_REASON = "exception without attachable target"
 PROVENANCE_UNRESOLVED = "provenance_unresolved"
 ACTOR_MISMATCH = "actor_mismatch"
@@ -160,6 +195,10 @@ def question_actor(question_text: str) -> str:
     tail = _question_subject_tail(question_text)
     if not tail:
         return "applicant"
+    # In causatives, the semantic agent is the person asked to do the act,
+    # not the grammatical subject who asks them ("Can I get my friend to...").
+    if re.match(r"^i\s+(?:get|ask|have)\s+(?:my|a|the)\s+[\w -]+?\s+to\b", tail, re.I):
+        return "other"
     if re.match(r"^(?:i|we|you)\b", tail, flags=re.I):
         return "applicant"
     for pattern, actor in _ROLE_FORMS:
@@ -179,7 +218,12 @@ def _question_subject_matches_label(question_text: str, actor_label: str | None)
     if not label or not tail:
         return False
     tail = re.sub(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)", "", tail, flags=re.I)
-    return bool(re.match(rf"^{re.escape(label)}\b", tail, flags=re.I))
+    if re.match(rf"^{re.escape(label)}\b", tail, flags=re.I):
+        return True
+    return bool(re.match(
+        rf"^i\s+(?:get|ask|have)\s+(?:my|a|the)\s+{re.escape(label)}\s+to\b",
+        tail, flags=re.I,
+    ))
 
 
 
@@ -339,6 +383,91 @@ def tainted_action_symbols(unsupported: Iterable[dict[str, Any]] | None) -> dict
     return out
 
 
+def source_supported_generic_agency(
+    question_text: str, *, actor_label: str | None,
+    symbol_id: str, module: Any,
+) -> bool:
+    """Allow an exact generic-agency subject only when the source says so.
+
+    A recruitment agency does not subsume every modelling or entertainment
+    agency. Only a source-backed *generic* 'your/the agency' rule for this exact
+    sink licenses the otherwise ambiguous generic question subject.
+    """
+    if not re.match(r"^(?:the|an|your)\s+agency\b", _question_subject_tail(question_text) or "", re.I):
+        return False
+    if str(actor_label or "").casefold().strip() not in {"recruitment agency", "employment agency"}:
+        return False
+    for rule in getattr(module, "rules", ()) or ():
+        quote = str(getattr(rule, "source_quote", None) or "")
+        if not re.search(r"\b(?:your|the|an)\s+agency\b", quote, re.I):
+            continue
+        asserted = getattr(rule, "source_outcome", None)
+        if asserted is not None:
+            from app.dsl.deontic import deontic_split
+            target_action = deontic_split(symbol_id)
+            for source_sid in collect_symbol_ids(asserted):
+                source_action = deontic_split(source_sid)
+                if (source_sid == symbol_id or
+                        (target_action is not None and source_action is not None and
+                         target_action[1] == source_action[1])):
+                    return True
+    return False
+
+
+_COMPLAINT_WORD_RE = re.compile(r"\bcomplain(?:t|ts|ing)?\b", re.I)
+_EXPLICIT_COMPLAINT_EXCLUSION_RE = re.compile(
+    r"\b(?:cannot|can\s+not|can't|must\s+not|not\s+allowed\s+to)\s+"
+    r"(?:make\s+)?(?:a\s+)?complaint\b|"
+    r"\b(?:cannot|can\s+not|can't|must\s+not)\s+complain\b",
+    re.I,
+)
+
+
+def unresolved_action_scope_reason(
+    conclusion_expr: Any, module: Any, unsupported: Any = None,
+) -> str | None:
+    """Reject a broad complaint grant with an unlinked source prohibition.
+
+    SAT closure does not automatically attach a prohibition of one complaint
+    *subject* to a generic permission over all subjects. Until the CAR states
+    explicit ground identity and exclusion applicability, a model-relative
+    positive proof is insufficient for release. This checks actual verbatim
+    rule provenance, never the benchmark gold label or an unrelated date.
+    """
+    targets = collect_symbol_ids(conclusion_expr)
+    if not any(sid.startswith("may_") and _COMPLAINT_WORD_RE.search(sid.replace("_", " "))
+               for sid in targets):
+        return None
+    for rule in getattr(module, "rules", ()) or ():
+        quote = str(getattr(rule, "source_quote", None) or "")
+        if not _EXPLICIT_COMPLAINT_EXCLUSION_RE.search(quote):
+            continue
+        sink = getattr(rule, "source_outcome", None)
+        if sink is None:
+            continue
+        if any(sid.startswith("must_not_") and _COMPLAINT_WORD_RE.search(sid.replace("_", " "))
+               for sid in collect_symbol_ids(sink)):
+            return (
+                "unresolved_action_scope: generic complaint grant has distinct "
+                f"source-backed subject exclusion in {getattr(rule, 'rule_id', 'rule')}; "
+                "complaint ground and exclusion applicability are not established"
+            )
+    # A source-grounded ban can be retained as an unsupported CAR fragment,
+    # for example when a multi-clause quotation also contains a qualified
+    # 'usually cannot' rule. In that case no must_not rule survives the
+    # conservative composer, but ignoring the excluded clause would turn a
+    # generic complaint permission into an unconditional answer.
+    for fragment in unsupported or ():
+        quote = str(fragment.get("text", "") if isinstance(fragment, dict)
+                    else getattr(fragment, "text", "") or "")
+        if _EXPLICIT_COMPLAINT_EXCLUSION_RE.search(quote):
+            return (
+                "unresolved_action_scope: complaint permission has source-backed "
+                "uncompiled exclusions; queried ground and applicability unresolved"
+            )
+    return None
+
+
 def actor_mismatch_reason(
     *,
     question_text: str,
@@ -355,9 +484,19 @@ def actor_mismatch_reason(
     for sid in collect_symbol_ids(conclusion_expr):
         decl = decl_by_id.get(sid)
         sink_actor = actor_from_declaration(decl) if decl is not None else actor_from_symbol_id(sid)
+        if decl is not None:
+            patient = str(getattr(decl, "patient_label", None) or "").strip().casefold()
+            # Explicit question patient "me" binds to applicant; do not
+            # silently instantiate a generic "someone" or reverse roles.
+            if re.search(r"\b(?:nominate|appoint|recommend)\s+me\b", question_text, re.I):
+                if patient and patient not in ("applicant", "me", "myself"):
+                    return f"{ACTOR_MISMATCH}: question patient applicant vs sink {sid} patient {patient!r}"
         if sink_actor == "other":
             label = actor_label_from_declaration(decl) if decl is not None else None
-            if not _question_subject_matches_label(question_text, label):
+            if not (_question_subject_matches_label(question_text, label)
+                    or source_supported_generic_agency(
+                        question_text, actor_label=label, symbol_id=sid, module=module
+                    )):
                 return (
                     f"{ACTOR_MISMATCH}: question actor subject does not match "
                     f"sink {sid} actor {label or 'other'!r}"

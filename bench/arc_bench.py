@@ -1070,6 +1070,11 @@ def build_premise_prompt(*, has_groups: bool = True) -> str:
         "Use only facts explicitly stated in the scenario; do not infer eligibility,",
         "permission, obligation, intent, causation, or an unstated opposite.",
         "Match stable real-world facts to declared symbols and combine multiple facts with AND.",
+        "Keep who did what to whom, which event each date belongs to, and all negations distinct.",
+        "A date for event A NEVER proves the same date for event B (e.g. an administrative",
+        "decision date is not the date of alleged professional misconduct).",
+        "Do not infer adoption placement from an adoption order, suspension from an appeal,",
+        "or an active refusal from a merely pending payment. Preserve stated qualifiers.",
         "A negative explicit fact becomes not(ref(symbol)). Zero matched facts gives bool true.",
         "Do not assert may_*/must_*/must_not_* merely because the scenario requests an outcome.",
         "Clearly irrelevant narrative may be ignored. Put text in unsupported_fragments only",
@@ -1105,6 +1110,10 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "For a modal action, INPUT outcome_modal_families gives the declared query symbol for",
         "permission / obligation / prohibition of that SAME action. It does not add a policy rule.",
         "Match meaning, actor, governed action/status, and speech act — not token overlap.",
+        "Also match agent/actor, patient/recipient, beneficiary and governed object.",
+        "Who nominates whom matters: agent A nominating B differs from B nominating A.",
+        "A generic 'someone' is not automatically a particular applicant without a",
+        "source-backed instantiation; if roles cannot be grounded, set matched=false.",
         "For permission use the family's permission symbol; obligation uses obligation;",
         "prohibition uses prohibition. For a factual question use the factual source candidate.",
         "The solver, not this stage, decides whether scenario facts satisfy a rule's conditions.",
@@ -1119,6 +1128,9 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         "not a negation of must_not_camp_after_dark.",
         "May they refuse Z? targets may_refuse_Z. The absence of a duty to Z",
         "is NOT a sound encoding of it either; never substitute not(must_Z).",
+        "ambiguities MUST be JSON objects, never strings; each has text, reason and",
+        "blocking (boolean). If an ambiguity affects which action is asked, set",
+        "matched=false and conclusion to the Boolean false protocol placeholder.",
         "If no candidate faithfully expresses the asked proposition, set matched=false and",
         'use {"op":"bool","bool_value":false} only as the protocol placeholder.',
         "Do not encode scenario facts here and do not invent symbols.",
@@ -3406,6 +3418,35 @@ _BENCH_QUESTION_ENVELOPE_FIELDS = frozenset({
 })
 
 
+def _normalize_question_ambiguity_shape(raw: dict[str, Any]) -> dict[str, Any]:
+    """Preserve legacy text ambiguities without manufacturing a question match.
+
+    A bare string has no schema-validated blocking/scope information. Convert
+    it into a *blocking* diagnostic and explicitly unmatch the candidate; an
+    offline replay must not need an additional LLM repair file merely to
+    report this loss of certainty. Unknown types remain schema errors.
+    """
+    if not isinstance(raw, dict) or not isinstance(raw.get("ambiguities"), list):
+        return raw
+    old = raw["ambiguities"]
+    if not any(isinstance(item, str) for item in old):
+        return raw
+    result = dict(raw)
+    result["ambiguities"] = [
+        {"text": item, "reason": "legacy unstructured ambiguity", "blocking": True}
+        if isinstance(item, str) else item for item in old
+    ]
+    result["matched"] = False
+    result["conclusion"] = {"op": "bool", "bool_value": False}
+    fragments = list(result.get("unsupported_fragments") or [])
+    fragments.append({
+        "text": " | ".join(item for item in old if isinstance(item, str))[:2000],
+        "reason": "question ambiguity schema normalized; original match discarded",
+    })
+    result["unsupported_fragments"] = fragments
+    return result
+
+
 def _coerce_phase2_envelope(
     raw_dict: dict[str, Any],
     *,
@@ -3458,6 +3499,7 @@ def _coerce_phase2_envelope(
                         break
 
     if kind == "question":
+        raw_dict = _normalize_question_ambiguity_shape(raw_dict)
         if isinstance(raw_dict.get("conclusion"), bool):
             raw_dict["conclusion"] = {
                 "op": "bool", "bool_value": raw_dict["conclusion"],
@@ -13609,6 +13651,37 @@ def _collapse_ws(text: str) -> str:
     return " ".join(str(text or "").split())
 
 
+def _rule_local_overlap_audit(
+    matches: Any, module: Any, conclusion_expr: Any, policy_text: str,
+) -> dict[str, Any]:
+    """Structured evidence for overlap review, NOT an automatic release.
+
+    We cannot infer irrelevance just because a fragment is outside one proof
+    quotation: an earlier heading or distant exception may still govern it.
+    The output identifies the checked rule quotes and unresolved fragments.
+    """
+    source = str(policy_text or "")
+    targets = set(_conclusion_symbol_ids(conclusion_expr))
+    rules = []
+    for rule in getattr(module, "rules", ()) or ():
+        sink = getattr(rule, "source_outcome", None)
+        if sink is None or not (set(_conclusion_symbol_ids(sink)) & targets):
+            continue
+        quote = str(getattr(rule, "source_quote", None) or "")
+        rules.append({
+            "rule_id": getattr(rule, "rule_id", ""),
+            "source_quote": quote,
+            "quote_verified": bool(quote and quote in source),
+        })
+    unresolved = [str(x) for x in (matches or ())]
+    return {
+        "target_symbols": sorted(targets), "candidate_rules": rules,
+        "unresolved_fragments": unresolved,
+        "release_certified": False,
+        "reason": "source-locality alone cannot establish absence of governing restrictions",
+    }
+
+
 def _policy_overlap_defeater_filter(
     matches: Any, policy_text: str, *, radius: int = 200,
 ) -> list[str]:
@@ -16624,6 +16697,16 @@ def main() -> None:
             f"kept_after_filter={len(policy_gate_matches)}",
         )
     if policy_unsupported_query_matches:
+        rule_local = _rule_local_overlap_audit(
+            policy_unsupported_query_matches, module, conclusion_expr, evidence_text,
+        )
+        field(
+            "Rule-local overlap audit",
+            "candidates=" + str(len(rule_local["candidate_rules"]))
+            + " verified_quotes=" + str(sum(1 for r in rule_local["candidate_rules"] if r["quote_verified"]))
+            + " unresolved=" + str(len(rule_local["unresolved_fragments"]))
+            + " release_certified=false",
+        )
         warn(
             "Unsupported policy text strongly overlaps the resolved queried action; "
             "any otherwise conclusive primary finding will be downgraded to abstain. Matching "
@@ -18654,7 +18737,10 @@ def _deterministic_semantic_audit(
                 )
         env = validate_module(module)
         validate_claim_expressions(Expr.boolean(True), conclusion, env)
-        from app.policy_builder.b0plus import actor_mismatch_reason, unattached_exception_reason
+        from app.policy_builder.b0plus import (
+            actor_mismatch_reason, unattached_exception_reason,
+            unresolved_action_scope_reason,
+        )
         mismatch = actor_mismatch_reason(
             question_text=question_text, conclusion_expr=conclusion, module=module,
         )
@@ -18663,6 +18749,9 @@ def _deterministic_semantic_audit(
         fragments = unsupported_fragments
         if fragments is None:
             fragments = getattr(module, "unsupported_fragments", None)
+        scope_risk = unresolved_action_scope_reason(conclusion, module, fragments)
+        if scope_risk:
+            return False, scope_risk
         unattached = unattached_exception_reason(
             conclusion_expr=conclusion, unsupported=fragments,
         )

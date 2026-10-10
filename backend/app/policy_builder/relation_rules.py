@@ -603,9 +603,14 @@ def close_action_modalities(
         info = actions.setdefault(str(stem), {
             "modalities": set(), "explicit": False,
             "actor": None, "actor_label": None, "exclusive": None,
+            "patient_label": None, "beneficiary_label": None,
         })
         info["modalities"].add(str(modality))
         info["explicit"] = info["explicit"] or explicit
+        if decl.get("patient_label") and not info["patient_label"]:
+            info["patient_label"] = decl["patient_label"]
+        if decl.get("beneficiary_label") and not info["beneficiary_label"]:
+            info["beneficiary_label"] = decl["beneficiary_label"]
         if decl.get("actor") and not info["actor"]:
             info["actor"] = decl.get("actor")
             info["actor_label"] = decl.get("actor_label")
@@ -636,6 +641,9 @@ def close_action_modalities(
                     decl["actor_label"] = info["actor_label"]
                 if info.get("exclusive"):
                     decl["exclusive"] = True
+            for field in ("patient_label", "beneficiary_label"):
+                if info.get(field):
+                    decl[field] = info[field]
             out.append(decl)
             taken_ids.add(sid)
             taken_names.add(name.casefold().strip())
@@ -2102,6 +2110,16 @@ def compose_envelope_from_atoms(
         )
         actor, actor_label = normalize_actor(action.get("actor"), action.get("actor_label"))
         sid = with_actor_in_action_id(sid, actor, actor_label)
+        # Role-binding changes the proposition. Explicitly typed patient and
+        # beneficiary must not reuse an unqualified symbol or its modal sibling.
+        patient = str(action.get("patient_label") or "").strip().casefold()
+        beneficiary = str(action.get("beneficiary_label") or "").strip().casefold()
+        if patient or beneficiary:
+            suffix = "".join(
+                f"__{role}_{slug_label(value)}" for role, value in
+                (("patient", patient), ("beneficiary", beneficiary)) if value
+            )
+            sid += suffix
         declaration = bool_symbol_decl(sid, name=action_display_name(label, modality),
                                       description=f"Whether {modality} {label}.", span_id=span_id,
                                       display=display_name_lookup(sid) if display_name_lookup else None)
@@ -2119,9 +2137,13 @@ def compose_envelope_from_atoms(
                 declaration["actor_label"] = actor_label
         if action.get("exclusive"):
             declaration["exclusive"] = True
+        if patient:
+            declaration["patient_label"] = patient
+        if beneficiary:
+            declaration["beneficiary_label"] = beneficiary
         action_labels[semantic_action_id] = label
         return register(
-            sid, ("action", label.casefold().strip(), modality, actor, actor_label or ""),
+            sid, ("action", label.casefold().strip(), modality, actor, actor_label or "", patient, beneficiary),
             declaration,
             explicit=bool(action.get("symbol_id")) or canonical_action_id is not default_action_id,
         )
@@ -2132,6 +2154,7 @@ def compose_envelope_from_atoms(
         exclusive_diagnostic,
         fold_conditions,
         label_has_swallowed_scope,
+        source_modal_risk,
     )
 
     pending_exceptions: list[tuple[int, dict, dict]] = []
@@ -2154,6 +2177,19 @@ def compose_envelope_from_atoms(
             condition_list = fold_conditions(atom)
             action, relation = atom.get("action"), atom.get("relation")
             logic = atom.get("condition_logic") or "all"
+            scope_conditions = atom.get("scope_conditions") or []
+            if scope_conditions:
+                scope_quote = str(atom.get("scope_quote") or "").strip()
+                atom_quote = str(atom.get("source_quote") or "").strip()
+                if not scope_quote or not atom_quote:
+                    raise ValueError("inherited scope requires source_quote and scope_quote")
+                if source_text is not None:
+                    scope_at = source_text.find(scope_quote)
+                    atom_at = source_text.find(atom_quote)
+                    if scope_at < 0 or atom_at < 0:
+                        raise ValueError("inherited scope quote not found in original source")
+                    if scope_at + len(scope_quote) > atom_at:
+                        raise ValueError("inherited scope does not precede governed clause")
             if condition_list and action is None and relation is None and atom.get("overrides") is None:
                 for cond in condition_list:
                     compile_car_condition(cond, ensure_condition)
@@ -2168,12 +2204,26 @@ def compose_envelope_from_atoms(
                     compile_car_condition(c, ensure_condition)
                     for c in (condition_list or list(atom.get("exceptions") or []))
                 ]
+                if scope_conditions:
+                    scope_expr = combine_condition_exprs(
+                        [compile_car_condition(c, ensure_condition) for c in scope_conditions],
+                        atom.get("scope_logic") or "all",
+                    )
+                    compiled_conds = [combine_condition_exprs(compiled_conds, logic), scope_expr]
+                    logic = "all"
                 pending_exceptions.append((index, atom, {"conds": compiled_conds, "logic": logic}))
                 continue
             if not condition_list or action is None or relation is None:
                 raise ValueError("supported norm requires condition, action and explicit relation; use bool true for an unconditional norms")
             if relation not in ("enables", "necessary", "prohibits", "obligation", "alternative", "exception"):
                 raise ValueError(f"unsupported relation {relation!r}")
+            modal_risk = source_modal_risk(atom)
+            if modal_risk:
+                unsupported.append({
+                    "text": str(atom.get("source_quote") or action.get("label") or "")[:2000],
+                    "reason": modal_risk,
+                })
+                continue
             if isinstance(action, dict) and label_has_swallowed_scope(str(action.get("label") or "")):
                 quote = str(atom.get("source_quote") or action.get("label") or "")
                 unsupported.append({
@@ -2194,6 +2244,12 @@ def compose_envelope_from_atoms(
                                           primary.get("polarity", "positive"), modality)
             guard = (compile_car_condition(atom["guard"], ensure_condition)
                      if atom.get("guard") is not None else {"op": "bool", "bool_value": True})
+            if scope_conditions:
+                scope_expr = combine_condition_exprs(
+                    [compile_car_condition(c, ensure_condition) for c in scope_conditions],
+                    atom.get("scope_logic") or "all",
+                )
+                guard = combine_condition_exprs([guard, scope_expr], "all")
             exceptions = [compile_car_condition(e, ensure_condition) for e in atom.get("exceptions", [])]
             name = str(primary.get("label") or "Boolean condition") + " / " + action["label"]
             lineage = _lineage_fields(atom, index, source_text, span_id)
@@ -2204,6 +2260,11 @@ def compose_envelope_from_atoms(
                     "blocking": False,
                     "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
                 })
+            if scope_conditions and source_text is not None:
+                scope_start = source_text.find(scope_quote)
+                scope_ref = {"span_id": span_id, "start": scope_start,
+                             "end": scope_start + len(scope_quote)}
+                lineage["provenance"] = [scope_ref, *lineage.get("provenance", [])]
             rule = {"rule_id": f"r-{len(rules)+1:03d}", "name": name,
                     "source_relation": "necessary" if relation == "necessary" else "enables",
                     "source_condition": ant, "source_outcome": ref(aid),

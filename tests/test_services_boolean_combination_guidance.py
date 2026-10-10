@@ -93,7 +93,11 @@ def test_car_prompt_distinguishes_policy_eligibility_from_epistemic_speculation(
     assert 'may be eligible' in prompt
     assert 'may be able to' in prompt
     assert 'could get' in prompt
-    assert 'may express a may outcome' in prompt
+    # Step 3C tightened tentative eligibility: it must not be promoted to a
+    # definite permission without an independent source-backed grant.
+    assert 'is not itself a definite grant' in prompt
+    assert 'Preserve it as unsupported' in prompt
+    assert 'unless another source-backed definite clause establishes the permission' in prompt
     assert 'necessary condition for X' in prompt
 
 

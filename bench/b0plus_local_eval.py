@@ -27,7 +27,8 @@ RUNNER = ROOT / "bench" / "arc_bench.py"
 SUMMARIZER = ROOT / "bench" / "summarize_bench_logs.py"
 SOURCE_FILES = ["bench/arc_bench.py", "backend/app/policy_builder/relation_rules.py",
                 "backend/app/policy_builder/b0plus.py", "backend/app/llm/services.py",
-                "backend/app/llm/schemas.py", "backend/app/dsl/hashes.py"]
+                "backend/app/llm/schemas.py", "backend/app/dsl/hashes.py",
+                "backend/app/dsl/ast.py"]
 BASE_JSON = ("formalize_car.json", "scenario.json", "question.json", "manifest.json")
 FROZEN_EXTS = (".json", ".txt")
 VALID_SCORES = {"TP", "TN", "FP", "FN", "ABSTAIN"}
@@ -328,9 +329,14 @@ def report(args: argparse.Namespace) -> None:
     if meta["split"] != "dev":
         raise ValueError("historical B0 comparator is the dev split; report separately for train")
     historical = b0_from_doc(ROOT / "docs" / "b0plus_sep15_decision_drivers.md")
-    historical_fp_ids = {i for i, r in historical.items() if r["score"] == "FP"}
-    if set(historical) - set(gold):
+    diagnostic_cohort = (Path(meta["base"]) / "cohort_ids.txt").is_file()
+    if diagnostic_cohort:
+        # A predeclared subset is a diagnostic experiment, not a new estimate
+        # of full benchmark precision. Only compare historical items inside it.
+        historical = {i: row for i, row in historical.items() if i in gold}
+    elif set(historical) - set(gold):
         raise ValueError("B0 IDs are not in the current binary slice; wrong corpus version")
+    historical_fp_ids = {i for i, r in historical.items() if r["score"] == "FP"}
     baselines = {item: historical.get(item, {"score": "ABSTAIN"})["score"] for item in gold}
     classical = load_results(dest / "runs" / "classical" / "summary.csv", gold)
     normal = load_results(dest / "runs" / "normal-case" / "summary.csv", gold)
@@ -385,7 +391,9 @@ def report(args: argparse.Namespace) -> None:
              "paired_transition_normal_case": dict(collections.Counter(row["normal_case_transition"] for row in data)),
              "note": "B0 historical decisions reconstructed from archived decision-driver appendix; all 106 other binary items classified ABSTAIN. Solver findings and assumptions are reported only for B0+ runs. normal-case is diagnostic, not soundness-equivalent to classical."}
     write_json(out / "metrics.json", stats)
-    md = ["# Frozen B0 -> B0+ paired comparison", "", "## Binary benchmark scores", "",
+    md = ["# Frozen B0 -> B0+ paired comparison", "",
+          "**Diagnostic subset only; not full-corpus accuracy/coverage.**" if diagnostic_cohort
+          else "**Full corpus comparison.**", "", "## Binary benchmark scores", "",
           "| configuration | TP | TN | FP | FN | abstain | committed | coverage | selective accuracy | strict accuracy |",
           "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name in ("B0_archived", "B0plus_classical", "B0plus_normal_case"):

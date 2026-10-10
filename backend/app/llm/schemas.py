@@ -86,6 +86,8 @@ class AtomAction(BaseModel):
     actor: Actor = "applicant"
     actor_label: str | None = None
     exclusive: bool = False
+    patient_label: str | None = Field(default=None, min_length=1, max_length=200)
+    beneficiary_label: str | None = Field(default=None, min_length=1, max_length=200)
 
     @model_validator(mode="after")
     def actor_other_needs_label(self) -> AtomAction:
@@ -125,9 +127,19 @@ class AtomEnvelope(BaseModel):
     exceptions: list[AtomCondition] = Field(default_factory=list)
     overrides: int | None = Field(default=None, ge=0)
     source_quote: str | None = None
+    # Inherited heading/list-introduction constraints must be represented as
+    # source-backed scope, never inferred from a nearby unrelated paragraph.
+    scope_conditions: list[AtomCondition] = Field(default_factory=list)
+    scope_logic: Literal["all", "any"] = "all"
+    scope_quote: str | None = None
+    scope_id: str | None = None
 
     @model_validator(mode="after")
     def supported_relation(self) -> AtomEnvelope:
+        if self.scope_conditions and (not self.scope_quote or not self.scope_quote.strip()):
+            raise ValueError("inherited scope requires a verbatim scope_quote")
+        if self.scope_quote and not self.scope_conditions:
+            raise ValueError("scope_quote without represented scope conditions")
         if self.unsupported is not None:
             return self  # Diagnostic content is retained, never compiled.
         # ``kind`` is descriptive provenance, not a semantic veto. A procedural

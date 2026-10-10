@@ -60,10 +60,10 @@ _CAR_ATOM_DEFINITIONS = """Definitions and normative force:
   as "may be eligible for X", "may be able to X", or "could get X" often state a
   defeasible policy permission/eligibility when the surrounding section defines a
   scheme, benefit, leave, application, entitlement, or concrete eligibility criteria.
-  In that setting, encode the governed outcome with modality=may and preserve every
-  stated condition; do NOT mark it unsupported solely because the source uses
-  may/might/could/able/eligible wording. Pure speculation with no policy criterion or
-  governed outcome remains unsupported.
+  In that setting, DO NOT assert an unconditional may merely from tentative
+  language. A separate definite eligibility rule can establish permission once
+  ALL source-backed conditions are represented. Without such a definite rule,
+  preserve the tentative clause as unsupported. Pure speculation remains unsupported.
 - Qualification language is not automatically an obligation. In "To qualify for X,
   C must hold" or "To get X, you must meet C", C is normally a NECESSARY condition
   for the outcome X, not a duty to make C true. Encode the eligibility relation to X
@@ -78,6 +78,22 @@ _CAR_ATOM_DEFINITIONS = """Definitions and normative force:
 - Keep coordinate alternatives well formed. A phrase like "resident in region A,
   region B or region C" is one location criterion with alternatives; do not create
   malformed atoms such as "resident in region A, region B" plus a bare "region C".
+- Governing section headings/list introductions can restrict every subordinate
+  rule. Copy inherited conditions into scope_conditions (with scope_logic and a
+  verbatim scope_quote) for each affected atom; the heading must genuinely govern
+  this clause. Do not carry constraints across unrelated sections or invent scope.
+- Preserve the action's *agent* (actor / actor_label), *patient or recipient*
+  (patient_label), and *beneficiary* (beneficiary_label). These roles are not
+  interchangeable: "A nominates B" does NOT prove "B nominates A". For generic
+  persons do not instantiate a specific person's role without explicit grounding.
+- Preserve event identity with temporal facts: date of a court decision is not
+  date of a professional's alleged misconduct. A missing temporal anchor must
+  remain unresolved, not assigned to the nearest dated event.
+- If a scenario states a relevant fact not expressible in the policy vocabulary,
+  report it as unsupported; never replace it with a TRUE premise and pretend it
+  was established. A policy-only question may legitimately have a TRUE premise.
+- A subordinate phrase "if you cannot apply online, contact us" is a condition
+  on contacting, NOT a prohibition against online applications.
 - Resolve inherited lists instead of rejecting them merely because their logical
   force appears in the introduction. Preserve whether the introduction makes the
   listed alternatives disjunctive or cumulative, including nested qualifiers and
@@ -312,6 +328,8 @@ def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
             "actor": atom.action.actor,
             "actor_label": atom.action.actor_label,
             "exclusive": atom.action.exclusive,
+            "patient_label": atom.action.patient_label,
+            "beneficiary_label": atom.action.beneficiary_label,
         }
     unsupported = None
     if atom.unsupported is not None:
@@ -325,6 +343,10 @@ def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
         "condition_logic": atom.condition_logic,
         "overrides": atom.overrides,
         "source_quote": atom.source_quote,
+        "scope_conditions": [_condition_to_answer_dict(c) for c in atom.scope_conditions],
+        "scope_logic": atom.scope_logic,
+        "scope_quote": atom.scope_quote,
+        "scope_id": atom.scope_id,
         "action": action,
         "relation": atom.relation,
         "declarations": [],
@@ -368,7 +390,7 @@ _ATOM_SHAPE_HINT_FIELDS = frozenset(
     {
         "kind", "condition", "conditions", "condition_logic", "action", "relation",
         "guard", "exceptions", "overrides", "source_quote", "unsupported",
-        "label", "polarity", "modality", "actor", "actor_label", "exclusive", "type",
+        "label", "polarity", "modality", "actor", "actor_label", "exclusive", "patient_label", "beneficiary_label", "scope_conditions", "scope_logic", "scope_quote", "scope_id", "type",
     }
 )
 _ATOM_ACTOR_VALUES = frozenset({"applicant", "employer", "agency", "court", "authority", "other"})
@@ -427,7 +449,7 @@ def _coerce_action_dict(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     payload = {k: v for k, v in raw.items()
-               if k in {"label", "modality", "group", "actor", "actor_label", "exclusive"}}
+               if k in {"label", "modality", "group", "actor", "actor_label", "exclusive", "patient_label", "beneficiary_label"}}
     return _coerce_actor_fields(payload)
 
 
@@ -733,9 +755,14 @@ def _coerce_single_atom_dict(raw: Any) -> dict[str, Any]:
             candidate["conditions"] = [
                 item for item in (_coerce_condition_dict(x) for x in raw["conditions"]) if item is not None
             ]
-        for key in ("condition_logic", "overrides", "source_quote"):
+        for key in ("condition_logic", "overrides", "source_quote", "scope_logic", "scope_quote", "scope_id"):
             if key in raw:
                 candidate[key] = raw[key]
+        if "scope_conditions" in raw and isinstance(raw["scope_conditions"], list):
+            candidate["scope_conditions"] = [
+                item for item in (_coerce_condition_dict(x) for x in raw["scope_conditions"])
+                if item is not None
+            ]
     try:
         AtomEnvelope.model_validate(candidate)
         return candidate
@@ -841,6 +868,12 @@ STRUCTURED BOOLEAN CAR (authoritative):
     clause uses relation=exception and/or overrides (the 0-based index of the
     atom it defeats). Do not encode an exception as a standalone alternative grant.
   * source_quote is a verbatim substring of the source unit for this atom.
+  * Parent heading/list conditions go in scope_conditions, scope_logic, with
+    verbatim scope_quote and optional scope_id. Do not infer a parent by proximity.
+  * patient_label/beneficiary_label belong inside action and distinguish the
+    affected person/object from the actor performing the action.
+  * A qualified "may be able to" sentence alone is not a definite grant.
+    "If you cannot X, contact us" does not prohibit X.
 - Unsupported or ambiguous units must have unsupported={text,reason}; no part
   of such a unit will be asserted. Retain every unsupported unit. Unsupported is
   NOT a convenience escape hatch for difficult but representable text: first use
@@ -935,10 +968,11 @@ Keep the first pass simple and source-faithful:
   list introduction, conditional clause, restriction, or exception.
 - Preserve Boolean AND/OR/not structure when it matters. Do not split AND+enables
   or OR+necessary into independent rules.
-- Eligibility language is policy content, not automatically speculation. In a
-  concrete benefit/leave/application/entitlement section, phrases such as
-  "may be eligible", "may be able to", or "could get" may express a may outcome.
-  Preserve the stated eligibility conditions. Conversely, "C must hold to qualify
+- Tentative language such as "may be eligible", "may be able to", or
+  "could get" is not itself a definite grant. Preserve it as unsupported
+  unless another source-backed definite clause establishes the permission;
+  preserve the stated eligibility conditions without manufacturing sufficiency.
+  Conversely, "C must hold to qualify
   for X" normally makes C a necessary condition for X; it is not automatically
   a duty to make C true.
 - Resolve list scope from the source: alternatives stay OR; cumulative
@@ -1029,7 +1063,7 @@ Both text and reason must be nonempty strings. Keep the original source text
 and explain the actual unresolved issue; do not pretend a repair succeeded.
 
 MISTAKE 4 — invented content fields:
-action permits label, modality, group, actor, actor_label and exclusive;
+action permits label, modality, group, actor, actor_label, patient_label, beneficiary_label and exclusive;
 not value, unit, date or form_number.
 WRONG: {"action":{"label":"application cost","value":"50","unit":"USD"}}.
 If source says "You must pay the $50 fee", encode an explicitly unconditional
@@ -1042,7 +1076,7 @@ Allowed record structure:
 - kind: condition, action, procedure or mixed.
 - condition: null or an atomic label/polarity/group/actor or typed expression.
 - conditions: optional list of conditions; condition_logic is "all" or "any".
-- action: null or label/modality/group/actor/actor_label/exclusive.
+- action: null or label/modality/group/actor/actor_label/patient_label/beneficiary_label/exclusive.
   group has role_label/attribute_label. actor is applicant by default. Put actor
   metadata inside action/condition, never at atom top level. For an unlisted role
   use actor="other" plus actor_label; do not collapse it to applicant.
@@ -1052,6 +1086,10 @@ Allowed record structure:
 - guard: optional condition; exceptions: list of conditions (inline "unless").
 - overrides: 0-based index of the atom an exception clause defeats.
 - source_quote: verbatim substring of the source unit for this atom.
+- scope_conditions: inherited source-backed eligibility facts from a governing
+  section heading or list introduction; scope_logic is all/any; scope_quote is a
+  verbatim governing excerpt, and scope_id an optional stable local identifier.
+  If the heading does not actually govern the clause, do not attach it.
 - unsupported: null or text/reason strings. A procedure may be a supported
   logical record when it has a faithful condition/action/relation; structural or
   unrepresentable procedures carry unsupported and are diagnostic-only.

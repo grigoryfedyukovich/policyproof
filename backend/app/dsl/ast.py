@@ -131,6 +131,8 @@ class SymbolDecl(FrozenModel):
     actor: Literal["applicant", "employer", "agency", "court", "authority", "other"] | None = None
     actor_label: str | None = None
     exclusive: bool | None = None
+    patient_label: str | None = None
+    beneficiary_label: str | None = None
 
     @model_validator(mode="after")
     def action_identity_valid(self) -> SymbolDecl:
