@@ -13654,31 +13654,62 @@ def _collapse_ws(text: str) -> str:
 def _rule_local_overlap_audit(
     matches: Any, module: Any, conclusion_expr: Any, policy_text: str,
 ) -> dict[str, Any]:
-    """Structured evidence for overlap review, NOT an automatic release.
+    """Trace rules for the query, including *potential* deontic-negative witnesses.
 
-    We cannot infer irrelevance just because a fragment is outside one proof
-    quotation: an earlier heading or distant exception may still govern it.
-    The output identifies the checked rule quotes and unresolved fragments.
+    A source-backed ``must_not_X`` can justify a negative finding for a
+    ``may_X`` query via deontic coherence, even though its source_outcome is
+    not literally the target. Older diagnostics missed those rules entirely.
+
+    This is an evidence inventory, **not** a source-fidelity certificate: an
+    unmodeled exception can defeat even a verbatim prohibition. An unrelated
+    source quotation cannot be certified by positional distance alone.
     """
+    from app.dsl.deontic import deontic_split
+
     source = str(policy_text or "")
     targets = set(_conclusion_symbol_ids(conclusion_expr))
+    negative_siblings = set()
+    for sid in targets:
+        split = deontic_split(sid)
+        if split is not None and split[0] == "may":
+            negative_siblings.add("must_not_" + split[1])
     rules = []
     for rule in getattr(module, "rules", ()) or ():
         sink = getattr(rule, "source_outcome", None)
-        if sink is None or not (set(_conclusion_symbol_ids(sink)) & targets):
+        if sink is None:
+            continue
+        sink_ids = set(_conclusion_symbol_ids(sink))
+        direct = bool(sink_ids & targets)
+        negative_witness = bool(sink_ids & negative_siblings)
+        if not (direct or negative_witness):
             continue
         quote = str(getattr(rule, "source_quote", None) or "")
+        idx = source.find(quote) if quote else -1
+        antecedent = getattr(getattr(rule, "assertion", None), "antecedent", None)
+        guard = getattr(rule, "guard", None)
+        conditions = getattr(rule, "source_condition", None)
+        # An asserted prohibition may be conditional even when its quotation
+        # includes the words "cannot" or "must not". Record that structure.
         rules.append({
-            "rule_id": getattr(rule, "rule_id", ""),
+            "rule_id": str(getattr(rule, "rule_id", "")),
             "source_quote": quote,
-            "quote_verified": bool(quote and quote in source),
+            "quote_verified": idx >= 0,
+            "source_offsets": {"start": idx, "end": idx + len(quote)} if idx >= 0 else None,
+            "source_outcome_ids": sorted(sink_ids),
+            "relationship": "direct" if direct else "potential_negative_modal_witness",
+            "source_relation": str(getattr(rule, "source_relation", "") or ""),
+            "source_atom_index": getattr(rule, "source_atom_index", None),
+            "source_condition": conditions.model_dump(mode="json", exclude_none=True) if conditions is not None else None,
+            "assertion_antecedent": antecedent.model_dump(mode="json", exclude_none=True) if antecedent is not None else None,
+            "guard": guard.model_dump(mode="json", exclude_none=True) if guard is not None else None,
+            "exceptions": [e.model_dump(mode="json", exclude_none=True) for e in getattr(rule, "exceptions", ())],
         })
-    unresolved = [str(x) for x in (matches or ())]
     return {
-        "target_symbols": sorted(targets), "candidate_rules": rules,
-        "unresolved_fragments": unresolved,
+        "target_symbols": sorted(targets),
+        "candidate_rules": rules,
+        "unresolved_fragments": [str(x) for x in (matches or ())],
         "release_certified": False,
-        "reason": "source-locality alone cannot establish absence of governing restrictions",
+        "reason": "a verbatim rule, including a deontic-negative sibling, does not prove source-level applicability or exception completeness",
     }
 
 
