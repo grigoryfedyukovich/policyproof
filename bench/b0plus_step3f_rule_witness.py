@@ -18,6 +18,12 @@ from typing import Any
 
 from app.dsl.ast import Expr, PolicyModule
 from app.policy_builder.relation_rules import compose_envelope_from_atoms
+from app.dsl.renderer import render_rule
+from app.llm.services import (
+    atom_to_answer_dict, apply_initial_car_safeguards,
+    retain_quantitative_coverage_gaps,
+)
+from bench.arc_bench import _parse_formalize_car_payload
 from bench import arc_bench
 from bench.b0plus_step3e_audit import MODES, _object, _summary, last_field, verify_snapshot
 
@@ -34,17 +40,43 @@ def source_from_car_prompt(path: Path) -> str:
     return obj["text"]
 
 
+
+def recompose_replay_effective_car(raw_car: dict[str, Any], source: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Recreate *advance_frontier_bundle*'s effective CAR before rule numbering.
+
+    A raw-CAR rule that the runtime downgrades to unsupported must NOT count
+    toward rule IDs in core reviews. Preserve diagnostic counts and do not use
+    benchmark identifiers or score labels when reconstructing the theory.
+    """
+    atom_list = _parse_formalize_car_payload(raw_car)
+    original_count = len(atom_list.atoms)
+    atom_list, quantitative_gaps = retain_quantitative_coverage_gaps(atom_list, source)
+    atom_list, safeguard_diagnostics = apply_initial_car_safeguards(atom_list, source)
+    result = compose_envelope_from_atoms(
+        [atom_to_answer_dict(atom) for atom in atom_list.atoms],
+        proposal_id="recomposed-for-audit", document_id="source", span_id="full-source",
+        source_text=source,
+    )
+    metadata = {
+        "validated_atom_count": original_count,
+        "effective_atom_count": len(atom_list.atoms),
+        "quantitative_gaps": len(quantitative_gaps),
+        "safeguard_diagnostics": safeguard_diagnostics,
+        "effective_rule_count": len(result["rules"]),
+    }
+    return result, metadata
+
+
 def build_witness(root: Path, item: str, mode: str) -> dict[str, Any]:
     folder = root / "frozen" / item
     source = source_from_car_prompt(folder / "formalize_car.prompt.txt")
-    atoms = _object(folder / "formalize_car.json").get("atoms")
-    if not isinstance(atoms, list):
+    raw_car = _object(folder / "formalize_car.json")
+    if not isinstance(raw_car.get("atoms"), list):
         raise ValueError(f"no CAR atoms in {item}")
     question = _object(folder / "question.json")
     if not isinstance(question.get("conclusion"), dict):
         raise ValueError(f"malformed question conclusion in {item}")
-    result = compose_envelope_from_atoms(atoms, proposal_id="recomposed-for-audit",
-        document_id="source", span_id="full-source", source_text=source)
+    result, preproc = recompose_replay_effective_car(raw_car, source)
     module = PolicyModule(module_id="audit", declarations=result["declarations"],
                           rules=result["rules"])
     q = Expr.model_validate(question["conclusion"])
@@ -54,6 +86,17 @@ def build_witness(root: Path, item: str, mode: str) -> dict[str, Any]:
     overlaps = arc_bench.unsupported_fragments_overlapping_query(
         fragments, "", q, name_map=names, policy_text=source)
     witness = arc_bench._rule_local_overlap_audit(overlaps, module, q, source)
+    # Replay prints render_rule() for each compiled rule.  Record the exact
+    # name/guard/exception/assertion signature (without differing span IDs)
+    # so Step 3G can compare more than just ordinal rule identifiers.
+    name_map = {d.symbol_id: d.name for d in module.declarations
+                if hasattr(d, "symbol_id")}
+    rendered_by_id = {
+        rule.rule_id: "\n".join(render_rule(rule, name_map).splitlines()[:-1])
+        for rule in module.rules
+    }
+    for candidate in witness["candidate_rules"]:
+        candidate["replay_rendered_rule"] = rendered_by_id.get(candidate["rule_id"])
     summary = _summary(root / "runs" / mode / "summary.csv")[item]
     log = (root / "runs" / mode / "logs" / f"{item}.txt").read_text(
         encoding="utf-8", errors="replace")
@@ -80,14 +123,16 @@ def build_witness(root: Path, item: str, mode: str) -> dict[str, Any]:
         "runtime_matched": last_field(log, "Matched").strip().lower() == "true",
         "query_symbols": sorted(recorded),
         "witness_rules": witness["candidate_rules"],
+        "effective_car_preprocessing": preproc,
         "verified_witnesses": len(verified),
         "overlapping_unsupported_fragments": fragments_with_source,
         "missing_or_unresolved_source_overlap": len(fragments_with_source) != len(overlaps),
         "release_certified": False,
         "source_fidelity": "unreviewed",
         "limitations": (
-            "CAR recomposition reproduces source-outcome relations for diagnosis, but is not a "
-            "replayed unsat core. Source-quote existence, explicit modal syntax and the "
+            "CAR is recomposed after replay-equivalent initial safeguards and checked "
+            "against the log's rendered rule listing, but this is not a proof certificate. "
+            "Source-quote existence, explicit modal syntax and the "
             "benchmark score cannot certify completeness of governing restrictions."
         ),
         "gate_reasons": last_field(log, "Gate reasons"),

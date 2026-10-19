@@ -16,6 +16,7 @@ def _witness():
         "source_condition": {"op": "bool", "bool_value": True},
         "guard": {"op": "bool", "bool_value": True},
         "assertion_antecedent": {"op": "bool", "bool_value": True},
+        "replay_rendered_rule": 'RULE r-009 "Boolean condition / pay by personal credit card"\nWHEN TRUE\nASSERT TRUE IMPLIES must not pay by personal credit card',
         "exceptions": [], "relationship": "potential_negative_modal_witness",
     }
 
@@ -44,7 +45,8 @@ def _experiment(tmp_path, *, core="r-009", find="INVALID", checks="premises=sat;
         (folder / f).write_text("{}\n")
     logpath = root / "runs" / "classical" / "logs" / "sample.txt"
     logpath.parent.mkdir(parents=True)
-    logpath.write_text(f"  Rules           : {core}\n  Finding         : {find}\n  Solver checks   : {checks}\n")
+    logpath.write_text(f"  Rules           : {core}\n  Finding         : {find}\n  Solver checks   : {checks}\n"
+        + '  [r-009] RULE r-009 "Boolean condition / pay by personal credit card"\nWHEN TRUE\nASSERT TRUE IMPLIES must not pay by personal credit card\nSOURCE span-example\n')
     return root, src
 
 
@@ -135,3 +137,18 @@ def test_report_never_licenses_release_on_incomplete_current_evidence(tmp_path):
     row = _row()
     row["finding"] = "SATISFIABLE_BUT_NOT_ENTAILED"
     assert not make_dossier(root, row)["trace_consistent"]
+
+
+def test_replay_rule_listing_mismatch_fails_closed(tmp_path):
+    root, _ = _experiment(tmp_path)
+    good = make_dossier(root, _row())
+    assert good["core_rules_match_replay_listing"] is True
+    mutated = _row()
+    mutated["witness_rules"][0]["replay_rendered_rule"] = (
+        'RULE r-009 "Boolean condition / pay by personal credit card"\n'
+        'WHEN NOT fee waived\nASSERT TRUE IMPLIES must not pay by personal credit card'
+    )
+    bad = make_dossier(root, mutated)
+    assert not bad["core_rules_match_replay_listing"]
+    assert not bad["trace_consistent"]
+    assert assess_review(bad, blank_review(bad), "You cannot pay by personal credit card.")["release_certified"] is False

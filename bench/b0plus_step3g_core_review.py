@@ -68,6 +68,23 @@ def _has_consistent_unsat(finding: str, log: str) -> bool:
     return False
 
 
+def _matches_replay_rule_listing(log: str, rule: dict[str, Any]) -> bool:
+    """Match a complete rendered rule, not just an ordinal rule ID.
+
+    The original replay prints rule ID, name, guard, exceptions and assertion
+    in one uninterrupted section.  The SOURCE span identifier differs across
+    audit recomposition, so only that last line is excluded.  Missing or
+    ambiguous rule listings fail closed; a hash/ID match alone is insufficient.
+    """
+    rendered = rule.get("replay_rendered_rule")
+    rid = rule.get("rule_id")
+    if not isinstance(rendered, str) or not rendered.startswith(f"RULE {rid} "):
+        return False
+    if "\nWHEN " not in rendered or "\nASSERT " not in rendered:
+        return False
+    return log.count(f"  [{rid}] {rendered}\nSOURCE ") == 1
+
+
 def make_dossier(root: Path, row: dict[str, Any]) -> dict[str, Any]:
     item, mode = row["item"], row["mode"]
     frozen = root / "frozen" / item
@@ -89,6 +106,9 @@ def make_dossier(root: Path, row: dict[str, Any]) -> dict[str, Any]:
                 and isinstance(offsets.get("start"), int) and isinstance(offsets.get("end"), int)
                 and source[offsets["start"]:offsets["end"]] == r["source_quote"])
     all_witnesses_source_verified = bool(used) and all(_anchored(r) for r in used)
+    all_core_rules_match_replay = bool(used) and all(
+        _matches_replay_rule_listing(log, r) for r in used
+    )
     matched = row["runtime_matched"] is True
     overlap_complete = not row["missing_or_unresolved_source_overlap"] and all(
         f["source_verified"] and isinstance(f.get("source_offsets"), dict)
@@ -98,6 +118,7 @@ def make_dossier(root: Path, row: dict[str, Any]) -> dict[str, Any]:
     # The replay records a sufficient rule ID set but does not prove source-level
     # fidelity. No reviewed outcome can bypass an unknown or missing rule ID.
     trace_consistent = bool(matched and raw_core and not unknown and all_witnesses_source_verified
+                            and all_core_rules_match_replay
                             and overlap_complete and expected and row["score"] == "ABSTAIN"
                             and "policy_overlap" in row["gate_reasons"].split(","))
     evidence = {
@@ -110,6 +131,8 @@ def make_dossier(root: Path, row: dict[str, Any]) -> dict[str, Any]:
         "replay_core_rule_ids": list(raw_core), "core_witnesses": used,
         "unresolved_core_rule_ids": unknown, "overlapping_fragments": fragments,
         "trace_consistent": trace_consistent, "solver_trace_unsat_check": expected,
+        "core_rules_match_replay_listing": all_core_rules_match_replay,
+        "effective_car_preprocessing": row.get("effective_car_preprocessing"),
         "all_review_fragments_source_verified": overlap_complete,
     }
     evidence["evidence_sha256"] = canonical_sha(evidence)
