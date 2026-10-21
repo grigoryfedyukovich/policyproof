@@ -340,3 +340,7 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
 - Restored `core_check` source-semantic faithfulness as a required component of policy-materiality release previews.
 - Retired new Step-22 proof-trust / Step-23 target-fidelity prompt emission; current trust preview uses exact lineage, deterministic target structure, and the existing core audit.
 - Added a held-out evaluation protocol; no persistent policy-overlap release command is enabled.
+
+### B0+ Step 3M
+- Add evidence-bound independent source/scenario role annotation packs with SHA-256 linkage, cross-mode consistency checks, and reuse of Step 3L typed inference.
+- Retain the Step 3L macOS Bash empty-array wrapper fix. No release decisions, model prompts, frozen inputs, or solver logic changed.

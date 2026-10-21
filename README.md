@@ -215,3 +215,7 @@ policyproof verify-json module.json claim.json
 ## License / contributing
 
 See `CONTRIBUTING.md`. Prefer small PRs that preserve conservative verifier behavior and keep `bench/arc_bench.py` working under `--replay-dir`.
+
+### Step 3M: source definitions and scenario grounding
+
+A research-only two-stage annotation process builds evidence-bound typed role reviews without changing production answers. See [the Step 3M runbook](docs/step3m_independent_source_scenario_review.md). Source and scenario files are reviewed separately, merged only after hash and quote checks, and rechecked by Step 3L. No automatic release certification.

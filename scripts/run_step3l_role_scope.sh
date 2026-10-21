@@ -18,5 +18,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 cd "$ROOT"
-PYTHONPATH="$ROOT/backend:$ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m bench.b0plus_step3l_role_scope \
-  --evidence "$EVIDENCE" --output "$OUT" "${ARGS[@]}"
+CMD=("$PYTHON" -m bench.b0plus_step3l_role_scope --evidence "$EVIDENCE" --output "$OUT")
+if [[ ${#ARGS[@]} -gt 0 ]]; then
+  CMD+=("${ARGS[@]}")
+fi
+PYTHONPATH="$ROOT/backend:$ROOT${PYTHONPATH:+:$PYTHONPATH}" "${CMD[@]}"
