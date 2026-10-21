@@ -168,6 +168,9 @@ def review_one(row: dict[str, Any], annotation: dict[str, Any], scenario_overrid
     fragments = {o["source"]["fragment_id"]: o["source"]["quote"]
                  for o in row["obligations"]
                  if o["kind"] == "unsupported_fragment_relevance"}
+    core_quotes = {o["source"]["rule_id"]: o["source"]["quote"]
+                   for o in row["obligations"]
+                   if o["kind"] == "core_source_scope_completeness"}
 
     entity_types: dict[str, str] = {}
     for obj in annotation["entities"]:
@@ -196,11 +199,23 @@ def review_one(row: dict[str, Any], annotation: dict[str, Any], scenario_overrid
 
     rules = []
     for i, rule in enumerate(annotation["rules"]):
-        _schema_fields(rule, {"source_fragment_id", "source_quote", "if_all", "then"}, "rule")
-        frag = rule["source_fragment_id"]
-        if frag not in fragments:
-            _fail("rule must use a Step 3J overlapping source fragment")
-        _quote(rule["source_quote"], fragments[frag], "rule source")
+        _schema_fields(rule, {"source_quote", "if_all", "then"}, "rule",
+                       optional={"source_fragment_id", "source_rule_id"})
+        by_fragment = "source_fragment_id" in rule
+        by_core = "source_rule_id" in rule
+        if by_fragment == by_core:
+            _fail("rule must use exactly one source fragment or bound core rule")
+        if by_fragment:
+            frag = rule["source_fragment_id"]
+            if frag not in fragments:
+                _fail("rule must use a Step 3J overlapping source fragment")
+            anchor = fragments[frag]
+        else:
+            rid = rule["source_rule_id"]
+            if rid not in core_quotes:
+                _fail("rule must use a Step 3J replay-bound core rule")
+            anchor = core_quotes[rid]
+        _quote(rule["source_quote"], anchor, "rule source")
         conds = rule["if_all"]
         if not isinstance(conds, list) or not conds:
             _fail("source role implication needs explicit antecedents; unconditional role assertions forbidden")
@@ -213,7 +228,12 @@ def review_one(row: dict[str, Any], annotation: dict[str, Any], scenario_overrid
         changed = False
         for name, pre, head in rules:
             if all(p in known for p in pre) and head not in known:
-                known[head] = [name] + [known[p][0] for p in pre]
+                # Retain transitive provenance so a source-clause anchor is
+                # not lost when a typed role proof has multiple Horn steps.
+                provenance = [name]
+                for premise in pre:
+                    provenance.extend(known[premise])
+                known[head] = list(dict.fromkeys(provenance))
                 changed = True
         if not changed:
             break
