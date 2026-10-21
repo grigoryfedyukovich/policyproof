@@ -32,26 +32,31 @@ The reviews preserve the distinction among **missing evidence**, **possibly
 material context**, and **an analyst finding no qualifier**. No judgment
 is a formally checked materiality result.
 
-## Execution
+## Execution — corrected self-contained bundle
 
-Keep the six reviewed JSON files under `reviews/` in the Step 3R results archive.
-From this repository:
+The original run instructions assumed archives and extracted `reviews/` files
+under `~/Downloads` that were **not present** in the Step 3R repository ZIP.
+The corrected repository bundles the exact three upstream evidence archives
+and validates them by digest before doing any work.
+
+From the extracted `policyproof/` directory:
 
 ```bash
-export PYTHON="$(pwd)/.venv/bin/python"
-bash scripts/validate_step3r_local.sh --full
-bash scripts/run_step3r_review_triage.sh \
-  ~/Downloads/step3j-results.zip \
-  ~/Downloads/step3p-semantic-sensitivity.zip \
-  ~/Downloads/step3r-reviewed-packs/reviews \
-  "$(pwd)/b0plus-step3r-triage"
-cat b0plus-step3r-triage/review_triage.md
+bash scripts/run_step3r_verified.sh
+cat b0plus-step3r-verified/review_triage.md
 ```
 
-The runner reuses Step 3Q's evidence checks (source hashes, exact excerpts,
-review completeness, cross-mode consistency). It also rejects tampered
-bindings and any incoming release flag. For full replay reproducibility use
-unchanged Step 3J/3P archives from the frozen experiment.
+That is the complete diagnostic run. No independent Step 3J/3P downloads,
+manual unzip, review-pack copying or path guessing is necessary. You can run
+`bash scripts/validate_step3r_local.sh` separately to test the scripts.
+
+Detailed contents, failure behavior, and output layout are documented in
+[step3r_verified_bundle.md](step3r_verified_bundle.md).
+
+The lower-level four-argument script
+`scripts/run_step3r_review_triage.sh` remains available for *different*
+externally assembled experiments, but it is **not** the recommended way to
+reproduce the delivered six-report evidence.
 
 ## Guarantees / non-guarantees
 

@@ -12,3 +12,5 @@ PYTHONPATH="$ROOT:$ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m pytest 
 if [[ "${1:-}" == '--full' ]]; then
   PYTHONPATH="$ROOT:$ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m pytest -q tests
 fi
+# Also validate the self-contained reproduction inputs and failure paths.
+PYTHONPATH="$ROOT:$ROOT/backend${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -m pytest -q tests/test_step3r_verified_bundle.py

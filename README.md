@@ -242,3 +242,14 @@ distinct source anchors across the two diagnostic modes). The Step 3R triage
 re-verifies their hashes and reports reviewer findings without certifying any
 source condition, clearing the overlap gate, or releasing answers. See
 [`docs/step3r_mode_consolidated_reviews.md`](docs/step3r_mode_consolidated_reviews.md).
+
+**Reproduce the bundled six-report evidence (no external archive paths):**
+
+```bash
+bash scripts/run_step3r_verified.sh
+cat b0plus-step3r-verified/review_triage.md
+```
+
+The corrected repository includes the original Step 3J, Step 3P and six reviewed
+JSON archives under `evidence/step3r/`, with pinned checksums. See
+[`docs/step3r_verified_bundle.md`](docs/step3r_verified_bundle.md).

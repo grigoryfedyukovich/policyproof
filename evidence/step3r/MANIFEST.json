@@ -1,0 +1,10 @@
+{
+  "format": "step3r-evidence-v1",
+  "source": "Frozen local diagnostic archives, copied byte-for-byte",
+  "inputs": {
+    "step3j-results.zip": "49f6b3bcde8c312a6198372881aa18f136e3f5974429112fb0f30e7b14691f86",
+    "step3p-semantic-sensitivity.zip": "02f33d3c38de0e4486402b9c2b14790bcd820df645e0b561deb4dc06b1f20eaa",
+    "policyproof-step3r-six-report-reviewed-evidence.zip": "7eed5563939e494fe671f7676904f798d814d0521c0ce5a7d3d2019fef409f08"
+  },
+  "release_certified": false
+}
