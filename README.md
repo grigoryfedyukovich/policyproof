@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.1** (middle path)
+**Version 0.12.2** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -219,7 +219,7 @@ See `CONTRIBUTING.md`. Prefer small PRs that preserve conservative verifier beha
 ## Audit and current workflow
 
 Start with [the repository-wide audit](docs/GENERALITY_ARCHITECTURE_AUDIT.md) and
-[the rebuild and refinement runbook](docs/REBUILD_AND_REFINE.md). Version 0.12.1
+[the rebuild and refinement runbook](docs/REBUILD_AND_REFINE.md). Version 0.12.2
 repairs experiment tooling and separates historical code; it preserves the
 verifier and the existing answer gates. It makes no new benchmark accuracy claim.
 

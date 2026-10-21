@@ -18353,10 +18353,32 @@ def main() -> None:
         # A malformed multi-sink question is a question-local problem.  Do not
         # let the solver result from that weaker/stronger formula spuriously
         # blame CAR; preserve the existing initial JSONs and refine question only.
+        from app.refinement.planner import (
+            EmissionState, Fallback, Owner, PolicyRoute, RoutingEvidence,
+            StopReason, plan_refinement,
+        )
         skip_policy_refinement_for_question_shape = multi_sink_question_issue is not None
-        if skip_policy_refinement_for_question_shape:
+        terminal = StopReason.UNKNOWN_INFORMATION
+        if not question_matched:
+            terminal = StopReason.NO_TARGET
+        elif _finding_value(result.finding) == "IMPOSSIBLE_PREMISES":
+            terminal = StopReason.INCONSISTENT
+        elif _finding_value(result.finding) in {"VALID", "INVALID"}:
+            terminal = StopReason.SOURCE_REVIEW if force_abstain else StopReason.VERIFIED
+        routing_evidence = RoutingEvidence(
+            question_shape_invalid=skip_policy_refinement_for_question_shape,
+            identity_targets=bool(identity_constraint_targets),
+            fragmentation_targets=bool(fragmentation_abstain and fragment_rule_ids),
+            sat_policy_targets=bool(actionable_sat_suspect_ids),
+            core_check_enabled=not getattr(args, "no_core_check", False),
+            unsupported_policy_targets=bool(unsupported_policy_refine_matches),
+            phase2_owners=tuple(Owner(p) for p, ds in phase2_refine_diagnostics.items() if ds),
+            terminal_reason=terminal,
+        )
+        routing_plan = plan_refinement(routing_evidence)
+        if routing_plan.primary_policy == PolicyRoute.NONE:
             refine_car_pack = None
-        elif identity_constraint_targets:
+        elif routing_plan.primary_policy == PolicyRoute.IDENTITY:
             fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
             refine_car_pack = write_refine_bundle(
                 Path(consume_bundle),
@@ -18373,7 +18395,7 @@ def main() -> None:
                 print(f"    - {target.get('rule_id')}: {target.get('reason')}")
             print(f"  Refine zip:      {refine_car_pack['zip']}")
             print("  Fill:            refine_car.json (then --apply-refine-car)")
-        elif fragmentation_abstain and fragment_rule_ids:
+        elif routing_plan.primary_policy == PolicyRoute.FRAGMENTATION:
             frag_targets = identify_fragmentation_refine_targets(
                 fragment_rule_ids, fragmentation_reasons
             )
@@ -18403,10 +18425,7 @@ def main() -> None:
             )
         solver_refine_car_pack = refine_car_pack
         core_check_pack: dict[str, Any] | None = None
-        if (
-            not skip_policy_refinement_for_question_shape
-            and not getattr(args, "no_core_check", False)
-        ):
+        if routing_plan.allow_core_check:
             # Never let the audit take the verdict down with it (e.g. a leak
             # check or IO failure): warn and carry on.
             try:
@@ -18436,8 +18455,11 @@ def main() -> None:
         # core audit gets first look; when one exists, preserve this target in
         # the manifest so a later refinement round can advance here if that higher-priority
         # review keeps the atoms unchanged. Otherwise emit it immediately.
-        if unsupported_policy_refine_matches and not skip_policy_refinement_for_question_shape:
-            if solver_refine_car_pack is not None or core_check_pack is not None:
+        routing_plan = plan_refinement(routing_evidence, EmissionState(
+            car_written=solver_refine_car_pack is not None, core_written=core_check_pack is not None,
+        ))
+        if routing_plan.policy_fallback != Fallback.NONE:
+            if routing_plan.policy_fallback == Fallback.DEFER:
                 _store_pending_policy_refinement(
                     Path(consume_bundle), unsupported_policy_refine_matches
                 )
@@ -18467,14 +18489,14 @@ def main() -> None:
         # already reported a concrete problem. A known multi-sink question-shape
         # error is different: its solver formula is itself untrustworthy, so only
         # refine_question is actionable even if the scenario has other diagnostics.
-        phase2_diagnostics_to_emit = phase2_refine_diagnostics
-        if skip_policy_refinement_for_question_shape:
-            phase2_diagnostics_to_emit = (
-                {"question": phase2_refine_diagnostics.get("question", [])}
-                if phase2_refine_diagnostics.get("question")
-                else {}
-            )
-        if refine_car_pack is None and core_check_pack is None and phase2_diagnostics_to_emit:
+        routing_plan = plan_refinement(routing_evidence, EmissionState(
+            car_written=refine_car_pack is not None, core_written=core_check_pack is not None,
+        ))
+        phase2_diagnostics_to_emit = {
+            owner.value: phase2_refine_diagnostics[owner.value]
+            for owner in routing_plan.phase2_owners
+        }
+        if phase2_diagnostics_to_emit:
             for phase, diagnostics in phase2_diagnostics_to_emit.items():
                 try:
                     pack = write_direct_phase2_refine_bundle(
