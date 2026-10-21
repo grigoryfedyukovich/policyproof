@@ -8,13 +8,13 @@ from __future__ import annotations
 from app.dsl.ast import Claim, Expr, PolicyModule
 from app.llm.schemas import AtomAction, AtomCondition, AtomEnvelope, AtomListEnvelope
 from app.llm.services import atom_to_answer_dict
+from research.b0plus.historical_composer import compose_b0_collapse
 from app.policy_builder.b0plus import (
     ACTOR_MISMATCH,
     UNATTACHED_EXCEPTION_REASON,
     actor_mismatch_reason,
     apply_exception_default_to_claim,
     assumption_tag,
-    compose_b0_collapse,
     label_has_swallowed_scope,
     question_actor,
     unattached_exception_reason,

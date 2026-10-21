@@ -1,5 +1,24 @@
 ## Step 3N — Research-only scope gap diagnostics
 
+## 0.12.1 — generality audit and experiment-tooling cleanup (2026-10-21)
+
+- Added a repository-wide generality/architecture audit, a single rebuild runbook,
+  and an explicit distinction between current refinement routing and a proposed
+  bounded scheduling contract.
+- Restored missing split, refinement recovery, and log-summary utilities with
+  failure controls. Incomplete runs, abstentions, and release previews remain separate.
+- Replaced destructive/hard-coded ordinary replay with corpus-discovered replay
+  on copies. Existing result directories are preserved.
+- Bound new frozen experiments to the full implementation file set and runtime
+  versions. Only declared replay inputs are copied; supplied secondary audit and
+  repair responses are retained. Research previews are excluded.
+- Moved the historical B0 composer to `research/b0plus/historical_composer.py` and
+  the fixed-instance branch challenge to `research/b0plus/branch_challenge.py`.
+  Retained the branch import compatibility shim and pinned evidence.
+- Removed two superseded documentation copies and fixed the missing AtomCondition
+  annotation import. No verifier/compiler semantics, prompts, or release gates changed.
+
+
 - Corrected producer-only Step 3L actor-provenance check: a core rule may use a source-derived actor binding as a guarded antecedent, with separate structural and evidenced statuses.
 - Added bounded minimal missing-premise and joint counterfactual diagnostics against existing Step 3M reviewed evidence, without inserting scenario facts.
 - Flagged separately named positive exclusion predicates that do not logically negate a domain-membership proposition.

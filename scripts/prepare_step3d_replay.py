@@ -5,21 +5,19 @@ Never edits the original experiment or the frozen files. Only the *runner*
 source hashes in copied metadata change, preserving the original hashes in
 ``step3d_lineage.json``. Fails on any mismatch to the old frozen file manifest.
 """
+
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_FILES = [
-    "bench/arc_bench.py", "backend/app/policy_builder/relation_rules.py",
-    "backend/app/policy_builder/b0plus.py", "backend/app/llm/services.py",
-    "backend/app/llm/schemas.py", "backend/app/dsl/hashes.py",
-    "backend/app/dsl/ast.py",
-]
+sys.path.insert(0, str(ROOT))
+from bench.b0plus_local_eval import runtime_versions, source_files  # noqa: E402
 
 
 def digest(p: Path) -> str:
@@ -47,7 +45,7 @@ def main() -> int:
         p = Path(run["base"]) / filename
         if not p.is_file() or digest(p) != sha:
             parser.error(f"corpus source changed: {p}")
-    current_hashes = {name: digest(ROOT / name) for name in SOURCE_FILES}
+    current_hashes = {name: digest(ROOT / name) for name in source_files()}
     temp = new.with_name(new.name + ".preparing")
     if temp.exists():
         parser.error(f"temporary destination already exists: {temp}")
@@ -57,17 +55,39 @@ def main() -> int:
             source, target = old / "frozen" / filename, temp / "frozen" / filename
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
-        (temp / "run.json").write_text(json.dumps({**run, "source_sha256": current_hashes},
-                                                 indent=2, sort_keys=True) + "\n")
-        (temp / "freeze_manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-        (temp / "step3d_lineage.json").write_text(json.dumps({
-            "original_root": str(old),
-            "original_source_sha256": run["source_sha256"],
-            "step3d_source_sha256": current_hashes,
-            "frozen_files_sha256": digest(temp / "freeze_manifest.json"),
-            "mode": "deterministic_code_replay; no translations regenerated",
-            "limitations": "new runner differs; diagnostic development cohort only",
-        }, indent=2, sort_keys=True) + "\n")
+        (temp / "run.json").write_text(
+            json.dumps(
+                {
+                    **run,
+                    "source_sha256": current_hashes,
+                    "source_manifest_version": 2,
+                    "runtime": runtime_versions(),
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        )
+        (temp / "freeze_manifest.json").write_text(
+            json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+        )
+        (temp / "step3d_lineage.json").write_text(
+            json.dumps(
+                {
+                    "original_root": str(old),
+                    "original_source_sha256": run["source_sha256"],
+                    "original_runtime": run.get("runtime"),
+                    "replay_runtime": runtime_versions(),
+                    "step3d_source_sha256": current_hashes,
+                    "frozen_files_sha256": digest(temp / "freeze_manifest.json"),
+                    "mode": "deterministic_code_replay; no translations regenerated",
+                    "limitations": "new runner differs; diagnostic development cohort only",
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        )
         for filename, sha in manifest["files"].items():
             if digest(temp / "frozen" / filename) != sha:
                 raise ValueError(f"copy changed frozen input: {filename}")

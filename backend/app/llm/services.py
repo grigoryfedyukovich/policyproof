@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from typing import Any
-
 import json
 import re
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -13,6 +12,7 @@ from app.dsl.hashes import module_semantic_hash
 from app.llm.provider import ProviderResult, StructuredOutputProvider
 from app.llm.schemas import (
     AnswerRevisionEnvelope,
+    AtomCondition,
     AtomEnvelope,
     AtomGroup,
     AtomListEnvelope,

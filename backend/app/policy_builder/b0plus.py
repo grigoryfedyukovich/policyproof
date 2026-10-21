@@ -6,12 +6,14 @@ These helpers are deterministic and LLM-free. The composer
 solver is unchanged. ``apply_exception_default`` runs at premise construction
 so ``classical`` vs ``normal-case`` is an explicit, tagged assumption.
 """
+
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Literal
+from collections.abc import Iterable
+from typing import Any, Literal
 
-from app.dsl.ast import Claim, Expr, ExprOp, PolicyModule, Rule
+from app.dsl.ast import Claim, Expr, ExprOp, PolicyModule
 
 Actor = Literal["applicant", "employer", "agency", "court", "authority", "other"]
 ACTORS: tuple[str, ...] = ("applicant", "employer", "agency", "court", "authority", "other")
@@ -36,7 +38,8 @@ SCOPE_IN_LABEL_RE = re.compile(
 # eligibility constraints or attempt to decide what a document means.
 TENTATIVE_GRANT_RE = re.compile(
     r"\b(?:may|might)\s+be\s+(?:able\s+to|eligible\s+for)\b|"
-    r"\bcould\s+(?:be\s+eligible\s+for|get\b)", re.I,
+    r"\bcould\s+(?:be\s+eligible\s+for|get\b)",
+    re.I,
 )
 QUALIFIED_PROHIBITION_RE = re.compile(
     r"\b(?:usually|normally|generally|in\s+most\s+cases)\s+"
@@ -44,7 +47,8 @@ QUALIFIED_PROHIBITION_RE = re.compile(
     re.I,
 )
 CONDITIONAL_INABILITY_RE = re.compile(
-    r"^\s*if\s+(?:you|they|the\s+applicant|a\s+person)\s+cannot\b", re.I,
+    r"^\s*if\s+(?:you|they|the\s+applicant|a\s+person)\s+cannot\b",
+    re.I,
 )
 
 
@@ -66,6 +70,7 @@ def source_modal_risk(atom: dict[str, Any]) -> str | None:
         if QUALIFIED_PROHIBITION_RE.search(quote):
             return "qualified or discretionary prohibition cannot be unconditional"
     return None
+
 
 UNATTACHED_EXCEPTION_REASON = "exception without attachable target"
 PROVENANCE_UNRESOLVED = "provenance_unresolved"
@@ -90,6 +95,7 @@ def actor_token(actor: str, actor_label: str | None = None) -> str | None:
         return None
     if actor == "other":
         from app.policy_builder.relation_rules import slug_label
+
         slug = slug_label(label or "other") or "other"
         return slug
     return actor
@@ -124,7 +130,7 @@ def with_actor_in_condition_id(symbol_id: str, actor: str, actor_label: str | No
         return symbol_id
     for prefix in ("has_", "is_"):
         if symbol_id.startswith(prefix):
-            stem = symbol_id[len(prefix):]
+            stem = symbol_id[len(prefix) :]
             if stem.startswith(f"{token}_"):
                 return symbol_id
             return f"{prefix}{token}_{stem}"
@@ -151,7 +157,9 @@ def actor_from_declaration(decl: Any) -> str:
         return str(value)
     if isinstance(decl, dict) and decl.get("actor"):
         return str(decl["actor"])
-    sid = getattr(decl, "symbol_id", None) or (decl.get("symbol_id") if isinstance(decl, dict) else "")
+    sid = getattr(decl, "symbol_id", None) or (
+        decl.get("symbol_id") if isinstance(decl, dict) else ""
+    )
     return actor_from_symbol_id(str(sid or ""))
 
 
@@ -172,10 +180,23 @@ _QUESTION_AUX_RE = re.compile(
 )
 
 _ROLE_FORMS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:local\s+)?courts?\b", re.I), "court"),
+    (
+        re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:local\s+)?courts?\b", re.I),
+        "court",
+    ),
     (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?employers?\b", re.I), "employer"),
-    (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:employment\s+)?agenc(?:y|ies)\b", re.I), "agency"),
-    (re.compile(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:local\s+)?authorit(?:y|ies)\b", re.I), "authority"),
+    (
+        re.compile(
+            r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:employment\s+)?agenc(?:y|ies)\b", re.I
+        ),
+        "agency",
+    ),
+    (
+        re.compile(
+            r"^(?:(?:the|a|an|my|your|our|this|that)\s+)?(?:local\s+)?authorit(?:y|ies)\b", re.I
+        ),
+        "authority",
+    ),
 )
 
 
@@ -220,11 +241,13 @@ def _question_subject_matches_label(question_text: str, actor_label: str | None)
     tail = re.sub(r"^(?:(?:the|a|an|my|your|our|this|that)\s+)", "", tail, flags=re.I)
     if re.match(rf"^{re.escape(label)}\b", tail, flags=re.I):
         return True
-    return bool(re.match(
-        rf"^i\s+(?:get|ask|have)\s+(?:my|a|the)\s+{re.escape(label)}\s+to\b",
-        tail, flags=re.I,
-    ))
-
+    return bool(
+        re.match(
+            rf"^i\s+(?:get|ask|have)\s+(?:my|a|the)\s+{re.escape(label)}\s+to\b",
+            tail,
+            flags=re.I,
+        )
+    )
 
 
 def label_has_swallowed_scope(label: str) -> bool:
@@ -359,7 +382,9 @@ def apply_exception_default(
 
 
 def apply_exception_default_to_claim(
-    claim: Claim, module: PolicyModule, mode: str = "classical",
+    claim: Claim,
+    module: PolicyModule,
+    mode: str = "classical",
 ) -> tuple[Claim, set[str]]:
     premise, assumed = apply_exception_default(claim.premise, module, mode)
     if not assumed:
@@ -372,7 +397,9 @@ def tainted_action_symbols(unsupported: Iterable[dict[str, Any]] | None) -> dict
     """action symbol_id -> exception text, from unattached-exception fragments."""
     out: dict[str, str] = {}
     for frag in unsupported or ():
-        reason = str(frag.get("reason") if isinstance(frag, dict) else getattr(frag, "reason", "") or "")
+        reason = str(
+            frag.get("reason") if isinstance(frag, dict) else getattr(frag, "reason", "") or ""
+        )
         text = str(frag.get("text") if isinstance(frag, dict) else getattr(frag, "text", "") or "")
         if UNATTACHED_EXCEPTION_REASON not in reason:
             continue
@@ -384,8 +411,11 @@ def tainted_action_symbols(unsupported: Iterable[dict[str, Any]] | None) -> dict
 
 
 def source_supported_generic_agency(
-    question_text: str, *, actor_label: str | None,
-    symbol_id: str, module: Any,
+    question_text: str,
+    *,
+    actor_label: str | None,
+    symbol_id: str,
+    module: Any,
 ) -> bool:
     """Allow an exact generic-agency subject only when the source says so.
 
@@ -393,7 +423,9 @@ def source_supported_generic_agency(
     agency. Only a source-backed *generic* 'your/the agency' rule for this exact
     sink licenses the otherwise ambiguous generic question subject.
     """
-    if not re.match(r"^(?:the|an|your)\s+agency\b", _question_subject_tail(question_text) or "", re.I):
+    if not re.match(
+        r"^(?:the|an|your)\s+agency\b", _question_subject_tail(question_text) or "", re.I
+    ):
         return False
     if str(actor_label or "").casefold().strip() not in {"recruitment agency", "employment agency"}:
         return False
@@ -404,12 +436,15 @@ def source_supported_generic_agency(
         asserted = getattr(rule, "source_outcome", None)
         if asserted is not None:
             from app.dsl.deontic import deontic_split
+
             target_action = deontic_split(symbol_id)
             for source_sid in collect_symbol_ids(asserted):
                 source_action = deontic_split(source_sid)
-                if (source_sid == symbol_id or
-                        (target_action is not None and source_action is not None and
-                         target_action[1] == source_action[1])):
+                if source_sid == symbol_id or (
+                    target_action is not None
+                    and source_action is not None
+                    and target_action[1] == source_action[1]
+                ):
                     return True
     return False
 
@@ -424,7 +459,9 @@ _EXPLICIT_COMPLAINT_EXCLUSION_RE = re.compile(
 
 
 def unresolved_action_scope_reason(
-    conclusion_expr: Any, module: Any, unsupported: Any = None,
+    conclusion_expr: Any,
+    module: Any,
+    unsupported: Any = None,
 ) -> str | None:
     """Reject a broad complaint grant with an unlinked source prohibition.
 
@@ -435,8 +472,10 @@ def unresolved_action_scope_reason(
     rule provenance, never the benchmark gold label or an unrelated date.
     """
     targets = collect_symbol_ids(conclusion_expr)
-    if not any(sid.startswith("may_") and _COMPLAINT_WORD_RE.search(sid.replace("_", " "))
-               for sid in targets):
+    if not any(
+        sid.startswith("may_") and _COMPLAINT_WORD_RE.search(sid.replace("_", " "))
+        for sid in targets
+    ):
         return None
     for rule in getattr(module, "rules", ()) or ():
         quote = str(getattr(rule, "source_quote", None) or "")
@@ -445,8 +484,10 @@ def unresolved_action_scope_reason(
         sink = getattr(rule, "source_outcome", None)
         if sink is None:
             continue
-        if any(sid.startswith("must_not_") and _COMPLAINT_WORD_RE.search(sid.replace("_", " "))
-               for sid in collect_symbol_ids(sink)):
+        if any(
+            sid.startswith("must_not_") and _COMPLAINT_WORD_RE.search(sid.replace("_", " "))
+            for sid in collect_symbol_ids(sink)
+        ):
             return (
                 "unresolved_action_scope: generic complaint grant has distinct "
                 f"source-backed subject exclusion in {getattr(rule, 'rule_id', 'rule')}; "
@@ -458,8 +499,11 @@ def unresolved_action_scope_reason(
     # conservative composer, but ignoring the excluded clause would turn a
     # generic complaint permission into an unconditional answer.
     for fragment in unsupported or ():
-        quote = str(fragment.get("text", "") if isinstance(fragment, dict)
-                    else getattr(fragment, "text", "") or "")
+        quote = str(
+            fragment.get("text", "")
+            if isinstance(fragment, dict)
+            else getattr(fragment, "text", "") or ""
+        )
         if _EXPLICIT_COMPLAINT_EXCLUSION_RE.search(quote):
             return (
                 "unresolved_action_scope: complaint permission has source-backed "
@@ -493,19 +537,19 @@ def actor_mismatch_reason(
                     return f"{ACTOR_MISMATCH}: question patient applicant vs sink {sid} patient {patient!r}"
         if sink_actor == "other":
             label = actor_label_from_declaration(decl) if decl is not None else None
-            if not (_question_subject_matches_label(question_text, label)
-                    or source_supported_generic_agency(
-                        question_text, actor_label=label, symbol_id=sid, module=module
-                    )):
+            if not (
+                _question_subject_matches_label(question_text, label)
+                or source_supported_generic_agency(
+                    question_text, actor_label=label, symbol_id=sid, module=module
+                )
+            ):
                 return (
                     f"{ACTOR_MISMATCH}: question actor subject does not match "
                     f"sink {sid} actor {label or 'other'!r}"
                 )
             continue
         if sink_actor != asked:
-            return (
-                f"{ACTOR_MISMATCH}: question actor {asked!r} vs sink {sid} actor {sink_actor!r}"
-            )
+            return f"{ACTOR_MISMATCH}: question actor {asked!r} vs sink {sid} actor {sink_actor!r}"
     return None
 
 
@@ -524,6 +568,7 @@ def unattached_exception_reason(
         # Modal siblings share a stem; a ban/permission of the same action is
         # the same queried act for taint purposes.
         from app.dsl.deontic import deontic_split
+
         split = deontic_split(sid)
         if split:
             stem = split[1]
@@ -561,164 +606,3 @@ def exception_expr_from_condition(compiled: dict, polarity: str | None) -> dict:
 def assumption_tag(mode: str, assumed_absent: Iterable[str]) -> str:
     assumed = ",".join(sorted(assumed_absent))
     return f"exception_default={mode}; assumed_absent={{{assumed}}}"
-
-
-def _true_condition(cond: dict[str, Any]) -> bool:
-    expr = cond.get("expression") if isinstance(cond, dict) else None
-    return isinstance(expr, dict) and expr.get("op") == "bool" and expr.get("bool_value") is True
-
-
-def compose_b0_collapse(
-    atoms: list[dict[str, Any]],
-    *,
-    proposal_id: str,
-    document_id: str,
-    span_id: str,
-    source_text: str | None = None,
-    proposer_id: str = "b0-collapse",
-) -> dict[str, Any]:
-    """Replay B0 composer mistakes so the explorer can compare encodings.
-
-    Not used in the live B0+ path. Behaviour (verified against the B0 design):
-
-    * a multi-condition atom is split into one rule per condition (OR collapse)
-    * ``relation=exception`` becomes a standalone ``implies(¬C, A)``
-    * ``Rule.exceptions`` is never populated
-    * actor is dropped from symbol ids
-    * swallowed-scope labels are accepted
-    * provenance is the whole span
-    """
-    from app.dsl.deontic import deontic_split
-    from app.policy_builder.relation_rules import (
-        action_display_name,
-        bool_symbol_decl,
-        close_action_modalities,
-        compile_car_condition,
-        default_condition_id,
-        ref,
-        relation_expr,
-        resolved_action_identity,
-    )
-
-    _ = source_text
-    declarations: dict[str, dict] = {}
-    action_labels: dict[str, str] = {}
-    rules: list[dict] = []
-    unsupported: list[dict] = []
-
-    def register(sid: str, declaration: dict) -> str:
-        declarations.setdefault(sid, declaration)
-        return sid
-
-    def ensure_condition(
-        label: str, sid: str | None = None, group: dict | None = None,
-        actor: str | None = None, actor_label: str | None = None,
-    ) -> str:
-        # Historical B0 simulation intentionally ignores typed actors.
-        _ = group, actor, actor_label
-        sid = sid or default_condition_id(label)
-        return register(sid, bool_symbol_decl(
-            sid, name=label, description=f"Whether {label}.", span_id=span_id,
-        ))
-
-    def ensure_action(action: dict, relation: str | None) -> str:
-        label, modality, sid = resolved_action_identity(
-            action["label"], action.get("modality"), relation=relation,
-            symbol_id=action.get("symbol_id"),
-        )
-        declaration = bool_symbol_decl(
-            sid, name=action_display_name(label, modality),
-            description=f"Whether {modality} {label}.", span_id=span_id,
-        )
-        explicit_action_id = str(action.get("action_id") or "")
-        semantic_action_id = explicit_action_id or deontic_split(sid)[1]
-        declaration.update(action_id=semantic_action_id, modality=modality)
-        action_labels[semantic_action_id] = label
-        return register(sid, declaration)
-
-    expanded: list[dict[str, Any]] = []
-    last_action: dict | None = None
-    for atom in atoms:
-        if not isinstance(atom, dict):
-            continue
-        if atom.get("unsupported"):
-            expanded.append(atom)
-            continue
-        action = atom.get("action") if isinstance(atom.get("action"), dict) else None
-        if action:
-            last_action = action
-        conds = [c for c in fold_conditions(atom) if not _true_condition(c)] or fold_conditions(atom)
-        relation = atom.get("relation")
-        if relation == "exception" or atom.get("overrides") is not None:
-            target = action or last_action
-            for cond in conds or [{"expression": {"op": "bool", "bool_value": True}}]:
-                expanded.append({
-                    "condition": cond,
-                    "action": target,
-                    "relation": "exception",
-                })
-            continue
-        if len(conds) > 1 and relation in ("enables", "necessary", "prohibits", "obligation", "alternative"):
-            for cond in conds:
-                clone = dict(atom)
-                clone["condition"] = cond
-                clone["conditions"] = []
-                clone["exceptions"] = []
-                clone["condition_logic"] = "all"
-                expanded.append(clone)
-            continue
-        expanded.append(atom)
-
-    for index, atom in enumerate(expanded):
-        if atom.get("unsupported"):
-            fragment = atom["unsupported"]
-            unsupported.append({
-                "text": str(fragment.get("text") or "unsupported"),
-                "reason": str(fragment.get("reason") or "unsupported"),
-            })
-            continue
-        try:
-            conds = fold_conditions(atom)
-            action, relation = atom.get("action"), atom.get("relation")
-            if not conds or action is None or relation is None:
-                raise ValueError("B0 collapse requires condition, action and relation")
-            ant = compile_car_condition(conds[0], ensure_condition)
-            aid = ensure_action(action, relation)
-            modality = deontic_split(aid)[0]
-            polarity = conds[0].get("polarity", "positive")
-            assertion = relation_expr(ant, ref(aid), "", relation, polarity, modality)
-            name = str(conds[0].get("label") or "Boolean condition") + " / " + action["label"]
-            rules.append({
-                "rule_id": f"b0-r-{len(rules)+1:03d}",
-                "name": name,
-                "source_relation": "necessary" if relation == "necessary" else "enables",
-                "source_condition": ant,
-                "source_outcome": ref(aid),
-                "guard": {"op": "bool", "bool_value": True},
-                "exceptions": [],
-                "assertion": assertion,
-                "provenance": [{"span_id": span_id, "start": 0, "end": 0}],
-                "source_atom_index": index,
-                "source_quote": None,
-                "source_transform": f"b0-collapse:{relation}",
-            })
-        except (ValueError, TypeError, KeyError) as error:
-            import json
-            unsupported.append({
-                "text": json.dumps(atom, ensure_ascii=False, default=str)[:2000],
-                "reason": f"B0 collapse record {index + 1}: {error}"[:500],
-            })
-
-    return {
-        "schema_version": "0.2",
-        "proposal_id": proposal_id,
-        "proposer_id": proposer_id,
-        "document_id": document_id,
-        "span_ids": [span_id],
-        "declarations": close_action_modalities(
-            list(declarations.values()), span_id=span_id, labels=action_labels,
-        ),
-        "rules": rules,
-        "ambiguities": [],
-        "unsupported_fragments": unsupported,
-    }

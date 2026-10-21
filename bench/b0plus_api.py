@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """JSON stdin/stdout API for the B0+ explorer. No LLM, no network."""
+
 from __future__ import annotations
 
 import json
@@ -7,18 +8,22 @@ import sys
 from pathlib import Path
 from typing import Any
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "backend")]
+sys.path[:0] = [
+    str(Path(__file__).resolve().parents[1]),
+    str(Path(__file__).resolve().parents[1] / "backend"),
+]
 
 from app.dsl.ast import Claim, Expr, PolicyModule  # noqa: E402
 from app.policy_builder.b0plus import (  # noqa: E402
     actor_mismatch_reason,
     apply_exception_default_to_claim,
     assumption_tag,
-    compose_b0_collapse,
     unattached_exception_reason,
 )
 from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: E402
 from app.verifier.verification import verify_claim  # noqa: E402
+
+from research.b0plus.historical_composer import compose_b0_collapse  # noqa: E402
 
 
 def _dump_env(env: dict[str, Any]) -> dict[str, Any]:
@@ -89,12 +94,15 @@ def _compose(atoms: list[dict], source_text: str | None) -> dict[str, Any]:
 
 def _audit(question: str, conclusion: Expr, module: PolicyModule, env: dict) -> str | None:
     mismatch = actor_mismatch_reason(
-        question_text=question or "", conclusion_expr=conclusion, module=module,
+        question_text=question or "",
+        conclusion_expr=conclusion,
+        module=module,
     )
     if mismatch:
         return mismatch
     return unattached_exception_reason(
-        conclusion_expr=conclusion, unsupported=env.get("unsupported_fragments"),
+        conclusion_expr=conclusion,
+        unsupported=env.get("unsupported_fragments"),
     )
 
 
@@ -130,6 +138,7 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
     op = req.get("op") or "verify"
     if op == "fixtures":
         from b0plus_fixtures import run
+
         results = run()
         return {"ok": True, "passed": all(r["pass"] for r in results), "fixtures": results}
     if op == "compose":
@@ -138,9 +147,15 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
         env = _compose(atoms, source_text)
         payload: dict[str, Any] = {"ok": True, "b0plus": _dump_env(env)}
         if req.get("compare_b0"):
-            payload["b0"] = _dump_env(compose_b0_collapse(
-                atoms, proposal_id="b0", document_id="live", span_id="s", source_text=source_text,
-            ))
+            payload["b0"] = _dump_env(
+                compose_b0_collapse(
+                    atoms,
+                    proposal_id="b0",
+                    document_id="live",
+                    span_id="s",
+                    source_text=source_text,
+                )
+            )
         return payload
     if op != "verify":
         return {"ok": False, "error": f"unknown op {op!r}"}
@@ -156,15 +171,27 @@ def handle(req: dict[str, Any]) -> dict[str, Any]:
 
     env = _compose(atoms, source_text)
     result = _verify_one(
-        env, premise=premise, conclusion=conclusion, question=question, mode=mode,
+        env,
+        premise=premise,
+        conclusion=conclusion,
+        question=question,
+        mode=mode,
     )
     payload = {"ok": True, "b0plus": result}
     if req.get("compare_b0"):
         b0_env = compose_b0_collapse(
-            atoms, proposal_id="b0", document_id="live", span_id="s", source_text=source_text,
+            atoms,
+            proposal_id="b0",
+            document_id="live",
+            span_id="s",
+            source_text=source_text,
         )
         payload["b0"] = _verify_one(
-            b0_env, premise=premise, conclusion=conclusion, question=question, mode="classical",
+            b0_env,
+            premise=premise,
+            conclusion=conclusion,
+            question=question,
+            mode="classical",
         )
     return payload
 

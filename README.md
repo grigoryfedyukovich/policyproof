@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.0** (middle path)
+**Version 0.12.1** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -216,48 +216,20 @@ policyproof verify-json module.json claim.json
 
 See `CONTRIBUTING.md`. Prefer small PRs that preserve conservative verifier behavior and keep `bench/arc_bench.py` working under `--replay-dir`.
 
-### Step 3M: source definitions and scenario grounding
+## Audit and current workflow
 
-A research-only two-stage annotation process builds evidence-bound typed role reviews without changing production answers. See [the Step 3M runbook](docs/step3m_independent_source_scenario_review.md). Source and scenario files are reviewed separately, merged only after hash and quote checks, and rechecked by Step 3L. No automatic release certification.
+Start with [the repository-wide audit](docs/GENERALITY_ARCHITECTURE_AUDIT.md) and
+[the rebuild and refinement runbook](docs/REBUILD_AND_REFINE.md). Version 0.12.1
+repairs experiment tooling and separates historical code; it preserves the
+verifier and the existing answer gates. It makes no new benchmark accuracy claim.
 
-### Step 3N: core-consumer role provenance and counterfactual source gaps
+The CAR schema is generated from `app.llm.schemas.AtomListEnvelope`. Refinement
+routing, application commands, and termination requirements are described in
+[the algorithm reference](docs/VERIFIER_FIRST_REFINEMENT.md).
 
-For the six Step 3M reviewed reports, Step 3N separates a core clause *using*
-an actor relation from the relation being proved. See
-[`docs/step3n_scope_gap_diagnostics.md`](docs/step3n_scope_gap_diagnostics.md).
-All source and release decisions stay gated.
-
-### Step 3P: bounded source-semantic sensitivity (research only)
-
-Before accepting any Step 3O semantic interpretation, [Step 3P](docs/step3p_bounded_semantic_sensitivity.md)
-re-evaluates all bounded hypothetical rule projections against the unchanged,
-source-anchored Step 3M scenario. The six-report cohort has 20 variants,
-none proving the missing `dev-245` actor/domain goals. No semantic decisions,
-production answers, or release certifications are changed.
-
-### B0+ Step 3R: independent source review and mode consolidation (research only)
-
-Six evidence-bound reviewer packs for Step 3Q cover 26 non-role obligations (13
-distinct source anchors across the two diagnostic modes). The Step 3R triage
-re-verifies their hashes and reports reviewer findings without certifying any
-source condition, clearing the overlap gate, or releasing answers. See
-[`docs/step3r_mode_consolidated_reviews.md`](docs/step3r_mode_consolidated_reviews.md).
-
-**Reproduce the bundled six-report evidence (no external archive paths):**
-
-```bash
-bash scripts/run_step3r_verified.sh
-cat b0plus-step3r-verified/review_triage.md
-```
-
-The corrected repository includes the original Step 3J, Step 3P and six reviewed
-JSON archives under `evidence/step3r/`, with pinned checksums. See
-[`docs/step3r_verified_bundle.md`](docs/step3r_verified_bundle.md).
-
-### Frozen `dev-136` branch challenge (research diagnostic)
-
-`bash scripts/run_step3s_branch_challenge.sh` runs five reproducible
-counterfactual checks of the Step 3R `dev-136` bound rule using only pinned
-local evidence. No previous-stage ZIP paths or manual downloads are needed.
-See `docs/step3s_branch_challenge.md`. This does **not** change production
-answers, certify source fidelity, or run the full benchmark.
+Historical B0 simulation and the fixed-input branch challenge live under
+`research/b0plus/`. The old branch-challenge import remains compatible.
+The bundled research evidence remains reproducible with
+`bash scripts/run_step3r_verified.sh` and
+`bash scripts/run_step3s_branch_challenge.sh`. These are archived diagnostic
+experiments, separate from the ordinary benchmark. See [the documentation map](docs/index.md).
