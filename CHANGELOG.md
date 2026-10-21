@@ -351,3 +351,7 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
 ### B0+ Step 3M
 - Add evidence-bound independent source/scenario role annotation packs with SHA-256 linkage, cross-mode consistency checks, and reuse of Step 3L typed inference.
 - Retain the Step 3L macOS Bash empty-array wrapper fix. No release decisions, model prompts, frozen inputs, or solver logic changed.
+
+### B0+ Step 3R
+- Add a research-only, source-hash-bound and mode-consolidated triage of Step 3Q reviewer judgments; release certification remains disabled.
+- Supply six reviewer packs separately from the production repository to preserve original evidence and explicit human-review provenance.

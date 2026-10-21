@@ -234,3 +234,11 @@ re-evaluates all bounded hypothetical rule projections against the unchanged,
 source-anchored Step 3M scenario. The six-report cohort has 20 variants,
 none proving the missing `dev-245` actor/domain goals. No semantic decisions,
 production answers, or release certifications are changed.
+
+### B0+ Step 3R: independent source review and mode consolidation (research only)
+
+Six evidence-bound reviewer packs for Step 3Q cover 26 non-role obligations (13
+distinct source anchors across the two diagnostic modes). The Step 3R triage
+re-verifies their hashes and reports reviewer findings without certifying any
+source condition, clearing the overlap gate, or releasing answers. See
+[`docs/step3r_mode_consolidated_reviews.md`](docs/step3r_mode_consolidated_reviews.md).
