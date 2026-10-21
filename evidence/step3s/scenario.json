@@ -1,0 +1,30 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "arc_bench_t0",
+  "policy_model_id": "draft_doc_e3a4270cfbd1d1ba4295",
+  "policy_semantic_hash": "17b64f7bfb54bcfe6ad9acb007c676f44695d83505f5195ab5bd9ce0e3cca924",
+  "premise": {
+    "op": "and",
+    "args": [
+      {
+        "op": "ref",
+        "symbol_id": "has_started_trading_after_incorporation"
+      },
+      {
+        "op": "ref",
+        "symbol_id": "has_company_had_dormant_and_trading_periods"
+      },
+      {
+        "op": "ref",
+        "symbol_id": "has_company_began_trading_after_incorporation"
+      },
+      {
+        "op": "ref",
+        "symbol_id": "has_did_not_register_for_corporation_tax_before_accounting_reference_date"
+      }
+    ]
+  },
+  "group_instantiations": [],
+  "ambiguities": [],
+  "unsupported_fragments": []
+}

@@ -253,3 +253,11 @@ cat b0plus-step3r-verified/review_triage.md
 The corrected repository includes the original Step 3J, Step 3P and six reviewed
 JSON archives under `evidence/step3r/`, with pinned checksums. See
 [`docs/step3r_verified_bundle.md`](docs/step3r_verified_bundle.md).
+
+### Frozen `dev-136` branch challenge (research diagnostic)
+
+`bash scripts/run_step3s_branch_challenge.sh` runs five reproducible
+counterfactual checks of the Step 3R `dev-136` bound rule using only pinned
+local evidence. No previous-stage ZIP paths or manual downloads are needed.
+See `docs/step3s_branch_challenge.md`. This does **not** change production
+answers, certify source fidelity, or run the full benchmark.

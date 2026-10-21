@@ -1,0 +1,196 @@
+{
+  "atoms": [
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "When you set up your limited company, you automatically get different reporting dates for the first:\nannual accounts you send to Companies House\nCompany Tax Return you send to HM Revenue and Customs (HMRC)\nYou may also have to send (‘file’) 2 tax returns to cover your first year in business.",
+        "reason": "Describes automatic reporting dates and possible extra return, not a specific unconditional duty."
+      },
+      "source_quote": "When you set up your limited company, you automatically get different reporting dates for the first:\nannual accounts you send to Companies House\nCompany Tax Return you send to HM Revenue and Customs (HMRC)\nYou may also have to send (‘file’) 2 tax returns to cover your first year in business."
+    },
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "Your first accounts usually cover more than 12 months. This is because they:\nstart on the day your company was set up (‘incorporated’)\nend on the ‘accounting reference date’ that Companies House sets for the end of your company’s financial year - this is the last day of the month your company was set up",
+        "reason": "Usual date computations/descriptive Companies House accounting reference date, not an unconditional norm."
+      },
+      "source_quote": "Your first accounts usually cover more than 12 months. This is because they:\nstart on the day your company was set up (‘incorporated’)\nend on the ‘accounting reference date’ that Companies House sets for the end of your company’s financial year - this is the last day of the month your company was set up"
+    },
+    {
+      "kind": "mixed",
+      "action": {
+        "label": "valid Company Tax Return accounting period",
+        "modality": "may"
+      },
+      "condition": {
+        "label": "Corporation Tax accounting period no longer than 12 months",
+        "polarity": "positive"
+      },
+      "relation": "necessary",
+      "source_quote": "The period covered by your tax return (your ‘accounting period’ for Corporation Tax) can’t be longer than 12 months. So you may have to file 2 tax returns to cover the period of your first accounts. If you do, you’ll also have 2 payment deadlines."
+    },
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "In following years you then normally only file one tax return - and it will usually cover the same financial year as your accounts.",
+        "reason": "Normally/usually filing pattern is descriptive rather than obligatory."
+      },
+      "source_quote": "In following years you then normally only file one tax return - and it will usually cover the same financial year as your accounts."
+    },
+    {
+      "kind": "mixed",
+      "action": {
+        "label": "file two Company Tax Returns for first accounts",
+        "modality": "must"
+      },
+      "condition": {
+        "label": "company started trading on incorporation day",
+        "polarity": "positive"
+      },
+      "relation": "enables",
+      "source_quote": "File 2 Company Tax Returns if your company started trading on the same day it was set up - one for your company’s first 12 months and one for the rest of the time covered by your company’s first accounts."
+    },
+    {
+      "kind": "mixed",
+      "action": {
+        "label": "file first Company Tax Return covering first 12 months of company",
+        "modality": "must"
+      },
+      "condition": {
+        "label": "company started trading on incorporation day",
+        "polarity": "positive"
+      },
+      "relation": "enables",
+      "source_quote": "File 2 Company Tax Returns if your company started trading on the same day it was set up - one for your company’s first 12 months and one for the rest of the time covered by your company’s first accounts."
+    },
+    {
+      "kind": "mixed",
+      "action": {
+        "label": "file second Company Tax Return covering remainder of first accounts",
+        "modality": "must"
+      },
+      "condition": {
+        "label": "company started trading on incorporation day",
+        "polarity": "positive"
+      },
+      "relation": "enables",
+      "source_quote": "File 2 Company Tax Returns if your company started trading on the same day it was set up - one for your company’s first 12 months and one for the rest of the time covered by your company’s first accounts."
+    },
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "Prepare your first set of accounts for 11 May 2013 to 31 May 2014. Then file your:\nfirst tax return for 11 May 2013 to 10 May 2014\nsecond tax return for 11 to 31 May 2014\nAfter you do this, your accounts and tax returns will normally cover your company’s financial year from 1 June to 31 May.",
+        "reason": "Illustrative historical example and usual subsequent periods, not independent universal rules."
+      },
+      "source_quote": "Prepare your first set of accounts for 11 May 2013 to 31 May 2014. Then file your:\nfirst tax return for 11 May 2013 to 10 May 2014\nsecond tax return for 11 to 31 May 2014\nAfter you do this, your accounts and tax returns will normally cover your company’s financial year from 1 June to 31 May."
+    },
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "Limited companies can be ‘dormant’ for Corporation Tax between setting up (‘incorporating’) and starting to trade for the first time.\nHM Revenue and Customs (HMRC) has detailed guidance on what counts as dormant for Corporation Tax.\nYou tell HMRC the date that you started to trade when you register for Corporation Tax.\nWhat you have to do if your company was dormant depends on whether you registered for Corporation Tax before your accounting reference date.",
+        "reason": "Possible dormancy and description of reporting process, including timing, not a definite independent normative rule."
+      },
+      "source_quote": "Limited companies can be ‘dormant’ for Corporation Tax between setting up (‘incorporating’) and starting to trade for the first time.\nHM Revenue and Customs (HMRC) has detailed guidance on what counts as dormant for Corporation Tax.\nYou tell HMRC the date that you started to trade when you register for Corporation Tax.\nWhat you have to do if your company was dormant depends on whether you registered for Corporation Tax before your accounting reference date."
+    },
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "You usually:\ndon’t file a tax return for the period you were dormant\nprepare your first tax return to cover the period you were trading",
+        "reason": "Usually described dormancy-related filing treatment, not firm duty; scoping depends on registration before reference date."
+      },
+      "source_quote": "You usually:\ndon’t file a tax return for the period you were dormant\nprepare your first tax return to cover the period you were trading"
+    },
+    {
+      "kind": "mixed",
+      "action": {
+        "label": "file two Company Tax Returns for trading period",
+        "modality": "must"
+      },
+      "condition": {
+        "expression": {
+          "op": "and",
+          "args": [
+            {
+              "op": "fact",
+              "label": "started trading after incorporation"
+            },
+            {
+              "op": "fact",
+              "label": "registered for Corporation Tax before accounting reference date"
+            },
+            {
+              "op": "fact",
+              "label": "traded for more than 12 months"
+            }
+          ]
+        }
+      },
+      "relation": "enables",
+      "source_quote": "File 2 tax returns if you were trading for more than 12 months - one for the first 12 months of trading and one for the rest of the time."
+    },
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "Action | Date\nCompany set up | 11 May 2013\nStarted trading | 22 July 2013\nRegister for Corporation Tax | 26 August 2013\nAccounting reference date | 31 May 2014\nPrepare accounts for 11 May 2013 to 31 May 2014. Then file one tax return for your trading period from 22 July 2013 to 31 May 2014.\nAfter you do this, your dates for accounts and tax returns will normally match your company’s financial year from 1 June to 31 May every year.",
+        "reason": "Historical example dates and usual periods are illustrative, not independent obligations."
+      },
+      "source_quote": "Action | Date\nCompany set up | 11 May 2013\nStarted trading | 22 July 2013\nRegister for Corporation Tax | 26 August 2013\nAccounting reference date | 31 May 2014\nPrepare accounts for 11 May 2013 to 31 May 2014. Then file one tax return for your trading period from 22 July 2013 to 31 May 2014.\nAfter you do this, your dates for accounts and tax returns will normally match your company’s financial year from 1 June to 31 May every year."
+    },
+    {
+      "kind": "mixed",
+      "action": {
+        "label": "file two Company Tax Returns covering dormant and trading periods",
+        "modality": "must"
+      },
+      "condition": {
+        "expression": {
+          "op": "and",
+          "args": [
+            {
+              "op": "fact",
+              "label": "company had dormant and trading periods"
+            },
+            {
+              "op": "fact",
+              "label": "tax return delivery notice covers dormant and trading periods"
+            }
+          ]
+        }
+      },
+      "relation": "enables",
+      "source_quote": "Check the ‘notice to deliver a Company Tax Return’ you get after your first year. If it covers your dormant and trading periods you must file 2 tax returns - one for your trading period and one for your dormant period."
+    },
+    {
+      "kind": "mixed",
+      "action": {
+        "label": "file two Company Tax Returns covering dormant and trading periods",
+        "modality": "must"
+      },
+      "condition": {
+        "expression": {
+          "op": "and",
+          "args": [
+            {
+              "op": "fact",
+              "label": "company began trading after incorporation"
+            },
+            {
+              "op": "fact",
+              "label": "did not register for Corporation Tax before accounting reference date"
+            }
+          ]
+        }
+      },
+      "relation": "enables",
+      "source_quote": "You must file 2 tax returns - one for the period you were dormant and one for the period you were trading."
+    },
+    {
+      "kind": "mixed",
+      "unsupported": {
+        "text": "Action | Date\nCompany set up | 11 May 2013\nStarted trading | 22 July 2013\nAccounting reference date | 31 May 2014\nPrepare one set of accounts for 11 May 2013 to 31 May 2014. Then file your:\nfirst tax return for your dormant period from 11 May to 21 July 2013\nsecond tax return for your trading period from 22 July 2013 to 31 May 2014\nAfter you do this, your dates for accounts and tax returns will normally match your company’s financial year from 1 June to 31 May every year.",
+        "reason": "Illustrative historical dates and usual future alignment are not independent general obligations."
+      },
+      "source_quote": "Action | Date\nCompany set up | 11 May 2013\nStarted trading | 22 July 2013\nAccounting reference date | 31 May 2014\nPrepare one set of accounts for 11 May 2013 to 31 May 2014. Then file your:\nfirst tax return for your dormant period from 11 May to 21 July 2013\nsecond tax return for your trading period from 22 July 2013 to 31 May 2014\nAfter you do this, your dates for accounts and tax returns will normally match your company’s financial year from 1 June to 31 May every year."
+    }
+  ]
+}

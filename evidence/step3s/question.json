@@ -1,0 +1,14 @@
+{
+  "schema_version": "0.2",
+  "translator_id": "arc_bench_t0",
+  "policy_model_id": "draft_doc_e3a4270cfbd1d1ba4295",
+  "policy_semantic_hash": "17b64f7bfb54bcfe6ad9acb007c676f44695d83505f5195ab5bd9ce0e3cca924",
+  "question_kind": "YES_NO_OBLIGATION",
+  "matched": true,
+  "conclusion": {
+    "op": "ref",
+    "symbol_id": "must_file_two_company_tax_returns_covering_dormant_and_trading_periods"
+  },
+  "ambiguities": [],
+  "unsupported_fragments": []
+}

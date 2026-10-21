@@ -355,3 +355,8 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
 ### B0+ Step 3R
 - Add a research-only, source-hash-bound and mode-consolidated triage of Step 3Q reviewer judgments; release certification remains disabled.
 - Supply six reviewer packs separately from the production repository to preserve original evidence and explicit human-review provenance.
+
+- **Step 3S research audit:** bundled SHA-256-pinned `dev-136` frozen evidence
+  and a self-contained conditional-branch counterfactual runner. It flags
+  potential dormant-period guard and trading-symbol alias issues without
+  modifying source translations or verifier release gates.

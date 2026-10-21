@@ -1,0 +1,13 @@
+{
+  "format": "step3s-branch-challenge-v1",
+  "item": "dev-136",
+  "source_archive": "step3c_results_for_review(1).zip",
+  "snapshot": {
+    "formalize_car.json": "f41e230773b9df28d395c23add82c87d65f22e4d531eb79f5b6513981db5f50e",
+    "formalize_car.prompt.txt": "6470e99ca209a29c26fd9d8543870ef00ca9e7346f33a7f350d47cf5137ff555",
+    "scenario.json": "43c550ee9e3802c0297909fa8b44b8ace9b8d8d9896c04c288092c54521ba7cb",
+    "question.json": "191c76d282a2c9fe7f2c71ee59bfa936078b1999b62e771dcc6d21d90a8dd506"
+  },
+  "source_certified": false,
+  "release_certified": false
+}

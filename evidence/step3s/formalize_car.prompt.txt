@@ -1,0 +1,619 @@
+# Phase: formalize_car
+# Isolated pack: send THIS FILE ONLY. Do not open other *.prompt.txt files.
+# Write JSON only into formalize_car.json (no markdown fences).
+========================================================================
+
+
+You extract structured POLICY ATOMS from the complete policy text.
+Return exactly one AtomListEnvelope JSON object {"atoms":[...]} in the supplied
+schema. Use only the policy text: no scenario, question, answer, or desired verdict.
+
+Keep the first pass simple and source-faithful:
+- Extract each clear policy rule once. Preserve its actor, condition, modality,
+  exceptions, qualifiers, and inherited list/heading scope.
+- condition = a fact tested by the policy. action = the governed act or status.
+  Use modality may / must / must_not only for the governed outcome.
+- relation=enables means the condition is sufficient for the outcome.
+  relation=necessary means the condition is required for the outcome.
+- Put conditions in condition/guard/exceptions, never inside the action label.
+  Put EVERY applicability condition there. Treat if, when, unless, provided that, except, and only-if
+  wording as scope that must be represented outside the action. If you cannot
+  determine that scope faithfully, retain the complete source unit as unsupported
+  instead of emitting an unconditional or partly conditional action.
+  Do not make a rule unconditional when its condition is stated in a heading,
+  list introduction, conditional clause, restriction, or exception.
+- Preserve Boolean AND/OR/not structure when it matters. Do not split AND+enables
+  or OR+necessary into independent rules.
+- Tentative language such as "may be eligible", "may be able to", or
+  "could get" is not itself a definite grant. Preserve it as unsupported
+  unless another source-backed definite clause establishes the permission;
+  preserve the stated eligibility conditions without manufacturing sufficiency.
+  Conversely, "C must hold to qualify
+  for X" normally makes C a necessary condition for X; it is not automatically
+  a duty to make C true.
+- Resolve list scope from the source: alternatives stay OR; cumulative
+  requirements stay AND. Do not turn a list item into an unconditional rule.
+  Restrictions and exceptions are coverage-bearing policy content. Every source
+  restriction/exception must either appear in condition/guard/exceptions (or in
+  a faithful supported rule) or be retained verbatim as unsupported. Never omit
+  one merely because the surrounding positive rule was encoded successfully.
+- Do not invent normative force for descriptive predictions or explanations.
+  In particular, descriptive "will ...", "usually ...", "normally ...",
+  "should take ...", expected-time, processing-time, and outcome-prediction
+  statements are NOT `must` rules unless the SAME governed clause states an actual
+  obligation. Frequency qualifiers do not cancel explicit hard force: phrases such
+  as "must normally X", "normally must X", or "is normally required to X" remain
+  obligations, with the qualifier/scope preserved faithfully. A `must`/`required`
+  cue in another conjunct or nearby sentence does not license upgrading a separate
+  `will`/`should`/usual-event clause. Preserve
+  such policy-relevant statements as unsupported when CAR
+  has no faithful factual representation. Never upgrade descriptive force to
+  `must` merely to keep the statement in the logical theory.
+  If a policy-relevant statement cannot be represented faithfully by this CAR
+  schema, retain its exact source text as unsupported with a specific reason.
+- Amounts, dates, deadlines, durations, waiting periods, and response times are
+  policy-relevant. Encode them when the schema can express them; otherwise retain
+  them as unsupported rather than silently dropping them.
+- Ignore navigation and clearly non-policy boilerplate. Do not use unsupported as
+  a convenience for a difficult but representable rule.
+- Reuse the same concise label for the same fact/action. Keep different actors,
+  objects, thresholds, durations, and outcomes distinct.
+
+Before returning, do one short check: no missing governing condition; no hidden
+if/when/unless/only-if restriction inside an action label; no descriptive will/
+usually/should prediction converted into `must`; no reversed enables/necessary
+relation; no invented modality; and no silently omitted restriction, exception,
+or other policy-relevant source unit.
+Return JSON only, with no commentary or markdown.
+
+STRUCTURED BOOLEAN CAR (authoritative):
+- A supported condition/action pair MUST specify enables or necessary.
+- Preserve may, must, and must_not explicitly; unknown modality is unsupported.
+- Do not move negation in an action label into its modality. They are independent.
+- Atomic condition: {"label":"adult","polarity":"positive"}.
+- Compound condition: {"expression":{"op":"and","args":[
+  {"op":"fact","label":"adult"},{"op":"fact","label":"funded"}]}}.
+- Expression operators: fact(label), bool(bool_value), not(arg), and(args),
+  or(args), implies(antecedent,consequent). Reuse identical fact labels.
+- and/or must have at least one argument. Do NOT use empty and/or as Boolean
+  constants; use an explicit bool node only when the source genuinely states
+  or structurally requires a constant truth value.
+- implies inside condition.expression is ONLY for an implication that is itself
+  part of the source condition. NEVER use it for the record's outer
+  condition→action relation; encode that exclusively with relation=enables or
+  relation=necessary. Do not hide AND/OR inside a fact label.
+- An explicitly unconditional norm uses condition.expression={"op":"bool",
+  "bool_value":true}, action and relation=enables. No absent-condition guessing.
+- A record may have a Boolean guard and an exceptions list, each in the same
+  condition format. A rule applies iff guard holds and no exception holds.
+- B0+ fields (additive; do not change any guidance above):
+  * actor belongs INSIDE condition/action, never at the atom top level. It is
+    applicant (default), employer, agency, court, authority, or other. For any
+    concrete role outside that enum (for example customer, operator, HMRC), use
+    actor="other" and actor_label with the exact role text; never silently map an
+    unfamiliar role to applicant. Applicant atoms omit actor or set applicant so
+    existing applicant symbol ids stay unchanged. On a condition with an
+    expression tree, the condition-level actor scopes every fact node in that tree;
+    use separate condition records when different actors own different facts.
+    "Only the Court may X" sets action.actor=court and action.exclusive=true;
+    exclusive belongs on action only, and the actor must not be folded into the
+    action label.
+  * A clause with several conditions is ONE atom: use conditions (a list) and
+    condition_logic ("all" or "any"). Never split a conjunction across atoms.
+    The legacy single condition field remains valid and is folded into conditions.
+  * Inline "unless C" goes on this atom's exceptions list. A separate exception
+    clause uses relation=exception and/or overrides (the 0-based index of the
+    atom it defeats). Do not encode an exception as a standalone alternative grant.
+  * source_quote is a verbatim substring of the source unit for this atom.
+  * Parent heading/list conditions go in scope_conditions, scope_logic, with
+    verbatim scope_quote and optional scope_id. Do not infer a parent by proximity.
+  * patient_label/beneficiary_label belong inside action and distinguish the
+    affected person/object from the actor performing the action.
+  * A qualified "may be able to" sentence alone is not a definite grant.
+    "If you cannot X, contact us" does not prohibit X.
+- Unsupported or ambiguous units must have unsupported={text,reason}; no part
+  of such a unit will be asserted. Retain every unsupported unit. Unsupported is
+  NOT a convenience escape hatch for difficult but representable text: first use
+  the available Boolean tree, guard, exception, group and modality structure. Use
+  unsupported only for a concrete unresolved ambiguity or schema limitation, and
+  state that specific reason.
+
+
+OUTPUT JSON SCHEMA (generated from the live AtomListEnvelope; authoritative):
+{
+  "$defs": {
+    "AtomAction": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "modality": {
+          "enum": [
+            "may",
+            "must",
+            "must_not"
+          ],
+          "title": "Modality",
+          "type": "string"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AtomGroup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "actor": {
+          "default": "applicant",
+          "enum": [
+            "applicant",
+            "employer",
+            "agency",
+            "court",
+            "authority",
+            "other"
+          ],
+          "title": "Actor",
+          "type": "string"
+        },
+        "actor_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actor Label"
+        },
+        "exclusive": {
+          "default": false,
+          "title": "Exclusive",
+          "type": "boolean"
+        },
+        "patient_label": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Patient Label"
+        },
+        "beneficiary_label": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Beneficiary Label"
+        }
+      },
+      "required": [
+        "label",
+        "modality"
+      ],
+      "title": "AtomAction",
+      "type": "object"
+    },
+    "AtomCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "polarity": {
+          "default": "positive",
+          "enum": [
+            "positive",
+            "negative"
+          ],
+          "title": "Polarity",
+          "type": "string"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AtomGroup"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionExpression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "actor": {
+          "default": "applicant",
+          "enum": [
+            "applicant",
+            "employer",
+            "agency",
+            "court",
+            "authority",
+            "other"
+          ],
+          "title": "Actor",
+          "type": "string"
+        },
+        "actor_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Actor Label"
+        }
+      },
+      "title": "AtomCondition",
+      "type": "object"
+    },
+    "AtomEnvelope": {
+      "additionalProperties": false,
+      "description": "Closed structured-output contract for one CAR (condition/action/relation)\natom — one discourse-tree leaf's worth of English, per app.llm.services.ATOM_PROMPT.\n\nDeliberately does NOT carry symbol_id, declarations, or Expr/Rule content:\nthose are assembled deterministically downstream by\napp.policy_builder.relation_rules.compose_envelope_from_trees, which is\nalso what enforces necessity-vs-sufficiency for the \"relation\" field\nrather than trusting the model to author the implication directly.",
+      "properties": {
+        "kind": {
+          "default": "mixed",
+          "enum": [
+            "condition",
+            "action",
+            "procedure",
+            "mixed"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "condition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AtomCondition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/AtomCondition"
+          },
+          "title": "Conditions",
+          "type": "array"
+        },
+        "condition_logic": {
+          "default": "all",
+          "enum": [
+            "all",
+            "any"
+          ],
+          "title": "Condition Logic",
+          "type": "string"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AtomAction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "relation": {
+          "anyOf": [
+            {
+              "enum": [
+                "necessary",
+                "enables",
+                "prohibits",
+                "alternative",
+                "exception",
+                "obligation"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Relation"
+        },
+        "unsupported": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AtomUnsupported"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "guard": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AtomCondition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exceptions": {
+          "items": {
+            "$ref": "#/$defs/AtomCondition"
+          },
+          "title": "Exceptions",
+          "type": "array"
+        },
+        "overrides": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Overrides"
+        },
+        "source_quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Quote"
+        },
+        "scope_conditions": {
+          "items": {
+            "$ref": "#/$defs/AtomCondition"
+          },
+          "title": "Scope Conditions",
+          "type": "array"
+        },
+        "scope_logic": {
+          "default": "all",
+          "enum": [
+            "all",
+            "any"
+          ],
+          "title": "Scope Logic",
+          "type": "string"
+        },
+        "scope_quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope Quote"
+        },
+        "scope_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope Id"
+        }
+      },
+      "title": "AtomEnvelope",
+      "type": "object"
+    },
+    "AtomGroup": {
+      "additionalProperties": false,
+      "description": "A quantified role a condition/action attribute is being asserted over.\n\nOnly set when the fact concerns an unfixed number of people by role\n(\"all licensed operators\", \"every committee member\"), not a single\nfixed party (\"the requester\") — see ATOM_PROMPT in app.llm.services.",
+      "properties": {
+        "role_label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Role Label",
+          "type": "string"
+        },
+        "attribute_label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Attribute Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role_label",
+        "attribute_label"
+      ],
+      "title": "AtomGroup",
+      "type": "object"
+    },
+    "AtomUnsupported": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 2000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "reason"
+      ],
+      "title": "AtomUnsupported",
+      "type": "object"
+    },
+    "ConditionExpression": {
+      "additionalProperties": false,
+      "description": "Boolean CAR condition; fact labels are interned by the policy compiler.",
+      "properties": {
+        "op": {
+          "enum": [
+            "fact",
+            "bool",
+            "not",
+            "and",
+            "or",
+            "implies"
+          ],
+          "title": "Op",
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "bool_value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bool Value"
+        },
+        "arg": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionExpression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "args": {
+          "items": {
+            "$ref": "#/$defs/ConditionExpression"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "antecedent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionExpression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "consequent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConditionExpression"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "title": "ConditionExpression",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Closed structured-output contract for monolithic CAR extraction: a\nLIST of self-contained atoms covering an entire evidence block in one\ncall, per app.llm.services.CAR_LIST_PROMPT. Each atom is independently\nself-contained (see AtomEnvelope) — there's no discourse tree here to\nsupply a relation from context, so an atom stating a full conditional\nmust carry its own \"relation\". Composed via\napp.policy_builder.relation_rules.compose_envelope_from_atoms.",
+  "properties": {
+    "atoms": {
+      "items": {
+        "$ref": "#/$defs/AtomEnvelope"
+      },
+      "title": "Atoms",
+      "type": "array"
+    }
+  },
+  "title": "AtomListEnvelope",
+  "type": "object"
+}
+
+INPUT:
+{"text": "Overview\nWhen you set up your limited company, you automatically get different reporting dates for the first:\nannual accounts you send to Companies House\nCompany Tax Return you send to HM Revenue and Customs (HMRC)\nYou may also have to send (‘file’) 2 tax returns to cover your first year in business.\nAnnual accounts\nYour first accounts usually cover more than 12 months. This is because they:\nstart on the day your company was set up (‘incorporated’)\nend on the ‘accounting reference date’ that Companies House sets for the end of your company’s financial year - this is the last day of the month your company was set up\nCompany Tax Return\nThe period covered by your tax return (your ‘accounting period’ for Corporation Tax) can’t be longer than 12 months. So you may have to file 2 tax returns to cover the period of your first accounts. If you do, you’ll also have 2 payment deadlines.\nIn following years you then normally only file one tax return - and it will usually cover the same financial year as your accounts.\nWhat you must do\nThe dates of your first tax return - and whether you file 2 or one - depend on whether your company:\nstarted trading on the same day it was set up\ndidn’t start trading until after it was set up\nYou started trading the day your company set up\nFile 2 Company Tax Returns if your company started trading on the same day it was set up - one for your company’s first 12 months and one for the rest of the time covered by your company’s first accounts.\nExample\nAction | Date\nCompany set up and started trading | 11 May 2013\nFirst accounting period for Corporation Tax ends | 10 May 2014\nAccounting reference date | 31 May 2014\nSecond accounting period for Corporation Tax ends | 31 May 2014\nPrepare your first set of accounts for 11 May 2013 to 31 May 2014. Then file your:\nfirst tax return for 11 May 2013 to 10 May 2014\nsecond tax return for 11 to 31 May 2014\nAfter you do this, your accounts and tax returns will normally cover your company’s financial year from 1 June to 31 May.\nYou started trading after your company set up\nLimited companies can be ‘dormant’ for Corporation Tax between setting up (‘incorporating’) and starting to trade for the first time.\nHM Revenue and Customs (HMRC) has detailed guidance on what counts as dormant for Corporation Tax.\nYou tell HMRC the date that you started to trade when you register for Corporation Tax.\nWhat you have to do if your company was dormant depends on whether you registered for Corporation Tax before your accounting reference date.\nYou registered for Corporation Tax before your accounting reference date\nYou usually:\ndon’t file a tax return for the period you were dormant\nprepare your first tax return to cover the period you were trading\nFile 2 tax returns if you were trading for more than 12 months - one for the first 12 months of trading and one for the rest of the time.\nExample\nAction | Date\nCompany set up | 11 May 2013\nStarted trading | 22 July 2013\nRegister for Corporation Tax | 26 August 2013\nAccounting reference date | 31 May 2014\nPrepare accounts for 11 May 2013 to 31 May 2014. Then file one tax return for your trading period from 22 July 2013 to 31 May 2014.\nAfter you do this, your dates for accounts and tax returns will normally match your company’s financial year from 1 June to 31 May every year.\nCheck the ‘notice to deliver a Company Tax Return’ you get after your first year. If it covers your dormant and trading periods you must file 2 tax returns - one for your trading period and one for your dormant period.\nYou didn’t register for Corporation Tax before your accounting reference date\nYou must file 2 tax returns - one for the period you were dormant and one for the period you were trading.\nExample:\nAction | Date\nCompany set up | 11 May 2013\nStarted trading | 22 July 2013\nAccounting reference date | 31 May 2014\nPrepare one set of accounts for 11 May 2013 to 31 May 2014. Then file your:\nfirst tax return for your dormant period from 11 May to 21 July 2013\nsecond tax return for your trading period from 22 July 2013 to 31 May 2014\nAfter you do this, your dates for accounts and tax returns will normally match your company’s financial year from 1 June to 31 May every year.", "known_labels": {"conditions": [], "actions": []}}
