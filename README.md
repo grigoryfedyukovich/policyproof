@@ -219,3 +219,10 @@ See `CONTRIBUTING.md`. Prefer small PRs that preserve conservative verifier beha
 ### Step 3M: source definitions and scenario grounding
 
 A research-only two-stage annotation process builds evidence-bound typed role reviews without changing production answers. See [the Step 3M runbook](docs/step3m_independent_source_scenario_review.md). Source and scenario files are reviewed separately, merged only after hash and quote checks, and rechecked by Step 3L. No automatic release certification.
+
+### Step 3N: core-consumer role provenance and counterfactual source gaps
+
+For the six Step 3M reviewed reports, Step 3N separates a core clause *using*
+an actor relation from the relation being proved. See
+[`docs/step3n_scope_gap_diagnostics.md`](docs/step3n_scope_gap_diagnostics.md).
+All source and release decisions stay gated.

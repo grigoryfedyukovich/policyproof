@@ -78,9 +78,45 @@ def audit_one(row: dict[str, Any], review: dict[str, Any], scenario: str | None 
     domain = [{**by_id[g["obligation_id"]],
                "source_definition_anchored": has_anchor(by_id[g["obligation_id"]], "source_fragment_id")}
               for g in by_kind[_DOMAIN]]
-    actor = [{**by_id[g["obligation_id"]],
-              "core_clause_anchored": has_anchor(by_id[g["obligation_id"]], "source_rule_id")}
-             for g in by_kind[_ACTOR]]
+
+    # A role relation may be *consumed* by the core rule rather than produced
+    # by it. Treat this as provenance only when (a) the role relation itself
+    # was derived through a source rule, not asserted in the scenario, (b) the
+    # replay-bound core clause has it as a positive premise, and (c) the
+    # source-domain membership goal is also a positive core premise. This is
+    # a structural link in the annotated Horn theory, never natural-language
+    # source certification. Do not infer the role merely from this link.
+    def core_consumes_role(goal: dict[str, Any], evidence: dict[str, Any]) -> bool:
+        atom = goal.get("atom")
+        if atom is None:
+            return False
+        domain_atoms = [g.get("atom") for g in by_kind[_DOMAIN] if g.get("atom") is not None]
+        if not domain_atoms:
+            return False
+        def positive_premise(p: Any, wanted: dict[str, Any]) -> bool:
+            return (isinstance(p, dict) and p.get("positive") is True and
+                    p.get("atom") == wanted)
+        return any(
+            r.get("source_rule_id") is not None and
+            any(positive_premise(p, atom) for p in r.get("if_all", [])) and
+            any(positive_premise(p, dg) for p in r.get("if_all", [])
+                for dg in domain_atoms)
+            for r in review["rules"]
+        )
+
+    actor = []
+    for g in by_kind[_ACTOR]:
+        evidence = by_id[g["obligation_id"]]
+        direct = has_anchor(evidence, "source_rule_id")
+        structural = core_consumes_role(g, evidence)
+        # Structural connectivity can be observed without proving the actor
+        # goal. It must not turn a missing/unknown relation into a proof.
+        consumed = structural and any(str(e).startswith("source_rule_")
+                                      for e in evidence["positive_evidence"])
+        actor.append({**evidence,
+                      "core_clause_structural_consumer": structural,
+                      "core_clause_consumes_binding": consumed,
+                      "core_clause_anchored": direct or consumed})
     statuses = [g["status"] for g in domain + actor]
     grounded = (all(g["source_definition_anchored"] for g in domain)
                 and all(g["core_clause_anchored"] for g in actor))

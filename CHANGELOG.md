@@ -1,3 +1,10 @@
+## Step 3N — Research-only scope gap diagnostics
+
+- Corrected producer-only Step 3L actor-provenance check: a core rule may use a source-derived actor binding as a guarded antecedent, with separate structural and evidenced statuses.
+- Added bounded minimal missing-premise and joint counterfactual diagnostics against existing Step 3M reviewed evidence, without inserting scenario facts.
+- Flagged separately named positive exclusion predicates that do not logically negate a domain-membership proposition.
+- Retained strict source and release abstention, immutable frozen inputs, and full 285-item hold.
+
 ## Unreleased
 
 - **B0+ October 7 follow-up:** fixed conjunctive separate-exception composition, prevented wrong-action attachment to a lone grant, repaired wh-question actor parsing, and disambiguated applicant action IDs with actor-looking stems (hash-aware). Restored backup-first refinement recovery, removed dead coercion helpers and runtime corpus IDs, aligned the live question prompt and modal-closure tests, and added frozen dual-mode local benchmark tooling plus per-item historical B0 transition reports. See `B0PLUS_FOLLOWUP_FIXES.md` and `docs/b0plus_local_run.md`.
