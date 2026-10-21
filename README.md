@@ -226,3 +226,11 @@ For the six Step 3M reviewed reports, Step 3N separates a core clause *using*
 an actor relation from the relation being proved. See
 [`docs/step3n_scope_gap_diagnostics.md`](docs/step3n_scope_gap_diagnostics.md).
 All source and release decisions stay gated.
+
+### Step 3P: bounded source-semantic sensitivity (research only)
+
+Before accepting any Step 3O semantic interpretation, [Step 3P](docs/step3p_bounded_semantic_sensitivity.md)
+re-evaluates all bounded hypothetical rule projections against the unchanged,
+source-anchored Step 3M scenario. The six-report cohort has 20 variants,
+none proving the missing `dev-245` actor/domain goals. No semantic decisions,
+production answers, or release certifications are changed.
