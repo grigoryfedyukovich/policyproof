@@ -191,6 +191,11 @@ _BENCH_DIR = Path(__file__).resolve().parent
 if str(_BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(_BENCH_DIR))
 
+from refinement_runtime import RefinementRuntime  # noqa: E402
+from app.refinement.controller import RefinementStopped  # noqa: E402
+
+_ACTIVE_REFINEMENT_RUNTIME: Any = None
+
 # ── constants ─────────────────────────────────────────────────────────────────
 SEPARATOR = "─" * 72
 DEFAULT_BASE = "./ConditionalQA-master/v1_0"
@@ -1980,6 +1985,9 @@ def _write_isolated_phase_pack(
     import zipfile
 
     assert_no_benchmark_leak(user_payload, trace_label=phase)
+    if (_ACTIVE_REFINEMENT_RUNTIME is not None
+            and Path(bundle_dir).resolve() == _ACTIVE_REFINEMENT_RUNTIME.bundle):
+        _ACTIVE_REFINEMENT_RUNTIME.issue(phase, user_payload)
     bundle_dir = Path(bundle_dir)
     bundle_dir.mkdir(parents=True, exist_ok=True)
     combined = _combined_live_message(system_prompt, user_payload)
@@ -15607,13 +15615,83 @@ def _emit_deferred_and_exit(
         })
     except Exception as log_exc:  # pragma: no cover - best-effort logging
         warn(f"Failed to log early-abstain run: {log_exc}")
+    if _ACTIVE_REFINEMENT_RUNTIME is not None and _REFINE_BUNDLE_MODE:
+        _ACTIVE_REFINEMENT_RUNTIME.terminal("no_target" if "question" in reason.lower() else "unsupported_fragment")
     sys.exit(0)
+
+
+def _validate_refinement_candidate(
+    bundle: Path, car_only: bool, *, norm_doc: Any, span_id: str,
+    proposal_id: str, document_id: str, source_text: str,
+) -> None:
+    from app.dsl.ast import Claim, GroupInstantiation, Expr
+    from app.dsl.typecheck import validate_claim
+    from app.compiler.z3_compiler import compile_policy, compile_expr
+    from app.llm.services import retain_quantitative_coverage_gaps, apply_initial_car_safeguards
+    import z3
+
+    raw = _read_json_maybe_fenced(bundle / "formalize_car.json")
+    old = _read_json_maybe_fenced(_ACTIVE_REFINEMENT_RUNTIME.bundle / "formalize_car.json")
+    atoms = _parse_formalize_car_payload(raw)
+    old_parsed = _parse_formalize_car_payload(old)
+    old_atoms = Counter(json.dumps(a.model_dump(mode="json"), sort_keys=True) for a in old_parsed.atoms)
+    # Newly changed supported CAR records must cite original source bytes. Exact
+    # quotation is provenance, not a source-semantic completeness certificate.
+    for parsed_atom in atoms.atoms:
+        atom = parsed_atom.model_dump(mode="json")
+        encoded = json.dumps(atom, sort_keys=True)
+        if old_atoms[encoded]:
+            old_atoms[encoded] -= 1
+            continue
+        if not atom.get("unsupported"):
+            quote = atom.get("source_quote")
+            if not isinstance(quote, str) or not quote.strip() or quote not in source_text:
+                raise ValueError("changed supported CAR atom requires an exact source_quote")
+            if atom.get("scope_conditions"):
+                scope_quote = atom.get("scope_quote")
+                if not isinstance(scope_quote, str) or not scope_quote.strip() or scope_quote not in source_text:
+                    raise ValueError("changed inherited scope requires an exact scope_quote")
+    atoms, _ = retain_quantitative_coverage_gaps(atoms, source_text)
+    atoms, _ = apply_initial_car_safeguards(atoms, source_text)
+    _, module = _compose_module_from_atoms(atoms, proposal_id=proposal_id,
+        document_id=document_id, span_id=span_id, norm_doc=norm_doc)
+    compiled = compile_policy(module)
+    solver = z3.Solver()
+    solver.set(timeout=2000)
+    solver.add(*compiled.all_constraints)
+    if not car_only:
+        scenario = _coerce_phase2_envelope(_read_json_maybe_fenced(bundle / "scenario.json"), kind="premise")
+        question = _coerce_phase2_envelope(_read_json_maybe_fenced(bundle / "question.json"), kind="question")
+        for phase, payload, expression in (("scenario", scenario, "premise"), ("question", question, "conclusion")):
+            for key in ("schema_version", "translator_id", "policy_model_id", "policy_semantic_hash"):
+                if not isinstance(payload.get(key), str):
+                    raise ValueError(f"{phase} envelope requires string {key}")
+            for key in ("ambiguities", "unsupported_fragments"):
+                values = payload.get(key, [])
+                if not isinstance(values, list) or any(not isinstance(value, dict) for value in values):
+                    raise ValueError(f"{phase}.{key} must be a list of objects")
+            if expression not in payload:
+                raise ValueError(f"{phase} envelope missing {expression}")
+        if not isinstance(question.get("matched", True), bool):
+            raise ValueError("question.matched must be Boolean")
+
+        claim = Claim(claim_id="refinement-preflight", source_text="source-bound translation review",
+            premise=Expr.model_validate(scenario["premise"]),
+            conclusion=Expr.model_validate(question["conclusion"]),
+            group_instantiations=tuple(GroupInstantiation.model_validate(g) for g in scenario.get("group_instantiations", [])))
+        validate_claim(module, claim.premise, claim.conclusion, claim.group_instantiations)
+        solver.add(compile_expr(claim.premise, compiled.context,
+            group_instantiations={g.group_id: g for g in claim.group_instantiations}))
+    if solver.check(*compiled.activations.values()) != z3.sat:
+        raise ValueError("candidate policy/premise consistency was not established")
 
 
 def main() -> None:
     # Declare once at the top. A second `global _WORK_DIR` later in this
     # function (after any assignment) is a SyntaxError in CPython.
     global _WORK_DIR, _CONSUME_BUNDLE_MODE, _LLM_PROVIDER_NAME, _REFINE_BUNDLE_MODE
+    global _ACTIVE_REFINEMENT_RUNTIME
+    _ACTIVE_REFINEMENT_RUNTIME = None
 
     _load_env_file(_REPO_ROOT / ".env")
 
@@ -15965,7 +16043,14 @@ def main() -> None:
             "deterministic core-risk screen is empty."
         ),
     )
+    parser.add_argument("--refinement-max-attempts", type=int, default=None,
+                        help="Total review-request budget for a new refinement session (default 6).")
+    parser.add_argument("--refinement-max-per-owner", type=int, default=None,
+                        help="Review-request budget per CAR/scenario/question owner (default 2).")
     args = parser.parse_args()
+    for limit in (args.refinement_max_attempts, args.refinement_max_per_owner):
+        if limit is not None and not 0 <= limit <= 10000:
+            parser.error("refinement limits must be between 0 and 10000")
 
     apply_cli_overrides(args)
     vocab_block = vocab_learn_block_reason(
@@ -16270,6 +16355,23 @@ def main() -> None:
         )
         raise SystemExit(0)
 
+    controller_bundle = (apply_refine_car_arg or apply_refine_all_arg
+                         or apply_scenario_grounding_arg or getattr(args, "refine_bundle", None))
+    if controller_bundle is not None:
+        from functools import partial
+        validator = partial(_validate_refinement_candidate, norm_doc=norm_doc,
+            span_id=span_id, document_id=norm_doc.document_id,
+            proposal_id=str(_load_manifest(Path(controller_bundle)).get("proposal_id") or "refinement"),
+            source_text=evidence_text)
+        try:
+            _ACTIVE_REFINEMENT_RUNTIME = RefinementRuntime(Path(controller_bundle),
+                policy=evidence_text, scenario=item["scenario"], question=item["question"],
+                semantic_view=_refinement_semantic_view, split_prompt=_split_phase_prompt_file,
+                validate_generation=validator, total=args.refinement_max_attempts,
+                per_owner=args.refinement_max_per_owner)
+        except (ValueError, OSError) as exc:
+            raise BenchConfigError(f"refinement controller: {exc}") from exc
+
     if apply_refine_car_arg is not None:
         proposal_id = str(uuid.uuid4())
         try:
@@ -16278,21 +16380,21 @@ def main() -> None:
                 proposal_id = str(prev_man["proposal_id"])
         except BenchConfigError:
             pass
-        apply_refine_car_only(
-            Path(apply_refine_car_arg),
-            item_id=args.item,
-            formalize_mode=args.formalize_mode,
-            scenario_text=item["scenario"],
-            question_text=item["question"],
-            proposal_id=proposal_id,
-            document_id=norm_doc.document_id,
-            span_id=span_id,
-            norm_doc=norm_doc,
-        )
+        def preview_operation(destination):
+            return apply_refine_car_only(
+                destination, item_id=args.item, formalize_mode=args.formalize_mode,
+                scenario_text=item["scenario"], question_text=item["question"],
+                proposal_id=proposal_id, document_id=norm_doc.document_id,
+                span_id=span_id, norm_doc=norm_doc,
+            )
+        _ACTIVE_REFINEMENT_RUNTIME.preview(preview_operation)
         raise SystemExit(0)
 
     if apply_refine_all_arg is not None:
-        apply_result = apply_refine_all_bundle(Path(apply_refine_all_arg))
+        apply_folder = Path(apply_refine_all_arg)
+        filled_phases = tuple(p for p in ("car", "scenario", "question")
+                              if _phase_filled(apply_folder / f"refine_{p}.json"))
+        apply_result = _ACTIVE_REFINEMENT_RUNTIME.apply(apply_refine_all_bundle, filled_phases)
         # Whether the submitted batch changed the theory, was reviewed as a
         # semantic no-op, or there was simply nothing to apply, finish this bulk
         # invocation with a normal verifier/refinement pass. This keeps per-item
@@ -16302,9 +16404,9 @@ def main() -> None:
         _REFINE_BUNDLE_MODE = True
 
     if apply_scenario_grounding_arg is not None:
-        apply_result = apply_scenario_grounding_bundle(
-            Path(apply_scenario_grounding_arg), scenario_text=item["scenario"],
-        )
+        apply_result = _ACTIVE_REFINEMENT_RUNTIME.apply(
+            lambda destination: apply_scenario_grounding_bundle(destination, scenario_text=item["scenario"]),
+            ("scenario",), grounding=True)
         # Controlled grounding application is followed by an ordinary consume
         # pass, not automatic refinement emission. This gives a clean post-commit
         # measurement and avoids immediately regenerating reviewed not_stated
@@ -18146,413 +18248,434 @@ def main() -> None:
         phase2_refine_diagnostics.setdefault("scenario", []).extend(
             sat_scenario_near_miss_diagnostics
         )
-    if _REFINE_BUNDLE_MODE and consume_bundle is not None:
-        _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
-        scenario_grounding_pack: dict[str, Any] | None = None
-        if scenario_grounding_candidates:
-            try:
-                grounding_path = Path(consume_bundle) / f"{SCENARIO_GROUNDING_PHASE}.json"
-                if _phase_filled(grounding_path):
-                    field(
-                        "Scenario grounding refine pack",
-                        f"filled review retained; {len(scenario_grounding_candidates)} current candidate(s)",
+    with RefinementRuntime.emission_guard():
+        if _REFINE_BUNDLE_MODE and consume_bundle is not None:
+            _store_pending_phase2_refinement(Path(consume_bundle), phase2_refine_diagnostics)
+            scenario_grounding_pack: dict[str, Any] | None = None
+            if scenario_grounding_candidates:
+                try:
+                    grounding_path = Path(consume_bundle) / f"{SCENARIO_GROUNDING_PHASE}.json"
+                    if _phase_filled(grounding_path):
+                        field(
+                            "Scenario grounding refine pack",
+                            f"filled review retained; {len(scenario_grounding_candidates)} current candidate(s)",
+                        )
+                        print("  Filled refine_scenario_grounding.json was retained after dry-run.")
+                    else:
+                        scenario_grounding_pack = write_refine_scenario_grounding_bundle(
+                            Path(consume_bundle),
+                            scenario_text=scenario_text,
+                            candidates=scenario_grounding_candidates,
+                            proposal_id=proposal_id,
+                        )
+                        field(
+                            "Scenario grounding refine pack",
+                            f"{len(scenario_grounding_candidates)} candidate(s)",
+                        )
+                        print(f"  Refine-scenario-grounding zip: {scenario_grounding_pack['zip']}")
+                        print(
+                            "  Fill this explicit-fact review, then rerun --refine-bundle for "
+                            "an in-memory premise dry-run. Do not apply it yet."
+                        )
+                except RefinementStopped:
+                    raise
+                except Exception as grounding_exc:  # noqa: BLE001
+                    warn(
+                        "Scenario-grounding refinement pack skipped "
+                        f"({type(grounding_exc).__name__}: {grounding_exc})"
                     )
-                    print("  Filled refine_scenario_grounding.json was retained after dry-run.")
-                else:
-                    scenario_grounding_pack = write_refine_scenario_grounding_bundle(
-                        Path(consume_bundle),
-                        scenario_text=scenario_text,
-                        candidates=scenario_grounding_candidates,
-                        proposal_id=proposal_id,
+                    scenario_grounding_pack = None
+
+            policy_materiality_pack: dict[str, Any] | None = None
+            if policy_materiality_candidates:
+                try:
+                    materiality_path = Path(consume_bundle) / f"{POLICY_MATERIALITY_PHASE}.json"
+                    if _phase_filled(materiality_path):
+                        field(
+                            "Policy materiality refine pack",
+                            f"filled review retained; {len(policy_materiality_candidates)} current candidate(s)",
+                        )
+                        print("  Filled refine_policy_materiality.json was retained after dry-run.")
+                    else:
+                        policy_materiality_pack = write_refine_policy_materiality_bundle(
+                            Path(consume_bundle),
+                            candidates=policy_materiality_candidates,
+                            proposal_id=proposal_id,
+                        )
+                        field(
+                            "Policy materiality refine pack",
+                            f"{len(policy_materiality_candidates)} candidate(s)",
+                        )
+                        print(f"  Refine-policy-materiality zip: {policy_materiality_pack['zip']}")
+                        print(
+                            "  Fill this query-local source materiality review, then rerun "
+                            "--refine-bundle for a gate-only dry-run. Do not apply it yet."
+                        )
+                except RefinementStopped:
+                    raise
+                except Exception as materiality_exc:  # noqa: BLE001
+                    warn(
+                        "Policy-materiality refinement pack skipped "
+                        f"({type(materiality_exc).__name__}: {materiality_exc})"
                     )
-                    field(
-                        "Scenario grounding refine pack",
-                        f"{len(scenario_grounding_candidates)} candidate(s)",
+                    policy_materiality_pack = None
+
+
+            proof_trust_pack: dict[str, Any] | None = None
+            if (
+                target_fidelity_review_input is None
+                and
+                proof_trust_review_input is not None
+                and policy_materiality_preview is not None
+                and policy_materiality_preview.get("gate_released")
+                and proof_trust_review_input.get("core_rules")
+            ):
+                try:
+                    trust_path = Path(consume_bundle) / f"{PROOF_TRUST_PHASE}.json"
+                    if _phase_filled(trust_path):
+                        field(
+                            "Proof trust refine pack",
+                            f"filled review retained; {len(proof_trust_review_input.get('core_rules') or [])} core rule(s)",
+                        )
+                        print("  Filled refine_proof_trust.json was retained after dry-run.")
+                    else:
+                        proof_trust_pack = write_refine_proof_trust_bundle(
+                            Path(consume_bundle),
+                            review_input=proof_trust_review_input,
+                            proposal_id=proposal_id,
+                        )
+                        field(
+                            "Proof trust refine pack",
+                            f"1 target + {len(proof_trust_review_input.get('core_rules') or [])} core rule(s)",
+                        )
+                        print(f"  Refine-proof-trust zip: {proof_trust_pack['zip']}")
+                        print(
+                            "  Fill this target/core source-faithfulness review, then rerun "
+                            "--refine-bundle for the combined materiality + trust dry-run. Do not apply it yet."
+                        )
+                except RefinementStopped:
+                    raise
+                except Exception as trust_exc:  # noqa: BLE001
+                    warn(
+                        "Proof-trust refinement pack skipped "
+                        f"({type(trust_exc).__name__}: {trust_exc})"
                     )
-                    print(f"  Refine-scenario-grounding zip: {scenario_grounding_pack['zip']}")
-                    print(
-                        "  Fill this explicit-fact review, then rerun --refine-bundle for "
-                        "an in-memory premise dry-run. Do not apply it yet."
+                    proof_trust_pack = None
+
+            target_fidelity_pack: dict[str, Any] | None = None
+            # Step 24 retires the separate target-fidelity prompt. Target structural
+            # cleanliness is checked deterministically upstream; stale Step-23 fills
+            # are retired by the normal lifecycle below.
+            if (
+                _LEGACY_STEP23_TARGET_FIDELITY_RUNTIME
+                and target_fidelity_review_input is not None
+                and policy_materiality_preview is not None
+                and policy_materiality_preview.get("gate_released")
+            ):
+                try:
+                    target_path = Path(consume_bundle) / f"{TARGET_FIDELITY_PHASE}.json"
+                    if _phase_filled(target_path):
+                        field(
+                            "Target fidelity refine pack",
+                            "filled review retained; Step-23 target-only review is current",
+                        )
+                        print("  Filled refine_target_fidelity.json was retained after dry-run.")
+                    else:
+                        target_fidelity_pack = write_refine_target_fidelity_bundle(
+                            Path(consume_bundle),
+                            review_input=target_fidelity_review_input,
+                            proposal_id=proposal_id,
+                        )
+                        field("Target fidelity refine pack", "1 target")
+                        print(f"  Refine-target-fidelity zip: {target_fidelity_pack['zip']}")
+                        print(
+                            "  Fill this question-to-target source-fidelity review, then rerun "
+                            "--refine-bundle for the Step-23 materiality + provenance + target dry-run. "
+                            "Do not apply it yet."
+                        )
+                except RefinementStopped:
+                    raise
+                except Exception as target_exc:  # noqa: BLE001
+                    warn(
+                        "Target-fidelity refinement pack skipped "
+                        f"({type(target_exc).__name__}: {target_exc})"
                     )
-            except Exception as grounding_exc:  # noqa: BLE001
-                warn(
-                    "Scenario-grounding refinement pack skipped "
-                    f"({type(grounding_exc).__name__}: {grounding_exc})"
+                    target_fidelity_pack = None
+
+            action_identity_pack: dict[str, Any] | None = None
+            if _LEGACY_ACTION_IDENTITY_RUNTIME and identity_review_candidates:
+                try:
+                    identity_path = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
+                    trigger_counts = Counter(row["trigger"] for row in identity_review_candidates)
+                    if _phase_filled(identity_path):
+                        field(
+                            "Action identity refine pack",
+                            f"filled review retained; {len(identity_review_candidates)} current candidate(s); "
+                            + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
+                        )
+                        print("  Filled refine_action_identity.json was retained after dry-run.")
+                    else:
+                        action_identity_pack = write_refine_action_identity_bundle(
+                            Path(consume_bundle),
+                            candidates=identity_review_candidates,
+                            proposal_id=proposal_id,
+                        )
+                        field(
+                            "Action identity refine pack",
+                            f"{len(identity_review_candidates)} candidate(s); "
+                            + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
+                        )
+                        print(f"  Refine-action-identity zip: {action_identity_pack['zip']}")
+                        print(
+                            "  Fill this semantic review, then rerun --refine-bundle for an "
+                            "in-memory dry-run. Do not apply it yet."
+                        )
+                except RefinementStopped:
+                    raise
+                except Exception as identity_exc:  # noqa: BLE001
+                    warn(
+                        "Action-identity refinement pack skipped "
+                        f"({type(identity_exc).__name__}: {identity_exc})"
+                    )
+                    action_identity_pack = None
+            # Compute the policy-only fallback up front. It is lower priority than
+            # solver-localized supported rules, but if a higher-priority stage keeps
+            # the atoms unchanged we persist these source units as the next stage.
+            unsupported_policy_refine_matches: list[str] = []
+            if policy_materiality_candidates:
+                # Step 21 owns conclusive query-overlap cases first. Do not also send
+                # the same source fragment through generic CAR repair before the
+                # materiality review distinguishes unrelated text from a real missing rule.
+                unsupported_policy_refine_matches = []
+            elif policy_unsupported_query_matches:
+                unsupported_policy_refine_matches = list(policy_unsupported_query_matches)
+            elif not question_matched:
+                unsupported_policy_refine_matches = unsupported_fragments_relevant_to_unmatched_question(
+                    policy_unsupported_fragments, question_text
                 )
-                scenario_grounding_pack = None
 
-        policy_materiality_pack: dict[str, Any] | None = None
-        if policy_materiality_candidates:
-            try:
-                materiality_path = Path(consume_bundle) / f"{POLICY_MATERIALITY_PHASE}.json"
-                if _phase_filled(materiality_path):
-                    field(
-                        "Policy materiality refine pack",
-                        f"filled review retained; {len(policy_materiality_candidates)} current candidate(s)",
-                    )
-                    print("  Filled refine_policy_materiality.json was retained after dry-run.")
-                else:
-                    policy_materiality_pack = write_refine_policy_materiality_bundle(
-                        Path(consume_bundle),
-                        candidates=policy_materiality_candidates,
-                        proposal_id=proposal_id,
-                    )
-                    field(
-                        "Policy materiality refine pack",
-                        f"{len(policy_materiality_candidates)} candidate(s)",
-                    )
-                    print(f"  Refine-policy-materiality zip: {policy_materiality_pack['zip']}")
-                    print(
-                        "  Fill this query-local source materiality review, then rerun "
-                        "--refine-bundle for a gate-only dry-run. Do not apply it yet."
-                    )
-            except Exception as materiality_exc:  # noqa: BLE001
-                warn(
-                    "Policy-materiality refinement pack skipped "
-                    f"({type(materiality_exc).__name__}: {materiality_exc})"
-                )
-                policy_materiality_pack = None
-
-
-        proof_trust_pack: dict[str, Any] | None = None
-        if (
-            target_fidelity_review_input is None
-            and
-            proof_trust_review_input is not None
-            and policy_materiality_preview is not None
-            and policy_materiality_preview.get("gate_released")
-            and proof_trust_review_input.get("core_rules")
-        ):
-            try:
-                trust_path = Path(consume_bundle) / f"{PROOF_TRUST_PHASE}.json"
-                if _phase_filled(trust_path):
-                    field(
-                        "Proof trust refine pack",
-                        f"filled review retained; {len(proof_trust_review_input.get('core_rules') or [])} core rule(s)",
-                    )
-                    print("  Filled refine_proof_trust.json was retained after dry-run.")
-                else:
-                    proof_trust_pack = write_refine_proof_trust_bundle(
-                        Path(consume_bundle),
-                        review_input=proof_trust_review_input,
-                        proposal_id=proposal_id,
-                    )
-                    field(
-                        "Proof trust refine pack",
-                        f"1 target + {len(proof_trust_review_input.get('core_rules') or [])} core rule(s)",
-                    )
-                    print(f"  Refine-proof-trust zip: {proof_trust_pack['zip']}")
-                    print(
-                        "  Fill this target/core source-faithfulness review, then rerun "
-                        "--refine-bundle for the combined materiality + trust dry-run. Do not apply it yet."
-                    )
-            except Exception as trust_exc:  # noqa: BLE001
-                warn(
-                    "Proof-trust refinement pack skipped "
-                    f"({type(trust_exc).__name__}: {trust_exc})"
-                )
-                proof_trust_pack = None
-
-        target_fidelity_pack: dict[str, Any] | None = None
-        # Step 24 retires the separate target-fidelity prompt. Target structural
-        # cleanliness is checked deterministically upstream; stale Step-23 fills
-        # are retired by the normal lifecycle below.
-        if (
-            _LEGACY_STEP23_TARGET_FIDELITY_RUNTIME
-            and target_fidelity_review_input is not None
-            and policy_materiality_preview is not None
-            and policy_materiality_preview.get("gate_released")
-        ):
-            try:
-                target_path = Path(consume_bundle) / f"{TARGET_FIDELITY_PHASE}.json"
-                if _phase_filled(target_path):
-                    field(
-                        "Target fidelity refine pack",
-                        "filled review retained; Step-23 target-only review is current",
-                    )
-                    print("  Filled refine_target_fidelity.json was retained after dry-run.")
-                else:
-                    target_fidelity_pack = write_refine_target_fidelity_bundle(
-                        Path(consume_bundle),
-                        review_input=target_fidelity_review_input,
-                        proposal_id=proposal_id,
-                    )
-                    field("Target fidelity refine pack", "1 target")
-                    print(f"  Refine-target-fidelity zip: {target_fidelity_pack['zip']}")
-                    print(
-                        "  Fill this question-to-target source-fidelity review, then rerun "
-                        "--refine-bundle for the Step-23 materiality + provenance + target dry-run. "
-                        "Do not apply it yet."
-                    )
-            except Exception as target_exc:  # noqa: BLE001
-                warn(
-                    "Target-fidelity refinement pack skipped "
-                    f"({type(target_exc).__name__}: {target_exc})"
-                )
-                target_fidelity_pack = None
-
-        action_identity_pack: dict[str, Any] | None = None
-        if _LEGACY_ACTION_IDENTITY_RUNTIME and identity_review_candidates:
-            try:
-                identity_path = Path(consume_bundle) / f"{ACTION_IDENTITY_PHASE}.json"
-                trigger_counts = Counter(row["trigger"] for row in identity_review_candidates)
-                if _phase_filled(identity_path):
-                    field(
-                        "Action identity refine pack",
-                        f"filled review retained; {len(identity_review_candidates)} current candidate(s); "
-                        + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
-                    )
-                    print("  Filled refine_action_identity.json was retained after dry-run.")
-                else:
-                    action_identity_pack = write_refine_action_identity_bundle(
-                        Path(consume_bundle),
-                        candidates=identity_review_candidates,
-                        proposal_id=proposal_id,
-                    )
-                    field(
-                        "Action identity refine pack",
-                        f"{len(identity_review_candidates)} candidate(s); "
-                        + ", ".join(f"{k}={v}" for k, v in sorted(trigger_counts.items())),
-                    )
-                    print(f"  Refine-action-identity zip: {action_identity_pack['zip']}")
-                    print(
-                        "  Fill this semantic review, then rerun --refine-bundle for an "
-                        "in-memory dry-run. Do not apply it yet."
-                    )
-            except Exception as identity_exc:  # noqa: BLE001
-                warn(
-                    "Action-identity refinement pack skipped "
-                    f"({type(identity_exc).__name__}: {identity_exc})"
-                )
-                action_identity_pack = None
-        # Compute the policy-only fallback up front. It is lower priority than
-        # solver-localized supported rules, but if a higher-priority stage keeps
-        # the atoms unchanged we persist these source units as the next stage.
-        unsupported_policy_refine_matches: list[str] = []
-        if policy_materiality_candidates:
-            # Step 21 owns conclusive query-overlap cases first. Do not also send
-            # the same source fragment through generic CAR repair before the
-            # materiality review distinguishes unrelated text from a real missing rule.
-            unsupported_policy_refine_matches = []
-        elif policy_unsupported_query_matches:
-            unsupported_policy_refine_matches = list(policy_unsupported_query_matches)
-        elif not question_matched:
-            unsupported_policy_refine_matches = unsupported_fragments_relevant_to_unmatched_question(
-                policy_unsupported_fragments, question_text
+            # A constrained same-action classification is not safe to canonicalize
+            # mechanically: one proposition carries a qualifier/subtype/temporal or
+            # other scope restriction. Route it to a policy-local CAR repair before
+            # generic SAT/unsupported-policy refinement so the qualifier can be made
+            # explicit without broadening the action.
+            identity_constraint_targets = identify_action_identity_constraint_refine_targets(
+                identity_review_decisions, identity_review_candidates
             )
 
-        # A constrained same-action classification is not safe to canonicalize
-        # mechanically: one proposition carries a qualifier/subtype/temporal or
-        # other scope restriction. Route it to a policy-local CAR repair before
-        # generic SAT/unsupported-policy refinement so the qualifier can be made
-        # explicit without broadening the action.
-        identity_constraint_targets = identify_action_identity_constraint_refine_targets(
-            identity_review_decisions, identity_review_candidates
-        )
-
-        # A malformed multi-sink question is a question-local problem.  Do not
-        # let the solver result from that weaker/stronger formula spuriously
-        # blame CAR; preserve the existing initial JSONs and refine question only.
-        from app.refinement.planner import (
-            EmissionState, Fallback, Owner, PolicyRoute, RoutingEvidence,
-            StopReason, plan_refinement,
-        )
-        skip_policy_refinement_for_question_shape = multi_sink_question_issue is not None
-        terminal = StopReason.UNKNOWN_INFORMATION
-        if not question_matched:
-            terminal = StopReason.NO_TARGET
-        elif _finding_value(result.finding) == "IMPOSSIBLE_PREMISES":
-            terminal = StopReason.INCONSISTENT
-        elif _finding_value(result.finding) in {"VALID", "INVALID"}:
-            terminal = StopReason.SOURCE_REVIEW if force_abstain else StopReason.VERIFIED
-        routing_evidence = RoutingEvidence(
-            question_shape_invalid=skip_policy_refinement_for_question_shape,
-            identity_targets=bool(identity_constraint_targets),
-            fragmentation_targets=bool(fragmentation_abstain and fragment_rule_ids),
-            sat_policy_targets=bool(actionable_sat_suspect_ids),
-            core_check_enabled=not getattr(args, "no_core_check", False),
-            unsupported_policy_targets=bool(unsupported_policy_refine_matches),
-            phase2_owners=tuple(Owner(p) for p, ds in phase2_refine_diagnostics.items() if ds),
-            terminal_reason=terminal,
-        )
-        routing_plan = plan_refinement(routing_evidence)
-        if routing_plan.primary_policy == PolicyRoute.NONE:
-            refine_car_pack = None
-        elif routing_plan.primary_policy == PolicyRoute.IDENTITY:
-            fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
-            refine_car_pack = write_refine_bundle(
-                Path(consume_bundle),
-                existing_atoms_payload=fc_payload,
-                targets=identity_constraint_targets,
-                proposal_id=proposal_id,
-                policy_text=evidence_text,
+            # A malformed multi-sink question is a question-local problem.  Do not
+            # let the solver result from that weaker/stronger formula spuriously
+            # blame CAR; preserve the existing initial JSONs and refine question only.
+            from app.refinement.planner import (
+                EmissionState, Fallback, Owner, PolicyRoute, RoutingEvidence,
+                StopReason, plan_refinement,
             )
-            print(
-                f"  Refine bundle: {len(identity_constraint_targets)} constrained "
-                "same-action target(s) require qualifier-preserving CAR repair"
+            skip_policy_refinement_for_question_shape = multi_sink_question_issue is not None
+            terminal = StopReason.UNKNOWN_INFORMATION
+            if not question_matched:
+                terminal = StopReason.NO_TARGET
+            elif _finding_value(result.finding) == "IMPOSSIBLE_PREMISES":
+                terminal = StopReason.INCONSISTENT
+            elif _finding_value(result.finding) in {"VALID", "INVALID"}:
+                primary_verdict, _, _ = _verdict_from_primary_finding(
+                    finding_value=_finding_value(result.finding), force_abstain=force_abstain,
+                    sink_load_bearing=sink_load_bearing)
+                terminal = StopReason.VERIFIED if primary_verdict in {"PASS", "FAIL"} else StopReason.SOURCE_REVIEW
+            routing_evidence = RoutingEvidence(
+                question_shape_invalid=skip_policy_refinement_for_question_shape,
+                identity_targets=bool(identity_constraint_targets),
+                fragmentation_targets=bool(fragmentation_abstain and fragment_rule_ids),
+                sat_policy_targets=bool(actionable_sat_suspect_ids),
+                core_check_enabled=not getattr(args, "no_core_check", False),
+                unsupported_policy_targets=bool(unsupported_policy_refine_matches),
+                phase2_owners=tuple(Owner(p) for p, ds in phase2_refine_diagnostics.items() if ds),
+                terminal_reason=terminal,
             )
-            for target in identity_constraint_targets:
-                print(f"    - {target.get('rule_id')}: {target.get('reason')}")
-            print(f"  Refine zip:      {refine_car_pack['zip']}")
-            print("  Fill:            refine_car.json (then --apply-refine-car)")
-        elif routing_plan.primary_policy == PolicyRoute.FRAGMENTATION:
-            frag_targets = identify_fragmentation_refine_targets(
-                fragment_rule_ids, fragmentation_reasons
-            )
-            fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
-            refine_car_pack = write_refine_bundle(
-                Path(consume_bundle),
-                existing_atoms_payload=fc_payload,
-                targets=frag_targets,
-                proposal_id=proposal_id,
-                policy_text=evidence_text,
-            )
-            print(
-                f"  Refine bundle: {len(frag_targets)} load-bearing fragmentation "
-                "target(s) flagged"
-            )
-            for target in frag_targets:
-                print(f"    - {target.get('rule_id')}: {target.get('reason')}")
-            print(f"  Refine zip:      {refine_car_pack['zip']}")
-            print("  Fill:            refine_car.json (then --apply-refine-car)")
-        else:
-            refine_car_pack = maybe_write_refine_bundle(
-                consume_bundle,
-                proposal_id=proposal_id,
-                suspect_rule_ids=actionable_sat_suspect_ids,
-                suspect_rule_reasons=actionable_sat_suspect_reasons,
-                policy_text=evidence_text,
-            )
-        solver_refine_car_pack = refine_car_pack
-        core_check_pack: dict[str, Any] | None = None
-        if routing_plan.allow_core_check:
-            # Never let the audit take the verdict down with it (e.g. a leak
-            # check or IO failure): warn and carry on.
-            try:
-                core_check_pack = maybe_write_core_check_bundle(
-                    consume_bundle,
-                    module=module,
-                    verify_module=verify_module,
-                    conclusion_expr=conclusion_expr,
-                    name_map=name_map,
-                    evidence_text=evidence_text,
+            routing_plan = plan_refinement(routing_evidence)
+            if routing_plan.primary_policy == PolicyRoute.NONE:
+                refine_car_pack = None
+            elif routing_plan.primary_policy == PolicyRoute.IDENTITY:
+                fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
+                refine_car_pack = write_refine_bundle(
+                    Path(consume_bundle),
+                    existing_atoms_payload=fc_payload,
+                    targets=identity_constraint_targets,
                     proposal_id=proposal_id,
-                    finding_value=_finding_value(result.finding),
-                    core_rule_ids=tuple(result.evidence.sufficient_rule_ids),
-                    refine_car_written=refine_car_pack is not None,
-                    source_candidates=outcome_candidates,
-                    audit_all=bool(
-                        getattr(args, "core_check_all", False)
-                        or (policy_materiality_preview is not None
-                            and policy_materiality_preview.get("gate_released"))
-                    ),
-                )
-            except Exception as core_exc:  # noqa: BLE001
-                warn(f"Core check skipped ({type(core_exc).__name__}: {core_exc})")
-
-        # Third policy-local stage: retained unsupported source that is strongly
-        # relevant to the unresolved query. A SAT-suspect refine_car or UNSAT
-        # core audit gets first look; when one exists, preserve this target in
-        # the manifest so a later refinement round can advance here if that higher-priority
-        # review keeps the atoms unchanged. Otherwise emit it immediately.
-        routing_plan = plan_refinement(routing_evidence, EmissionState(
-            car_written=solver_refine_car_pack is not None, core_written=core_check_pack is not None,
-        ))
-        if routing_plan.policy_fallback != Fallback.NONE:
-            if routing_plan.policy_fallback == Fallback.DEFER:
-                _store_pending_policy_refinement(
-                    Path(consume_bundle), unsupported_policy_refine_matches
+                    policy_text=evidence_text,
                 )
                 print(
-                    "  Pending policy fallback: query-relevant unsupported source "
-                    "is queued behind the solver-localized policy stage."
+                    f"  Refine bundle: {len(identity_constraint_targets)} constrained "
+                    "same-action target(s) require qualifier-preserving CAR repair"
                 )
+                for target in identity_constraint_targets:
+                    print(f"    - {target.get('rule_id')}: {target.get('reason')}")
+                print(f"  Refine zip:      {refine_car_pack['zip']}")
+                print("  Fill:            refine_car.json (then --apply-refine-car)")
+            elif routing_plan.primary_policy == PolicyRoute.FRAGMENTATION:
+                frag_targets = identify_fragmentation_refine_targets(
+                    fragment_rule_ids, fragmentation_reasons
+                )
+                fc_payload = _read_json_maybe_fenced(Path(consume_bundle) / "formalize_car.json")
+                refine_car_pack = write_refine_bundle(
+                    Path(consume_bundle),
+                    existing_atoms_payload=fc_payload,
+                    targets=frag_targets,
+                    proposal_id=proposal_id,
+                    policy_text=evidence_text,
+                )
+                print(
+                    f"  Refine bundle: {len(frag_targets)} load-bearing fragmentation "
+                    "target(s) flagged"
+                )
+                for target in frag_targets:
+                    print(f"    - {target.get('rule_id')}: {target.get('reason')}")
+                print(f"  Refine zip:      {refine_car_pack['zip']}")
+                print("  Fill:            refine_car.json (then --apply-refine-car)")
             else:
                 refine_car_pack = maybe_write_refine_bundle(
                     consume_bundle,
                     proposal_id=proposal_id,
-                    unsupported_fragment_texts=unsupported_policy_refine_matches,
+                    suspect_rule_ids=actionable_sat_suspect_ids,
+                    suspect_rule_reasons=actionable_sat_suspect_reasons,
                     policy_text=evidence_text,
                 )
-                _clear_pending_policy_refinement(Path(consume_bundle))
-                if refine_car_pack is not None:
-                    print(
-                        "  Refine policy fallback: retained unsupported policy text "
-                        "was selected before any phase-local translator refinement."
-                    )
-        else:
-            _clear_pending_policy_refinement(Path(consume_bundle))
-
-        phase2_packs: dict[str, dict[str, Any]] = {}
-        # Policy evidence has priority. Only when the verifier cannot localize
-        # any policy rule do we directly revisit the translation phase(s) that
-        # already reported a concrete problem. A known multi-sink question-shape
-        # error is different: its solver formula is itself untrustworthy, so only
-        # refine_question is actionable even if the scenario has other diagnostics.
-        routing_plan = plan_refinement(routing_evidence, EmissionState(
-            car_written=refine_car_pack is not None, core_written=core_check_pack is not None,
-        ))
-        phase2_diagnostics_to_emit = {
-            owner.value: phase2_refine_diagnostics[owner.value]
-            for owner in routing_plan.phase2_owners
-        }
-        if phase2_diagnostics_to_emit:
-            for phase, diagnostics in phase2_diagnostics_to_emit.items():
+            solver_refine_car_pack = refine_car_pack
+            core_check_pack: dict[str, Any] | None = None
+            if routing_plan.allow_core_check:
+                # Never let the audit take the verdict down with it (e.g. a leak
+                # check or IO failure): warn and carry on.
                 try:
-                    pack = write_direct_phase2_refine_bundle(
-                        Path(consume_bundle), phase=phase, diagnostics=diagnostics,
+                    core_check_pack = maybe_write_core_check_bundle(
+                        consume_bundle,
+                        module=module,
+                        verify_module=verify_module,
+                        conclusion_expr=conclusion_expr,
+                        name_map=name_map,
+                        evidence_text=evidence_text,
                         proposal_id=proposal_id,
+                        finding_value=_finding_value(result.finding),
+                        core_rule_ids=tuple(result.evidence.sufficient_rule_ids),
+                        refine_car_written=refine_car_pack is not None,
+                        source_candidates=outcome_candidates,
+                        audit_all=bool(
+                            getattr(args, "core_check_all", False)
+                            or (policy_materiality_preview is not None
+                                and policy_materiality_preview.get("gate_released"))
+                        ),
                     )
-                except Exception as phase_exc:  # noqa: BLE001
-                    warn(
-                        f"Direct refine_{phase} pack skipped "
-                        f"({type(phase_exc).__name__}: {phase_exc})"
-                    )
-                    continue
-                phase2_packs[phase] = pack
-                print(
-                    f"  Refine-{phase}: no policy rule target from Phase 3; "
-                    f"writing a phase-local refinement pack ({len(diagnostics)} diagnostic(s))"
-                )
-                print(f"  Refine-{phase} zip:  {pack['zip']}")
-                print(f"  Fill:               refine_{phase}.json (then --apply-refine-all)")
-            if phase2_packs:
-                _clear_pending_phase2_refinement(Path(consume_bundle))
+                except RefinementStopped:
+                    raise
+                except Exception as core_exc:  # noqa: BLE001
+                    warn(f"Core check skipped ({type(core_exc).__name__}: {core_exc})")
 
-        written = {
-            phase
-            for phase, pack in (
-                ("refine_car", refine_car_pack),
-                (CORE_CHECK_PHASE, core_check_pack),
-                (ACTION_IDENTITY_PHASE, action_identity_pack),
-                (SCENARIO_GROUNDING_PHASE, scenario_grounding_pack),
-                (POLICY_MATERIALITY_PHASE, policy_materiality_pack),
-                (PROOF_TRUST_PHASE, proof_trust_pack),
-                (TARGET_FIDELITY_PHASE, target_fidelity_pack),
-                ("refine_scenario", phase2_packs.get("scenario")),
-                ("refine_question", phase2_packs.get("question")),
-            )
-            if pack is not None
-        }
-        if identity_review_current:
-            # A successfully validated dry-run review is still the current
-            # generation. Keep it available for repeat diagnostics / later
-            # application instead of retiring it as an unwritten stale fill.
-            written.add(ACTION_IDENTITY_PHASE)
-        if scenario_grounding_review_current:
-            written.add(SCENARIO_GROUNDING_PHASE)
-        if policy_materiality_review_current:
-            written.add(POLICY_MATERIALITY_PHASE)
-        if proof_trust_review_current:
-            written.add(PROOF_TRUST_PHASE)
-        if target_fidelity_review_current:
-            written.add(TARGET_FIDELITY_PHASE)
-        if not written:
-            print(
-                "  Refinement routing: no actionable policy/materiality/proof-trust/action-identity/scenario-grounding/scenario/question evidence; "
-                "emitting no refinement pack."
-            )
-        _retire_unwritten_refine_fills(Path(consume_bundle), written)
+            # Third policy-local stage: retained unsupported source that is strongly
+            # relevant to the unresolved query. A SAT-suspect refine_car or UNSAT
+            # core audit gets first look; when one exists, preserve this target in
+            # the manifest so a later refinement round can advance here if that higher-priority
+            # review keeps the atoms unchanged. Otherwise emit it immediately.
+            routing_plan = plan_refinement(routing_evidence, EmissionState(
+                car_written=solver_refine_car_pack is not None, core_written=core_check_pack is not None,
+            ))
+            if routing_plan.policy_fallback != Fallback.NONE:
+                if routing_plan.policy_fallback == Fallback.DEFER:
+                    _store_pending_policy_refinement(
+                        Path(consume_bundle), unsupported_policy_refine_matches
+                    )
+                    print(
+                        "  Pending policy fallback: query-relevant unsupported source "
+                        "is queued behind the solver-localized policy stage."
+                    )
+                else:
+                    refine_car_pack = maybe_write_refine_bundle(
+                        consume_bundle,
+                        proposal_id=proposal_id,
+                        unsupported_fragment_texts=unsupported_policy_refine_matches,
+                        policy_text=evidence_text,
+                    )
+                    _clear_pending_policy_refinement(Path(consume_bundle))
+                    if refine_car_pack is not None:
+                        print(
+                            "  Refine policy fallback: retained unsupported policy text "
+                            "was selected before any phase-local translator refinement."
+                        )
+            else:
+                _clear_pending_policy_refinement(Path(consume_bundle))
+
+            phase2_packs: dict[str, dict[str, Any]] = {}
+            # Policy evidence has priority. Only when the verifier cannot localize
+            # any policy rule do we directly revisit the translation phase(s) that
+            # already reported a concrete problem. A known multi-sink question-shape
+            # error is different: its solver formula is itself untrustworthy, so only
+            # refine_question is actionable even if the scenario has other diagnostics.
+            routing_plan = plan_refinement(routing_evidence, EmissionState(
+                car_written=refine_car_pack is not None, core_written=core_check_pack is not None,
+            ))
+            phase2_diagnostics_to_emit = {
+                owner.value: phase2_refine_diagnostics[owner.value]
+                for owner in routing_plan.phase2_owners
+            }
+            if phase2_diagnostics_to_emit:
+                for phase, diagnostics in phase2_diagnostics_to_emit.items():
+                    try:
+                        pack = write_direct_phase2_refine_bundle(
+                            Path(consume_bundle), phase=phase, diagnostics=diagnostics,
+                            proposal_id=proposal_id,
+                        )
+                    except RefinementStopped:
+                        raise
+                    except Exception as phase_exc:  # noqa: BLE001
+                        warn(
+                            f"Direct refine_{phase} pack skipped "
+                            f"({type(phase_exc).__name__}: {phase_exc})"
+                        )
+                        continue
+                    phase2_packs[phase] = pack
+                    print(
+                        f"  Refine-{phase}: no policy rule target from Phase 3; "
+                        f"writing a phase-local refinement pack ({len(diagnostics)} diagnostic(s))"
+                    )
+                    print(f"  Refine-{phase} zip:  {pack['zip']}")
+                    print(f"  Fill:               refine_{phase}.json (then --apply-refine-all)")
+                if phase2_packs:
+                    _clear_pending_phase2_refinement(Path(consume_bundle))
+
+            written = {
+                phase
+                for phase, pack in (
+                    ("refine_car", refine_car_pack),
+                    (CORE_CHECK_PHASE, core_check_pack),
+                    (ACTION_IDENTITY_PHASE, action_identity_pack),
+                    (SCENARIO_GROUNDING_PHASE, scenario_grounding_pack),
+                    (POLICY_MATERIALITY_PHASE, policy_materiality_pack),
+                    (PROOF_TRUST_PHASE, proof_trust_pack),
+                    (TARGET_FIDELITY_PHASE, target_fidelity_pack),
+                    ("refine_scenario", phase2_packs.get("scenario")),
+                    ("refine_question", phase2_packs.get("question")),
+                )
+                if pack is not None
+            }
+            if identity_review_current:
+                # A successfully validated dry-run review is still the current
+                # generation. Keep it available for repeat diagnostics / later
+                # application instead of retiring it as an unwritten stale fill.
+                written.add(ACTION_IDENTITY_PHASE)
+            if scenario_grounding_review_current:
+                written.add(SCENARIO_GROUNDING_PHASE)
+            if policy_materiality_review_current:
+                written.add(POLICY_MATERIALITY_PHASE)
+            if proof_trust_review_current:
+                written.add(PROOF_TRUST_PHASE)
+            if target_fidelity_review_current:
+                written.add(TARGET_FIDELITY_PHASE)
+            if not written:
+                print(
+                    "  Refinement routing: no actionable policy/materiality/proof-trust/action-identity/scenario-grounding/scenario/question evidence; "
+                    "emitting no refinement pack."
+                )
+            _retire_unwritten_refine_fills(Path(consume_bundle), written)
+    if _ACTIVE_REFINEMENT_RUNTIME is not None and _REFINE_BUNDLE_MODE:
+        if "routing_plan" in locals() and routing_plan.terminal_reason is not None:
+            _ACTIVE_REFINEMENT_RUNTIME.terminal(routing_plan.terminal_reason.value)
     if strict_translation_reasons:
         warn(
             "Strict benchmark gate: " + ", ".join(strict_translation_reasons) +
@@ -19044,6 +19167,9 @@ if __name__ == "__main__":
         sys.exit(0)
     except BenchConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
+    except (ValueError, RuntimeError) as exc:
+        print(f"error: refinement/application: {exc}", file=sys.stderr)
         sys.exit(2)
     except BenchmarkLeakError as exc:
         print(f"error: {exc}", file=sys.stderr)

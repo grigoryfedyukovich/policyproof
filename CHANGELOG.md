@@ -1,5 +1,19 @@
 ## Step 3N — Research-only scope gap diagnostics
 
+## 0.12.3 — persistent bounded refinement
+
+- Added a benchmark-independent state machine and the canonical CLI adapter.
+- Enforced owner/total request budgets, no-op and cycle stops, bound applications
+  to issued prompts and public inputs, and added isolated candidate preflight.
+- Journaled exact candidates before live writes; retained ordinary answer semantics.
+- Made controller stop signals propagate through legacy emitter exception handlers.
+
+## 0.12.2 — typed refinement routing
+
+- Extracted policy/core/fallback/Phase-2 precedence into a pure typed planner.
+- Checked 1,024 routing combinations against the previous precedence.
+
+
 ## 0.12.1 — generality audit and experiment-tooling cleanup (2026-10-21)
 
 - Added a repository-wide generality/architecture audit, a single rebuild runbook,

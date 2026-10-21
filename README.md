@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.2** (middle path)
+**Version 0.12.3** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -219,7 +219,7 @@ See `CONTRIBUTING.md`. Prefer small PRs that preserve conservative verifier beha
 ## Audit and current workflow
 
 Start with [the repository-wide audit](docs/GENERALITY_ARCHITECTURE_AUDIT.md) and
-[the rebuild and refinement runbook](docs/REBUILD_AND_REFINE.md). Version 0.12.2
+[the rebuild and refinement runbook](docs/REBUILD_AND_REFINE.md). Version 0.12.3
 repairs experiment tooling and separates historical code; it preserves the
 verifier and the existing answer gates. It makes no new benchmark accuracy claim.
 
@@ -233,3 +233,11 @@ The bundled research evidence remains reproducible with
 `bash scripts/run_step3r_verified.sh` and
 `bash scripts/run_step3s_branch_challenge.sh`. These are archived diagnostic
 experiments, separate from the ordinary benchmark. See [the documentation map](docs/index.md).
+
+## Bounded refinement
+
+The current CLI uses a typed planner and persistent bounded controller. Default
+limits are six newly issued review requests total and two per translation owner.
+See [the controller runbook](docs/refinement_controller/CONTROLLER.md) for budgets,
+no-op/cycle stops, source-bound preflight, state recovery and limits of assurance.
+Initial extraction and ordinary replay retain their existing verifier/gate behavior.

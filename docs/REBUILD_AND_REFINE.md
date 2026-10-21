@@ -1,6 +1,7 @@
 # Rebuild, freeze, evaluate, then refine
 
-This is the current 0.12.1 operator runbook. Older Step reports are experiment
+This runbook now includes the bounded controller described in
+[CONTROLLER.md](refinement_controller/CONTROLLER.md). Older Step reports are experiment
 records, not a global development plan. A corpus directory and independent
 model fills are external inputs. This checkout does not contain a fresh complete
 285-item extraction or model credentials.
@@ -112,8 +113,9 @@ Materiality/trust previews do not have a release command.
 
 `apply-refine-all` immediately plans a new round; new top-level packs do not
 establish that another repair is justified. Stop on no-op, repeated defect,
-missing information, or unsupported semantics. Record a budget beforehand;
-the global bounded scheduler remains a design. The bulk pack-preparation helper
+missing information, or unsupported semantics. The controller records immutable request budgets (six total and two per owner
+by default) and stops no-ops/cycles. See the controller runbook for overrides and
+fresh-session/recovery behavior. The bulk pack-preparation helper
 can apply filled reviews, so it must not be used as a read-only listing.
 See [refinement formats](refine_mode.md) for exact files.
 

@@ -134,6 +134,7 @@ def main() -> int:
 
     rows: list[dict] = []
     failures: list[dict] = []
+    terminal_states: list[dict] = []
 
     for idx, bundle in enumerate(bundles, 1):
         item = bundle.name
@@ -142,6 +143,19 @@ def main() -> int:
             args.python, str(arc), "--base", str(base), "--item", item,
             "--formalize-mode", "car_monolithic",
         ]
+
+        controller_path = bundle / ".refinement_controller.json"
+        if controller_path.is_file():
+            try:
+                state = json.loads(controller_path.read_text(encoding="utf-8"))
+                reason = state.get("stop_reason")
+                pending = any(r.get("status") == "pending" for r in state.get("requests", []))
+                if reason and (reason != "exhausted" or not pending):
+                    terminal_states.append({"item": item, "reason": reason})
+                    continue
+            except (ValueError, TypeError, AttributeError) as exc:
+                failures.append({"item": item, "stage": "controller_state", "reason": str(exc)})
+                continue
 
         # A CAR preview is a transaction-in-progress. Do not call --advance-bundle
         # over it: that would operate on the old live CAR rather than the provisional
@@ -289,6 +303,9 @@ def main() -> int:
         json.dumps(failures, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
+    (out / "terminal_states.json").write_text(
+        json.dumps(terminal_states, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     readme = [
         "PolicyProof next-fill packs",
         "",
@@ -299,6 +316,7 @@ def main() -> int:
         "",
         f"Fresh packs: {len(rows)}",
         f"Runner failures: {len(failures)}",
+        f"Terminal controller states: {len(terminal_states)} (see terminal_states.json)",
     ]
     (out / "README.txt").write_text("\n".join(readme) + "\n", encoding="utf-8")
 
