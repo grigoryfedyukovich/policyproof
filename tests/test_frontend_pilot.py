@@ -78,17 +78,18 @@ def test_source_scoped_pilot_requires_the_stated_condition(tmp_path, heading, fa
     assert "Score           : TP" in execute(base, bundle, "--consume-bundle")
 
 
-def test_preflight_stops_before_phase2_until_the_missing_passive_rule_is_accounted(tmp_path):
+def test_preflight_reports_unaccounted_passive_text_without_claiming_semantic_omission(tmp_path):
     first = "You may inspect the compressor."
     missing = "After a replacement, the inspection record must be renewed."
     car = {"condition": {"expression": {"op": "bool", "bool_value": True}},
            "action": {"label": "inspect the compressor", "modality": "may"},
            "relation": "enables", "source_quote": first}
     base, bundle = seed(tmp_path, first + "\n" + missing, [car], question="Is renewal mandatory?")
-    output = execute(base, bundle, "--advance-bundle", "--car-preflight", "strict", success=False)
-    assert "citation preflight failed" in output
-    assert not (bundle / "question.prompt.txt").exists()
-    assert not (bundle / "scenario.prompt.txt").exists()
+    execute(base, bundle, "--advance-bundle", "--car-preflight", "strict")
+    review = json.loads((bundle / "car_preflight.json").read_text())
+    assert review["source_review_required"]
+    assert any(i["code"] == "normative_citation_gap" for i in review["issues"])
+    assert review["citation_errors"] == 0
     assert (bundle / "formalize_car.json").read_text() == json.dumps({"atoms": [car]})
     fixed = {"condition": {"label": "compressor replaced"},
              "action": {"label": "renew the inspection record", "modality": "must"},
@@ -112,6 +113,9 @@ def test_unmatched_question_remains_unknown_despite_new_guidance(tmp_path):
     output = execute(base, bundle, "--consume-bundle")
     assert "Score           : ABSTAIN" in output
     assert "question_matched" in output
+    assert "Target status   : NO_TARGET" in output
+    assert "PHASE 3 — Verify" not in output
+    assert "Finding         :" not in output
 
 
 def test_explicit_prohibition_still_proves_no_permission(tmp_path):
@@ -125,3 +129,21 @@ def test_explicit_prohibition_still_proves_no_permission(tmp_path):
     output = execute(base, bundle, "--consume-bundle")
     assert "Finding         : INVALID" in output
     assert "Score           : TN" in output
+
+
+@pytest.mark.parametrize("kind,status", [("OTHER", "UNSUPPORTED_QUESTION_FORM"),
+                                         ("YES_NO_PERMISSION", "NO_TARGET")])
+def test_unmatched_placeholders_are_completed_abstentions_without_solver_findings(tmp_path, kind, status):
+    from bench.summarize_bench_logs import parse_log
+    source = "You may inspect the ledger."
+    car = {"condition": {"expression": {"op": "bool", "bool_value": True}},
+           "action": {"label": "inspect the ledger", "modality": "may"},
+           "relation": "enables", "source_quote": source}
+    base, bundle = seed(tmp_path, source, [car], question="Which records are available?")
+    execute(base, bundle, "--advance-bundle")
+    fill_phase2(bundle, premise={"op": "bool", "bool_value": True}, matched=False, kind=kind)
+    output = execute(base, bundle, "--consume-bundle")
+    row = parse_log("train-17.log", output, len(output.encode()), 0)
+    assert row.status == "completed_log" and row.score == "ABSTAIN"
+    assert row.target_status == status and not row.solver_reached and not row.finding
+    assert json.loads((bundle / "manifest.json").read_text())["target_resolution"]["status"] == status

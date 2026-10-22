@@ -8201,7 +8201,7 @@ def collect_phase2_refinement_diagnostics(
     return {phase: entries for phase, entries in out.items() if entries}
 
 
-def build_direct_phase2_refine_addendum(phase: str) -> str:
+def build_direct_phase2_refine_addendum(phase: str, *, verifier_ran: bool = True) -> str:
     """Addendum for verifier-first fallback refinement of scenario/question.
 
     Used only when Phase 3 ran but yielded no policy-rule target. It therefore
@@ -8221,11 +8221,14 @@ def build_direct_phase2_refine_addendum(phase: str) -> str:
     )
     return (
         f"\n\n{'=' * 72}\n\n"
-        f"ADDENDUM — verifier-first refine {phase}\n\n"
-        "The benchmark runner DID execute Phase 3 on the typed candidate translation, "
-        "even though translation diagnostics required the final answer to abstain. "
-        "That solver run did not identify a policy rule to revise via a SAT "
-        "countermodel or UNSAT core. Therefore refine only this translation phase, "
+        f"ADDENDUM — verifier-first refine {phase}\n\n" +
+        (("The benchmark runner DID execute Phase 3 on the typed candidate translation, "
+          "even though translation diagnostics required the final answer to abstain. "
+          "That solver run did not identify a policy rule to revise via a SAT "
+          "countermodel or UNSAT core. ") if verifier_ran else
+         "The verifier was skipped because the unmatched constant is a protocol placeholder, "
+         "not a question target. There is no solver evidence. ") +
+        "Therefore refine only this translation phase, "
         "using INPUT.refine_diagnostics as the reason for review. Do not rewrite the "
         "policy and do not try to force a particular solver answer.\n\n"
         f"{phase_hint}\n\n"
@@ -8243,8 +8246,9 @@ def write_direct_phase2_refine_bundle(
     phase: str,
     diagnostics: list[dict[str, str]],
     proposal_id: str,
+    verifier_ran: bool = True,
 ) -> dict[str, Any]:
-    """Emit a direct refine_scenario/refine_question pack after Phase 3.
+    """Emit a direct refine_scenario/refine_question pack, with truthful solver context.
 
     The original phase prompt is reused verbatim, then the verifier-first
     addendum above is appended. No scenario is exposed to question refinement
@@ -8265,7 +8269,7 @@ def write_direct_phase2_refine_bundle(
     pack = _write_isolated_phase_pack(
         bundle_dir,
         phase=refine_phase,
-        system_prompt=original_system_prompt + build_direct_phase2_refine_addendum(phase),
+        system_prompt=original_system_prompt + build_direct_phase2_refine_addendum(phase, verifier_ran=verifier_ran),
         user_payload={
             **original_payload,
             "translator_id": original_payload.get("translator_id") or "arc_bench_t0",
@@ -15540,6 +15544,7 @@ def _emit_deferred_and_exit(
     ground_truth: str,
     formalize_mode: str = "",
     model_label: str = "",
+    target_status: str | None = None,
 ) -> None:
     """Print a DEFERRED/abstain verdict for this item and exit cleanly (0).
 
@@ -15631,6 +15636,7 @@ def _emit_deferred_and_exit(
             **_car_contract_metadata(),
             **_CAR_EXTRACTION_STATS,
             "abort_reason": reason,
+            **({"target_status": target_status, "solver_reached": False} if target_status else {}),
             "report_path": None,
             "trace_dir": None,
             "llm_call_count": len(_LLM_CALL_TIMINGS),
@@ -16953,7 +16959,7 @@ def main() -> None:
             + f" (tautology_true={is_bool_true}, lexically_relevant={relevance_ok})."
         )
         warn(
-            detail + " Verifier-first mode still runs Phase 3 on the typed candidate. "
+            detail + " Target resolution will skip placeholders and retain meaningful candidates. "
             "This cannot authorize a committed answer; solver evidence is diagnostic only."
         )
         if unmatched_question_candidate_ids:
@@ -16966,6 +16972,50 @@ def main() -> None:
                 "Unmatched candidate evidence",
                 "none — question-local refinement requires another positive translation signal",
             )
+
+    from app.translation.targets import TargetStatus, resolve_target
+    target_resolution = resolve_target(
+        conclusion=conclusion_expr, matched=question_matched,
+        question_kind=getattr(question_envelope, "question_kind", "OTHER"), audit_ok=_audit_ok,
+    )
+    field("Target status", target_resolution.status.value)
+    target_record = target_resolution.model_dump(mode="json")
+    if consume_bundle is not None:
+        current_manifest = _load_manifest(Path(consume_bundle))
+        current_manifest["target_resolution"] = target_record
+        _save_manifest(Path(consume_bundle), current_manifest)
+    if run_dir is not None:
+        (run_dir / "target_resolution.json").write_text(json.dumps(target_record, indent=2) + "\n")
+    if not target_resolution.verifier_eligible:
+        field("Verifier status", "NOT_REACHED")
+        field("Gate reasons", "question_matched")
+        # Only a positive translation signal justifies another question attempt.
+        # Open forms and absent vocabulary do not produce endless refill packs.
+        written = set()
+        if consume_bundle is not None and _REFINE_BUNDLE_MODE:
+            actionable = (target_resolution.status == TargetStatus.NO_TARGET and
+                          (unmatched_question_candidate_ids or question_envelope.ambiguities))
+            if actionable:
+                from contextlib import nullcontext
+                guard = (_ACTIVE_REFINEMENT_RUNTIME.emission_guard()
+                         if _ACTIVE_REFINEMENT_RUNTIME is not None else nullcontext())
+                with guard:
+                    pack = write_direct_phase2_refine_bundle(
+                        Path(consume_bundle), phase="question", proposal_id=proposal_id,
+                        diagnostics=[{"source": "target_resolution", "reason": target_resolution.reason}],
+                        verifier_ran=False,
+                    )
+                    written.add("refine_question")
+                    field("Refine-question zip", pack["zip"])
+            _retire_unwritten_refine_fills(Path(consume_bundle), written)
+        gt = ""
+        if answers and not item.get("not_answerable"):
+            gt = answers[min(args.answer_index, len(answers) - 1)][0].strip().lower()
+        _emit_deferred_and_exit(
+            args.item, "Question target unresolved: " + target_resolution.reason, gt,
+            formalize_mode=args.formalize_mode, model_label=model_label,
+            target_status=target_resolution.status.value,
+        )
 
     claim = Claim(
         claim_id    = "c-001",
@@ -18829,6 +18879,7 @@ def main() -> None:
                 "policy_semantic_hash": policy_hash,
                 "finding": result.finding.value,
                 "logical_finding": result.finding.value,
+                "target_status": target_resolution.status.value,
             "robustness_diagnostics": robustness_diagnostics,
                 "translation_status": "incomplete" if force_abstain else "accepted",
                 "verdict": verdict_str,

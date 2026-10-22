@@ -143,7 +143,8 @@ def test_explicit_normally_permitted_action_is_not_a_descriptive_force_error(wor
 def test_preposed_conditional_duty_is_not_dismissed_as_a_question_heading(prefix):
     source = f"{prefix} equipment changes, operators must renew its record."
     missing = audit_car(source, [])
-    assert missing["citation_errors"] == 1
+    assert missing["citation_errors"] == 0
+    assert missing["source_review_required"]
     quoted = audit_car(source, [atom(source)])
     assert "unconditional_scope_review" in codes(quoted)
 

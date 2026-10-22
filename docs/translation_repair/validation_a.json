@@ -1,0 +1,14 @@
+{
+  "version": "0.12.6",
+  "tests": {
+    "passed": 1566,
+    "skipped": 2,
+    "seconds": 39.31
+  },
+  "skips": [
+    "optional external leak corpus",
+    "optional real semantic sensitivity cohort"
+  ],
+  "scoped_ruff": "pass",
+  "accuracy_gain_established": false
+}

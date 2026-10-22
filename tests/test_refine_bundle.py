@@ -579,7 +579,8 @@ def test_main_no_longer_exits_on_dev0_matched_false_before_phase3(arc) -> None:
 
     source = inspect.getsource(arc.main)
     assert "Question encoding produced no usable conclusion" not in source
-    assert "Verifier-first mode still runs Phase 3 on the typed candidate" in source
+    assert "resolve_target(" in source
+    assert "if not target_resolution.verifier_eligible:" in source
     assert "PHASE 3 — Verify" in source
 
 

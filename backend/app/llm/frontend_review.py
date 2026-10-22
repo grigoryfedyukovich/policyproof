@@ -11,13 +11,12 @@ import json
 import re
 from typing import Any
 
-VERSION = "frontend-review-v1"
+VERSION = "frontend-review-v2"
 _NORM = re.compile(
     r"\b(?:must|shall|may|cannot|can(?:not|['’]t)?|(?:is|are)\s+(?:not\s+)?"
     r"(?:(?:normally|usually)\s+)?(?:required|permitted|allowed|prohibited)|(?:need|needs)\s+to)\b", re.I
 )
 _CONDITION = re.compile(r"\b(?:if|when|whenever|unless|except|provided\s+that|only\s+if)\b", re.I)
-_HARD_NORM = re.compile(r"\b(?:must|shall|(?:is|are)\s+(?:not\s+)?(?:(?:normally|usually)\s+)?(?:required|prohibited))\b", re.I)
 _QUESTION_HEADING = re.compile(r"^\s*(?:how|what|who|when|where|why)\b", re.I)
 _YES_NO = re.compile(
     r"^\s*(?:is|are|am|was|were|do|does|did|can|could|may|must|shall|should|will|"
@@ -139,10 +138,12 @@ def audit_car(source: str, atoms: list[dict[str, Any]]) -> dict[str, Any]:
             # Possibility/capability and interrogative headings are review hints,
             # not definite norms. Do not force them into unsupported merely to
             # satisfy an authoring check and inflate downstream overlap vetoes.
-            question_heading = bool(_QUESTION_HEADING.search(unit["text"]) and unit["text"].endswith("?"))
-            severity = "error" if _HARD_NORM.search(unit["text"]) and not question_heading else "warning"
-            issue("normative_citation_gap", severity, unit_id=unit["unit_id"],
-                  text=unit["text"], citation_status=unit["citation_status"])
+            coverage_kind = ("heading_review" if _QUESTION_HEADING.search(unit["text"])
+                             else "list_evidence_review" if unit["text"].endswith(":")
+                             else "unaccounted_normative_text")
+            issue("normative_citation_gap", "warning", unit_id=unit["unit_id"],
+                  text=unit["text"], citation_status=unit["citation_status"],
+                  coverage_kind=coverage_kind, semantic_omission_established=False)
         # Adjacent short context may be a heading. Its authority is NOT inferred.
         if position and unit["normative_cue"]:
             previous = units[position - 1]
@@ -159,6 +160,7 @@ def audit_car(source: str, atoms: list[dict[str, Any]]) -> dict[str, Any]:
     return {"version": VERSION, "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
             "car_sha256": fingerprint(atoms), "units": units, "issues": issues,
             "citation_errors": sum(i["severity"] == "error" for i in issues),
+            "source_review_required": bool(issues),
             "semantic_fidelity_certified": False}
 
 

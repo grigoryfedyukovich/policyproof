@@ -21,8 +21,8 @@ are unchanged. Improved model-generated extraction accuracy remains to be measur
   normative-cue source units, and locates possible lost scope, descriptive modality,
   broad quotes and question-kind conflicts. It never changes atoms or conclusions.
 - `--advance-bundle` writes `car_preflight.json` before composing or writing Phase 2.
-  `--car-preflight report` is the default; `strict` stops on missing/nonverbatim citations and unaccounted explicit
-  duty cues; possibility/capability and interrogative-heading cues stay warnings. This is an optional authoring preflight, not a new answer-release gate.
+  `--car-preflight report` is the default; `strict` stops on missing/nonverbatim citations and schema failures. In preflight v2,
+  unaccounted modal-cue text is a review warning: it does not establish an omitted norm. This is an optional authoring preflight, not a new answer-release gate.
   `off` retains the prior advancement path. The frozen consume path is unchanged.
 - `bench/frontend_audit.py` audits completed or CAR-only bundles without reading
   gold, scores, solver outputs or history. It selects a reproducible development
