@@ -2,6 +2,10 @@
 
 ## Current workflow
 
+[Bounded refinement controller](refinement_controller/CONTROLLER.md) and
+[three-stage implementation/validation](refinement_controller/STAGE_3.md)
+describe the installed 0.12.4 workflow.
+
 1. [Generality and architecture audit](GENERALITY_ARCHITECTURE_AUDIT.md) — findings, cleanup and next decisions.
 2. [Rebuild runbook](REBUILD_AND_REFINE.md) — one current operator procedure.
 3. [Refinement algorithm](VERIFIER_FIRST_REFINEMENT.md) — current routing versus proposed bounded scheduling.

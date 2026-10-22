@@ -1,5 +1,13 @@
 ## Step 3N — Research-only scope gap diagnostics
 
+## 0.12.4 — generic controller workflow validation
+
+- Added actual CLI workflows across five unrelated policy actions, source and
+  contradiction rejection, actor reversal, unmatched placeholders and no-op/budget stops.
+- Added explicit exception-unknown controls and volatile-ID request idempotence.
+- Added a one-command full validation and the cumulative delivery report.
+
+
 ## 0.12.3 — persistent bounded refinement
 
 - Added a benchmark-independent state machine and the canonical CLI adapter.

@@ -156,3 +156,16 @@ def test_live_input_race_is_detected_after_isolated_validation(tmp_path):
     assert json.loads((runtime.bundle / "question.json").read_text())["value"] == "external change"
     state = json.loads((runtime.bundle / runtime.filename).read_text())
     assert state["in_flight"] is None
+
+
+def test_volatile_pack_ids_do_not_create_new_review_attempts(tmp_path):
+    runtime, payload = fixture(tmp_path)
+    first = runtime.issue(
+        "refine_question", {**payload, "proposal_id": "first", "translator_id": "t1"}
+    )
+    again = runtime.issue(
+        "refine_question", {**payload, "proposal_id": "second", "translator_id": "t2"}
+    )
+    assert first.request_id == again.request_id
+    with runtime.edit() as controller:
+        assert len(controller.state.requests) == 1

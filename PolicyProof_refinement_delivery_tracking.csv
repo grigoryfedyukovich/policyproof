@@ -1,3 +1,4 @@
 stage,zip_filename,version,commit_message
 1,policyproof-0.12.2-typed-refinement-routing.zip,0.12.2,Extract typed policy-first refinement planning with routing parity
 2,policyproof-0.12.3-bounded-refinement-controller.zip,0.12.3,Enforce persisted bounded refinement and preflight generation commits
+3,policyproof-0.12.4-generic-refinement-workflow-validation.zip,0.12.4,Validate bounded refinement across independent policy workflows
