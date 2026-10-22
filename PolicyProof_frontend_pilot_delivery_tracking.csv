@@ -1,0 +1,3 @@
+zip_filename,version,commit_message
+policyproof-0.12.5-source-preserving-frontend-pilot.zip,0.12.5,Add source-preserving frontend preflight and isolated pilot tasks
+policyproof-0.12.5-frontend-pilot-12-car-packs.zip,0.12.5,Prepare twelve independent source-only CAR pilot tasks

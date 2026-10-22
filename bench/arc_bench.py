@@ -1107,6 +1107,15 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         ]
     return chr(10).join([
         "You compile QUESTION into the proposition it asks about.",
+        "First identify the speech act, independently of whether a target is available.",
+        "A yes/no question keeps its YES_NO kind even if no candidate matches; OTHER",
+        "is for requests for a value, explanation or procedure, not for a difficult match.",
+        "Review the actual candidates and their governing rules before rejecting a target.",
+        "Active/passive wording and faithful paraphrases can express the same claim.",
+        "Exact words are unnecessary; actor, object, modality and outcome restrictions",
+        "still have to agree. A rule's quoted source is evidence to inspect, not a",
+        "certificate of complete scope. Do not silently broaden a restricted outcome.",
+        "Matching a target does not assert eligibility or satisfaction of its conditions.",
         "Choose ONE asked proposition from INPUT outcome_candidates (plus declared groups when applicable).",
         "outcome_candidates contains only source-backed rule outputs; do not search unrelated condition facts.",
         "For ordinary yes/no questions, never combine distinct outcome sinks with top-level OR or AND.",
@@ -2374,8 +2383,9 @@ def advance_frontier_bundle(
     document_id: str,
     span_id: str,
     norm_doc: Any,
+    car_preflight: str = "report",
 ) -> Path:
-    """Wave 2: compose filled formalize_car.json, then emit isolated Phase 2 packs."""
+    """Wave 2: preflight CAR, compose, then emit isolated Phase 2 packs."""
     from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415
     from app.llm.services import (  # noqa: PLC0415
         apply_initial_car_safeguards, policy_vocabulary,
@@ -2409,6 +2419,21 @@ def advance_frontier_bundle(
     atom_list = _parse_formalize_car_payload(raw)
     source_span = norm_doc.span_map().get(span_id)
     source_text = getattr(source_span, "text", "")
+    if car_preflight not in {"off", "report", "strict"}:
+        raise BenchConfigError("invalid CAR preflight mode")
+    if car_preflight != "off":
+        from app.llm.frontend_review import audit_car
+        if car_preflight == "strict":
+            from app.llm.schemas import AtomListEnvelope
+            AtomListEnvelope.model_validate(raw)
+        review = audit_car(source_text, [a.model_dump(exclude_none=True) for a in atom_list.atoms])
+        (bundle_dir / "car_preflight.json").write_text(
+            json.dumps(review, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        field("CAR citation preflight", f"{review['citation_errors']} citation error(s); "
+              "scope/meaning still require source review")
+        if car_preflight == "strict" and review["citation_errors"]:
+            raise BenchConfigError("CAR citation preflight failed; inspect car_preflight.json "
+                                   "and repair source coverage before Phase 2")
     atom_list, quantitative_gaps = retain_quantitative_coverage_gaps(
         atom_list, source_text
     )
@@ -7521,7 +7546,11 @@ def outcome_candidate_context(module: Any, candidates: list[str]) -> dict[str, l
         )
         for sid in _collect_symbol_ids(consequent):
             if sid in candidate_set and len(context[sid]) < 3:
-                context[sid].append(render_rule(rule, name_map))
+                rendered = render_rule(rule, name_map)
+                quote = getattr(rule, "source_quote", None)
+                if quote:
+                    rendered += "\nCAR SOURCE QUOTE (translation evidence): " + json.dumps(quote, ensure_ascii=False)
+                context[sid].append(rendered)
 
     return _dedupe_repeated_rule_text({sid: rules for sid, rules in context.items() if rules})
 
@@ -16043,6 +16072,8 @@ def main() -> None:
             "deterministic core-risk screen is empty."
         ),
     )
+    parser.add_argument("--car-preflight", choices=("off", "report", "strict"), default="report",
+                        help="Before --advance-bundle: report citation gaps; strict stops before Phase 2.")
     parser.add_argument("--refinement-max-attempts", type=int, default=None,
                         help="Total review-request budget for a new refinement session (default 6).")
     parser.add_argument("--refinement-max-per-owner", type=int, default=None,
@@ -16347,6 +16378,7 @@ def main() -> None:
             document_id=norm_doc.document_id,
             span_id=span_id,
             norm_doc=norm_doc,
+            car_preflight=args.car_preflight,
         )
         print()
         ok(

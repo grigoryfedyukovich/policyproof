@@ -953,6 +953,19 @@ Return exactly one AtomListEnvelope JSON object {"atoms":[...]} in the supplied
 schema. Use only the policy text: no scenario, question, answer, or desired verdict.
 
 Keep the first pass simple and source-faithful:
+- Walk the source clause by clause, rather than extracting only familiar modal
+  sentence patterns. Give every supported rule a verbatim source_quote. Account
+  for each remaining policy-relevant unit with exact unsupported.text and a reason.
+- Grammatical voice does not change normative force: an explicit passive duty
+  is as representable as an active duty. A conditional preceding the modal is
+  not by itself a reason for unsupported; encode the full Boolean condition.
+- Read section/list boundaries before emitting their rules. A sentence's exact
+  quote can omit its governing heading. Put inherited conditions in
+  scope_conditions with scope_quote, preserving every affected branch. Do not
+  infer the opposite branch, or attach a heading merely because it is nearby.
+- Action labels must name an actual governed act/status and its object, rather
+  than a detached adverb, time phrase or sentence suffix. A descriptive prediction
+  is not permission either: do not turn usual events into may outcomes.
 - Extract each clear policy rule once. Preserve its actor, condition, modality,
   exceptions, qualifiers, and inherited list/heading scope.
 - condition = a fact tested by the policy. action = the governed act or status.

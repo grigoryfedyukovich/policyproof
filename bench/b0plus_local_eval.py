@@ -261,6 +261,7 @@ def advance(args: argparse.Namespace) -> None:
                 "car_monolithic",
                 "--advance-bundle",
                 str(bundle),
+                "--car-preflight", getattr(args, "car_preflight", "report"),
             ],
             dest / "stage_logs" / f"{item}-advance.txt",
         ):
@@ -688,6 +689,8 @@ def main() -> int:
         default="abstain",
         help="keep same answer-gate mode in both replays; abstain matches main default",
     )
+    ap.add_argument("--car-preflight", choices=("off", "report", "strict"), default="report",
+                    help="advance only: report citation gaps, or stop before Phase 2")
     ap.add_argument("--resume", action="store_true", help="only for replay after partial failures")
     args = ap.parse_args()
     try:

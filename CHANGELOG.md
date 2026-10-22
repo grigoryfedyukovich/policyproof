@@ -401,3 +401,10 @@ Historical entries below describe the pre-0.12 product-oriented tree and may ref
   and a self-contained conditional-branch counterfactual runner. It flags
   potential dormant-period guard and trading-symbol alias issues without
   modifying source translations or verifier release gates.
+
+## 0.12.5
+
+- Add report/strict CAR citation preflight before dependent Phase-2 pack emission.
+- Clarify passive duties, source scope and Boolean question matching; include source quotations in candidate rule context.
+- Add a read-only front-end audit with label-independent, distinct-policy pilot selection and isolated fresh CAR task emission.
+- Add unrelated-policy CLI fixtures and a reproducible pilot runbook. Solver semantics and answer-release checks remain unchanged.

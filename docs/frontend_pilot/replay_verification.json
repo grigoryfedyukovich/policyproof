@@ -1,0 +1,5239 @@
+{
+  "protocol": "captured subprocess output; byte-identical filled inputs; normalized public corpus reconstructed from original prompts",
+  "implementation_sha256": {
+    "backend/app/__init__.py": "9bc6d0efa40c888bf9bbced7a5d18e7b6d3f3544e2015083a69d21d64b54c8d7",
+    "backend/app/cli.py": "5231f82c0fc6c337858c7fa5cc777d65aa09abcb8d2a9f3dc8b6b26884002d66",
+    "backend/app/compiler/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "backend/app/compiler/evaluator.py": "6bdcdcfea92af49322919f029c5bd7fa67c8744756b8ef4b05010ad062a2dec0",
+    "backend/app/compiler/smtlib_compiler.py": "a191a291170ce90cd321f9320a573b8bc90db29d9aeb808373db6dff17a969ef",
+    "backend/app/compiler/z3_compiler.py": "134fae21369f872fc92b8d0f9f98c603b47e540b2c452c324b50bf10b61c0651",
+    "backend/app/documents/__init__.py": "f0a0071049d25950f1775512e1c66ad467987d217102db8cb1eb71a5ce21fa33",
+    "backend/app/documents/models.py": "1bc304cc70005f09c1e2dec4401581f6aed4ffa59630d372e5aaebf5537f9571",
+    "backend/app/documents/normalization.py": "2dfa2ce3894cf15ec0d11b25216c04f01f232690b3748c3c21dc825d9df9fd36",
+    "backend/app/dsl/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "backend/app/dsl/ast.py": "72998eb72b0deb0a004653a5c820980b3ce57ec658dfa6357ab0ee2dd55fcca8",
+    "backend/app/dsl/canonicalize.py": "c758bdc17c068b2534db77009422c39fa2b1f342e30ccceda67623a2ff0a5dad",
+    "backend/app/dsl/deontic.py": "d6e7f47b759d4a9bb1593507cc8282cf064f465096581f9cd6d6f6b3d08c9488",
+    "backend/app/dsl/hashes.py": "58db7eec537e115d648d0dcd091dfc81b6fc133a58808f39bd65b3b11894bdd0",
+    "backend/app/dsl/renderer.py": "1ddbd9eb4c7ca602bed96794f921e50409816449095957cc3cfd5616910a9864",
+    "backend/app/dsl/typecheck.py": "d9a55e476503d5ff2fa7141c5d8f2e19c84745709e50b6331d3abacc9626986a",
+    "backend/app/examples.py": "28ee7c7e06f5ff56d53d78c188d4921f4626d58c4468b947cdb288a4dc7f3917",
+    "backend/app/llm/__init__.py": "e419a7f0d2bb93420885ff991bb91961c735a82a87ecacc36b187e52f82f759b",
+    "backend/app/llm/cache.py": "92458c705ed4a4eac41ae8878f1640c0fd5161363e76044319b489f7cc75d98e",
+    "backend/app/llm/config.py": "749a09f2ad2ad66ecd2a9271fd502c32e29b8207c39f3e56c9f7052d3faccd13",
+    "backend/app/llm/frontend_review.py": "7a098962f0c999912dc946b25cd7dd944480200a0a7c6b7f1819319d703daeb3",
+    "backend/app/llm/gemini_provider.py": "bbaccfb14e27611517e57df1195d5d443d57b94dcbf412e0fe715c42bad154c9",
+    "backend/app/llm/intake.py": "ee03970cb5bda3fbfd28edc753730c4a24e5bd47749ac35e0f0831a7a2a9028b",
+    "backend/app/llm/ollama_provider.py": "abd251e1bce88456ba8ef9ba540e9a107efcae7f883f54d9db8c32b8bd96b6aa",
+    "backend/app/llm/openai_provider.py": "27f2e6ba0e07cd6568e9f50d40bdb71ba053d51d5541ffad0fd259e35446bc21",
+    "backend/app/llm/provider.py": "2923b2bb18619ee95af8f82833cdf46e90db9aebfe6d2947e3a8d8623642d96a",
+    "backend/app/llm/schemas.py": "abfdfab3a95da3ae43858b9d3a9ab7c9d5d471393d6e50f2d93cb7d65db5b4ab",
+    "backend/app/llm/services.py": "fa05ee2fb68e22a7166df3e4b2b097d110babd77d5ef0853aebfaff67e9ab669",
+    "backend/app/policy_builder/__init__.py": "c2bc1d4fa897f33753420d9b7ca0cb56f0ca9032b08961927fb91eef7d96f9f8",
+    "backend/app/policy_builder/b0plus.py": "db9130dbe56ef7a66fee0f20fbc98aff81eb597ab0f41160123bc9c1ddd63e20",
+    "backend/app/policy_builder/composition.py": "0407811fb9da6b61e32b9b0ee806ae7a47b8b7b3b6ae7259c9ec13c8ad257116",
+    "backend/app/policy_builder/discourse.py": "a9df590d852eba2c868fc1f24dc0ae46ad2082815b3942bb1102ae056fb52abc",
+    "backend/app/policy_builder/intake.py": "ab5d40c01f566d30a8f6ee8c1942a32bb8f9119621bec970a288cafb0d5ebee0",
+    "backend/app/policy_builder/linting.py": "80be72edc36f9307358ee1e006910878bf80cdafa6c0bf90b9b9a05b6b499d3f",
+    "backend/app/policy_builder/relation_rules.py": "4aac179a7719201985c8171c89846375ad72e98718b096a41cc8220d908d1c8a",
+    "backend/app/refinement/__init__.py": "26f5e3efda79a6f481b950512d871bf5a20474cc215cae90b7d02c0310efd5ef",
+    "backend/app/refinement/controller.py": "5ea24f1f2c95343cb3036ecefe6ecf86c44e0f5f1f1d15307c7ca59488c8a573",
+    "backend/app/refinement/planner.py": "f1ee2b42d111f00b39f10d37f9a75697087f381ffc85b4f042ae421b1ddb1e39",
+    "backend/app/solvers/__init__.py": "cd195650b7b91da1e08e28c11d5443c2460c027e5a65305762629e0c0f005a78",
+    "backend/app/solvers/cvc5_runner.py": "e7d15e7807c6ffe4966b6d498e50fa458f934a48dfd10432b3496804748e82d0",
+    "backend/app/verifier/__init__.py": "6167c6a2e280ae099f506546a026438c18336a8732eae0fdb4c7a7676dedaba2",
+    "backend/app/verifier/agreement.py": "61008bdeae1e8af72869caeb41a02edabaac55e499ac639e3365b5e6dcb1da7b",
+    "backend/app/verifier/alignment.py": "7e1efc8d935f482ec2d297b72b319878a90a26bafb6dca8823319e3e00dbaa68",
+    "backend/app/verifier/bundles.py": "4bf594a6a26fa1d3e3d4d1a34b0aa63532808406ac3a78edbcc45dc9d42dda2a",
+    "backend/app/verifier/ensemble.py": "9d1a5ed0647fdf38a74db58a61ac77651d89171af91acc54aefc8f3bcdd6eddb",
+    "backend/app/verifier/models.py": "686f278c438f779927fa4d80ccdb20de7d47c9aa0f22fd57dc36ee504f784c2f",
+    "backend/app/verifier/refinement.py": "1dba5ecff8d552a0383d975d7057409ea649299f97a5126b8ac659bbec7c1fb2",
+    "backend/app/verifier/verification.py": "21d2bbe7741cc939ab828b4eb55dd6e9ed7d3b569c3cd3dd7a729e3141c85413",
+    "bench/arc_bench.py": "68dcd7b91511f8d51ccef9b54caf53c4a70d54ea8c06eed81c526a9e509395d5",
+    "bench/b0plus_api.py": "de88a9cffc93ddc0763f8fa3f0b50578e29b5e2f993c852da54e7476d5d1cfd2",
+    "bench/b0plus_branch_challenge.py": "0684e11adc630565054ab399c29490c4a0b2116d32d8ed91b83bf3a0ed87e012",
+    "bench/b0plus_fixtures.py": "2e5c6ed1f6a61846652ed65e61a43c58ec62c1fb8da7f4fa5e7a42ef9d5d1d4c",
+    "bench/b0plus_local_eval.py": "3664c2b625318a73d02d24379067fb782d5df87b7aa5d47a08567b7023765785",
+    "bench/b0plus_step3e_audit.py": "c3ec6545cc320746dbbcc9171cea8547705e64c9b9efafee8c27e8fb5c766a07",
+    "bench/b0plus_step3f_rule_witness.py": "80f353882139872c679efcb1d4b27e977139c7de11d188fd5ce40c6bb3953f97",
+    "bench/b0plus_step3g_core_review.py": "e32a0243314bbf49d397cda54de0d19b1704fe4bf8aff18ec165214052029345",
+    "bench/b0plus_step3h_replay_parity.py": "8a4fea119c3cdb6ab3401fd02800b4bd5a9361cda321f78ebbbb98bbab2d865b",
+    "bench/b0plus_step3i_premise_support.py": "da64194c5eb4b4b0a970e9553fb5936aa4df3d67895da216d895b313597c6ca8",
+    "bench/b0plus_step3j_scope_obligations.py": "d5f3ddebb4cf7140cb463d6fcad1ac7d0234193d87442d6878ae6f0e6a2b97a3",
+    "bench/b0plus_step3k_domain_bridge.py": "799445b258874fb1494c2d56f3eceaea57b9c35913f53a6fc1255058a32ccc70",
+    "bench/b0plus_step3l_role_scope.py": "c1b7750ec13df5abafcc53760e1f0ae1438d51db86ba7a5de069cff277c2849c",
+    "bench/b0plus_step3m_annotation_workflow.py": "0d1672fb84bbe1b9a8941725dc1db40d689da5d802ad4b73a751ddf0d287418c",
+    "bench/b0plus_step3n_gap_diagnostics.py": "8d8ac91ad1024620080494fd178e887994270a3e1b3542fa1db7a0ac05ae4c04",
+    "bench/b0plus_step3o_signed_exclusions.py": "66c621ab680c933fbb86558ca03fbbb0fb771b6a9d81fb3bcebe55f7beddf2e8",
+    "bench/b0plus_step3p_semantic_sensitivity.py": "e91f12b3caadae3eef4eb95cbaf64356e6d0cf9791133309c08eaaeb35f0b26f",
+    "bench/b0plus_step3q_fragment_review.py": "63f053bc0541c656c6a0a9bc9c01e3d8912178412d6098ea78586f5020b04544",
+    "bench/b0plus_step3r_review_triage.py": "a5b33f58aee0312f2e900e144307dceaf8a791478b10c0a76391fdcabfce361c",
+    "bench/b0plus_tp_at_risk.py": "ebfc6efde280292e3d31c12412ca3122574f0e09c9509035bda5d2447f98818c",
+    "bench/batch_run.py": "abf146a622bdb279c9e3ee4a8106750d3b493f827ad6e55e28ec722afed10966",
+    "bench/compare_b0plus_step3d.py": "8a7676a7f3ae9024ac0f0a5c6a7bfe211e673e72201c31f0915bcf8364c0c191",
+    "bench/experiment_store.py": "8d4e595e884d655e0f3ed297db713208b1f1dc75fb9e43c0a49292d5e95c9f02",
+    "bench/extract_conditionalqa.py": "bda032ba3114544b03b548a1274b9ade7d16522be1d2fa633fb72cb6bd61fa84",
+    "bench/frontend_audit.py": "f5558da0170e8f19d917ae41339a72eee62a903f79a4fa238ab19e6776b46e8d",
+    "bench/gate_ablation_table.py": "8c57b352326386c9aa1eacfab9d1b210113ef11d74134b142b09c965a30f8bac",
+    "bench/make_heldout_split.py": "e76e177c10a68ba763978c8bce7e615491d2715dc7dc743a68a6a2bb636ddddb",
+    "bench/nl2logic_preprocessor.py": "35d0875768b2974b0d2b80e769a1dd6fe748a4197e94878effc8999e094da014",
+    "bench/policy_vocab.json": "5795091eedbd7d4531b7b1b6f29cac30f3881027200ec88f679d57d9ec37bb35",
+    "bench/prepare_next_fill_packs.py": "3071a51cf3c654532ac617b3a2fd8746fb470f2de7f79a678908c36d82fc6989",
+    "bench/refinement_runtime.py": "3915c9728dc28c30e920b47bb6591b926bd2a610b1f3c5d662c0eb68e112c9fc",
+    "bench/report.py": "2f8d30c66de64e8a92469c0686c4d2419dfc723ff2f3a0abd055fd4e5b80df42",
+    "bench/restore_refinement_round.py": "bad0d83b83c3a02acf8e2c5c2e670966377e183405debb6747d2fe249bf6e5c9",
+    "bench/run_ordinary_benchmark.py": "449cb1bed6216d36af36f1ee382785de22f4c4240fe87e4676686509498f1428",
+    "bench/sanitize_refinement_state.py": "04e9ca9e4c4552e8d25701e4370653507eb4aa3a67f959d9bf26d857fed8cc86",
+    "bench/summarize_bench_logs.py": "3244f6b9033307cdaa4e5190189d4da4000ed79b8d96db3b0812eae2ed9dea4f",
+    "docs/b0plus_sep15_decision_drivers.md": "821eefae0ebfb8ba3e929a6055ebb83f391027a6a11a22400866274efe1c80e7",
+    "pyproject.toml": "61cb51700201a58a1c510a9f1c54def73fbd75f9fd07c896a8cd9b8b95a77c8e",
+    "requirements.txt": "485b4181b075c08e909a010bd2bf0c5d61aed073c4e79baf0ad32deda9334361",
+    "research/__init__.py": "7a85dd57737bb06478dd11373a514f5375f0011c3772bff822856cd6d0df0938",
+    "research/b0plus/__init__.py": "f64f5f4f6c84df3bcfcdcfc10ea13692855c5fddd0c50a602c564d06dc532be2",
+    "research/b0plus/branch_challenge.py": "31571b887e7ef8e1135b20c480e0f0053cf600ea1600a97af564596de88e0054",
+    "research/b0plus/historical_composer.py": "d57e1b1afda868d397df39c718311c5c562cc60db49da789763d44201e36cd87",
+    "scripts/prepare_step3d_replay.py": "f31ee10b1f2209494f4613693ff821d7ea7de506a861eeecedba3ca496b7e40f",
+    "scripts/run_step3r_verified.py": "00c1c52b86c6d6f24e95f0097d03f1b12537a0c67f4a2e969d42b4124d77e38a",
+    "scripts/run_step3s_branch_challenge.py": "53eb0e3577822d53823c0fddc100adbc89acbe39453bd7f155299400957eaeaf"
+  },
+  "results": {
+    "classical": [
+      {
+        "item": "dev-0",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108689,
+        "stdout_sha256": "e969a55ccb8cfec0dcf1003d66cd5a7a31ad6fc66840df79bbb9f97a3d05cc7f"
+      },
+      {
+        "item": "dev-1",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 165213,
+        "stdout_sha256": "f9f16f4dad0672432c59dc55c3f3668293edc740f71670ba8d8bbad1a24500e9"
+      },
+      {
+        "item": "dev-10",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75142,
+        "stdout_sha256": "ed87932df73bf1dcd58be31932a96e5b24b202fa15de259bd74c4578f79adbab"
+      },
+      {
+        "item": "dev-100",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 175774,
+        "stdout_sha256": "6b2c0a8819ace873584bf58307d856f8c9653fef75b7fc5510bf432fda7c3bbc"
+      },
+      {
+        "item": "dev-101",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 176237,
+        "stdout_sha256": "7f67fe73c41746492c3b33758ff727bb8cd84eb5072eccdfea79f85b88e0e0b3"
+      },
+      {
+        "item": "dev-102",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64142,
+        "stdout_sha256": "d7fe86e49a99a67ae859632f26de6d8e6da7795eae501274a0ecd5ed2d7e7309"
+      },
+      {
+        "item": "dev-103",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63411,
+        "stdout_sha256": "04f7f4fe543a45b4bd1aaf095357c69473e8ae84175e3df9d127c78c0c08d47d"
+      },
+      {
+        "item": "dev-104",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68780,
+        "stdout_sha256": "41b1e1f307526cebb9778f156d4d7db237d0e575411c64cccbe49c15cb86b585"
+      },
+      {
+        "item": "dev-105",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68624,
+        "stdout_sha256": "66716c34340876b527c8f28d571953420c5644ab10e8ee984984fcbbef119350"
+      },
+      {
+        "item": "dev-106",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86406,
+        "stdout_sha256": "1877cd75bce90aba8593e8cdb88f6c8e73992e56dab334042ebd44a75f6ef6b3"
+      },
+      {
+        "item": "dev-107",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86008,
+        "stdout_sha256": "bda6e188b4ecc26cf62a0eb9b4499640c754a9cc21dce57a7dc314f94a34800f"
+      },
+      {
+        "item": "dev-108",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 103548,
+        "stdout_sha256": "5c4df350cb505056ace8251e3f6575f5da73548c28d917eb887b84ea310cb365"
+      },
+      {
+        "item": "dev-109",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102700,
+        "stdout_sha256": "235b96d1159b22aa745b5d1fd87a31d9fbd64c55bdf648317546be3c5c6919a0"
+      },
+      {
+        "item": "dev-11",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 165482,
+        "stdout_sha256": "00aaa0c2f43b70c979b6983678082953b03be7157a016a235afcb1e583baacac"
+      },
+      {
+        "item": "dev-110",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 164692,
+        "stdout_sha256": "820f3ca80f2bfc25744ce831e0c8e325cbcc9ae0cbda5997732b99094e8ea70a"
+      },
+      {
+        "item": "dev-111",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 164096,
+        "stdout_sha256": "b568b8b26fec32611e2f849e6aff0f69d6c93f6c80f5868bdc0f8786875126d3"
+      },
+      {
+        "item": "dev-112",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 92061,
+        "stdout_sha256": "10b143f72d066c128aa4d27e0ece3d85524b5360bc01b24619310ffe6db439c5"
+      },
+      {
+        "item": "dev-113",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 96018,
+        "stdout_sha256": "3c9d0614dbfe6bf7f5a05dbe185a31fae0856d92e8da6f5b9f5d42e23d381b9e"
+      },
+      {
+        "item": "dev-114",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178259,
+        "stdout_sha256": "037a716c5dc46a9edaefba6e3232f86ddc85946dd0b74372ac60e206233ac6a2"
+      },
+      {
+        "item": "dev-115",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 179276,
+        "stdout_sha256": "a8b0ed9fa6f3b513a0f0fec4097190ae8af1c8e1dfe4c19c5d8befd960aa5135"
+      },
+      {
+        "item": "dev-116",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68054,
+        "stdout_sha256": "f36389c110dd191c73bd8b8ccd41ed9625ccda536449ebd73aec0db4b6b3a8c9"
+      },
+      {
+        "item": "dev-117",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 67697,
+        "stdout_sha256": "7af3d5dc109cdeef9d5139d7c13768f814906cb98c0d216b43408ea1512f8980"
+      },
+      {
+        "item": "dev-118",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84391,
+        "stdout_sha256": "5d7cfeadbae13be0e17b1343c32594a53548983cad270a37ba808dfee3f511cc"
+      },
+      {
+        "item": "dev-119",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84514,
+        "stdout_sha256": "f7845b5e7a939c851fda526a8a771b2525783b11ccd55e45fa5b38454b55f0e1"
+      },
+      {
+        "item": "dev-12",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91504,
+        "stdout_sha256": "a19bf40b8b537e8a35e39bb52032d671da67b07aeffc2bc4898d7898377e5d00"
+      },
+      {
+        "item": "dev-120",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 66797,
+        "stdout_sha256": "16038c65a828c089115f290622506675e06928d8058f5f873760c3fb1f299bcc"
+      },
+      {
+        "item": "dev-121",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 67030,
+        "stdout_sha256": "72d1ab87a7b972b0345ae131d09ee9d287f29de3a6d1e76bfe958800fa3fbe46"
+      },
+      {
+        "item": "dev-122",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68114,
+        "stdout_sha256": "50ea21f17ae77eae9bfc4a1a3954619cab654ef372087b11b4ecb1454bdbfa30"
+      },
+      {
+        "item": "dev-123",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 87192,
+        "stdout_sha256": "ce8f1f5491bfd903cfbe078daaca80a67491873150788fa8acd97c65c83e0277"
+      },
+      {
+        "item": "dev-124",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 83679,
+        "stdout_sha256": "f650d97e1865670b884bead8bf6b1c5a4243cad146d3de90cdb58d4723abff67"
+      },
+      {
+        "item": "dev-125",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 83812,
+        "stdout_sha256": "90d38f28134375fdb7de8f5a13dcf650297095ba3648dd2640387edf56131d40"
+      },
+      {
+        "item": "dev-126",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84197,
+        "stdout_sha256": "752d6ee9e1e8563072ab54f68565583f4f560cbb33e969e0c82bd97efb84eb48"
+      },
+      {
+        "item": "dev-127",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 111027,
+        "stdout_sha256": "1df75eefae111d0421f69dd74935a5e272ee35a8d2383659a5892f26168f3386"
+      },
+      {
+        "item": "dev-128",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110805,
+        "stdout_sha256": "95c1e067f72d8d1d0466a216f4e677c3eac1f19bcb26503f54e20f29e8b5c5b1"
+      },
+      {
+        "item": "dev-129",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54147,
+        "stdout_sha256": "bbdaa6a35dfaa69531ebf14a6196fb31e2867f46e11244d685bae90b2e598646"
+      },
+      {
+        "item": "dev-13",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 127412,
+        "stdout_sha256": "4c4a66f4934a71fb66ce659901092fe3cace37dd3283e16f7ad188ddcf5d8e3e"
+      },
+      {
+        "item": "dev-130",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54415,
+        "stdout_sha256": "021f78b13aae3c773af708d834d15cd85c94cb3bd262dcc0f1ec96a214eb2f6c"
+      },
+      {
+        "item": "dev-131",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69020,
+        "stdout_sha256": "ecce6c03a23aaa9663b73d6115cccd2158a6c4587698880326e4728f42f40edc"
+      },
+      {
+        "item": "dev-132",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69312,
+        "stdout_sha256": "30996ad33c656710974da4f78f41a3dea7485348c158834ee35590842d3f4d72"
+      },
+      {
+        "item": "dev-133",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 50847,
+        "stdout_sha256": "884ed8626306e21fe67e5128e962ab9ca58fabb80b02137f29e9caf13de12c64"
+      },
+      {
+        "item": "dev-134",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 50579,
+        "stdout_sha256": "bb5e744a7a4d0f896cee286820db59822f23bfd38ab7fd3af076ea4b694de658"
+      },
+      {
+        "item": "dev-135",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 51357,
+        "stdout_sha256": "19970cffa70506d598033c73506e81e3c4be04f252d30058b8d359789dccb372"
+      },
+      {
+        "item": "dev-136",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 51986,
+        "stdout_sha256": "b9dd2ee28191f299a900dbbe6f70e404bf7d4bc0225f1adfabcab43ad33b8f8d"
+      },
+      {
+        "item": "dev-137",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61095,
+        "stdout_sha256": "4f85c6d5a0f4224194f15f9e12972e4fd8600be4519012a5dbf85ca8e3d8ee0a"
+      },
+      {
+        "item": "dev-138",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 60523,
+        "stdout_sha256": "44eefdf693a2cacaa1eadd9e2fae0d477d82f52c50a3638150c94563e08ee962"
+      },
+      {
+        "item": "dev-139",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75737,
+        "stdout_sha256": "917f709da4317ffc6c21d7dfb1bbdc23fd5124166426b004d723c320077f1d91"
+      },
+      {
+        "item": "dev-14",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 133215,
+        "stdout_sha256": "413eedc20b2509609380d33ce7f0cdd39bb2a25f7cbf77423e844e304decebf9"
+      },
+      {
+        "item": "dev-140",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77354,
+        "stdout_sha256": "438eeb44f91821f95d814808209760da7079690fef5027d5220327c02ea4b62f"
+      },
+      {
+        "item": "dev-141",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54210,
+        "stdout_sha256": "24eb902a66d71a56cd7087c80e7825aec5cd9874b82db014a5a4b969c9bdf98f"
+      },
+      {
+        "item": "dev-142",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54741,
+        "stdout_sha256": "5cfe880a53a751469d74819ef0136dbcbf214c0295b312b62b2a5f9a7591f289"
+      },
+      {
+        "item": "dev-143",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 74890,
+        "stdout_sha256": "812ac77019ee7247b088ede7dcb10368fcd9ff3d9bbaec176e8988e67e31ff06"
+      },
+      {
+        "item": "dev-144",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 78029,
+        "stdout_sha256": "0c77a631ad1503b8ee061dce3015ce732877f3b31a294b08ff0a37323b3b903f"
+      },
+      {
+        "item": "dev-145",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 74497,
+        "stdout_sha256": "eaf1087fe1db8e0de4b9c728224eb9802a417bf280e4efbd93ba868f4484c576"
+      },
+      {
+        "item": "dev-146",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 74293,
+        "stdout_sha256": "06905d597d116cb3dae738876178ff0ad7cc7a901c472c692a440d85636efa38"
+      },
+      {
+        "item": "dev-147",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 60345,
+        "stdout_sha256": "7939966a5ba671fa6ebf08fc389e6b0ab2bf5f520a1071cc424f6386dc1ca874"
+      },
+      {
+        "item": "dev-148",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75409,
+        "stdout_sha256": "8aef61e0c8036e2106e277f1d51f613e46ffc13f1b8f74e8a133adf4a2ad2e6f"
+      },
+      {
+        "item": "dev-149",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75560,
+        "stdout_sha256": "c3ded9c7b24c062f196ae2db49521ecf69dc39465fbe3e7c483361514a4c9dcf"
+      },
+      {
+        "item": "dev-15",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 109145,
+        "stdout_sha256": "8f4ddd02d601549e27755ae632083b98bf6d902d8cd359ac771da56ce9fa22a1"
+      },
+      {
+        "item": "dev-150",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76407,
+        "stdout_sha256": "3d7bf76483c0463f69fb5919bdb4541dd0634fb85fd68c57786e8c9488f6bd38"
+      },
+      {
+        "item": "dev-151",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75798,
+        "stdout_sha256": "7a1fd15ab5b998877af599bfb8271126e12dc66cb2ca81706bf1b9833a438d9a"
+      },
+      {
+        "item": "dev-152",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110666,
+        "stdout_sha256": "1e87844c57bdf39bcd470f294589eb9eb0ffdefb698257854085caf2f49a9229"
+      },
+      {
+        "item": "dev-153",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119491,
+        "stdout_sha256": "40339a01ddc9a250b29768dfcbd1b7d5bff9f398453e4ba8219d2bea7d691a15"
+      },
+      {
+        "item": "dev-154",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95447,
+        "stdout_sha256": "676db4bff20e185a7d2b73204f1974f22fdbcd2eb4e6804997522f704c1d82f9"
+      },
+      {
+        "item": "dev-155",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 101057,
+        "stdout_sha256": "dad9e724f0cb27025baf3c18207668a91aad425a0f883b201eeaf99b14144a31"
+      },
+      {
+        "item": "dev-156",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69135,
+        "stdout_sha256": "0f9e8954a449dbd2631a7ca47ca62fa0b73c707aee9df5e0311ed8acad12a88e"
+      },
+      {
+        "item": "dev-157",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69079,
+        "stdout_sha256": "450eb3d701bc0b564dac0f88e2a4c2e0f9c9e817f51fba3d8080ff1b37766451"
+      },
+      {
+        "item": "dev-158",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84761,
+        "stdout_sha256": "8df994347195f18687eb0d1078839d71dae64a899c9db56dd684d8e48ae78ead"
+      },
+      {
+        "item": "dev-159",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84962,
+        "stdout_sha256": "4cc5c5a37d49833d66e78dab1071698fbd7898d94e14b5e0d9de5b8492bdb6c2"
+      },
+      {
+        "item": "dev-16",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120282,
+        "stdout_sha256": "0193fdbf0bae39ec2f7a34aa418b802841266b775e149d06e171dec825f812cc"
+      },
+      {
+        "item": "dev-160",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75426,
+        "stdout_sha256": "e487c7bf27d9d4f14b1c7cc0f0937cfb22b0c74371ac137e7637de58d27c6fd9"
+      },
+      {
+        "item": "dev-161",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75705,
+        "stdout_sha256": "c1495760d6e1102cfcb4bdfd413edbbd2c4c45eb26b297b8499683120e0d87cd"
+      },
+      {
+        "item": "dev-162",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95232,
+        "stdout_sha256": "0acbb9b904b75ef2d120e44545cc38defa25e94c77aa46341ecbdd7b075b426b"
+      },
+      {
+        "item": "dev-163",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95205,
+        "stdout_sha256": "e4dcf99e81a0f775f66df636edae0a40afccf83944cc8d7196f18ce7f2cffbfb"
+      },
+      {
+        "item": "dev-164",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 71136,
+        "stdout_sha256": "e92befb4ab2db7e2da19357cfcb9fb2420445a16aeac8a728c90c7e69c0e80e7"
+      },
+      {
+        "item": "dev-165",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 70055,
+        "stdout_sha256": "69abdb984b3b4dfe871e976fbc67caed5d7a93b5b24eaa2b43eefaaad86e3d94"
+      },
+      {
+        "item": "dev-166",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48303,
+        "stdout_sha256": "9c861dfd11a511922465d614009d332a2cd0f3c47a035371f999990a210f9be4"
+      },
+      {
+        "item": "dev-167",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48475,
+        "stdout_sha256": "66fa7a590aef14f427a4d205423a045b3d5cced3afd2cb4235a59398022d5923"
+      },
+      {
+        "item": "dev-168",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 94871,
+        "stdout_sha256": "b7c91f8341a772cae97a4193bcbd5a0f0a4ab55a1b6c5194e0c6f18f5afec5bd"
+      },
+      {
+        "item": "dev-169",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102409,
+        "stdout_sha256": "58289c55809e38ec33600b93131efa666d3657da3087e10aaaffe8a281be8317"
+      },
+      {
+        "item": "dev-17",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90741,
+        "stdout_sha256": "6e7638deb06c97753b3bd16bb130ec014facc8453f27f9481fc89e22bf066555"
+      },
+      {
+        "item": "dev-170",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90030,
+        "stdout_sha256": "e7e7a750a485d1023b403058de9528eb1f35cae85e1b88d6d1208c621597cb3b"
+      },
+      {
+        "item": "dev-171",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90043,
+        "stdout_sha256": "f6a1c95d86c5002403455896398ea7c1c31798c5368c235ae35348ced6b72777"
+      },
+      {
+        "item": "dev-172",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47905,
+        "stdout_sha256": "45e73fe92f382cd1822c494c8e51999e2ba87923a9799647e1d7b25ef30c86b8"
+      },
+      {
+        "item": "dev-173",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47877,
+        "stdout_sha256": "e968ed1af31fc1d0414446851b61377849e01ff924137a829e8155b4b7fcf70c"
+      },
+      {
+        "item": "dev-174",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84231,
+        "stdout_sha256": "1054d5ce21dd05249a765b75658d0df6da4799e9a1eb6b3352181848cd9484cc"
+      },
+      {
+        "item": "dev-175",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110612,
+        "stdout_sha256": "7db730d3f8e7b7630a546a3455ba3abd35be7aa163e53375f87f80f0fec81199"
+      },
+      {
+        "item": "dev-176",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110845,
+        "stdout_sha256": "38b388c9c38ca5a5c263460fce31b63f57b3af9779e1022f7e7a17e3fe276565"
+      },
+      {
+        "item": "dev-177",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 70625,
+        "stdout_sha256": "dac4aec628fc5b626d9cdea4345650172804c335eb4bb4ba48f071798fd8c227"
+      },
+      {
+        "item": "dev-178",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 73496,
+        "stdout_sha256": "9f256c0cbddfccfc04cd1c00653c137fb349880906d78ba52e52d192d688df36"
+      },
+      {
+        "item": "dev-179",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90546,
+        "stdout_sha256": "6df86388dd9d9e7739fdb0493edad566edd1562424f043600865f6b16abbbe5e"
+      },
+      {
+        "item": "dev-18",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 130302,
+        "stdout_sha256": "7629e559bdbf39d680f317a54d5ce511afc9a200a888bf499ea7fd716aabd04e"
+      },
+      {
+        "item": "dev-180",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 89341,
+        "stdout_sha256": "50081bf051194d3217d1a67dd49b23b15f127ca158567de6703267e5202b0f27"
+      },
+      {
+        "item": "dev-181",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 55685,
+        "stdout_sha256": "30ad6b55a461b19829c85f5d4ad8e58b52d55fb2d9e631ccdee4ada796282392"
+      },
+      {
+        "item": "dev-182",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 55069,
+        "stdout_sha256": "60ea4446300fe79b14e135437c50a68ba6aadf386bf06ce813eeb3b20d04f581"
+      },
+      {
+        "item": "dev-183",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 55300,
+        "stdout_sha256": "9b18a931db233653647319ab6f9d79053cb279c19b57b0ebde62a638dd0037bc"
+      },
+      {
+        "item": "dev-184",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 88960,
+        "stdout_sha256": "4ab53a2ea05df82b878650b06e7ed8d46a3825395644c2f64d7baffb53a428ed"
+      },
+      {
+        "item": "dev-185",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 89273,
+        "stdout_sha256": "1310cc3fba9b1972cf63732670a7883a541daac741390a5168bfb62060751439"
+      },
+      {
+        "item": "dev-186",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 70543,
+        "stdout_sha256": "e7dddea08eb0156f93e75e9f8117adb18fabd6d8e176024c82ddfba5f8828d74"
+      },
+      {
+        "item": "dev-187",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69916,
+        "stdout_sha256": "6120a7bf89f2f9c7cdab9b7a5915a16d020691a766a9f65c16f265e968461dd7"
+      },
+      {
+        "item": "dev-188",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48238,
+        "stdout_sha256": "3d23004f69a78c5da3787d3a6b53f18fb2ee1c6d3879bae319977b7e80b9b93e"
+      },
+      {
+        "item": "dev-189",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48708,
+        "stdout_sha256": "e9386dd9ca6d437740783efa23748a1efe97a48e6f8d4524d9152f55760bc79e"
+      },
+      {
+        "item": "dev-19",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 127419,
+        "stdout_sha256": "7efa53430941ddaa0c81bf220bb947fb8415e66457a3dd8d8581a915ac2b5d90"
+      },
+      {
+        "item": "dev-190",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 46557,
+        "stdout_sha256": "5b3c1e02d351a2056816edf2d04bcda8485e008455542176cc4446e6f84238a0"
+      },
+      {
+        "item": "dev-191",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 46603,
+        "stdout_sha256": "d09f3bedd00f60a90bd806b5124ad77211714634dd9e8378e51e54ca1891174f"
+      },
+      {
+        "item": "dev-192",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62041,
+        "stdout_sha256": "cc0fb795df97cfad9fbcbca0badff2cebded0d5052b5f761f29568a29d6099e3"
+      },
+      {
+        "item": "dev-193",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62205,
+        "stdout_sha256": "ad6c6a4bc8e07ba08f63196994a5fbaf08658fc9be65f803a897b801c4e35fac"
+      },
+      {
+        "item": "dev-194",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48931,
+        "stdout_sha256": "1ff541eb73e3123365e6534e40a6fef1b2407309b8048feb561406dfc4625013"
+      },
+      {
+        "item": "dev-195",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48789,
+        "stdout_sha256": "ec5e5c08fd6d6278a291254cd50b387cd0b97d506937c9736966c6c0b95bcc8a"
+      },
+      {
+        "item": "dev-196",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91611,
+        "stdout_sha256": "0ccae4bb88e52a438520e5be9ccb619a8e38393dfeefa8d249f00bb0ed18de0b"
+      },
+      {
+        "item": "dev-197",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91715,
+        "stdout_sha256": "931b3b77e7555199b5e1252f3e8a20142ea5ddba413e320a0c20b07f93a71f3f"
+      },
+      {
+        "item": "dev-198",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62669,
+        "stdout_sha256": "c7bdb50594ae13204192ecc0befa82f3de4c6b23678db18a2c4b188fa92831f8"
+      },
+      {
+        "item": "dev-199",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62527,
+        "stdout_sha256": "834be711dcb4e660f26ca988e0bfe9bc3eb56eb34ffaa8183da77a388d384853"
+      },
+      {
+        "item": "dev-2",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 105508,
+        "stdout_sha256": "11d3beb9c5110a18fa614417f5fd8576c021a3b940d36fed6de19726bd8ffab2"
+      },
+      {
+        "item": "dev-20",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108011,
+        "stdout_sha256": "9fa44d84037ee3ca591add3024bd776e2d9dc3532299046a6a773011dfe65ef0"
+      },
+      {
+        "item": "dev-200",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47767,
+        "stdout_sha256": "2db846edd81fc6918b8f2f5942012253c2b4b95c3142b0242c988e93d1b03d98"
+      },
+      {
+        "item": "dev-201",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48545,
+        "stdout_sha256": "db277771e6467b37acd95c0b6bffd2760d9e4b39751df29368ac7a4ec101cc2d"
+      },
+      {
+        "item": "dev-202",
+        "finding": "VALID",
+        "score": "FP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 90315,
+        "stdout_sha256": "9e4f1a038711a0d14838e7a5cf3af9df40fa3c0f03aea4e75fca32c076591456"
+      },
+      {
+        "item": "dev-203",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91275,
+        "stdout_sha256": "39e366d177edba52ecb768ce80d12c92fd27f1ecdf23e80e7a2f769e54835c8b"
+      },
+      {
+        "item": "dev-204",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213380,
+        "stdout_sha256": "c0514740551d8c7fff61619fcd279ea41eb6ac3e6d17a8e47dd736195fd1cbb8"
+      },
+      {
+        "item": "dev-205",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 212956,
+        "stdout_sha256": "c7c7145bfc529ffcf5b9bb6cd82258b81a0d8b5b9361f1b1436d25bd661729c6"
+      },
+      {
+        "item": "dev-206",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 211721,
+        "stdout_sha256": "1e9b9d03f15434c2471df641a68b0bfcf59b99417a80872e7843d08992e9ab2f"
+      },
+      {
+        "item": "dev-207",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213440,
+        "stdout_sha256": "4cba1c156734c8c1ffd5db2acf1733e87c101dd76297236f58e5a7b02ab67204"
+      },
+      {
+        "item": "dev-208",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213846,
+        "stdout_sha256": "79dbee924e1fef665f1ac4dd856b18f086459b3e8ce34c220021c1cfa3aa0f0e"
+      },
+      {
+        "item": "dev-209",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 49277,
+        "stdout_sha256": "bc4ea7d79030a11ad4a029d0aceff04f395138702dc1b3eb501bf9bfc97fe681"
+      },
+      {
+        "item": "dev-21",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120583,
+        "stdout_sha256": "915a609a2d791100e1bcc4ecceb8d82a885e97a35efe11a58ba18014fdaba578"
+      },
+      {
+        "item": "dev-210",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63982,
+        "stdout_sha256": "bd0fd385cc40cf2f4ceeee0d0941ad411c0750734dc5d51a5b172f129cbd0454"
+      },
+      {
+        "item": "dev-211",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91906,
+        "stdout_sha256": "d6d920d6b099f1dd4ebc96cc97e2fc0ca306e881308b84a1e776497257fb322f"
+      },
+      {
+        "item": "dev-212",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47128,
+        "stdout_sha256": "0ec159c79c41299c231f7d03ffe8b6a8ebf0b46203233bd42f3b57f22d14ff2d"
+      },
+      {
+        "item": "dev-213",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 46403,
+        "stdout_sha256": "9f97e7ce7848c572db5c51fc53866b995dc7151187c214b1e975fd22ac40470f"
+      },
+      {
+        "item": "dev-214",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91533,
+        "stdout_sha256": "6323c62cfd0fd31f84c4bf02a9cf6edafe2883306308ba5c266adc2360f2a932"
+      },
+      {
+        "item": "dev-215",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63872,
+        "stdout_sha256": "2e029cd63c9c27d1482cd5c23658b2697821ead028d180392876e927a220ab85"
+      },
+      {
+        "item": "dev-216",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48474,
+        "stdout_sha256": "3a8986ada98e2ed4041cc5bbe9ca083f9fadec035527a589b86613ca888efdee"
+      },
+      {
+        "item": "dev-217",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 232666,
+        "stdout_sha256": "a999a02f7bec37c610860ca929427ada8581a2137d00946f4c372e4183f16584"
+      },
+      {
+        "item": "dev-218",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154988,
+        "stdout_sha256": "f0b4824f0d32886778818f65dddf3469701ff3edd5cff60008a0f381a09ec919"
+      },
+      {
+        "item": "dev-219",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155052,
+        "stdout_sha256": "e15f369084bc840e54b116405305dcd7deae5e78c1da4b1aa196702fff1e5e82"
+      },
+      {
+        "item": "dev-22",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 117944,
+        "stdout_sha256": "180f4fb429e4b2bd79a7a36d7da11d0b9fe9c88a43ed753b063f1e52fb7322fe"
+      },
+      {
+        "item": "dev-220",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 106683,
+        "stdout_sha256": "e201ec08883268e418d6bdd0ee13315c2aa833accfad2dc64069d8902c197436"
+      },
+      {
+        "item": "dev-221",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 111515,
+        "stdout_sha256": "bfce94c1432f0bdb23580e70b88c221b8b9f0e032fdc59370955d0b74523fa07"
+      },
+      {
+        "item": "dev-222",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178601,
+        "stdout_sha256": "bf0c484d15a334bb14869c4890fa4166d4bdd2e5598f25fda2fecb4af47b992c"
+      },
+      {
+        "item": "dev-223",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 177940,
+        "stdout_sha256": "3dffb148f4bb30f424754aaf6e614fd3ef5c66cc7984cad422dc729333cfbfaf"
+      },
+      {
+        "item": "dev-224",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90401,
+        "stdout_sha256": "bdfa7583796f83f02a1d18f3a7ec62edf80568a975af0d9aa3546f4ed568b32b"
+      },
+      {
+        "item": "dev-225",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90378,
+        "stdout_sha256": "c9068413228419b65a88392984d976be51b64feda218e0e8d405617f70ae38b4"
+      },
+      {
+        "item": "dev-226",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178352,
+        "stdout_sha256": "eac2bb45793f6516e7f6ffc6b705bc0c9d5804f04f7006a4804b71c80fb6c597"
+      },
+      {
+        "item": "dev-227",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 177803,
+        "stdout_sha256": "c79716df16a5fde613e66f497f1d5a2a6dbe87d724b41eec73c7749c25d434ab"
+      },
+      {
+        "item": "dev-228",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110887,
+        "stdout_sha256": "4381100edfa7a63f450ebb01363b3e213f0b3e632efc2398964840e29c1b825e"
+      },
+      {
+        "item": "dev-229",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 112401,
+        "stdout_sha256": "13519b0885ef44f6920da345882dcf7a24ff11531c71b9fdf04bdcfe2530ee4c"
+      },
+      {
+        "item": "dev-23",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 118623,
+        "stdout_sha256": "01954df142b789897a2f72680c9db5d28652da421c2219348bad0593d334eb8e"
+      },
+      {
+        "item": "dev-230",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110944,
+        "stdout_sha256": "80f7c8f53f480862c1929a848f0e0ab28e2f8835f196cccc443b08d1d5c3d227"
+      },
+      {
+        "item": "dev-231",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 94840,
+        "stdout_sha256": "6d3e216a7c2b5cc9069a7d56d923946090b087e247a4cc1eac2411a096321ee7"
+      },
+      {
+        "item": "dev-232",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62414,
+        "stdout_sha256": "2f5098d9dce2302d706fe897f51c5f34dd2ff19b76b7f1d1f30b36156dac8f5e"
+      },
+      {
+        "item": "dev-233",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62609,
+        "stdout_sha256": "a005e85e8db5e39b6168d3a5ca6e9a01b53ecd868d6fd3741622419905c5e621"
+      },
+      {
+        "item": "dev-234",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61654,
+        "stdout_sha256": "cb9f94f27cb6dd097d6479544cc365870e66166cebee9f68c3600356685533bd"
+      },
+      {
+        "item": "dev-235",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63455,
+        "stdout_sha256": "979416ba86303a3e61737a3efb1e38f4e72de1ce0f494182c4ba086948f3df8b"
+      },
+      {
+        "item": "dev-236",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61675,
+        "stdout_sha256": "9352dfa7352aac47b72c4f396859f0811986586fe4ee3ffbee0c58034118fdcf"
+      },
+      {
+        "item": "dev-237",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61665,
+        "stdout_sha256": "95fc2240b1f8a491d3a4c014ab765dfe50c7938451add52aa7bac89ef95d555a"
+      },
+      {
+        "item": "dev-238",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 135409,
+        "stdout_sha256": "978de81a2aa426bfa78ebdd4c154bb089c11006cc8c7ced13e880dd4dcdc84dd"
+      },
+      {
+        "item": "dev-239",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134346,
+        "stdout_sha256": "4107ad8568476d553e96451864bc435e5ad30b444a5f83c84d5f56c5c19699c5"
+      },
+      {
+        "item": "dev-24",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90307,
+        "stdout_sha256": "301b560741b402a551821464cbcf8a706108fe752aaa60411c621cbd8b53119a"
+      },
+      {
+        "item": "dev-240",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110050,
+        "stdout_sha256": "16deba75a3e4d33f73e141fd009f335b8aa651deb454a17a3313361a86c06671"
+      },
+      {
+        "item": "dev-241",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 109179,
+        "stdout_sha256": "562423aa12c9fe18701aed1783f8943313d364acfc870fa47b7ba186e4fa926b"
+      },
+      {
+        "item": "dev-242",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62575,
+        "stdout_sha256": "bdd2387e4fcbd9e2d59132c800b3701ff2f10f8f0777ff7212f468ad5d4d318c"
+      },
+      {
+        "item": "dev-243",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62516,
+        "stdout_sha256": "164b463b61c7c7bf5b1e97450d8260c328b9f60a983ae2c70103b6119a23ec42"
+      },
+      {
+        "item": "dev-244",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134899,
+        "stdout_sha256": "128a2f5709b6bb5ed18baedf091d54c7ad18a472112d4ec26ab022667533a2f5"
+      },
+      {
+        "item": "dev-245",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 136460,
+        "stdout_sha256": "67148bf9352f342ac2e86bf71fd01b4445254fe8c800e8fd91f40d72f0c2413b"
+      },
+      {
+        "item": "dev-246",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 203334,
+        "stdout_sha256": "664ba7e80c1a6e0ecc6acc9aebee79fc329f01cfdfd379bfa94efd08a5c82eec"
+      },
+      {
+        "item": "dev-247",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 203560,
+        "stdout_sha256": "6dafa3fa379271f4549ec2bddcb0f06028e56c77b6e2ed935db60eeaf07957f8"
+      },
+      {
+        "item": "dev-248",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64260,
+        "stdout_sha256": "adb052e56f9f30a2dbfd07076013418663aa89ec11012f8af7bf138518edf6a9"
+      },
+      {
+        "item": "dev-249",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 65109,
+        "stdout_sha256": "f198dc787452c127e51fb1b67363c791798f9eb41d253a9ec2ae83568f38ed8b"
+      },
+      {
+        "item": "dev-25",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 137052,
+        "stdout_sha256": "38c249ae5a09c67f35bdc1a0e92275a19d87b805ded9a0320b9bf7100fd289b8"
+      },
+      {
+        "item": "dev-250",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62947,
+        "stdout_sha256": "380bd00bd6d2fba7d82be71b56790a43c5f4fe3f3d1aebcc693b7f0af0b6e2a3"
+      },
+      {
+        "item": "dev-251",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 220674,
+        "stdout_sha256": "adae7408ec525278aebd8ad1bdd74d20f3e7f71bebf5951c79c98feff959c842"
+      },
+      {
+        "item": "dev-252",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 203637,
+        "stdout_sha256": "54987fceddc3f029497d30d2d16d6fa1c0eb5426a09b4eafc09e639fd27bffe5"
+      },
+      {
+        "item": "dev-253",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 107870,
+        "stdout_sha256": "6ee22f4298e86df58a8d59fdca893c18a214f7bc32e4a3c8e0fbe5693c9b52e7"
+      },
+      {
+        "item": "dev-254",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108562,
+        "stdout_sha256": "b618efcc3690b9618a1dfe14d708747010f79cfc379e3a8e57d61146523448c5"
+      },
+      {
+        "item": "dev-255",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134841,
+        "stdout_sha256": "5afff7c07c8ed3dabdf49e8aff36570bc99d528ddf983f503b277b63881c0dcf"
+      },
+      {
+        "item": "dev-256",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 135463,
+        "stdout_sha256": "ffee0132c7bbcb847caa979ac0ceaea0e5e29e7e524029bc3a63d2fb57d36180"
+      },
+      {
+        "item": "dev-257",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 220101,
+        "stdout_sha256": "1a7a5a52b0488eff3e8960d9275d2489e18d637752b658c7d732026df342b01e"
+      },
+      {
+        "item": "dev-258",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108918,
+        "stdout_sha256": "3e2d18d8fd429cf8aea2e072a8d31afa74e922ada81f57b31c846d6cd8cb01ab"
+      },
+      {
+        "item": "dev-259",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108865,
+        "stdout_sha256": "c5e34ee7e616d70d40216c09f72fcb8cb65330a6103427bf82c309b7192081f2"
+      },
+      {
+        "item": "dev-26",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 128547,
+        "stdout_sha256": "4e29848a2803de49dc566337692fb1180ec5298a14dac01d1e243964d5d8943a"
+      },
+      {
+        "item": "dev-260",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68105,
+        "stdout_sha256": "54b9b95b292570322d020ccb8dd990d0cd684f78282fb0d64a427a7637f773ec"
+      },
+      {
+        "item": "dev-261",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 88239,
+        "stdout_sha256": "011dae7610abbba003f844a7b940401794b53ccd73fc2d6c5e037c2e3a1beaf3"
+      },
+      {
+        "item": "dev-262",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154814,
+        "stdout_sha256": "8d5c417ceca6abd10a1ffe9522293c0e00fc3762ea56177cf1dbdb3b1230c52b"
+      },
+      {
+        "item": "dev-263",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154608,
+        "stdout_sha256": "1ad0dcde79a1457e18ff1598f4822aad3bbd9a7c06f08983d165e8ef62ce402d"
+      },
+      {
+        "item": "dev-264",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155458,
+        "stdout_sha256": "0b4c1e248526b700437470e45d814bdb338970cca9a4002495e9f739b0d7b7a5"
+      },
+      {
+        "item": "dev-265",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155082,
+        "stdout_sha256": "62a44137819df992ae87eb3a660cf42caec5a195a3545ee511dafe105df84783"
+      },
+      {
+        "item": "dev-266",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155041,
+        "stdout_sha256": "6c5edb6bbf3f3656ac6f04fbba4a587437efc5e6cc9cddbc41ae860dc44034f4"
+      },
+      {
+        "item": "dev-267",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174611,
+        "stdout_sha256": "c16ecf7a60d82cd5dc9e70ffd9e95a3059f916b16704a4fb2c25854ccc9c5c5f"
+      },
+      {
+        "item": "dev-268",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178490,
+        "stdout_sha256": "26996665f392a4565639c4efd42f1c51d9c3675d8f8728888f74a0d798e7a21a"
+      },
+      {
+        "item": "dev-269",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155156,
+        "stdout_sha256": "e9e657b5b1c4239875b3f0fedba83fa46be025255a2ae6243112167a16989356"
+      },
+      {
+        "item": "dev-27",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 128242,
+        "stdout_sha256": "65b43ee218cb4875c88243e73b78c60f012b4a1eaf716b60fbdbeeeb432ada26"
+      },
+      {
+        "item": "dev-270",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 137241,
+        "stdout_sha256": "0e12180fb282800d53fc4fd46752e618c04ebf64e6cf1b88131ba1a83ca97091"
+      },
+      {
+        "item": "dev-271",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174748,
+        "stdout_sha256": "060be47129372627ad57295a907d6090ca7639c03cd681af5fa31e224c939fed"
+      },
+      {
+        "item": "dev-272",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47681,
+        "stdout_sha256": "8a5edc77e44dd3caa62f75bf04ca96bfc06cf6951867f7875e2737a0279725e3"
+      },
+      {
+        "item": "dev-273",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213944,
+        "stdout_sha256": "545928e25e21def1eedf947acfd06b83b90f6679506f4b5742fbe9bd1597df76"
+      },
+      {
+        "item": "dev-274",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213791,
+        "stdout_sha256": "0bc324902fff492b3f27d74f8d727b32332fe3060a17ca716eacd7b58cfa5097"
+      },
+      {
+        "item": "dev-275",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178921,
+        "stdout_sha256": "bb3a4e3c0947b947b16a68d6c876329cf54519bad744027fbe7e7e5f26c2f43e"
+      },
+      {
+        "item": "dev-276",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178010,
+        "stdout_sha256": "7dff1d2899fa8f531e83d5194d216ff6677ac9124cc8f1f205c3f1f1546dfd0f"
+      },
+      {
+        "item": "dev-277",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178093,
+        "stdout_sha256": "ad6373d5985f95d523b540d481ebd65456e0120df9937b715cc43e6094eabc54"
+      },
+      {
+        "item": "dev-278",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178915,
+        "stdout_sha256": "c6c0df81e8842a77f88e3d74221371dca90e754d9b58b6ec74a8dc774b7978ac"
+      },
+      {
+        "item": "dev-279",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91262,
+        "stdout_sha256": "e7c30e42d49f577a78711e7d4695ec724c6b621516695a5d5558d7f919e55079"
+      },
+      {
+        "item": "dev-28",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 118244,
+        "stdout_sha256": "0122197ecb6c4be0ee0aad4e5bc96567834bea8df7ec6f2424732bf17a02b02c"
+      },
+      {
+        "item": "dev-280",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 111647,
+        "stdout_sha256": "028dfe590da0624dfe7ba3b6c38ff3bd5ea6e16c5ed84d5071c0a6d8309a687a"
+      },
+      {
+        "item": "dev-281",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95043,
+        "stdout_sha256": "f23d5fb5b6fbcd5e5869133ab2fdf7756ebb0881c761978c4bc052c00fac01a6"
+      },
+      {
+        "item": "dev-282",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 204759,
+        "stdout_sha256": "1764607551c5b7420c5487c82fea83e220726411c830190e61dfeca750d89cd6"
+      },
+      {
+        "item": "dev-283",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 63980,
+        "stdout_sha256": "8f48e89c5928cd7f45ab0a167b9c4d08740de6882fb0222873dacd682549c475"
+      },
+      {
+        "item": "dev-284",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63155,
+        "stdout_sha256": "caa067c1f4bfb1ce6839930b960c2dbc64be199607bf0bcc0f6cd1b523c34351"
+      },
+      {
+        "item": "dev-29",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 87773,
+        "stdout_sha256": "cfd589916a5552c6cc289e6ed6091e4df7064cf3096f8f11840c6a41c81f0b9f"
+      },
+      {
+        "item": "dev-3",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69044,
+        "stdout_sha256": "ec9f2e5bccf3abeef87faf0a670df2b139b6da146576aa25e853b1e9d050c9e4"
+      },
+      {
+        "item": "dev-30",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91017,
+        "stdout_sha256": "6bc28a4c7e2a6fbcc5a417f7e57704a809fc9ea9ea60472d7cde9c06af347b1c"
+      },
+      {
+        "item": "dev-31",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 167962,
+        "stdout_sha256": "f04215b618132cd7dfe71816572b49c9612377ef52298f64194934617ef96ea8"
+      },
+      {
+        "item": "dev-32",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77775,
+        "stdout_sha256": "fdad4105dbac38183409b5322b21136aa319096a06c3de4214745fc1d35fb34d"
+      },
+      {
+        "item": "dev-33",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77668,
+        "stdout_sha256": "1e8e42cdaf783326b693d80516ed5ffad3020923fd5c9097de30b348b6f53feb"
+      },
+      {
+        "item": "dev-34",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77303,
+        "stdout_sha256": "cdb9807068d4786938c487d3e7e56d3ddaf94ee3e1c3f2ea259a89917a5b5c0a"
+      },
+      {
+        "item": "dev-35",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77202,
+        "stdout_sha256": "e65a9a0194a8fc421318ced736fcc7f547fd481a3dcb0a47283f628f46f3269f"
+      },
+      {
+        "item": "dev-36",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76351,
+        "stdout_sha256": "76c8dd73f6cb03ce8a4c172286cb009d81609609f4ba36dc170b4b94ceda8767"
+      },
+      {
+        "item": "dev-37",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76254,
+        "stdout_sha256": "266f045e69b1cc9cd701bfbc118694108acfcd7bda66bf9919ee75ee42b683a3"
+      },
+      {
+        "item": "dev-38",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 126080,
+        "stdout_sha256": "a8e37613347f51129cdaadda4aa233f452be28ec554b10ca1f8bf8065d401c3b"
+      },
+      {
+        "item": "dev-39",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 126302,
+        "stdout_sha256": "2c2e243c55190454da4b1ab1511778678117796b41b66a9a6a951d10df52ec51"
+      },
+      {
+        "item": "dev-4",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 59547,
+        "stdout_sha256": "cfdde735ed113c9f182b956ff6985f1ca72f1183998bc004404684c3e1d8297a"
+      },
+      {
+        "item": "dev-40",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 125699,
+        "stdout_sha256": "2ca940f92bf1b7ff9a86c1e17259f54012c0b72e45fdb2baf4892784266a4900"
+      },
+      {
+        "item": "dev-41",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 126033,
+        "stdout_sha256": "435ab00ccfc4e2aacdfb395b6be37b81b11fee79bcf0543b374e280f69320971"
+      },
+      {
+        "item": "dev-42",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119177,
+        "stdout_sha256": "66d57673728c913f7fab4a7bece11a8643f5dd23f8b1d855e4cd3fde3f81fde2"
+      },
+      {
+        "item": "dev-43",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119040,
+        "stdout_sha256": "568114554df23e10a972fa02dd5976fe6dae57746be70539a7fa8e30113ccbdf"
+      },
+      {
+        "item": "dev-44",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 121000,
+        "stdout_sha256": "5956f7515a3f5efeac6eb61f531c12a23bf8d82e21f5fba34538fc49bbf0cec2"
+      },
+      {
+        "item": "dev-45",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120379,
+        "stdout_sha256": "23b4fbeec0d4521411e760ba1b408e5b0b6ee8b88986ab281dff6eb0102b87e1"
+      },
+      {
+        "item": "dev-46",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 65953,
+        "stdout_sha256": "f9590d6e8e60aac4ec1935dc72cfdffb7a2a2394d482fc1dcc28b214634f6f6f"
+      },
+      {
+        "item": "dev-47",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 66076,
+        "stdout_sha256": "203149f3eb595f1f08493a4057c3da221b419bc5c6f783420019f39d98895adc"
+      },
+      {
+        "item": "dev-48",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76024,
+        "stdout_sha256": "5651de1aef4553a6dbadeabcf8dd967831516231e24f244c69c2e786a83205b9"
+      },
+      {
+        "item": "dev-49",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77124,
+        "stdout_sha256": "479ecec5d651a5c2a6dbed5455cbaed955e3b822ea5c162bcb7f4623b13940f5"
+      },
+      {
+        "item": "dev-5",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134544,
+        "stdout_sha256": "bf565119ac08734f6da5e0b2e8121b0dc8926a9570da3455240d26210258a309"
+      },
+      {
+        "item": "dev-50",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77476,
+        "stdout_sha256": "c7e765206bae869da5c753630cebce5fa946655f6df52393d54dca0ad8ac1bee"
+      },
+      {
+        "item": "dev-51",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77645,
+        "stdout_sha256": "fccbf390a33ea79ddc28d600848c8043a07144c65213170cb22d3d332eb44673"
+      },
+      {
+        "item": "dev-52",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77716,
+        "stdout_sha256": "af50db88bc02e3762ac900bef9fd24de20d01fa498eef233a421646f096211b2"
+      },
+      {
+        "item": "dev-53",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76957,
+        "stdout_sha256": "5306c4b9e7ea5788087ab84fda6ee9e41ae824d240f4ff39f0ff3a0caef15e0e"
+      },
+      {
+        "item": "dev-54",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 66526,
+        "stdout_sha256": "d383f1e6dac164d88d27eb19eb0f0558a2b128147db4dcd14c2fb0b7f846bd47"
+      },
+      {
+        "item": "dev-55",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 66614,
+        "stdout_sha256": "08db2a65a53986d244625238fab8bff4df4ee6e5bfeb463b70cbee2de9d478f7"
+      },
+      {
+        "item": "dev-56",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76594,
+        "stdout_sha256": "b26425b6f071201cf75bf26beb098feb7d3beeea86f6ddd9b8d343dd394130dd"
+      },
+      {
+        "item": "dev-57",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76329,
+        "stdout_sha256": "7734c32f8f117e9f87c428649c8967e37794489d9099aad222702356be7f2c61"
+      },
+      {
+        "item": "dev-58",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 125762,
+        "stdout_sha256": "b22b9b062e859110e574b5bd9bd09a20823393bd1f92b5770e95dd4eff59541c"
+      },
+      {
+        "item": "dev-59",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 125917,
+        "stdout_sha256": "e4c807c88ec45b78d43f9b22e7b1d729555cd05338dddf75e8309b0496398205"
+      },
+      {
+        "item": "dev-6",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134868,
+        "stdout_sha256": "ed5f3751c4be9bddd60fe7b0f057c63bc6961cc45a9972e2ff0f77ccabbb773f"
+      },
+      {
+        "item": "dev-60",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120886,
+        "stdout_sha256": "fbab08f4cebdfd7dd054e8e3f18ca3a9e08c0bd5c116d17e4cdbab90ee48cba6"
+      },
+      {
+        "item": "dev-61",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119713,
+        "stdout_sha256": "a4c801fb5652986466d0e718ff165ce381c22ec55f7328884302e34304a2db47"
+      },
+      {
+        "item": "dev-62",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53626,
+        "stdout_sha256": "f1775b68b41376eb3fd0324953fa6e090ad7b605a064789ddd719f226672085e"
+      },
+      {
+        "item": "dev-63",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53742,
+        "stdout_sha256": "76bbdb20c2559c15f559018453f8b22bd3c37e7af9496568fc342579ced1700c"
+      },
+      {
+        "item": "dev-64",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 104007,
+        "stdout_sha256": "fdf7ce9625240ded000cbea56529ae06bb7f4aa8acac14b1bcd403a59a1a9c85"
+      },
+      {
+        "item": "dev-65",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 105184,
+        "stdout_sha256": "7c9b21f4afabda40b436240b89374484d689827a3b119c126305e39c3128d7d6"
+      },
+      {
+        "item": "dev-66",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155874,
+        "stdout_sha256": "f57a9499b843fe9314eaf7bbc1d8be86b298c36ae7249bc8466b7fedd06dcd75"
+      },
+      {
+        "item": "dev-67",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154799,
+        "stdout_sha256": "360f3e7430ab4e1e66a256624e350ca3567c43ee506127748e4817ff0562ff3c"
+      },
+      {
+        "item": "dev-68",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53535,
+        "stdout_sha256": "5aeb8a438ad558783814ad587be241bd31144baed48e49950fdb78f4e7c1922f"
+      },
+      {
+        "item": "dev-69",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53671,
+        "stdout_sha256": "8dcd3e3ed06d81619cabaacbf90f83fee41e4e8ccf5d72d441e4388eb2ab5ca8"
+      },
+      {
+        "item": "dev-7",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 136008,
+        "stdout_sha256": "b4dc8419a6542e10f66df3bc731c2e7fd8af99a37f5d9471a3e24bde5ae48e48"
+      },
+      {
+        "item": "dev-70",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 149737,
+        "stdout_sha256": "05604b1582b7229c9611b326efe37398588d1c26c41208ac1a40566dc87253f4"
+      },
+      {
+        "item": "dev-71",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 150019,
+        "stdout_sha256": "fb7966074cd1cf20306eda7a968d84add0e786d8d0bd24083b5878a7d60d42ac"
+      },
+      {
+        "item": "dev-72",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 103965,
+        "stdout_sha256": "4a74d0aab841128ffa813d6cbf8abfcc3723bdffad062d1cd4296c85afed516f"
+      },
+      {
+        "item": "dev-73",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 103942,
+        "stdout_sha256": "f5fd70dfdcf11f2eb8779a904cf5a3c6318b31f3ff214708c35593c054ca6a83"
+      },
+      {
+        "item": "dev-74",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154349,
+        "stdout_sha256": "afa1418af6e60280824d4ae71dbbea4d8ae23e64d0a231b232c68b80dc858c33"
+      },
+      {
+        "item": "dev-75",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154678,
+        "stdout_sha256": "00d317e004e816c8592f34ba1aa420cf5cfbc76c97988c5f203854d80a724658"
+      },
+      {
+        "item": "dev-76",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 149712,
+        "stdout_sha256": "d7f875e41ab7d440b4a11350b7fe1ac164675f3b1a1fdd8bdbe3d177ef319274"
+      },
+      {
+        "item": "dev-77",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 149231,
+        "stdout_sha256": "c10f1bdb88421e8582612d941bc5b02def28e341d4bdb621984ed67c6642a968"
+      },
+      {
+        "item": "dev-78",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 162546,
+        "stdout_sha256": "ef895c1b682855db945c2eceb6e495bae6ab2a8b4594ba57a72d313c9963f27a"
+      },
+      {
+        "item": "dev-79",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 162889,
+        "stdout_sha256": "f550ebcc68e7011cfcb6a9f0222fcd1dba64c9b31d40e579782491cd4d2f0322"
+      },
+      {
+        "item": "dev-8",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68550,
+        "stdout_sha256": "b2a36557257a43bb3e93998275ea519be3becaa648e18f0d25a1140e70612144"
+      },
+      {
+        "item": "dev-80",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68794,
+        "stdout_sha256": "e4508a499ec10f864da5d325e4ec34beac9fea1cf85a6d8fd7520a2318314adc"
+      },
+      {
+        "item": "dev-81",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68074,
+        "stdout_sha256": "b6ecc8d8c97f88b13ac47519e17bb0eff3bcb9f67e2cc1e0829f38bf23150a92"
+      },
+      {
+        "item": "dev-82",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68382,
+        "stdout_sha256": "72e241a7ce04765d50aa0fe00b5a6ecc44c03cf71d3bd56fe6a4d509d2a1adff"
+      },
+      {
+        "item": "dev-83",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68308,
+        "stdout_sha256": "fc3993289803ac3422e421a6c35d7e4fd833a5f2273fb51555f2dc7e800ed55c"
+      },
+      {
+        "item": "dev-84",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64461,
+        "stdout_sha256": "8a7d7e4c6ffe8bacfed5249a9267f03b3bf9d837e9369a181cfe4fdbfdeea47d"
+      },
+      {
+        "item": "dev-85",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64800,
+        "stdout_sha256": "7437035fa9934bff425266cc1db1ec31be11323b7c88e222dddfc5255061fccd"
+      },
+      {
+        "item": "dev-86",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102151,
+        "stdout_sha256": "a4b63a5d5a7238d7bcd6d79f50a421a4c17d83d2ba189e85270e6e108704be49"
+      },
+      {
+        "item": "dev-87",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86574,
+        "stdout_sha256": "e929143f66f492ea8ddf7a66966b4106b2c53159bbce2cbc1b340322456e4213"
+      },
+      {
+        "item": "dev-88",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 85978,
+        "stdout_sha256": "7551387fa3f0a28a37a3392ea108f75c6af1834c0523db5b6254191cb98a320f"
+      },
+      {
+        "item": "dev-89",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 85904,
+        "stdout_sha256": "bad173795fdf000ac2cf80e1625ccf9a7bfd4d3e22112d63c893ea1d4774a794"
+      },
+      {
+        "item": "dev-9",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 56558,
+        "stdout_sha256": "d960aecaf6a1e9cc408d50af031a685dfbe743e04add1d7c2fb44ee0d964b9c4"
+      },
+      {
+        "item": "dev-90",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86186,
+        "stdout_sha256": "f3e86613f74133fbb1d1a9de85d5af442b159296c35270b9395da5aa0c8f4637"
+      },
+      {
+        "item": "dev-91",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102629,
+        "stdout_sha256": "65b3b2dc7608f76d9ad70e053d74f62073a5eb2dc638d332ad227cbc6b468ad6"
+      },
+      {
+        "item": "dev-92",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 101740,
+        "stdout_sha256": "0c9cd50ca566d5431f4344a9b4f3c0d91365ea0d6cf2c71a3029d550c2e47a62"
+      },
+      {
+        "item": "dev-93",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62436,
+        "stdout_sha256": "5c4a8c118dfa151e623ef0872dcfefb0efc4a4a63a4d0c1cdfd00f2a78465452"
+      },
+      {
+        "item": "dev-94",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63792,
+        "stdout_sha256": "68253c3d4b92074f9ea4a46c7d3b08ad42e83b9492771c79296535e42bf56333"
+      },
+      {
+        "item": "dev-95",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174414,
+        "stdout_sha256": "a1a11ab844cbfbdec5c3eacb3e0e2a002bfe6aa468260c56a4bf5af4d362cbae"
+      },
+      {
+        "item": "dev-96",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 162927,
+        "stdout_sha256": "cb902fc918819a45574402dd1c54076cef836e11d91034aa7a36b6340367b1aa"
+      },
+      {
+        "item": "dev-97",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 163153,
+        "stdout_sha256": "e48e8dad945ca4b10c2ce19c47b78ccdc274f04503310c68bd07d053fa048d66"
+      },
+      {
+        "item": "dev-98",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174487,
+        "stdout_sha256": "973e8fe610511a24329daf0f35d813f2112ff83437fa24fd2517b9015e6a28e5"
+      },
+      {
+        "item": "dev-99",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 175618,
+        "stdout_sha256": "9334ec28e94096c938271deb15cd4a7c74a63e3d17f4396ad8e84543a35629af"
+      }
+    ],
+    "normal-case": [
+      {
+        "item": "dev-0",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108693,
+        "stdout_sha256": "7b1f0eb47a066c2a95ef57112069a224dc767d8eef602ce8f862ce234ebc3362"
+      },
+      {
+        "item": "dev-1",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 165271,
+        "stdout_sha256": "930705f995833a95b1f74bd5b89f2f84ee7cd4adca5639edef019f10f52392f7"
+      },
+      {
+        "item": "dev-10",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75146,
+        "stdout_sha256": "b9d875b8eed624ac8747efbfb6622c47fe7b223ef14bfd38e694fec6545f5b0d"
+      },
+      {
+        "item": "dev-100",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 175824,
+        "stdout_sha256": "2af6a2acd4695ce5c551e2af7cca13082f140d6ebaf748de50869dd7643eb26d"
+      },
+      {
+        "item": "dev-101",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 176287,
+        "stdout_sha256": "d8eebcbfc2bfb35337a22673852240b0d7911a587ff86ee344fdc3ce07a24014"
+      },
+      {
+        "item": "dev-102",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64146,
+        "stdout_sha256": "8413503a3884917f2a696d2f5d00727d15a4604109def7e598346daf03da636e"
+      },
+      {
+        "item": "dev-103",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63435,
+        "stdout_sha256": "0077017f3a3488d38e42a1a8d551702a56fe08ce8983499352fcf0502ada2057"
+      },
+      {
+        "item": "dev-104",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68784,
+        "stdout_sha256": "08193def4b7b36783980a4995e25783f4312779b3cef808bb4f05308cbb3d4f3"
+      },
+      {
+        "item": "dev-105",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68628,
+        "stdout_sha256": "b36272c4aebedc3d5107f0899679acd75c5198f34502e742aeffdbeadade1a52"
+      },
+      {
+        "item": "dev-106",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86410,
+        "stdout_sha256": "8bcb1d2aa2e3bdf806ee7567fda9028cf1102bdfe8361c3c29e7ce7df1da30c5"
+      },
+      {
+        "item": "dev-107",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86012,
+        "stdout_sha256": "f240176b84078b58c6f5c374726106f8a610c112287a58f8a30f109fb7e0096c"
+      },
+      {
+        "item": "dev-108",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 103552,
+        "stdout_sha256": "908c26c6cbd5b26719d84d8c0b47ddceef349310ff08769cfa27562205bc7b89"
+      },
+      {
+        "item": "dev-109",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102704,
+        "stdout_sha256": "008ab5de9fd0c853a0be1247b42b95ca378188f045171da08028772390efd57b"
+      },
+      {
+        "item": "dev-11",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 165540,
+        "stdout_sha256": "46722a65b584a3dffb31f0a715876596e05dfd523e9a840f7fe933cad50399a9"
+      },
+      {
+        "item": "dev-110",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 164696,
+        "stdout_sha256": "c3e973cc7a9708d374cb9c4bf4285dc098ac9a62c2c1b11cbcc6b51d3930b34a"
+      },
+      {
+        "item": "dev-111",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 164100,
+        "stdout_sha256": "45c25fe166b8acb8a263239b5561a0c24bae5d0f400b1c780d0ad69713d9589c"
+      },
+      {
+        "item": "dev-112",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 92065,
+        "stdout_sha256": "01d1414429008ba4d02c3c8e8f10d714aa1fd31fd3b8405a34755f3cf051ab9d"
+      },
+      {
+        "item": "dev-113",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 96022,
+        "stdout_sha256": "aaf5fe9b23d088344bd3a3037dbb61e692a75940ec07afd8cb917f9f372494a0"
+      },
+      {
+        "item": "dev-114",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178314,
+        "stdout_sha256": "f90d41a70ddaa3cfaba1150719b82edbd0e1c1bd353e418601c7ecb69f74d912"
+      },
+      {
+        "item": "dev-115",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 179331,
+        "stdout_sha256": "81feccb0137429df5a1e0cc78f38782ab5485296acaab93e20df5f2421ba76ff"
+      },
+      {
+        "item": "dev-116",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68058,
+        "stdout_sha256": "811cc2e3f13649c0f2abbbf66b93570efe85125093bec5b851e548e4b66283a9"
+      },
+      {
+        "item": "dev-117",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 67701,
+        "stdout_sha256": "38ed8cb1c652b7c10d3790d6a103dff7002f73304acaec6ca72b2d18774627d2"
+      },
+      {
+        "item": "dev-118",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84395,
+        "stdout_sha256": "d0192f3dc5432c3151dc764d8abf8c8ccc13bcdd9e618ebc25bda450e7ccbd69"
+      },
+      {
+        "item": "dev-119",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84518,
+        "stdout_sha256": "c85dc2b402e1f19b71074b4b54756e337a7dd40e907ced36056060d77fbb7994"
+      },
+      {
+        "item": "dev-12",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91508,
+        "stdout_sha256": "88f349332a829450a00c14b4ec7aa67a16c6aa9a1e834796ea334fc55679aff1"
+      },
+      {
+        "item": "dev-120",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 66803,
+        "stdout_sha256": "a4918bcb6c9624c81b530aee3fc180a35006659bcb7e7ad0ee56da0441b0c546"
+      },
+      {
+        "item": "dev-121",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 67034,
+        "stdout_sha256": "ff6bb00001d0ea3f0e5eb270e900bd3fc67b31eae3258c5ceaba235a53aac706"
+      },
+      {
+        "item": "dev-122",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68118,
+        "stdout_sha256": "cd67fc844ee6597887c169691e49d093527e8ad63b25e4538d09846b43a382bc"
+      },
+      {
+        "item": "dev-123",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 87196,
+        "stdout_sha256": "13a3f7cf071c2cc7829c99c38be6c82a8e525e3f066c0d2677db015a7cc2ccfc"
+      },
+      {
+        "item": "dev-124",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 83683,
+        "stdout_sha256": "43875f14e3fe7f92c879eaa6039855642896b5f19d0e1b86014ec0c9d1fc7fd4"
+      },
+      {
+        "item": "dev-125",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 83816,
+        "stdout_sha256": "0a0f8ddc4921abf9c071fd49abc41c1ecfe35801a1cdf84e7f4d1f52455a8821"
+      },
+      {
+        "item": "dev-126",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84201,
+        "stdout_sha256": "8ebc569171db57dae7f33c9529021106c4e0a4f46ce4142cc0915083dbae965a"
+      },
+      {
+        "item": "dev-127",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 111031,
+        "stdout_sha256": "4941e5b97d09454c8236b55e203c174c502b8b2497e33684ca1f1d00cf058e80"
+      },
+      {
+        "item": "dev-128",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110809,
+        "stdout_sha256": "a1ddb5b14cd1e3597cd572a9c97b4506385e235714b03854c853807b6b85fb6a"
+      },
+      {
+        "item": "dev-129",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54151,
+        "stdout_sha256": "e237486f7561d3c66b536f3af8ab3579504a736c954f5b63d8a69eee112111ed"
+      },
+      {
+        "item": "dev-13",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 127473,
+        "stdout_sha256": "3a80dff99268096a47b683f6e316be16de8fe2b29754c5847944e30cf1fb34af"
+      },
+      {
+        "item": "dev-130",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54419,
+        "stdout_sha256": "9d63cf3de3791bdbf43ae92b08d47fbeca1888333b100c9c28f6388f7c55dda4"
+      },
+      {
+        "item": "dev-131",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69024,
+        "stdout_sha256": "d579e0eed6fcc49d35884a6360ce658e5023ba42f6f4e93399da100c62d37b6c"
+      },
+      {
+        "item": "dev-132",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69316,
+        "stdout_sha256": "6107a888e7de5e1c04fc29e6e0b5cdbc165b5e9233199048ed87f821329a51aa"
+      },
+      {
+        "item": "dev-133",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 50851,
+        "stdout_sha256": "143aa2841ad244127aec5bb4f00c1d092488eb55d8363961fca28c5092e87594"
+      },
+      {
+        "item": "dev-134",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 50583,
+        "stdout_sha256": "4adb017072e527db2e96e81f77fb1f5c4d89a0b96de7f062494f6f009fc1bf9c"
+      },
+      {
+        "item": "dev-135",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 51361,
+        "stdout_sha256": "fedf3b6eda44cd3b54f598a22b7ddc5644c4d785b5ef5f0c5235f8565683cbff"
+      },
+      {
+        "item": "dev-136",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 51990,
+        "stdout_sha256": "34c68bd4a703742876b4691ed65969f4d62e215d764af2ff8820b96b1bd12320"
+      },
+      {
+        "item": "dev-137",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61099,
+        "stdout_sha256": "d2020ffbd88c1b595e9beed365f472d5a6c99fcf180ec1f9a907271f82fc6198"
+      },
+      {
+        "item": "dev-138",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 60527,
+        "stdout_sha256": "96975aa4ef656ef828045b7176d8a673983be7608980bd8cc34b3bd9392f727f"
+      },
+      {
+        "item": "dev-139",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75741,
+        "stdout_sha256": "44129eb274a17eb274771bf8b323c3d654ffdc8e6c6a8f4a09f740e554748fe3"
+      },
+      {
+        "item": "dev-14",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 133219,
+        "stdout_sha256": "52949f0457cd8dddbb687c3b9094589e36b01228bbf992dadd22b14b616f0910"
+      },
+      {
+        "item": "dev-140",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77358,
+        "stdout_sha256": "08e86b8d5a8bec1622ee82bec8fa721624a26466b57fc73705e3c711ebeceece"
+      },
+      {
+        "item": "dev-141",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54214,
+        "stdout_sha256": "48677529d847920c2e513dff439b8837afc8672d85eea93fd49feada390ae588"
+      },
+      {
+        "item": "dev-142",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 54745,
+        "stdout_sha256": "f3d8acd5687cbf04dcf626557bd8bcb3c3b6eedd50e2ecca2b5ac9b723078033"
+      },
+      {
+        "item": "dev-143",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 74894,
+        "stdout_sha256": "275701e79bd758f3a4d850854ecd3005fdf1f944fbadc4eff6ffdab7952df089"
+      },
+      {
+        "item": "dev-144",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 78033,
+        "stdout_sha256": "5719df5bf26d81e9f8d1d924e4a5503815864d14d10751bce1ab8535b4719ec6"
+      },
+      {
+        "item": "dev-145",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 74501,
+        "stdout_sha256": "88f2d3adb3eca95c94f58804bc520f1fefb1e86c5deb3f8ada476e10f238ff6a"
+      },
+      {
+        "item": "dev-146",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 74297,
+        "stdout_sha256": "7b6367de131dd8cd948254c1153a738ebf9167bba971977c7b3709fc9f408713"
+      },
+      {
+        "item": "dev-147",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 60349,
+        "stdout_sha256": "89fb668efb88d19ea312b5896f631dfd814f02b3d3191f68769ac62e0774551d"
+      },
+      {
+        "item": "dev-148",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75413,
+        "stdout_sha256": "02e6a2fb32c07462b177cd53be060cb147c6fc2333fd5eaea932a9f5a939fa68"
+      },
+      {
+        "item": "dev-149",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75564,
+        "stdout_sha256": "b17e97573298313bd54002dbefb8b106a5ec5f054013d25729d565fadf3392a4"
+      },
+      {
+        "item": "dev-15",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 109149,
+        "stdout_sha256": "990324f61bbee1d920ca5689bc15803003a51d9bcb70e77f092b5de1207ad1ea"
+      },
+      {
+        "item": "dev-150",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76411,
+        "stdout_sha256": "84b83aa78bb1cea5da3b8ef2826858cdbc456e954bce471afa3474b05db2f3ae"
+      },
+      {
+        "item": "dev-151",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75802,
+        "stdout_sha256": "b7999564a92be3ef32841c339de73de114f2f191fa53930362bcaade9314f10f"
+      },
+      {
+        "item": "dev-152",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110670,
+        "stdout_sha256": "e96b5e763d6ace7dfd1dc171fe055646b6e8e3963aba082a5294daee467375ff"
+      },
+      {
+        "item": "dev-153",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119495,
+        "stdout_sha256": "e26c55c2880e119eab7adbf7412a89648f7fb79470d9bfbd7fc9c228c8f74d8c"
+      },
+      {
+        "item": "dev-154",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95515,
+        "stdout_sha256": "576ea82e3b810e32fc9ddeeb2c2a4910da8f75c45da8bd4ba89f6b01e8e43f1f"
+      },
+      {
+        "item": "dev-155",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 101125,
+        "stdout_sha256": "0c5e955535378af6aa435c65165f4a6243607d558b6d46356cf931734d55b96f"
+      },
+      {
+        "item": "dev-156",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69139,
+        "stdout_sha256": "6f94220bbb0e65c67eddd6f27ed71fd83759f6cfc217b53e905e028c711bb3ac"
+      },
+      {
+        "item": "dev-157",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69083,
+        "stdout_sha256": "dc251758580d45a14f1f9a7e3110e6090c4e4e99e237da438b5c99d27f7d60d3"
+      },
+      {
+        "item": "dev-158",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84765,
+        "stdout_sha256": "2a5910a1f3821ca7147580aad1f83a3433ed20606c7865bdc7c484718d51cf43"
+      },
+      {
+        "item": "dev-159",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84966,
+        "stdout_sha256": "fbfde9a704af46e6fd8306773d4a0e6e148f41533e0596d9dd70943fec10a222"
+      },
+      {
+        "item": "dev-16",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120343,
+        "stdout_sha256": "56e04fe83f36f17cd35349cdc58a214e072bcded8da4093121c7ebcbac010bb2"
+      },
+      {
+        "item": "dev-160",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75430,
+        "stdout_sha256": "9a721a3095a9535f6bc34cf542336ffe88110f900a36a13fd5112f8df63b9ec2"
+      },
+      {
+        "item": "dev-161",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 75709,
+        "stdout_sha256": "a218ce3020d490bb6b2b589415c595864a409c2a27621ad5e4315d1abde5eba9"
+      },
+      {
+        "item": "dev-162",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95236,
+        "stdout_sha256": "3f479e19a519b2694a7967c7298757d13d055a47a5be40b535abba2575e1ab22"
+      },
+      {
+        "item": "dev-163",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95209,
+        "stdout_sha256": "2c287e3efd1f1e77b9d2f64606656b3a44f7b297ec2744eb96d8e4b6af81237e"
+      },
+      {
+        "item": "dev-164",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 71140,
+        "stdout_sha256": "d49ce94b55c9ff6ef2ac32d93ff5e14ea6c7a7c368077344fc6e04e552262a68"
+      },
+      {
+        "item": "dev-165",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 70059,
+        "stdout_sha256": "5ad18e827122ad1752f8a0218ff3df3ea929d1d8b5a9fbf5ad331f85e73c918c"
+      },
+      {
+        "item": "dev-166",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48307,
+        "stdout_sha256": "6d86b360c10a075d5d5a49df1bf9eea6193bb18b9a0ec1e7fa618dbaa14933e9"
+      },
+      {
+        "item": "dev-167",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48479,
+        "stdout_sha256": "40dfdb9d352d1c97cc8946ef48fc8987a6fe8177ab420d680a7395ce38650de8"
+      },
+      {
+        "item": "dev-168",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 95005,
+        "stdout_sha256": "e48399e776b56cee47ba23745ba3fe9d6b84cf4436633e0eeac05e97d5991843"
+      },
+      {
+        "item": "dev-169",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102477,
+        "stdout_sha256": "065909687184221df3f81780c9fad15ef5286c2961065ce21c98fb538a61b161"
+      },
+      {
+        "item": "dev-17",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90745,
+        "stdout_sha256": "21f87c6ce28eb28c9f1c5029786d68c359b5205e4831a446f37107a4bba07104"
+      },
+      {
+        "item": "dev-170",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90034,
+        "stdout_sha256": "5131edfe92d389c7f05f6dfa3d971747f5e91a705fa9076ba4f49a2f189ab825"
+      },
+      {
+        "item": "dev-171",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90047,
+        "stdout_sha256": "1d43fb3a0537c7153aa10fd4a0cd8dc2080285e0178a5cc00f2ed361fd4d1def"
+      },
+      {
+        "item": "dev-172",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47909,
+        "stdout_sha256": "2159c6275b19e962ceea0cc291bab3f4a4a32e54f89065757dfb67e8c8c01d35"
+      },
+      {
+        "item": "dev-173",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47881,
+        "stdout_sha256": "b0cf2000cdaae1a3ad411f497fea051004bb01507b10ce4bb60a1a1a694831bb"
+      },
+      {
+        "item": "dev-174",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 84235,
+        "stdout_sha256": "3caa209546b35a80b63913521ab410d3e7e8e52e47e33dd4235bce1b8432cde4"
+      },
+      {
+        "item": "dev-175",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110616,
+        "stdout_sha256": "77e0f604f6603607c2b9b68e44af6fcdc52d77fb44e15838bf937577bb411360"
+      },
+      {
+        "item": "dev-176",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110849,
+        "stdout_sha256": "3b7786504206e82f01d4f2ed51caaf4a6c5365d0c663487b7044bbf3b5104f81"
+      },
+      {
+        "item": "dev-177",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 70629,
+        "stdout_sha256": "1af12129633abbf6914d698725f619f84793abfd20a4ac4da0401a92201c1a02"
+      },
+      {
+        "item": "dev-178",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 73500,
+        "stdout_sha256": "ba823db2d812a0c14b4fe77a70c75b483d0def4d007ebeb5eb4fd59c1f4aed5c"
+      },
+      {
+        "item": "dev-179",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90550,
+        "stdout_sha256": "3618d6263777560765339f334fc6cfa10d325102e5b785178eadb39d7d96ddde"
+      },
+      {
+        "item": "dev-18",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 130306,
+        "stdout_sha256": "8d4dcfbab9b8ea80ac7bf9e52498e9a688deeceffa7c83c161e710c96d8e99d5"
+      },
+      {
+        "item": "dev-180",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 89345,
+        "stdout_sha256": "537064859aa5c71e6668f8fefccd5ff7abeb0347d7a6d048589c3aa18b011a01"
+      },
+      {
+        "item": "dev-181",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 55689,
+        "stdout_sha256": "c7ee07fca23a4d58a000d838c1ac895692b15cc68b122dcbe3cd38db0c58c906"
+      },
+      {
+        "item": "dev-182",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 55073,
+        "stdout_sha256": "0ba1eef52043a7f78551d5e5966fe63ee987897c0a4ea6b7206ce4b59140c6d3"
+      },
+      {
+        "item": "dev-183",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 55304,
+        "stdout_sha256": "96d17d758b2ca73ce9e2b501cbe01bcd11db949bae2a4e1d3e13c1b491809dd4"
+      },
+      {
+        "item": "dev-184",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 88964,
+        "stdout_sha256": "915086c8293512e409510b7e349a99d8dfb20b91015cd84ee25822fe9155e25a"
+      },
+      {
+        "item": "dev-185",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 89277,
+        "stdout_sha256": "9c7625bf632e271e8bd61cdb9a7236e351b9bfc31a4588e872704f624492007c"
+      },
+      {
+        "item": "dev-186",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 70547,
+        "stdout_sha256": "6c789978ffdd4389d0d1d1fd95415c39910c5a8716304a5ed8dd114088860738"
+      },
+      {
+        "item": "dev-187",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69920,
+        "stdout_sha256": "4753688f95343649638249dd782fe890a05437df8f9a490ba82c3434e59c4857"
+      },
+      {
+        "item": "dev-188",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48242,
+        "stdout_sha256": "e3b4c978aaf287389fc8f4a03387dc05beeb4f26a0ea2720d9edd366625d4b2f"
+      },
+      {
+        "item": "dev-189",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48712,
+        "stdout_sha256": "f9fa1217c9def245e82700ca475fa1ec45ea8c3cf0a64ec5a3684d9925719c40"
+      },
+      {
+        "item": "dev-19",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 127480,
+        "stdout_sha256": "e94fe031ee09a693f6a5fc30471c3737074468ec3045837fa88e7152389d6250"
+      },
+      {
+        "item": "dev-190",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 46561,
+        "stdout_sha256": "94cc9659363f048261257402c447445f6c3a9e855d24131a60d38716344dbe36"
+      },
+      {
+        "item": "dev-191",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 46607,
+        "stdout_sha256": "7f17ff12ab7353da99781da6b0bb7c550579ae6aa1ad9c210031dfecb59be2b1"
+      },
+      {
+        "item": "dev-192",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62045,
+        "stdout_sha256": "dbea1b542e479a604fdd7ba9a505030ce430339325a54af072534f0bf703ce8f"
+      },
+      {
+        "item": "dev-193",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62209,
+        "stdout_sha256": "91885cd905e245a0921a22d9182606c8c8aa31d9cd54982ed5961a130fe8a0fe"
+      },
+      {
+        "item": "dev-194",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48935,
+        "stdout_sha256": "9ff08d1b90e7b927c381781e3d30cff2452551747ec468be7353fc9b7718109a"
+      },
+      {
+        "item": "dev-195",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48793,
+        "stdout_sha256": "1566e32b4f704e484f82df5e124ea235ef99d4dd41d4259beee3004d8aeb12a8"
+      },
+      {
+        "item": "dev-196",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91615,
+        "stdout_sha256": "8b39565738ff7b89d15825a7f63a51cf5970bca7c88d801613a26ec0695fbde6"
+      },
+      {
+        "item": "dev-197",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91719,
+        "stdout_sha256": "754f77a8ef1258a8b38388a0e01dda62e1fa09d2c25acca228acdc31f59bc0e4"
+      },
+      {
+        "item": "dev-198",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62673,
+        "stdout_sha256": "3cd55bf44723f939b4cdb9e000a79f1ac719b85ab3c23d0264190993ac8dada4"
+      },
+      {
+        "item": "dev-199",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62531,
+        "stdout_sha256": "18f91ca5488afaaa8cb20f548739ae51d7d37b96a01b5ddea41822d84f3aae08"
+      },
+      {
+        "item": "dev-2",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 105512,
+        "stdout_sha256": "1cea6de8461c2b69b3d55e33e6a03fa57c84d15fbde8c8b5c6f3fa64636c404b"
+      },
+      {
+        "item": "dev-20",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108015,
+        "stdout_sha256": "b718c81c0e772bae4d7c25f1c719fa6a5908b9b97a1ac38c937a60d449b328ab"
+      },
+      {
+        "item": "dev-200",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47771,
+        "stdout_sha256": "ab3ea61164117b17d810ec204fb43916b5ef529fc3f5b222b4847452264a7251"
+      },
+      {
+        "item": "dev-201",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48549,
+        "stdout_sha256": "0aebfbb59f9544bc06f33ea99ab319b4b971c9b98f679da47b597ea0c8269903"
+      },
+      {
+        "item": "dev-202",
+        "finding": "VALID",
+        "score": "FP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 90321,
+        "stdout_sha256": "750ac2f0e881f67e2ea6921fe278b92711aff9137cf35792cbddc8ceeff5edc7"
+      },
+      {
+        "item": "dev-203",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91279,
+        "stdout_sha256": "b1bda722c1d9801a98a804fdf00e6fafd6cbe47cf9bfe93e171eb6e77a6cbf8e"
+      },
+      {
+        "item": "dev-204",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213417,
+        "stdout_sha256": "463e39739130c2a2049d1d25f6fa655f333ed4f28d93acf10ec05524b2d35ab5"
+      },
+      {
+        "item": "dev-205",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 212993,
+        "stdout_sha256": "1e9f6cca63bd1efdcb36d1a5079dc717d6e09eddef01f959cb8199cac98cd20a"
+      },
+      {
+        "item": "dev-206",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 211758,
+        "stdout_sha256": "c3f5ba1ddd088ee1f9ee34a69d33f5e1a176d78d541a2a2bb3a34aa054d454a1"
+      },
+      {
+        "item": "dev-207",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213477,
+        "stdout_sha256": "9f365a778572bb2cb05116c7f9456934643ef9f3988718c23da493cb937acb14"
+      },
+      {
+        "item": "dev-208",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213883,
+        "stdout_sha256": "7e29f665ccbeba37927ffecc116485d206f68d65319cf2c956df4ed530db3cdf"
+      },
+      {
+        "item": "dev-209",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 49281,
+        "stdout_sha256": "4d843a098a7ecda4ff15fd59b00dae0c5cc187b762b0d047a406d5310f1f1b61"
+      },
+      {
+        "item": "dev-21",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120644,
+        "stdout_sha256": "10cb74289be9d53e6ce2cbe32550be731b662f1447af35cdcfcc1ad23c98d839"
+      },
+      {
+        "item": "dev-210",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63986,
+        "stdout_sha256": "17dc9ee3939ac726d313ff15a94b120cef9107d256053ca53c53f6cb5bee75e6"
+      },
+      {
+        "item": "dev-211",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91910,
+        "stdout_sha256": "c68b1dba8bc590c48ef08fe46607521613c74fa83e630b438f3955f6fc6fbae6"
+      },
+      {
+        "item": "dev-212",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47132,
+        "stdout_sha256": "4836c71ec3e178049e4c30266e9b7e0549ded35560e17968079eca27ff1c734a"
+      },
+      {
+        "item": "dev-213",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 46407,
+        "stdout_sha256": "8544fa61f1f6da641859f3437dedc5d8e2a43bddad07ef0657868c2c00bb5d8c"
+      },
+      {
+        "item": "dev-214",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91537,
+        "stdout_sha256": "1d8c3b38edd0f45d4af1abd2ca841e6f74591619a1f0689ce0f1520e11648cea"
+      },
+      {
+        "item": "dev-215",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63876,
+        "stdout_sha256": "41645a1fcbc93b55a928587579f1dbee66bb8e5ceb6b373858685e4ed17a05db"
+      },
+      {
+        "item": "dev-216",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 48478,
+        "stdout_sha256": "46edfdc12bb80bc0715972183dae8e87ccff719453ba4d5dc7dab747502675a4"
+      },
+      {
+        "item": "dev-217",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 232703,
+        "stdout_sha256": "cc421039f8edae2d63ad0bfe33b4f12cdbc2255fae39361b3c284ac4f198f331"
+      },
+      {
+        "item": "dev-218",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154992,
+        "stdout_sha256": "aa1ad8fe17ab873bce92df8aae92fed313eea1b40e17da582bcffb7b34a0cea5"
+      },
+      {
+        "item": "dev-219",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155056,
+        "stdout_sha256": "f3a79baf5982a4138b4f5ef8fcf68e7a5e9775d8fbcc5abf42a171f4bb2544ab"
+      },
+      {
+        "item": "dev-22",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 118005,
+        "stdout_sha256": "63385d6d5e2e66ad4a9d5fb3416b6ee9618fb6aa3d5ece8bc28fbec223b6b7c4"
+      },
+      {
+        "item": "dev-220",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 106803,
+        "stdout_sha256": "09f7cfc474c015b22c8c34d4fa715b561d3e6e035f972e97f99b785494028e8b"
+      },
+      {
+        "item": "dev-221",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 111635,
+        "stdout_sha256": "4f3ee3e0b2b8a222431e1c5a68479d85f39b5265e502f4dd8d8018036bc145b7"
+      },
+      {
+        "item": "dev-222",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178656,
+        "stdout_sha256": "1dd50b7209131b7cb47aa2ba697cf82fada122d8944660d1a3e9dba658678efa"
+      },
+      {
+        "item": "dev-223",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 177995,
+        "stdout_sha256": "73a0e4341677c88c3c4a7a9ad253559026a266a3c1d5a262d8699fd52428c579"
+      },
+      {
+        "item": "dev-224",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90405,
+        "stdout_sha256": "1345b15c949314b613a4c39dab7fa1374aac8778071272ee70dd99b102719902"
+      },
+      {
+        "item": "dev-225",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90382,
+        "stdout_sha256": "735d0337908ffa676e3053f854a6bde97e6f824da41e0cdad0c9d3b5d5095dee"
+      },
+      {
+        "item": "dev-226",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178407,
+        "stdout_sha256": "7896a28a9ade1f77a1f1d34afc86cac62f19b902eb56dfa09ce6f41c10486db4"
+      },
+      {
+        "item": "dev-227",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 177858,
+        "stdout_sha256": "84633e95b12f5bc8caf598104a8699084dc7826a78632da5415cad804c6e86b8"
+      },
+      {
+        "item": "dev-228",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110891,
+        "stdout_sha256": "78af7cf3ade6279a9eff8f3339e0b0f8b7e26239a31845952b553759c0b7f215"
+      },
+      {
+        "item": "dev-229",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 112405,
+        "stdout_sha256": "aa559e51429a4ebfa1e86d8c9299fa726f8d33ca340845a1cad75cedb10364a9"
+      },
+      {
+        "item": "dev-23",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 118684,
+        "stdout_sha256": "e3b840afc35097454830cf337fa62ec5d31a8832a24fb363477e9cd6507d1d1f"
+      },
+      {
+        "item": "dev-230",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110948,
+        "stdout_sha256": "9c9f0730d55bd44bdece71678ab8633cdf0ccb30d9dc33780e65cc5241455bfc"
+      },
+      {
+        "item": "dev-231",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 94844,
+        "stdout_sha256": "7556a38736b3c8de8421e4b4de1fc28a73b3b0042c67c5216f4d6c4b93ca54db"
+      },
+      {
+        "item": "dev-232",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62418,
+        "stdout_sha256": "4346c807bf12d0d7b03c3a80b7aaf380b632c7fb18447711b7dc9b7476acaf32"
+      },
+      {
+        "item": "dev-233",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62613,
+        "stdout_sha256": "e688429e928f87562b7e60a333621f838e4bcc5fb5be512294f05f2954ae270a"
+      },
+      {
+        "item": "dev-234",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61658,
+        "stdout_sha256": "a8d66a36495058dca38baea67e98e7dfbc680610cc03dd089f18204ac89d3eca"
+      },
+      {
+        "item": "dev-235",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63459,
+        "stdout_sha256": "e901b9a3c99fed57b08940e9753a77a47298e4bcef5fd8922807066d299b1023"
+      },
+      {
+        "item": "dev-236",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61679,
+        "stdout_sha256": "6e2bd16e8b4e51739d589c44b45df3830c38727994bbdf0c6064c0d6b6e41bb6"
+      },
+      {
+        "item": "dev-237",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 61669,
+        "stdout_sha256": "a1d003840774c13d4f1836f5c478f3cb8e3a79e496b22a5a54416b18585d8e59"
+      },
+      {
+        "item": "dev-238",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 135413,
+        "stdout_sha256": "410b4c666f68d098cce78b2882af050d1dbec7c0aad9b716458c4de5714ea6d6"
+      },
+      {
+        "item": "dev-239",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134350,
+        "stdout_sha256": "441dac62026730567be4f7737269b8504573594c46700ad15077609a5ba56c62"
+      },
+      {
+        "item": "dev-24",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 90311,
+        "stdout_sha256": "dae7a460eac0eaf4ad168847a11f5f710da66fa12040afd4cdada4bb4fa800f3"
+      },
+      {
+        "item": "dev-240",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 110054,
+        "stdout_sha256": "bac4b63c06ce2507dda8087a54a698add71f0e46cd060a14630f1f5a72a77b9e"
+      },
+      {
+        "item": "dev-241",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 109183,
+        "stdout_sha256": "f8b0051a065361ce1d248e697fa3ecdc9b7ed41427ff022aa5b02e497fd435a9"
+      },
+      {
+        "item": "dev-242",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62579,
+        "stdout_sha256": "e334c4db017d7b105fd2d185036d172334ef0885d0096c4908c3ad568176eef3"
+      },
+      {
+        "item": "dev-243",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62520,
+        "stdout_sha256": "ecae1635caecfd59c117b1c0dd2a8ca4420fee8ebdae3c834880a51ad86775df"
+      },
+      {
+        "item": "dev-244",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134903,
+        "stdout_sha256": "3c8bd565c053dee6ea5986fa06c5f0491132a5dc052972bde9b05be37c6dfcc1"
+      },
+      {
+        "item": "dev-245",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 136464,
+        "stdout_sha256": "dcd384c493c723f745bc697f3dd9cb0122abbda85f2dd63f766efd0face02074"
+      },
+      {
+        "item": "dev-246",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 203338,
+        "stdout_sha256": "57edb370344b552350989d7bb9729f15fbbad022c38940404aa242d8c052f38e"
+      },
+      {
+        "item": "dev-247",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 203564,
+        "stdout_sha256": "c10bc53dcb051fcd51c45e5c7bc19c274b3ba916beb5383afd5b2d2e8f47b0da"
+      },
+      {
+        "item": "dev-248",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64264,
+        "stdout_sha256": "6be1f1f4190110cce4afc459bcf25177598f0ae207795eb1c7990c27cd489302"
+      },
+      {
+        "item": "dev-249",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 65113,
+        "stdout_sha256": "d109bab9dcb4fe51f046cd4c9bc2fed2275e8629845174112cb2380e9164fcb8"
+      },
+      {
+        "item": "dev-25",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 137056,
+        "stdout_sha256": "0a06cbd01687c8217d4018e9cf61d478683ef23d0601b949042f1f02d5663eb6"
+      },
+      {
+        "item": "dev-250",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62951,
+        "stdout_sha256": "d83ec59a251cc0f0691d59f1f0bcb5e9825f6a4b1c9df16f5a90783f140b4bc7"
+      },
+      {
+        "item": "dev-251",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 220678,
+        "stdout_sha256": "169de83dadd6cf388fd3d85b24154c3ecd00ca6f7ddd6f446b853092a7483dfa"
+      },
+      {
+        "item": "dev-252",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 203641,
+        "stdout_sha256": "70fa6eceb35407aed3d0e70147262ab641142416b9a19ee745f0663728ebdcb8"
+      },
+      {
+        "item": "dev-253",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 107876,
+        "stdout_sha256": "7d0fffc9401aea8f02f12293a885c5aafacfa239b968ffa428601a71ffa3b7df"
+      },
+      {
+        "item": "dev-254",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108566,
+        "stdout_sha256": "ecafd5774de342468800f6b43d138ad74486d214eac77be7e8a9cea2aa3eb48e"
+      },
+      {
+        "item": "dev-255",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134845,
+        "stdout_sha256": "7e07b96f8ddba0755c02237d55b57de440d2b2cf9908f6494708ba3ceb32085a"
+      },
+      {
+        "item": "dev-256",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 135467,
+        "stdout_sha256": "18cbacb6955a429de6a9169d2582b6a99ebd1f85812027b3fc63b5c09c2ee15c"
+      },
+      {
+        "item": "dev-257",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 220105,
+        "stdout_sha256": "f28afd3645cda45dc9db83e9a1ea03210825253aabd5a874c6e42421839edbb7"
+      },
+      {
+        "item": "dev-258",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108922,
+        "stdout_sha256": "1869d387630a996349e8a90a7c776d5d705f3a662c166c6fda66530180b44311"
+      },
+      {
+        "item": "dev-259",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 108869,
+        "stdout_sha256": "161639a1d0deda1c50f38a71cafd2e1eff76ec6df11a8f46983f6a7c81474439"
+      },
+      {
+        "item": "dev-26",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 128551,
+        "stdout_sha256": "dc2f7be21a06fbafddd19651c38d9828747dd7d5b702a64ffa6c2b97ef247c11"
+      },
+      {
+        "item": "dev-260",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68179,
+        "stdout_sha256": "402d49ee8da6ae1fceea5e302a3428fd9d2c8aba9eb0bb3c5b7aa3989a3e06f6"
+      },
+      {
+        "item": "dev-261",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 88243,
+        "stdout_sha256": "6663532099bb289ea459dff670c039b49c575bc9a5b2f42411f6d54afbcb9242"
+      },
+      {
+        "item": "dev-262",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154818,
+        "stdout_sha256": "6b6d0cdce6d5ad6461b7e823b199772d9cba4a8243465bf7a34cd1bbdd9b167b"
+      },
+      {
+        "item": "dev-263",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154612,
+        "stdout_sha256": "d22dbe69d995bc0bb776f2f3a2aabf8e9035bf7e220115b6ceff32d35689a660"
+      },
+      {
+        "item": "dev-264",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155462,
+        "stdout_sha256": "781bf8f0244f414c8300cd1b5af7f73cc32c036880a3f7836e88346b30c9dfc7"
+      },
+      {
+        "item": "dev-265",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155086,
+        "stdout_sha256": "50e7a5de9d2a6ab17ebb5da34222e957120f4d66d00f68d02d1a0f6907ec8328"
+      },
+      {
+        "item": "dev-266",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155045,
+        "stdout_sha256": "f5c04e9aa9f791902670141725161a58b255ce4dcbbe0066609bf903881efb9c"
+      },
+      {
+        "item": "dev-267",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174661,
+        "stdout_sha256": "23c118618ae06a312a4e22657418cd72e17c8ffbb731bddb42316a83aa8e740f"
+      },
+      {
+        "item": "dev-268",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178545,
+        "stdout_sha256": "6dbd6037dbc065588f7614a7384daaec80bfd0acd20c86202a7398f1340ea634"
+      },
+      {
+        "item": "dev-269",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155160,
+        "stdout_sha256": "4e047270c178fb6fa5cf6d95ad1466bb7773e14c8717d27582fd01e55de2d3e6"
+      },
+      {
+        "item": "dev-27",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 128303,
+        "stdout_sha256": "5f134723542127f8b05926b348b21b2670debd6594826ac01dd89f5ce58d19ca"
+      },
+      {
+        "item": "dev-270",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 137245,
+        "stdout_sha256": "930bb26f338292cc8b2da4538cae146ee47ec52f34a473ec320ba37da200f794"
+      },
+      {
+        "item": "dev-271",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174798,
+        "stdout_sha256": "6cd12afac3b71b99185058409c3cfef709eb87d856561154a9840328c2d1aad7"
+      },
+      {
+        "item": "dev-272",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 47685,
+        "stdout_sha256": "6913dab1b6437c1dba00d22e6c059cb962f33d676f1c36a863345c48591d695b"
+      },
+      {
+        "item": "dev-273",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213981,
+        "stdout_sha256": "4db7b1f11c585f4c7609fa43adf42b89017e097746c15304bceb4d25914dba42"
+      },
+      {
+        "item": "dev-274",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 213828,
+        "stdout_sha256": "69938ba132a4934add087101db819303f5ebc76aa8b075c9c249bbf9da93849a"
+      },
+      {
+        "item": "dev-275",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178976,
+        "stdout_sha256": "1fb719ad84744ed70208e95c960c3704541a3f2c65a7c5862db591694760d38b"
+      },
+      {
+        "item": "dev-276",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178065,
+        "stdout_sha256": "3a138d8f15e0f9b62c90006d76abd449d0bd47e5d5894f8435ff593dc372bb0a"
+      },
+      {
+        "item": "dev-277",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178148,
+        "stdout_sha256": "adb0ed4f2f923e1215c73d5484525676506a65f6bba3a611cc114ab62d33e6d0"
+      },
+      {
+        "item": "dev-278",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 178970,
+        "stdout_sha256": "530c2ad9ff4c641b7523daef7e1fe5e359633bacc7ea91f440702b833ee8db15"
+      },
+      {
+        "item": "dev-279",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91266,
+        "stdout_sha256": "c357a2287e086ea8438be504cac2934f788a33596809145344009e27516f86a1"
+      },
+      {
+        "item": "dev-28",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 118305,
+        "stdout_sha256": "4818ea5579327abee382e83752676e0e6b8fed52afef6216065a1b507baf0346"
+      },
+      {
+        "item": "dev-280",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 111767,
+        "stdout_sha256": "292a403215c8443db4b3e96b19e8f9c9e402567eac2f5182a71d1c83b62af8ec"
+      },
+      {
+        "item": "dev-281",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 95047,
+        "stdout_sha256": "2326775d818d0ace4d7e80f620c46b9e583c5476353a10961fa88e0099436d06"
+      },
+      {
+        "item": "dev-282",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 204763,
+        "stdout_sha256": "432812b2fa7a1d1f71439d9c120c1d19e9fc0b3e004871d5d89f8f1a898c1413"
+      },
+      {
+        "item": "dev-283",
+        "finding": "VALID",
+        "score": "TP",
+        "verdict": "PASS",
+        "returncode": 0,
+        "captured_bytes": 63986,
+        "stdout_sha256": "c9839cbc194939bc78fbaffc778ed24a69e02a6834866deee46b69cfb0f909a5"
+      },
+      {
+        "item": "dev-284",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63159,
+        "stdout_sha256": "ad927f8057e96e74cc539fa6e1f621572bc9cd53208d23ed1ae8c2feea73ffa8"
+      },
+      {
+        "item": "dev-29",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 87777,
+        "stdout_sha256": "c57dc60d8f63701bedf94a0114392836807fce3ae1fa7bccd73ce79e312ec467"
+      },
+      {
+        "item": "dev-3",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 69118,
+        "stdout_sha256": "9c28498a28a4b62f30b79b7454e8b89904929c8e439ab194f1465da4d1099aee"
+      },
+      {
+        "item": "dev-30",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 91021,
+        "stdout_sha256": "7391805c31addf5749e6d4ced9b285633b664cca975adebd54356f7cd3da4ac5"
+      },
+      {
+        "item": "dev-31",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 168020,
+        "stdout_sha256": "f3f157e9259dc25fb03b9beb63a27d115a51cea756e74955d4c19c8e789802f4"
+      },
+      {
+        "item": "dev-32",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77779,
+        "stdout_sha256": "e9eabda22965efa7a4c19c6bb3949d14bfd54430fdf15a8c0ec10d67e3a673cd"
+      },
+      {
+        "item": "dev-33",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77672,
+        "stdout_sha256": "73bd11e4a411945ba3c8ed75c71d727576723fa62895b3868aab47e17126e9e6"
+      },
+      {
+        "item": "dev-34",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77307,
+        "stdout_sha256": "6f626f244101c666c4b5a6156e6b28dea0762ba3b3ffbe1933e20b8f8933e803"
+      },
+      {
+        "item": "dev-35",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77206,
+        "stdout_sha256": "c6cd6743690f834589c3cecf2bc026b919078e1136b49cc35b1adae3e20e1483"
+      },
+      {
+        "item": "dev-36",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76355,
+        "stdout_sha256": "828ead04983cedd251e5510cc0face04f73a8e56c301785dace9eac04d47d3f7"
+      },
+      {
+        "item": "dev-37",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76258,
+        "stdout_sha256": "9dae16f3dd4cdebe2c881279a46bfb779f0707bcf8f7ec562ef6cf7560063be5"
+      },
+      {
+        "item": "dev-38",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 126084,
+        "stdout_sha256": "222f945755d6c142d387888025281147b7726a161d992edcb0b28cf86e76cdd6"
+      },
+      {
+        "item": "dev-39",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 126306,
+        "stdout_sha256": "15994a675d7260aefb82094a50afdafd94c5d07821f79badb862bec46c0c72de"
+      },
+      {
+        "item": "dev-4",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 59551,
+        "stdout_sha256": "95bcc83d21391195e624c4539199dd6cbc2bf83c3e51884f9f08226d182bdbbe"
+      },
+      {
+        "item": "dev-40",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 125703,
+        "stdout_sha256": "99e722df7efe47479c2a47704d11ed4abe060bfc999900733e89555ef54555d2"
+      },
+      {
+        "item": "dev-41",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 126037,
+        "stdout_sha256": "ae8c78e24eb620c81bbce3e291462e397aeeb620e41cc950b98c72217ecf924d"
+      },
+      {
+        "item": "dev-42",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119181,
+        "stdout_sha256": "3f1d536f00a18f2c0ac804b9deb519252ac4eaea476a1b2466ae0b407c35bd6f"
+      },
+      {
+        "item": "dev-43",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119044,
+        "stdout_sha256": "fcf45338d95fc9ab1f15af9131cecdb603568652576bd9e42e17e39cbadf6792"
+      },
+      {
+        "item": "dev-44",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 121004,
+        "stdout_sha256": "93ff049cb0b63c1b47c40ad7302ef32f95f3cd5f06a79c35c5c6f75581e81e2a"
+      },
+      {
+        "item": "dev-45",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120383,
+        "stdout_sha256": "870d2939ef244bc08d7f2a5b7eb620a1465229b4f64d941fc1ec7df982a859c1"
+      },
+      {
+        "item": "dev-46",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 65957,
+        "stdout_sha256": "2b1806ee32f6bd8262bd60ed4ad16125ef7c30bbaa290a6e3488c3b96791b205"
+      },
+      {
+        "item": "dev-47",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 66080,
+        "stdout_sha256": "5c93525bcb76ddac1b6c5ee66554a7233042ac2a172f68c871a5c7c90ef5f9d2"
+      },
+      {
+        "item": "dev-48",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76028,
+        "stdout_sha256": "8cc7090fa08d17c89c64b685f16a61d125ea0869a670943b865766903c079b2a"
+      },
+      {
+        "item": "dev-49",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77128,
+        "stdout_sha256": "c03491e2ab6573ffb59778a0c4a1ff1c38ca939343b53f52fd5e607775572044"
+      },
+      {
+        "item": "dev-5",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134548,
+        "stdout_sha256": "a12968c76e2adde9ddda09ef7a688075a4600792be8ab174ea580c1500c1ff4c"
+      },
+      {
+        "item": "dev-50",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77480,
+        "stdout_sha256": "d5c90f41a286e135bfe39e6e3e8430cb98d6e4019e6c6e9212167eef6c18b96b"
+      },
+      {
+        "item": "dev-51",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77649,
+        "stdout_sha256": "6257f63f6cb2f3227afaa1d2adbdb1302fc53d24102053383ef907ebec4887f8"
+      },
+      {
+        "item": "dev-52",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 77720,
+        "stdout_sha256": "73aa5db278b15c0a29b34ecf26891acbc0524260c9a9db2372f502b25971765e"
+      },
+      {
+        "item": "dev-53",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76961,
+        "stdout_sha256": "16c4cdff723833ff65f1b4b680d16a16803b47522fed6e93843b36ad9e9342c4"
+      },
+      {
+        "item": "dev-54",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 66530,
+        "stdout_sha256": "ad0784c3a07c6bdfee5d0bbee3f9f6c19a230e14fc1752b2df1b378fc45aec0a"
+      },
+      {
+        "item": "dev-55",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 66618,
+        "stdout_sha256": "445c6d3ff325baac6c66022a9e9161ce90d83f0826f0651cd3307baa7444158d"
+      },
+      {
+        "item": "dev-56",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76598,
+        "stdout_sha256": "13b122ca4e2aa83a5977cf5d3ceca93f13b3cfd0348fee8970c227403c314952"
+      },
+      {
+        "item": "dev-57",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 76333,
+        "stdout_sha256": "6c0c7f563ab71b5f70ceaa9f0df584947e54bc4a2215cfb24bde428c2afda894"
+      },
+      {
+        "item": "dev-58",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 125766,
+        "stdout_sha256": "4535f72971f573b8bc2eddc394029940dd0d11c96f14aa109a5e1ea3dc29637e"
+      },
+      {
+        "item": "dev-59",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 125921,
+        "stdout_sha256": "7766579f320fde30d720c5235fe1a55a347fbd6b38946715a43c747778e85fdf"
+      },
+      {
+        "item": "dev-6",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 134872,
+        "stdout_sha256": "90d04cb384a3fc9113d6afaeadb51f74a85c109061a844ddb4c13ed834018233"
+      },
+      {
+        "item": "dev-60",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 120890,
+        "stdout_sha256": "9447cffffb737557e9b6b0b98b4b6393f81fd0a75633ebff34c0de875708dac9"
+      },
+      {
+        "item": "dev-61",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 119717,
+        "stdout_sha256": "87fa03e05eab2e76ab232fd45d6cbe59c33791c08ce00ac3b5e2a53f9eb76e15"
+      },
+      {
+        "item": "dev-62",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53630,
+        "stdout_sha256": "2a3a18c6189a81526dbed3fe6df5844197a36bb6a44f629074bea2c545067933"
+      },
+      {
+        "item": "dev-63",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53746,
+        "stdout_sha256": "08fa42f6c7b175820c38d944e361cf3816db611c81384b1290a39cf337b26689"
+      },
+      {
+        "item": "dev-64",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 104127,
+        "stdout_sha256": "bc21c76d3c282a5bb644607573cc1eba38d7b52c829784d70b8f2299ea2c2a5b"
+      },
+      {
+        "item": "dev-65",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 105304,
+        "stdout_sha256": "7f6e71c09720ab88910dcbc109ed6f4a613297c36c5c960f289b859b72f1cac0"
+      },
+      {
+        "item": "dev-66",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 155878,
+        "stdout_sha256": "17dec862f8b1670e8f67f1b771fe8d8427cd75e0dcf8a3aea3e8c82c0faf9b5b"
+      },
+      {
+        "item": "dev-67",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154803,
+        "stdout_sha256": "acd551042f6964cf26835ccc58760f7d7ac784a9fca9b3d810ce031a00fda00d"
+      },
+      {
+        "item": "dev-68",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53539,
+        "stdout_sha256": "0ee177bf4f9f6eaae81d76bf38a2ebc5402a7909b9836a6ac8680bd9a622e28b"
+      },
+      {
+        "item": "dev-69",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 53675,
+        "stdout_sha256": "3247c7eeb64ec363a50d66949e114c9cd3f21bb36d597392ac2c266f6b421181"
+      },
+      {
+        "item": "dev-7",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 136012,
+        "stdout_sha256": "2614473db4a6d8583e697b5446bbd47534b54a0ed4642c71d6958692798de385"
+      },
+      {
+        "item": "dev-70",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 149741,
+        "stdout_sha256": "62438da5e3863e984890c29fdaeb0f1cd040a8b8cba6e9af59af16971d628719"
+      },
+      {
+        "item": "dev-71",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 150023,
+        "stdout_sha256": "6cd05c43d64ef6512699772640440b24da1e40ddc2137a8599df47bf60dee241"
+      },
+      {
+        "item": "dev-72",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 104085,
+        "stdout_sha256": "c8c40e772f2e55a4a8a3244d5fd7317b1a8c67074de53f04fe890ea56ff17c34"
+      },
+      {
+        "item": "dev-73",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 104062,
+        "stdout_sha256": "b1c4b81638c98f6fc76bd518086cf7ce9ce8f22c4dab2857c02d1adc56cf3b96"
+      },
+      {
+        "item": "dev-74",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154353,
+        "stdout_sha256": "ce574f49399041ef4dfff79b373839f46e93608dc97600cc2c33775174db51b8"
+      },
+      {
+        "item": "dev-75",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 154682,
+        "stdout_sha256": "1e2d2cda4f73b5c6407a479f5c855a03b762f1cda37749971375505d75c544b2"
+      },
+      {
+        "item": "dev-76",
+        "finding": "VALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 149716,
+        "stdout_sha256": "39c50661adccb485a7a44e06e48d94f0d9afb8ff7b7482d9563f18f36d33818b"
+      },
+      {
+        "item": "dev-77",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 149235,
+        "stdout_sha256": "e9fb327386768bfd0c95d8a75c73434c2b8a5d077d3a264e2672d852f8ec5be7"
+      },
+      {
+        "item": "dev-78",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 162550,
+        "stdout_sha256": "e60b7f2e8e454705449e88ef598e32c536ced6902bdc5fd9cf388d9d5ac87583"
+      },
+      {
+        "item": "dev-79",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 162893,
+        "stdout_sha256": "1496bb5402b4aad6ff68cefbd7c5f1639b6012c1dd98ceea7b3907019e36b29f"
+      },
+      {
+        "item": "dev-8",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68624,
+        "stdout_sha256": "ff9a03fbd804d1a62ab3280773e6e516ab45c539ed256a5a719ec71948ded8ad"
+      },
+      {
+        "item": "dev-80",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68798,
+        "stdout_sha256": "667337559d3bb28e8b03e9e077b53a9d90ace3588077807ec559bf15bec53337"
+      },
+      {
+        "item": "dev-81",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68078,
+        "stdout_sha256": "de27d347886fdae6cf75a99b4534da8006dac6d5e52f069c17c794876b91c3fb"
+      },
+      {
+        "item": "dev-82",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68386,
+        "stdout_sha256": "a892e187ae480f381d5e7bace09fb096e0a9dccff304450d18238efdc27b595c"
+      },
+      {
+        "item": "dev-83",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 68312,
+        "stdout_sha256": "cc6d6d4cea7f61714372720dee3444ca1f9de158813868679f54a17d996e876e"
+      },
+      {
+        "item": "dev-84",
+        "finding": "SATISFIABLE_BUT_NOT_ENTAILED",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64485,
+        "stdout_sha256": "6a1a64050d76c857156919853cbde12c90dac6cd3edc329d8318a4628e5bdb45"
+      },
+      {
+        "item": "dev-85",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 64804,
+        "stdout_sha256": "67fd36fa16ce083b0316e9af43e267965ab7e0a75cafe5a85cc997f5a9975cf2"
+      },
+      {
+        "item": "dev-86",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102155,
+        "stdout_sha256": "746ef7b34b034c4eb5024c2d2f6385f615ec2f69adf3b35270f8c1217a70f6d4"
+      },
+      {
+        "item": "dev-87",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86578,
+        "stdout_sha256": "70cee193f3f090c39a005075424d4eba00f2034912c4583587e485d52dfb1c8c"
+      },
+      {
+        "item": "dev-88",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 85982,
+        "stdout_sha256": "dbfa97df5c10210e2a9e01349b37732172ed004fce3be6f62e04f6dcd0444c4f"
+      },
+      {
+        "item": "dev-89",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 85908,
+        "stdout_sha256": "7fd18b13fbba82c417eaa5f34f2e9b63b09aa99db70827bb1a50b63e65016f1d"
+      },
+      {
+        "item": "dev-9",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 56562,
+        "stdout_sha256": "7250545b54394e1ddaf799f48bc97458d7a788ea24818cce1fe218081125c699"
+      },
+      {
+        "item": "dev-90",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 86190,
+        "stdout_sha256": "e215afa2e63df1353ab4ba49685b402c608fd620a23aeac782164c310352b679"
+      },
+      {
+        "item": "dev-91",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 102633,
+        "stdout_sha256": "b947b315c8f35c2bb8c620a5463d4a4f0f54a83c6a36b3a791f7068842268886"
+      },
+      {
+        "item": "dev-92",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 101744,
+        "stdout_sha256": "f0f0340aa204f61e2fe94a548a9d90e72160cd115ab27c8d44bd0b0f9c94b81d"
+      },
+      {
+        "item": "dev-93",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 62460,
+        "stdout_sha256": "503696723ff88af1bc89422d78ef9193ec5357f43699dd7b2757f24fac21a852"
+      },
+      {
+        "item": "dev-94",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 63796,
+        "stdout_sha256": "df01577a7786b71f9755212b069416fb14d1ae58993740303a27c73e76076012"
+      },
+      {
+        "item": "dev-95",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174464,
+        "stdout_sha256": "8cf476ad65cc3dc2f1eb0c1b20bb2fabbc5058df391b39c2d438eaa9bf8683be"
+      },
+      {
+        "item": "dev-96",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 162931,
+        "stdout_sha256": "a704f2a2fb46bc57a6e4758bade53ca4414d712948ddeb102ae081f599cdfcab"
+      },
+      {
+        "item": "dev-97",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 163157,
+        "stdout_sha256": "27c73acc9872d78a70d696aeaa121d323076a91e5811f3134e9e32b05d22c7c8"
+      },
+      {
+        "item": "dev-98",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 174537,
+        "stdout_sha256": "2958105603ba364b11776f02b2f294fc101d7a7a36107baca2063ee3901e14ae"
+      },
+      {
+        "item": "dev-99",
+        "finding": "INVALID",
+        "score": "ABSTAIN",
+        "verdict": "DEFERRED",
+        "returncode": 0,
+        "captured_bytes": 175668,
+        "stdout_sha256": "a205cd919c8d8aa465ea864a234e78f37ad76a2224b44454771cbcc50e12b8ab"
+      }
+    ]
+  },
+  "mismatches": [],
+  "errors": [],
+  "frozen_files_unchanged": 1995,
+  "elapsed_seconds": 286.009
+}
