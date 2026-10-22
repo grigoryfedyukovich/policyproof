@@ -42,8 +42,8 @@ Run `python3 -m pytest -ra` from repository root. Focused CLI fixtures cover
 unmatched placeholders, open forms, explicit prohibitions and unknown facts;
 unit checks preserve explicitly matched constants and rejected meaningful
 candidates. Fixture fills are authored translations, not fresh-model accuracy
-measurements. Full corpus regeneration remains paused pending source-faithful
-evidence on the supported fragment.
+measurements. The current full-cohort measurement and its limitations are recorded
+in [the 0.12.8 validation report](source_alignment/VALIDATION.md).
 
 ## 0.12.7: explicit reuse of source conditions
 
@@ -98,6 +98,37 @@ To rebuild, start a fresh isolated CAR pack with the current emitter, fill it fr
 policy source only, and advance with `--car-preflight strict`. Then fill the newly
 emitted scenario and question packs independently. Keep old fills and logs intact.
 Existing packs do not gain scope references automatically. Follow
-[the pilot runbook](FRONTEND_PILOT.md) for the exact CLI order; do not commission
-another full corpus fill until a small supported-fragment experiment demonstrates
-source-faithful improvements. The included fixture tests are not that measurement.
+[the pilot runbook](FRONTEND_PILOT.md) for the exact CLI order. The operator has
+now supplied fresh CAR fills for all 285 development items; continue that cohort
+through independent scenario/question filling and scoring. The included fixture
+tests are not an extraction-accuracy measurement.
+
+## 0.12.8: align citation evidence with normalized source
+
+New CAR packs present the same normalized policy text used by document intake.
+For existing packs, the runner reads the exact saved CAR prompt, verifies that
+its source normalizes to the active policy span, and projects only citation
+quotes and evidence offsets to that normalized coordinate space. It verifies
+original quote membership and explicit offsets before projection. Different
+policies, invented quotes, invalid offsets and ambiguous boundary projections
+are not repaired. The closed schema and strict citation checks still apply.
+
+The submitted CAR and prompt files remain byte-for-byte intact. The in-memory
+projection does not change conditions, relations, action labels, modalities,
+scope references or other semantic fields. `car_source_alignment.json` records
+source hashes and every citation-metadata projection. Advance, consume/replay
+and refinement-candidate validation use the same alignment helper.
+
+An external filling model is the model name/version actually used to produce
+the JSON. Record the displayed identifier (and settings/date if available) in
+the experiment log; `--model` at emission also records it in the manifest.
+`translator_id` identifies the translation task, not the model. If the actual
+model was not retained, record `not recorded`; do not guess or repeat a fill
+solely to recover provenance. Do not add provenance fields to the closed CAR JSON.
+
+The supplied 285 CARs all advance under strict preflight after alignment; the
+279 previously emitted scenario/question prompt pairs are unchanged. Keep those
+279 packs and fill the newly available pairs for the six stopped items. Do not
+rerun `--emit-bundle` over a filled legacy bundle: the new normalized prompt may
+invalidate that fill. Update the code and run `--advance-bundle` directly on
+existing bundles, using the same corpus. See the [validation report](source_alignment/VALIDATION.md).

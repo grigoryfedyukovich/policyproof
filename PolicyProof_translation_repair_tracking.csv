@@ -1,3 +1,4 @@
 zip_filename,commit_message
 policyproof-0.12.6-target-status.zip,Separate unresolved targets from logical verifier findings
 policyproof-0.12.7-source-bound-conditions.zip,Reuse source-bound Boolean conditions without changing rule direction
+policyproof-0.12.8-source-alignment.zip,Align CAR citation evidence with normalized policy sources

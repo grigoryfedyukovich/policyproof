@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.7** (middle path)
+**Version 0.12.8** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -252,8 +252,11 @@ The three implementation snapshots are cumulative; use the latest for normal
 work. Their scope and measured validation are in
 [the stage-3 report](docs/refinement_controller/STAGE_3.md).
 
-Version 0.12.7 adds the [source-preserving front-end pilot](docs/FRONTEND_PILOT.md):
+Version 0.12.5 added the [source-preserving front-end pilot](docs/FRONTEND_PILOT.md):
 CAR citation preflight, source-quoted question context, and label-independent
 small-pilot task preparation. Validate with `bash scripts/validate_frontend_pilot.sh`.
 
 Current translation repair: [target states and source-scoped conditions](docs/TRANSLATION_REPAIR.md).
+
+Version 0.12.8 aligns legacy CAR citation metadata with normalized policy sources
+while preserving the submitted fills. See the [285-item advancement validation](docs/source_alignment/VALIDATION.md).

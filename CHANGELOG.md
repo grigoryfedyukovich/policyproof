@@ -1,3 +1,12 @@
+## 0.12.8 — CAR source alignment (2026-10-22)
+
+- Emit CAR tasks in normalized source coordinates; project legacy citation
+  metadata only after checking its exact original source and offsets.
+- Preserve filled CAR/prompt bytes, semantic fields and existing dependent packs;
+  record each projection separately and retain strict citation rejection.
+- Recover strict advancement for all six stopped items in the supplied 285-item
+  cohort. No new answer-accuracy measurement is claimed.
+
 ## Step 3N — Research-only scope gap diagnostics
 
 ## 0.12.4 — generic controller workflow validation

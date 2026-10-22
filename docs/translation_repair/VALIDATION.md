@@ -1,5 +1,9 @@
 # PolicyProof translation repair: 0.12.6–0.12.7
 
+Historical release report. The current continuation and source-alignment results
+are in [the 0.12.8 report](../source_alignment/VALIDATION.md); its run instructions
+supersede the small-cohort recommendation below.
+
 Date: 2026-10-22. Base: the delivered 0.12.5 source-preserving front-end pilot.
 
 ## Delivery chain

@@ -2217,7 +2217,8 @@ def emit_formalize_bundle(
         except BenchConfigError:
             prev = {}
     prev_sha = ((prev.get("phases") or {}).get("formalize_car") or {}).get("prompt_sha256")
-    payload = {"text": evidence_text, "known_labels": {"conditions": [], "actions": []}}
+    from app.documents.normalization import normalize_text
+    payload = {"text": normalize_text(evidence_text), "known_labels": {"conditions": [], "actions": []}}
     pack = _write_isolated_phase_pack(
         bundle_dir,
         phase="formalize_car",
@@ -2272,6 +2273,17 @@ def emit_formalize_bundle(
     print("  Fill:           formalize_car.json")
     print(f"  Operator notes: {bundle_dir / 'OPERATOR.md'}")
     return bundle_dir
+
+
+def _car_reply_source(bundle: Path | None, active_source: str) -> str:
+    from app.documents.normalization import normalize_text
+    if bundle is None or not (Path(bundle) / "formalize_car.prompt.txt").exists():
+        return active_source
+    _, payload = _split_phase_prompt_file(Path(bundle), "formalize_car")
+    supplied = payload.get("text")
+    if not isinstance(supplied, str) or normalize_text(supplied) != normalize_text(active_source):
+        raise ValueError("saved CAR prompt source differs from the active policy")
+    return supplied
 
 
 def _parse_formalize_car_payload(raw: Any) -> Any:
@@ -2420,6 +2432,13 @@ def advance_frontier_bundle(
     atom_list = _parse_formalize_car_payload(raw)
     source_span = norm_doc.span_map().get(span_id)
     source_text = getattr(source_span, "text", "")
+    from app.llm.source_alignment import align_car_source
+    atom_list, alignment = align_car_source(
+        atom_list, supplied_source=_car_reply_source(bundle_dir, source_text),
+        canonical_source=source_text,
+    )
+    (bundle_dir / "car_source_alignment.json").write_text(
+        json.dumps(alignment, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if car_preflight not in {"off", "report", "strict"}:
         raise BenchConfigError("invalid CAR preflight mode")
     if car_preflight != "off":
@@ -11240,8 +11259,12 @@ def _raw_formalize_car_monolithic(
     from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415
     from pydantic import ValidationError  # noqa: PLC0415
 
+    from app.documents.normalization import normalize_text
+    from app.llm.source_alignment import align_car_source
+    canonical_source = normalize_text(evidence_text)
+    reply_source = _car_reply_source(replay_dir, canonical_source) if replay_dir else canonical_source
     user_payload = {
-        "text": evidence_text,
+        "text": reply_source,
         "known_labels": {"conditions": [], "actions": []},
     }
 
@@ -11338,6 +11361,13 @@ def _raw_formalize_car_monolithic(
         else:
             print("    → recovered via deterministic coerce (see _coerce_atom_list_envelope)")
 
+    atom_list, alignment = align_car_source(
+        atom_list, supplied_source=reply_source, canonical_source=canonical_source,
+    )
+    if run_dir is not None:
+        (run_dir / "car_source_alignment.json").write_text(
+            json.dumps(alignment, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    evidence_text = canonical_source
     atom_list, quantitative_gaps = retain_quantitative_coverage_gaps(
         atom_list, evidence_text
     )
@@ -15696,6 +15726,7 @@ def _validate_refinement_candidate(
     old = _read_json_maybe_fenced(_ACTIVE_REFINEMENT_RUNTIME.bundle / "formalize_car.json")
     atoms = _parse_formalize_car_payload(raw)
     old_parsed = _parse_formalize_car_payload(old)
+    supplied_source = _car_reply_source(bundle, source_text)
     old_atoms = Counter(json.dumps(a.model_dump(mode="json"), sort_keys=True) for a in old_parsed.atoms)
     # Newly changed supported CAR records must cite original source bytes. Exact
     # quotation is provenance, not a source-semantic completeness certificate.
@@ -15707,12 +15738,17 @@ def _validate_refinement_candidate(
             continue
         if not atom.get("unsupported"):
             quote = atom.get("source_quote")
-            if not isinstance(quote, str) or not quote.strip() or quote not in source_text:
+            if not isinstance(quote, str) or not quote.strip() or quote not in supplied_source:
                 raise ValueError("changed supported CAR atom requires an exact source_quote")
             if atom.get("scope_conditions"):
                 scope_quote = atom.get("scope_quote")
-                if not isinstance(scope_quote, str) or not scope_quote.strip() or scope_quote not in source_text:
+                if not isinstance(scope_quote, str) or not scope_quote.strip() or scope_quote not in supplied_source:
                     raise ValueError("changed inherited scope requires an exact scope_quote")
+    from app.documents.normalization import normalize_text
+    from app.llm.source_alignment import align_car_source
+    atoms, _ = align_car_source(atoms, supplied_source=supplied_source,
+                                canonical_source=normalize_text(source_text))
+    source_text = normalize_text(source_text)
     atoms, _ = retain_quantitative_coverage_gaps(atoms, source_text)
     atoms, _ = apply_initial_car_safeguards(atoms, source_text)
     _, module = _compose_module_from_atoms(atoms, proposal_id=proposal_id,

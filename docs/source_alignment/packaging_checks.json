@@ -1,0 +1,36 @@
+{
+  "base_files": 378,
+  "removed": [],
+  "renamed": [],
+  "changed_files": [
+    "CHANGELOG.md",
+    "PolicyProof_translation_repair_tracking.csv",
+    "README.md",
+    "backend/app/__init__.py",
+    "bench/arc_bench.py",
+    "docs/TRANSLATION_REPAIR.md",
+    "docs/index.md",
+    "docs/translation_repair/VALIDATION.md",
+    "msg.txt",
+    "pyproject.toml",
+    "scripts/validate_translation_repair.sh"
+  ],
+  "added_files": [
+    "backend/app/llm/source_alignment.py",
+    "tests/test_source_alignment.py",
+    "docs/source_alignment/VALIDATION.md",
+    "docs/source_alignment/advance_validation.json",
+    "docs/source_alignment/packaging_checks.json"
+  ],
+  "kernel_python_files_unchanged": 19,
+  "full_suite": {
+    "passed": 1620,
+    "optional_skipped": 2
+  },
+  "ruff": "passed",
+  "compilation": "passed",
+  "source_proof_replay": "6 reports; 26 obligations; 13 anchors; zero certifications/releases",
+  "branch_challenge": "5 conditions; zero certifications",
+  "input_archive_sha256": "c56051b8d63ebbb706e27597dcd2f41949b875a9af4c6afca23053b7a01e17c0",
+  "clean_extracted_zip_targeted_tests": "passed (alignment, scopes, target resolution, frontend CLI)"
+}

@@ -2,6 +2,9 @@
 
 ## Current workflow
 
+[Translation repair](TRANSLATION_REPAIR.md) and [0.12.8 validation](source_alignment/VALIDATION.md)
+cover the current CAR contract, source alignment and continuation of the 285-item run.
+
 [Bounded refinement controller](refinement_controller/CONTROLLER.md) and
 [three-stage implementation/validation](refinement_controller/STAGE_3.md)
 describe the installed 0.12.4 workflow.
