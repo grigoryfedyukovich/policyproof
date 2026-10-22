@@ -1107,7 +1107,11 @@ def build_question_prompt(*, has_groups: bool = True) -> str:
         ]
     return chr(10).join([
         "You compile QUESTION into the proposition it asks about.",
-        "First identify the speech act, independently of whether a target is available.",
+        "First identify ALL requested answer components, independently of available targets.",
+        "A question requesting both a Boolean decision and a procedure/explanation/value",
+        "is not completely answered by its Boolean part. Classify the whole request as OTHER,",
+        "matched=false, with a specific unsupported fragment; never silently drop a component.",
+        "For a single Boolean request, identify its speech act before choosing a target.",
         "A yes/no question keeps its YES_NO kind even if no candidate matches; OTHER",
         "is for requests for a value, explanation or procedure, not for a difficult match.",
         "Review the actual candidates and their governing rules before rejecting a target.",
@@ -2197,6 +2201,7 @@ def emit_formalize_bundle(
     formalize_mode: str,
     proposal_id: str,
     external_model: str | None = None,
+    known_labels: dict[str, list[str]] | None = None,
 ) -> Path:
     """Wave 1: write formalize_car pack only. No scenario/question prompts."""
     from app.llm.services import CAR_LIST_PROMPT, render_car_atom_list_json_schema  # noqa: PLC0415
@@ -2218,7 +2223,7 @@ def emit_formalize_bundle(
             prev = {}
     prev_sha = ((prev.get("phases") or {}).get("formalize_car") or {}).get("prompt_sha256")
     from app.documents.normalization import normalize_text
-    payload = {"text": normalize_text(evidence_text), "known_labels": {"conditions": [], "actions": []}}
+    payload = {"text": normalize_text(evidence_text), "known_labels": known_labels or {"conditions": [], "actions": []}}
     pack = _write_isolated_phase_pack(
         bundle_dir,
         phase="formalize_car",
@@ -2258,7 +2263,7 @@ def emit_formalize_bundle(
             "- For comparable experiments, pass `--model <external-model-id>` when emitting the bundle; the manifest records it separately from prompt/schema hashes.\n"
             "- Atoms must be self-contained CAR atoms: condition/action/relation grounded in policy text. Do not emit symbol_id fields.\n"
             "- A prohibition ('must not', 'may not', 'cannot', 'is not allowed') is an ACTION atom with `modality=must_not` as a first-class sink. Do not drop it as procedure/unsupported and do not rewrite it as NOT may_*. Phase 2b cannot invent a ban symbol Wave 1 never emitted.\n"
-            "- Keep `known_labels` as in INPUT (empty), do not invent.\n"
+            "- Reuse supplied known_labels for the same policy fact/action; labels do not assert facts.\n"
             "- Copy no gold answer, keep policy text as-is.\n\n"
             "Then compose and emit Phase 2 packs:\n\n"
             "```bash\n"
@@ -16398,7 +16403,10 @@ def main() -> None:
     # Build a NormalizedDocument from the evidence text so diagnose_policy_unit
     # has a span map to validate against.
     norm_doc   = normalize_document(evidence_text, source_name=item["url"])
-    bench_span = norm_doc.spans[0]         # single span for the evidence block
+    if args.formalize_mode == "car_monolithic":
+        from app.llm.car_document import whole_policy_document
+        norm_doc = whole_policy_document(norm_doc)
+    bench_span = norm_doc.spans[0]
     span_id    = bench_span.span_id
 
     print()

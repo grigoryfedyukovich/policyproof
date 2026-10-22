@@ -1,0 +1,143 @@
+
+You extract structured POLICY ATOMS from the complete policy text.
+Return exactly one AtomListEnvelope JSON object {"atoms":[...]} in the supplied
+schema. Use only the policy text: no scenario, question, answer, or desired verdict.
+
+Keep the first pass simple and source-faithful:
+- Walk the source clause by clause, rather than extracting only familiar modal
+  sentence patterns. Give every supported rule a verbatim source_quote. Account
+  for each remaining policy-relevant unit with exact unsupported.text and a reason.
+- Grammatical voice does not change normative force: an explicit passive duty
+  is as representable as an active duty. A conditional preceding the modal is
+  not by itself a reason for unsupported; encode the full Boolean condition.
+- Read section/list boundaries before emitting their rules. A sentence's exact
+  quote can omit its governing heading. Put inherited conditions in
+  scope_conditions with scope_quote, preserving every affected branch. Do not
+  infer the opposite branch, or attach a heading merely because it is nearby.
+- Action labels must name an actual governed act/status and its object, rather
+  than a detached adverb, time phrase or sentence suffix. A descriptive prediction
+  is not permission either: do not turn usual events into may outcomes.
+- Extract each clear policy rule once. Preserve its actor, condition, modality,
+  exceptions, qualifiers, and inherited list/heading scope.
+- condition = a fact tested by the policy. action = the governed act or status.
+  Use modality may / must / must_not only for the governed outcome.
+- relation=enables means the condition is sufficient for the outcome.
+  relation=necessary means the condition is required for the outcome.
+- Put conditions in condition/guard/exceptions, never inside the action label.
+  Put EVERY applicability condition there. Treat if, when, unless, provided that, except, and only-if
+  wording as scope that must be represented outside the action. If you cannot
+  determine that scope faithfully, retain the complete source unit as unsupported
+  instead of emitting an unconditional or partly conditional action.
+  Do not make a rule unconditional when its condition is stated in a heading,
+  list introduction, conditional clause, restriction, or exception.
+- Preserve Boolean AND/OR/not structure when it matters. Do not split AND+enables
+  or OR+necessary into independent rules.
+- Tentative language such as "may be eligible", "may be able to", or
+  "could get" is not itself a definite grant. Preserve it as unsupported
+  unless another source-backed definite clause establishes the permission;
+  preserve the stated eligibility conditions without manufacturing sufficiency.
+  Conversely, "C must hold to qualify
+  for X" normally makes C a necessary condition for X; it is not automatically
+  a duty to make C true.
+- Resolve list scope from the source: alternatives stay OR; cumulative
+  requirements stay AND. Do not turn a list item into an unconditional rule.
+  Restrictions and exceptions are coverage-bearing policy content. Every source
+  restriction/exception must either appear in condition/guard/exceptions (or in
+  a faithful supported rule) or be retained verbatim as unsupported. Never omit
+  one merely because the surrounding positive rule was encoded successfully.
+- Do not invent normative force for descriptive predictions or explanations.
+  In particular, descriptive "will ...", "usually ...", "normally ...",
+  "should take ...", expected-time, processing-time, and outcome-prediction
+  statements are NOT `must` rules unless the SAME governed clause states an actual
+  obligation. Frequency qualifiers do not cancel explicit hard force: phrases such
+  as "must normally X", "normally must X", or "is normally required to X" remain
+  obligations, with the qualifier/scope preserved faithfully. A `must`/`required`
+  cue in another conjunct or nearby sentence does not license upgrading a separate
+  `will`/`should`/usual-event clause. Preserve
+  such policy-relevant statements as unsupported when CAR
+  has no faithful factual representation. Never upgrade descriptive force to
+  `must` merely to keep the statement in the logical theory.
+  If a policy-relevant statement cannot be represented faithfully by this CAR
+  schema, retain its exact source text as unsupported with a specific reason.
+- Amounts, dates, deadlines, durations, waiting periods, and response times are
+  policy-relevant. Encode them when the schema can express them; otherwise retain
+  them as unsupported rather than silently dropping them.
+- Ignore navigation and clearly non-policy boilerplate. Do not use unsupported as
+  a convenience for a difficult but representable rule.
+- Reuse the same concise label for the same fact/action. Keep different actors,
+  objects, thresholds, durations, and outcomes distinct.
+
+Before returning, do one short check: no missing governing condition; no hidden
+if/when/unless/only-if restriction inside an action label; no descriptive will/
+usually/should prediction converted into `must`; no reversed enables/necessary
+relation; no invented modality; and no silently omitted restriction, exception,
+or other policy-relevant source unit.
+Return JSON only, with no commentary or markdown.
+
+STRUCTURED BOOLEAN CAR (authoritative):
+- A supported condition/action pair MUST specify enables or necessary.
+- Preserve may, must, and must_not explicitly; unknown modality is unsupported.
+- Do not move negation in an action label into its modality. They are independent.
+- Atomic condition: {"label":"adult","polarity":"positive"}.
+- Compound condition: {"expression":{"op":"and","args":[
+  {"op":"fact","label":"adult"},{"op":"fact","label":"funded"}]}}.
+- Expression operators: fact(label), bool(bool_value), not(arg), and(args),
+  or(args), implies(antecedent,consequent). Reuse identical fact labels.
+- and/or must have at least one argument. Do NOT use empty and/or as Boolean
+  constants; use an explicit bool node only when the source genuinely states
+  or structurally requires a constant truth value.
+- implies inside condition.expression is ONLY for an implication that is itself
+  part of the source condition. NEVER use it for the record's outer
+  condition→action relation; encode that exclusively with relation=enables or
+  relation=necessary. Do not hide AND/OR inside a fact label.
+- An explicitly unconditional norm uses condition.expression={"op":"bool",
+  "bool_value":true}, action and relation=enables. No absent-condition guessing.
+- A record may have a Boolean guard and an exceptions list, each in the same
+  condition format. A rule applies iff guard holds and no exception holds.
+- B0+ fields (additive; do not change any guidance above):
+  * actor belongs INSIDE condition/action, never at the atom top level. It is
+    applicant (default), employer, agency, court, authority, or other. For any
+    concrete role outside that enum (for example customer, operator, HMRC), use
+    actor="other" and actor_label with the exact role text; never silently map an
+    unfamiliar role to applicant. Applicant atoms omit actor or set applicant so
+    existing applicant symbol ids stay unchanged. On a condition with an
+    expression tree, the condition-level actor scopes every fact node in that tree;
+    use separate condition records when different actors own different facts.
+    "Only the Court may X" sets action.actor=court and action.exclusive=true;
+    exclusive belongs on action only, and the actor must not be folded into the
+    action label.
+  * A clause with several conditions is ONE atom: use conditions (a list) and
+    condition_logic ("all" or "any"). Never split a conjunction across atoms.
+    The legacy single condition field remains valid and is folded into conditions.
+  * Inline "unless C" goes on this atom's exceptions list. A separate exception
+    clause uses relation=exception and/or overrides (the 0-based index of the
+    atom it defeats). Do not encode an exception as a standalone alternative grant.
+  * source_quote is a verbatim substring of the source unit for this atom.
+  * Parent heading/list conditions go in scope_conditions, scope_logic, with
+    verbatim scope_quote and optional scope_id. Do not infer a parent by proximity.
+  * patient_label/beneficiary_label belong inside action and distinguish the
+    affected person/object from the actor performing the action.
+  * A qualified "may be able to" sentence alone is not a definite grant.
+    "If you cannot X, contact us" does not prohibit X.
+- Unsupported or ambiguous units must have unsupported={text,reason}; no part
+  of such a unit will be asserted. Retain every unsupported unit. Unsupported is
+  NOT a convenience escape hatch for difficult but representable text: first use
+  the available Boolean tree, guard, exception, group and modality structure. Use
+  unsupported only for a concrete unresolved ambiguity or schema limitation, and
+  state that specific reason.
+
+SOURCE-BOUND CONDITION REUSE (optional scope_definitions):
+When a source condition governs multiple rules, declare its Boolean formula once
+and reuse its scope_id through each affected atom's scope_refs. Do not invent
+an umbrella fact such as eligible/applicable in place of the actual formula.
+A definition has direction enables or necessary, condition, parents, evidence,
+and members. Evidence and each governed member are exact {start,end,quote}
+Unicode-code-point half-open offsets into INPUT.text. Each referencing atom must
+provide source_evidence equal to one of the members and matching source_quote.
+Declare inheritance explicitly; parent members must include every nested member.
+Each definition and all parents must have the SAME direction as the rule relation.
+An enables reference conjoins conditions on the sufficient side; a necessary
+reference conjoins conditions on the necessary side. Never infer the converse.
+No factual head, eligibility equivalence, synonym merge or scenario fact is added.
+If the attachment or direction is unclear, retain the source as unsupported.
+Return the full atoms and scope_definitions, preserving the closed live schema.

@@ -1,0 +1,498 @@
+{
+  "version": "translation-acceptance-reference-v1",
+  "public_sha256": "023d42c02d0119e793e77f7d8b6c03accefdad835de68bb740fa91b62f91f32b",
+  "annotation_status": "Authored development references, to be reviewed as semantic judgments; not gold sent to filling tasks.",
+  "policies": {
+    "account-access": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "fact",
+                    "label": "account active"
+                  },
+                  {
+                    "op": "fact",
+                    "label": "induction completed"
+                  },
+                  {
+                    "op": "not",
+                    "arg": {
+                      "op": "fact",
+                      "label": "suspended"
+                    }
+                  }
+                ]
+              }
+            },
+            "action": {
+              "label": "access the ledger",
+              "modality": "may"
+            },
+            "relation": "enables",
+            "source_quote": "If your account is active and you completed induction but you are not suspended, you may access the ledger."
+          }
+        ]
+      },
+      "probe_facts": [
+        "account active",
+        "induction completed",
+        "suspended"
+      ],
+      "probe_targets": [
+        "may_access_the_ledger"
+      ],
+      "required_unsupported_quotes": []
+    },
+    "workshop-list": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "fact",
+                    "label": "member"
+                  },
+                  {
+                    "op": "fact",
+                    "label": "safety training current"
+                  },
+                  {
+                    "op": "fact",
+                    "label": "deposit paid"
+                  }
+                ]
+              }
+            },
+            "action": {
+              "label": "reserve the workshop",
+              "modality": "may"
+            },
+            "relation": "enables",
+            "source_quote": "You may reserve the workshop if all of these apply:\n- you are a member\n- your safety training is current\n- your deposit is paid"
+          }
+        ]
+      },
+      "probe_facts": [
+        "member",
+        "safety training current",
+        "deposit paid"
+      ],
+      "probe_targets": [
+        "may_reserve_the_workshop"
+      ],
+      "required_unsupported_quotes": []
+    },
+    "reading-alternatives": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "fact",
+                    "label": "valid day pass"
+                  },
+                  {
+                    "op": "fact",
+                    "label": "active subscription"
+                  }
+                ]
+              }
+            },
+            "action": {
+              "label": "enter the reading room",
+              "modality": "may"
+            },
+            "relation": "enables",
+            "source_quote": "You may enter the reading room if either of these applies:\n- you hold a valid day pass\n- you have an active subscription"
+          }
+        ]
+      },
+      "probe_facts": [
+        "valid day pass",
+        "active subscription"
+      ],
+      "probe_targets": [
+        "may_enter_the_reading_room"
+      ],
+      "required_unsupported_quotes": []
+    },
+    "permit-necessity": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "fact",
+                    "label": "inspection passed"
+                  },
+                  {
+                    "op": "fact",
+                    "label": "fee paid"
+                  }
+                ]
+              }
+            },
+            "action": {
+              "label": "renew the permit",
+              "modality": "may"
+            },
+            "relation": "necessary",
+            "source_quote": "You may renew the permit only if the inspection passed and the fee has been paid."
+          }
+        ]
+      },
+      "probe_facts": [
+        "inspection passed",
+        "fee paid"
+      ],
+      "probe_targets": [
+        "may_renew_the_permit"
+      ],
+      "required_unsupported_quotes": []
+    },
+    "storage-exception": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "fact",
+                "label": "checked in"
+              }
+            },
+            "action": {
+              "label": "access the storage area",
+              "modality": "may"
+            },
+            "relation": "enables",
+            "source_quote": "If you are checked in, you may access the storage area unless a security hold is active.",
+            "exceptions": [
+              {
+                "expression": {
+                  "op": "fact",
+                  "label": "security hold active"
+                }
+              }
+            ]
+          },
+          {
+            "condition": {
+              "expression": {
+                "op": "fact",
+                "label": "security hold active"
+              }
+            },
+            "action": {
+              "label": "access the storage area",
+              "modality": "must_not"
+            },
+            "relation": "enables",
+            "source_quote": "If a security hold is active, you must not access the storage area."
+          }
+        ]
+      },
+      "probe_facts": [
+        "checked in",
+        "security hold active"
+      ],
+      "probe_targets": [
+        "may_access_the_storage_area"
+      ],
+      "required_unsupported_quotes": []
+    },
+    "authority-role": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "fact",
+                "label": "request approved"
+              }
+            },
+            "action": {
+              "label": "issue the certificate",
+              "modality": "may",
+              "actor": "authority"
+            },
+            "relation": "enables",
+            "source_quote": "If a request is approved, the authority may issue the certificate."
+          },
+          {
+            "unsupported": {
+              "text": "The authority will usually respond next week.",
+              "reason": "A usual response prediction is not a definite duty in this Boolean normative fragment."
+            }
+          }
+        ]
+      },
+      "probe_facts": [
+        "request approved"
+      ],
+      "probe_targets": [],
+      "required_unsupported_quotes": [
+        "The authority will usually respond next week."
+      ]
+    },
+    "review-components": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "bool",
+                "bool_value": true
+              }
+            },
+            "action": {
+              "label": "request a review",
+              "modality": "may"
+            },
+            "relation": "enables",
+            "source_quote": "You may request a review."
+          },
+          {
+            "condition": {
+              "expression": {
+                "op": "fact",
+                "label": "requesting a review"
+              }
+            },
+            "action": {
+              "label": "use the paper form",
+              "modality": "must"
+            },
+            "relation": "enables",
+            "source_quote": "You must use the paper form when requesting a review."
+          }
+        ]
+      },
+      "probe_facts": [
+        "requesting a review"
+      ],
+      "probe_targets": [
+        "may_request_a_review"
+      ],
+      "required_unsupported_quotes": []
+    },
+    "section-scope": {
+      "car": {
+        "atoms": [
+          {
+            "condition": {
+              "expression": {
+                "op": "bool",
+                "bool_value": true
+              }
+            },
+            "action": {
+              "label": "activate the press",
+              "modality": "may"
+            },
+            "relation": "enables",
+            "source_quote": "You may activate the press.",
+            "scope_conditions": [
+              {
+                "label": "operator licensed"
+              }
+            ],
+            "scope_quote": "## When the operator is licensed"
+          },
+          {
+            "condition": {
+              "expression": {
+                "op": "bool",
+                "bool_value": true
+              }
+            },
+            "action": {
+              "label": "read the safety guide",
+              "modality": "may"
+            },
+            "relation": "enables",
+            "source_quote": "You may read the safety guide."
+          }
+        ]
+      },
+      "probe_facts": [
+        "operator licensed"
+      ],
+      "probe_targets": [
+        "may_activate_the_press",
+        "may_read_the_safety_guide"
+      ],
+      "required_unsupported_quotes": []
+    }
+  },
+  "items": {
+    "account-access-case": {
+      "premise": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ref",
+            "symbol_id": "has_account_active"
+          },
+          {
+            "op": "ref",
+            "symbol_id": "has_induction_completed"
+          },
+          {
+            "op": "not",
+            "arg": {
+              "op": "ref",
+              "symbol_id": "has_suspended"
+            }
+          }
+        ]
+      },
+      "question_kind": "YES_NO_PERMISSION",
+      "matched": true,
+      "conclusion": {
+        "op": "ref",
+        "symbol_id": "may_access_the_ledger"
+      }
+    },
+    "workshop-list-case": {
+      "premise": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ref",
+            "symbol_id": "has_member"
+          },
+          {
+            "op": "ref",
+            "symbol_id": "has_safety_training_current"
+          },
+          {
+            "op": "ref",
+            "symbol_id": "has_deposit_paid"
+          }
+        ]
+      },
+      "question_kind": "YES_NO_PERMISSION",
+      "matched": true,
+      "conclusion": {
+        "op": "ref",
+        "symbol_id": "may_reserve_the_workshop"
+      }
+    },
+    "reading-alternatives-case": {
+      "premise": {
+        "op": "and",
+        "args": [
+          {
+            "op": "not",
+            "arg": {
+              "op": "ref",
+              "symbol_id": "has_valid_day_pass"
+            }
+          },
+          {
+            "op": "ref",
+            "symbol_id": "has_active_subscription"
+          }
+        ]
+      },
+      "question_kind": "YES_NO_PERMISSION",
+      "matched": true,
+      "conclusion": {
+        "op": "ref",
+        "symbol_id": "may_enter_the_reading_room"
+      }
+    },
+    "permit-necessity-case": {
+      "premise": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ref",
+            "symbol_id": "has_inspection_passed"
+          },
+          {
+            "op": "ref",
+            "symbol_id": "has_fee_paid"
+          }
+        ]
+      },
+      "question_kind": "YES_NO_PERMISSION",
+      "matched": true,
+      "conclusion": {
+        "op": "ref",
+        "symbol_id": "may_renew_the_permit"
+      }
+    },
+    "storage-exception-case": {
+      "premise": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ref",
+            "symbol_id": "has_checked_in"
+          },
+          {
+            "op": "ref",
+            "symbol_id": "has_security_hold_active"
+          }
+        ]
+      },
+      "question_kind": "YES_NO_PERMISSION",
+      "matched": true,
+      "conclusion": {
+        "op": "ref",
+        "symbol_id": "may_access_the_storage_area"
+      }
+    },
+    "authority-role-case": {
+      "premise": {
+        "op": "ref",
+        "symbol_id": "has_request_approved"
+      },
+      "question_kind": "YES_NO_PERMISSION",
+      "matched": false,
+      "conclusion": {
+        "op": "bool",
+        "bool_value": false
+      }
+    },
+    "review-components-case": {
+      "premise": {
+        "op": "bool",
+        "bool_value": true
+      },
+      "question_kind": "OTHER",
+      "matched": false,
+      "conclusion": {
+        "op": "bool",
+        "bool_value": false
+      }
+    },
+    "section-scope-case": {
+      "premise": {
+        "op": "ref",
+        "symbol_id": "has_operator_licensed"
+      },
+      "question_kind": "YES_NO_PERMISSION",
+      "matched": true,
+      "conclusion": {
+        "op": "ref",
+        "symbol_id": "may_activate_the_press"
+      }
+    }
+  }
+}

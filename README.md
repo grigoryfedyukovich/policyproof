@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.8** (middle path)
+**Version 0.12.9** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -260,3 +260,8 @@ Current translation repair: [target states and source-scoped conditions](docs/TR
 
 Version 0.12.8 aligns legacy CAR citation metadata with normalized policy sources
 while preserving the submitted fills. See the [285-item advancement validation](docs/source_alignment/VALIDATION.md).
+
+Version 0.12.9 adds [governing-block filling and translation acceptance](docs/BLOCK_FILLING.md):
+complete source context, an explicit filling procedure, and separate measured
+checks for returned CAR/scenario/question translations. Model accuracy remains
+pending; fixture controls do not authorize another full regeneration.

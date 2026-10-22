@@ -1,3 +1,14 @@
+## 0.12.9 — governing-block filling and measured acceptance (2026-10-22)
+
+- Reconstruct complete governing blocks before emitting Boolean CAR records;
+  preserve all requested question components and existing semantic distinctions.
+- Preserve all sections in whole-policy CAR intake and expose a bound whole-policy
+  document API for live callers, with an explicit output budget.
+- Add isolated previous/current filling tasks and source-annotated semantic
+  comparison, counterexamples, partial-fact probes, phase checks and bound receipts.
+- Keep fixture controls and missing fills out of model-improvement qualification.
+  No fresh-model accuracy gain or ordinary release-gate change is claimed.
+
 ## 0.12.8 — CAR source alignment (2026-10-22)
 
 - Emit CAR tasks in normalized source coordinates; project legacy citation

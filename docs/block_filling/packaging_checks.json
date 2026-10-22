@@ -1,0 +1,47 @@
+{
+  "base": "0.12.8",
+  "version": "0.12.9",
+  "removed": [],
+  "renamed": [],
+  "added": [
+    "backend/app/llm/car_document.py",
+    "bench/translation_acceptance.py",
+    "tests/test_translation_acceptance.py",
+    "evals/translation_acceptance/public.json",
+    "evals/translation_acceptance/reference.json",
+    "evals/translation_acceptance/previous_car_prompt.txt",
+    "evals/translation_acceptance/previous_scenario_prompt.txt",
+    "evals/translation_acceptance/previous_question_prompt.txt",
+    "docs/BLOCK_FILLING.md",
+    "scripts/validate_block_filling.sh",
+    "docs/block_filling/VALIDATION.md",
+    "docs/block_filling/fixture_control.json",
+    "docs/block_filling/frozen_replay.json",
+    "docs/block_filling/packaging_checks.json"
+  ],
+  "changed": [
+    "CHANGELOG.md",
+    "PolicyProof_translation_repair_tracking.csv",
+    "README.md",
+    "backend/app/__init__.py",
+    "backend/app/llm/services.py",
+    "bench/arc_bench.py",
+    "docs/TRANSLATION_REPAIR.md",
+    "docs/index.md",
+    "msg.txt",
+    "pyproject.toml"
+  ],
+  "kernel_python_files_unchanged": 19,
+  "full_suite": {
+    "passed": 1642,
+    "optional_skipped": 2
+  },
+  "new_tests": 22,
+  "frozen_executions": 570,
+  "frozen_score_verdict_changes": 0,
+  "fresh_model_measurement": "PENDING",
+  "fixture_qualification": false,
+  "ruff": "passed",
+  "compilation": "passed",
+  "clean_extracted_targeted_tests": 48
+}

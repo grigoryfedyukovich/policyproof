@@ -1,5 +1,9 @@
 # Translation repair after the 12-item pilot
 
+The implementation history below remains applicable. The fresh 285-item run is
+now complete and regressed; [the 0.12.9 acceptance workflow](BLOCK_FILLING.md)
+supersedes its next-generation instructions. Keep both generations frozen.
+
 ## 0.12.6: target states and citation diagnostics
 
 The pipeline now records `MATCHED`, `DIAGNOSTIC_ONLY`, `NO_TARGET` or

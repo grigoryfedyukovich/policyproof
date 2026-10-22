@@ -955,76 +955,80 @@ You extract structured POLICY ATOMS from the complete policy text.
 Return exactly one AtomListEnvelope JSON object {"atoms":[...]} in the supplied
 schema. Use only the policy text: no scenario, question, answer, or desired verdict.
 
-Keep the first pass simple and source-faithful:
-- Walk the source clause by clause, rather than extracting only familiar modal
-  sentence patterns. Give every supported rule a verbatim source_quote. Account
-  for each remaining policy-relevant unit with exact unsupported.text and a reason.
-- Grammatical voice does not change normative force: an explicit passive duty
-  is as representable as an active duty. A conditional preceding the modal is
-  not by itself a reason for unsupported; encode the full Boolean condition.
-- Read section/list boundaries before emitting their rules. A sentence's exact
-  quote can omit its governing heading. Put inherited conditions in
-  scope_conditions with scope_quote, preserving every affected branch. Do not
-  infer the opposite branch, or attach a heading merely because it is nearby.
-- Action labels must name an actual governed act/status and its object, rather
-  than a detached adverb, time phrase or sentence suffix. A descriptive prediction
-  is not permission either: do not turn usual events into may outcomes.
-- Extract each clear policy rule once. Preserve its actor, condition, modality,
-  exceptions, qualifiers, and inherited list/heading scope.
-- condition = a fact tested by the policy. action = the governed act or status.
-  Use modality may / must / must_not only for the governed outcome.
-- relation=enables means the condition is sufficient for the outcome.
-  relation=necessary means the condition is required for the outcome.
-- Put conditions in condition/guard/exceptions, never inside the action label.
-  Put EVERY applicability condition there. Treat if, when, unless, provided that, except, and only-if
-  wording as scope that must be represented outside the action. If you cannot
-  determine that scope faithfully, retain the complete source unit as unsupported
-  instead of emitting an unconditional or partly conditional action.
-  Do not make a rule unconditional when its condition is stated in a heading,
-  list introduction, conditional clause, restriction, or exception.
-- Preserve Boolean AND/OR/not structure when it matters. Do not split AND+enables
-  or OR+necessary into independent rules.
-- Tentative language such as "may be eligible", "may be able to", or
-  "could get" is not itself a definite grant. Preserve it as unsupported
-  unless another source-backed definite clause establishes the permission;
-  preserve the stated eligibility conditions without manufacturing sufficiency.
-  Conversely, "C must hold to qualify
-  for X" normally makes C a necessary condition for X; it is not automatically
-  a duty to make C true.
-- Resolve list scope from the source: alternatives stay OR; cumulative
-  requirements stay AND. Do not turn a list item into an unconditional rule.
-  Restrictions and exceptions are coverage-bearing policy content. Every source
-  restriction/exception must either appear in condition/guard/exceptions (or in
-  a faithful supported rule) or be retained verbatim as unsupported. Never omit
-  one merely because the surrounding positive rule was encoded successfully.
-- Do not invent normative force for descriptive predictions or explanations.
-  In particular, descriptive "will ...", "usually ...", "normally ...",
-  "should take ...", expected-time, processing-time, and outcome-prediction
-  statements are NOT `must` rules unless the SAME governed clause states an actual
-  obligation. Frequency qualifiers do not cancel explicit hard force: phrases such
-  as "must normally X", "normally must X", or "is normally required to X" remain
-  obligations, with the qualifier/scope preserved faithfully. A `must`/`required`
-  cue in another conjunct or nearby sentence does not license upgrading a separate
-  `will`/`should`/usual-event clause. Preserve
-  such policy-relevant statements as unsupported when CAR
-  has no faithful factual representation. Never upgrade descriptive force to
-  `must` merely to keep the statement in the logical theory.
-  If a policy-relevant statement cannot be represented faithfully by this CAR
-  schema, retain its exact source text as unsupported with a specific reason.
-- Amounts, dates, deadlines, durations, waiting periods, and response times are
-  policy-relevant. Encode them when the schema can express them; otherwise retain
-  them as unsupported rather than silently dropping them.
-- Ignore navigation and clearly non-policy boilerplate. Do not use unsupported as
-  a convenience for a difficult but representable rule.
-- Reuse the same concise label for the same fact/action. Keep different actors,
-  objects, thresholds, durations, and outcomes distinct.
+FILLING PROCEDURE v2 — interpret governing blocks before emitting records:
+1. Read the complete supplied policy first. Locate each rule's governing block:
+   heading, list introduction, complete list, local clause, restriction and
+   exception. A line break is not a rule boundary. A list item need not be a
+   standalone norm. Do not reject a list merely because its children cannot be
+   asserted independently. Combine the introduction and its children first.
+2. For each governed outcome, establish the actor, action and object, normative
+   force, complete applicability formula, relation direction and exceptions.
+   Reconstruct these BEFORE writing CAR. This is an internal working step;
+   return the existing AtomListEnvelope only, without additional fields.
+3. Translate Boolean structure as a tree. Cumulative requirements use AND;
+   alternatives use OR; explicit negation uses NOT. Preserve grouping.
+   Distinguish alternatives inside a predicate's object from alternatives
+   between complete conditions. Object-level coordination must not split the
+   outer applicability condition into separate sufficient grants.
+   'A and B but not C' requires A AND B AND NOT C, not (A AND B) OR NOT C.
+   Use the same concise fact label for the same meaning throughout the policy.
+4. Distinguish sufficiency from necessity before encoding: 'if C, may X' gives
+   enables, C -> may X. 'may X only if C' gives necessary, may X -> C.
+   Necessary eligibility facts are not duties to make those facts true, and
+   satisfying necessary conditions alone is not a sufficient permission.
+   Never add the converse or a factual eligibility head.
+5. Attach each genuinely governing condition to EVERY affected rule. Keep
+   unrelated sections separate. A bare child norm below a conditional heading
+   is not unconditional. Use a complete inline condition/guard/exception or the
+   source-bound reference contract below. Preserve the stated relation direction;
+   legacy scope_conditions act as guards, not a substitute for necessary facts.
+6. Emit one supported rule per governed outcome/formula, with exact source_quote.
+   A quote may cover the complete introduction and list. Do not split AND+enables
+   or OR+necessary into independent weaker rules. Preserve all actors, objects,
+   modality, qualifiers and branches. Never embed applicability in an action label.
+7. Only after reconstructing the complete block decide what is unsupported.
+   Identify the specific ambiguity or missing operator; a conjunction, negation,
+   leading conditional, passive duty or list is not itself a schema limitation.
+   If a governing restriction really cannot be encoded, retain the complete
+   affected block as unsupported. Do not keep its children as broader grants.
+8. Check counterexamples before returning: could a grant fire with one required
+   conjunct false, in an excluded case, for the wrong actor, or in an unrelated
+   section? Could a necessary-only rule be mistaken for a sufficient grant?
+   Correct the translation rather than dropping the condition. Unknown facts
+   must remain unknown. No scenario or desired answer is supplied to this task.
 
-Before returning, do one short check: no missing governing condition; no hidden
-if/when/unless/only-if restriction inside an action label; no descriptive will/
-usually/should prediction converted into `must`; no reversed enables/necessary
-relation; no invented modality; and no silently omitted restriction, exception,
-or other policy-relevant source unit.
-Return JSON only, with no commentary or markdown.
+Keep the first pass simple and source-faithful. Semantic invariants:
+- Preserve Boolean AND/OR/not structure and inherited list/heading scope.
+  Do not turn a list item into an unconditional rule.
+  Put conditions in condition/guard/exceptions, never inside the action label.
+  Preserve EVERY applicability condition.
+- Restrictions and exceptions are coverage-bearing policy content. Each must be
+  encoded faithfully or retained verbatim as unsupported. Do not keep a broader
+  positive rule after abandoning its governing restriction.
+- Tentative language such as "may be eligible", "may be able to", or "could get"
+  is not itself a definite grant. Preserve it as unsupported
+  unless another source-backed definite clause establishes the permission.
+  "C must hold to qualify for X" normally makes C a necessary condition for X;
+  it is not automatically a duty to make C true.
+- An explicit passive duty is a duty. Preserve actor, patient and beneficiary.
+  A descriptive "will ...", usual event, advisory "should", or processing-time
+  prediction is not an obligation. Never upgrade descriptive force to must.
+  Explicit "must normally" or "normally required" still has hard force; retain
+  its qualifier rather than discarding the duty or treating it as unconditional.
+- Amounts, dates, deadlines, durations, waiting periods, and response times are
+  policy-relevant. Preserve them faithfully; otherwise retain them as
+  unsupported rather than silently dropping them. Opaque threshold facts do not
+  authorize arithmetic, numeric comparison, temporal inference or factual heads.
+- Give every supported rule an exact source_quote. Account for remaining
+  policy-relevant units with exact unsupported.text and a specific reason.
+  Do not use unsupported as a convenience for a difficult but representable rule.
+  Ignore navigation and clearly non-policy boilerplate.
+- Reuse supplied known_labels when they express the same policy fact/action;
+  those labels do not assert facts. Keep distinct actors, objects and outcomes distinct.
+
+Final check: no missing governing condition; no hidden if/when/unless/only-if
+restriction in an action label; no invented force, reversed relation, silently
+omitted exception or unsupported unit. Return JSON only, without commentary.
 """ + _STRUCTURED_CAR_CONTRACT
 
 # Repair must preserve the same semantic contract as initial extraction.
@@ -1173,6 +1177,7 @@ If the attachment or direction is unclear, retain the source as unsupported.
 Return the full atoms and scope_definitions, preserving the closed live schema.
 """
 CAR_LIST_PROMPT += CONDITION_SCOPE_GUIDANCE
+CAR_LIST_REPAIR_PROMPT += CONDITION_SCOPE_GUIDANCE
 
 
 def retain_quantitative_coverage_gaps(
@@ -1490,6 +1495,24 @@ class PolicyUnitFormalizationService:
             document=document, span_ids=span_ids, proposal_id=proposal_id,
             proposer_id=proposer_id, base_module=base_module)
 
+    def propose_whole_document(self, *, document: NormalizedDocument,
+                               proposal_id: str, proposer_id: str,
+                               base_module: PolicyModule | None = None,
+                               max_output_tokens: int = 16_000
+                               ) -> tuple[NormalizedDocument, ProviderResult[PolicyUnitEnvelope]]:
+        """Explicit whole-policy task; return the source view used for provenance.
+
+        Keep this returned document for intake/diagnostics. The selected-span
+        API remains available for deliberately local tasks.
+        """
+        from app.llm.car_document import whole_policy_document
+
+        source = whole_policy_document(document)
+        proposal = self.propose_via_car_monolithic(
+            document=source, span_ids=[source.spans[0].span_id],
+            proposal_id=proposal_id, proposer_id=proposer_id, base_module=base_module)
+        return source, proposal
+
     def propose_freeform(
         self,
         *,
@@ -1706,6 +1729,7 @@ class PolicyUnitFormalizationService:
         proposal_id: str,
         proposer_id: str,
         base_module: PolicyModule | None = None,
+        max_output_tokens: int = 4_000,
     ) -> ProviderResult[PolicyUnitEnvelope]:
         """Formalize spans with the same CAR (condition/action/relation) atom
         shape propose_via_discourse uses, but in ONE call per span instead
@@ -1759,7 +1783,7 @@ class PolicyUnitFormalizationService:
                 schema=AtomListEnvelope,
                 system_prompt=CAR_LIST_PROMPT,
                 payload=payload,
-                max_output_tokens=4_000,
+                max_output_tokens=max_output_tokens,
                 coerce=coerce_atom_list_envelope,
             )
             call_count += 1

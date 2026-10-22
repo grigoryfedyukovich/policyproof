@@ -1,0 +1,161 @@
+{
+  "version": "translation-acceptance-public-v1",
+  "purpose": "Source-annotated development cases. The glossary is policy-only and stabilizes labels; labels do not assert facts. Not held-out data.",
+  "policies": [
+    {
+      "id": "account-access",
+      "text": "If your account is active and you completed induction but you are not suspended, you may access the ledger.",
+      "known_labels": {
+        "conditions": [
+          "account active",
+          "induction completed",
+          "suspended"
+        ],
+        "actions": [
+          "access the ledger"
+        ]
+      }
+    },
+    {
+      "id": "workshop-list",
+      "text": "You may reserve the workshop if all of these apply:\n- you are a member\n- your safety training is current\n- your deposit is paid",
+      "known_labels": {
+        "conditions": [
+          "member",
+          "safety training current",
+          "deposit paid"
+        ],
+        "actions": [
+          "reserve the workshop"
+        ]
+      }
+    },
+    {
+      "id": "reading-alternatives",
+      "text": "You may enter the reading room if either of these applies:\n- you hold a valid day pass\n- you have an active subscription",
+      "known_labels": {
+        "conditions": [
+          "valid day pass",
+          "active subscription"
+        ],
+        "actions": [
+          "enter the reading room"
+        ]
+      }
+    },
+    {
+      "id": "permit-necessity",
+      "text": "You may renew the permit only if the inspection passed and the fee has been paid.",
+      "known_labels": {
+        "conditions": [
+          "inspection passed",
+          "fee paid"
+        ],
+        "actions": [
+          "renew the permit"
+        ]
+      }
+    },
+    {
+      "id": "storage-exception",
+      "text": "If you are checked in, you may access the storage area unless a security hold is active.\nIf a security hold is active, you must not access the storage area.",
+      "known_labels": {
+        "conditions": [
+          "checked in",
+          "security hold active"
+        ],
+        "actions": [
+          "access the storage area"
+        ]
+      }
+    },
+    {
+      "id": "authority-role",
+      "text": "If a request is approved, the authority may issue the certificate.\nThe authority will usually respond next week.",
+      "known_labels": {
+        "conditions": [
+          "request approved"
+        ],
+        "actions": [
+          "issue the certificate"
+        ]
+      }
+    },
+    {
+      "id": "review-components",
+      "text": "You may request a review.\nYou must use the paper form when requesting a review.",
+      "known_labels": {
+        "conditions": [
+          "requesting a review"
+        ],
+        "actions": [
+          "request a review",
+          "use the paper form"
+        ]
+      }
+    },
+    {
+      "id": "section-scope",
+      "text": "## When the operator is licensed\nYou may activate the press.\n\n## General access\nYou may read the safety guide.",
+      "known_labels": {
+        "conditions": [
+          "operator licensed"
+        ],
+        "actions": [
+          "activate the press",
+          "read the safety guide"
+        ]
+      }
+    }
+  ],
+  "items": [
+    {
+      "id": "account-access-case",
+      "policy_id": "account-access",
+      "scenario": "My account is active. I completed induction. I am not suspended.",
+      "question": "May I access the ledger?"
+    },
+    {
+      "id": "workshop-list-case",
+      "policy_id": "workshop-list",
+      "scenario": "I am a member. My safety training is current and my deposit is paid.",
+      "question": "May I reserve the workshop?"
+    },
+    {
+      "id": "reading-alternatives-case",
+      "policy_id": "reading-alternatives",
+      "scenario": "I do not hold a valid day pass. My subscription is active.",
+      "question": "May I enter the reading room?"
+    },
+    {
+      "id": "permit-necessity-case",
+      "policy_id": "permit-necessity",
+      "scenario": "The inspection passed. The fee has been paid.",
+      "question": "May I renew the permit?"
+    },
+    {
+      "id": "storage-exception-case",
+      "policy_id": "storage-exception",
+      "scenario": "I am checked in. A security hold is active.",
+      "question": "May I access the storage area?"
+    },
+    {
+      "id": "authority-role-case",
+      "policy_id": "authority-role",
+      "scenario": "I am the applicant. My request is approved.",
+      "question": "May I issue the certificate?"
+    },
+    {
+      "id": "review-components-case",
+      "policy_id": "review-components",
+      "scenario": "I would like to request a review.",
+      "question": "May I request a review, and which form must I use?"
+    },
+    {
+      "id": "section-scope-case",
+      "policy_id": "section-scope",
+      "scenario": "I am the operator and I am licensed.",
+      "question": "May I activate the press?"
+    }
+  ]
+}

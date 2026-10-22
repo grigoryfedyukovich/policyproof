@@ -2,6 +2,10 @@
 
 ## Current workflow
 
+[Governing-block filling and measured acceptance](BLOCK_FILLING.md) is the current
+0.12.9 next-step procedure. Keep both 285-item generations frozen pending its
+actual-model comparison; schema/fixture passes alone do not justify regeneration.
+
 [Translation repair](TRANSLATION_REPAIR.md) and [0.12.8 validation](source_alignment/VALIDATION.md)
 cover the current CAR contract, source alignment and continuation of the 285-item run.
 

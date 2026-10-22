@@ -1,0 +1,259 @@
+{
+  "measurement_status": "FIXTURE_CONTROL_ONLY",
+  "stage": "all",
+  "contract": "current",
+  "public_sha256": "023d42c02d0119e793e77f7d8b6c03accefdad835de68bb740fa91b62f91f32b",
+  "implementation": {
+    "backend/app/__init__.py": "39b38c6e21132d598e13a4a8ac70a9539b3ac7d99a34dc60b3a6a0ba295d76fb",
+    "backend/app/cli.py": "5231f82c0fc6c337858c7fa5cc777d65aa09abcb8d2a9f3dc8b6b26884002d66",
+    "backend/app/compiler/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "backend/app/compiler/evaluator.py": "6bdcdcfea92af49322919f029c5bd7fa67c8744756b8ef4b05010ad062a2dec0",
+    "backend/app/compiler/smtlib_compiler.py": "a191a291170ce90cd321f9320a573b8bc90db29d9aeb808373db6dff17a969ef",
+    "backend/app/compiler/z3_compiler.py": "134fae21369f872fc92b8d0f9f98c603b47e540b2c452c324b50bf10b61c0651",
+    "backend/app/documents/__init__.py": "f0a0071049d25950f1775512e1c66ad467987d217102db8cb1eb71a5ce21fa33",
+    "backend/app/documents/models.py": "1bc304cc70005f09c1e2dec4401581f6aed4ffa59630d372e5aaebf5537f9571",
+    "backend/app/documents/normalization.py": "2dfa2ce3894cf15ec0d11b25216c04f01f232690b3748c3c21dc825d9df9fd36",
+    "backend/app/dsl/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "backend/app/dsl/ast.py": "72998eb72b0deb0a004653a5c820980b3ce57ec658dfa6357ab0ee2dd55fcca8",
+    "backend/app/dsl/canonicalize.py": "c758bdc17c068b2534db77009422c39fa2b1f342e30ccceda67623a2ff0a5dad",
+    "backend/app/dsl/deontic.py": "d6e7f47b759d4a9bb1593507cc8282cf064f465096581f9cd6d6f6b3d08c9488",
+    "backend/app/dsl/hashes.py": "58db7eec537e115d648d0dcd091dfc81b6fc133a58808f39bd65b3b11894bdd0",
+    "backend/app/dsl/renderer.py": "1ddbd9eb4c7ca602bed96794f921e50409816449095957cc3cfd5616910a9864",
+    "backend/app/dsl/typecheck.py": "d9a55e476503d5ff2fa7141c5d8f2e19c84745709e50b6331d3abacc9626986a",
+    "backend/app/examples.py": "28ee7c7e06f5ff56d53d78c188d4921f4626d58c4468b947cdb288a4dc7f3917",
+    "backend/app/llm/__init__.py": "e419a7f0d2bb93420885ff991bb91961c735a82a87ecacc36b187e52f82f759b",
+    "backend/app/llm/cache.py": "92458c705ed4a4eac41ae8878f1640c0fd5161363e76044319b489f7cc75d98e",
+    "backend/app/llm/car_document.py": "7286c646fa17cdcffb3f9637c821358628ddf72fcf8008fafb04a96394560473",
+    "backend/app/llm/config.py": "749a09f2ad2ad66ecd2a9271fd502c32e29b8207c39f3e56c9f7052d3faccd13",
+    "backend/app/llm/frontend_review.py": "8d927489e85f63efedb2d088d33674be63ad3149567b47d5b1a3014f5068142a",
+    "backend/app/llm/gemini_provider.py": "bbaccfb14e27611517e57df1195d5d443d57b94dcbf412e0fe715c42bad154c9",
+    "backend/app/llm/intake.py": "ee03970cb5bda3fbfd28edc753730c4a24e5bd47749ac35e0f0831a7a2a9028b",
+    "backend/app/llm/ollama_provider.py": "abd251e1bce88456ba8ef9ba540e9a107efcae7f883f54d9db8c32b8bd96b6aa",
+    "backend/app/llm/openai_provider.py": "27f2e6ba0e07cd6568e9f50d40bdb71ba053d51d5541ffad0fd259e35446bc21",
+    "backend/app/llm/provider.py": "2923b2bb18619ee95af8f82833cdf46e90db9aebfe6d2947e3a8d8623642d96a",
+    "backend/app/llm/schemas.py": "2df5a5820a68b932aa362bcd38a7988faa394f0b23f3713699f254fd26735326",
+    "backend/app/llm/services.py": "7db96b635cdb72aec6120a46c16bbd64fe4568b8b759d25ba00388304bdaca00",
+    "backend/app/llm/source_alignment.py": "73d200b9482e8ded5303fbd50fdeb45c0ba4ce1a52e831098ad6d5da3ad08ba1",
+    "backend/app/policy_builder/__init__.py": "c2bc1d4fa897f33753420d9b7ca0cb56f0ca9032b08961927fb91eef7d96f9f8",
+    "backend/app/policy_builder/b0plus.py": "db9130dbe56ef7a66fee0f20fbc98aff81eb597ab0f41160123bc9c1ddd63e20",
+    "backend/app/policy_builder/composition.py": "0407811fb9da6b61e32b9b0ee806ae7a47b8b7b3b6ae7259c9ec13c8ad257116",
+    "backend/app/policy_builder/condition_scopes.py": "a81b20eb6f45ffe5f75674ba3508a0b385c92073d418a686c50edcd9ecac58aa",
+    "backend/app/policy_builder/discourse.py": "a9df590d852eba2c868fc1f24dc0ae46ad2082815b3942bb1102ae056fb52abc",
+    "backend/app/policy_builder/intake.py": "ab5d40c01f566d30a8f6ee8c1942a32bb8f9119621bec970a288cafb0d5ebee0",
+    "backend/app/policy_builder/linting.py": "80be72edc36f9307358ee1e006910878bf80cdafa6c0bf90b9b9a05b6b499d3f",
+    "backend/app/policy_builder/relation_rules.py": "71f2b42d38eee91fc503e23eb809781be7005f29780eda1cfa466107ec9ab33a",
+    "backend/app/refinement/__init__.py": "26f5e3efda79a6f481b950512d871bf5a20474cc215cae90b7d02c0310efd5ef",
+    "backend/app/refinement/controller.py": "5ea24f1f2c95343cb3036ecefe6ecf86c44e0f5f1f1d15307c7ca59488c8a573",
+    "backend/app/refinement/planner.py": "f1ee2b42d111f00b39f10d37f9a75697087f381ffc85b4f042ae421b1ddb1e39",
+    "backend/app/solvers/__init__.py": "cd195650b7b91da1e08e28c11d5443c2460c027e5a65305762629e0c0f005a78",
+    "backend/app/solvers/cvc5_runner.py": "e7d15e7807c6ffe4966b6d498e50fa458f934a48dfd10432b3496804748e82d0",
+    "backend/app/translation/__init__.py": "068a9e08e04b300e1f1e243b5ca561edf9925ff92584faca3f40ec93d1896a47",
+    "backend/app/translation/targets.py": "3fbcb4036979214e15ff37f23911bf18287591bfbe54aa61a4b32d4d854afc3e",
+    "backend/app/verifier/__init__.py": "6167c6a2e280ae099f506546a026438c18336a8732eae0fdb4c7a7676dedaba2",
+    "backend/app/verifier/agreement.py": "61008bdeae1e8af72869caeb41a02edabaac55e499ac639e3365b5e6dcb1da7b",
+    "backend/app/verifier/alignment.py": "7e1efc8d935f482ec2d297b72b319878a90a26bafb6dca8823319e3e00dbaa68",
+    "backend/app/verifier/bundles.py": "4bf594a6a26fa1d3e3d4d1a34b0aa63532808406ac3a78edbcc45dc9d42dda2a",
+    "backend/app/verifier/ensemble.py": "9d1a5ed0647fdf38a74db58a61ac77651d89171af91acc54aefc8f3bcdd6eddb",
+    "backend/app/verifier/models.py": "686f278c438f779927fa4d80ccdb20de7d47c9aa0f22fd57dc36ee504f784c2f",
+    "backend/app/verifier/refinement.py": "1dba5ecff8d552a0383d975d7057409ea649299f97a5126b8ac659bbec7c1fb2",
+    "backend/app/verifier/verification.py": "21d2bbe7741cc939ab828b4eb55dd6e9ed7d3b569c3cd3dd7a729e3141c85413",
+    "bench/arc_bench.py": "410bd746a276d56a39891c1b977c2dbbada4f9a874e19b0b468991b433959592",
+    "bench/b0plus_api.py": "de88a9cffc93ddc0763f8fa3f0b50578e29b5e2f993c852da54e7476d5d1cfd2",
+    "bench/b0plus_branch_challenge.py": "0684e11adc630565054ab399c29490c4a0b2116d32d8ed91b83bf3a0ed87e012",
+    "bench/b0plus_fixtures.py": "2e5c6ed1f6a61846652ed65e61a43c58ec62c1fb8da7f4fa5e7a42ef9d5d1d4c",
+    "bench/b0plus_local_eval.py": "3664c2b625318a73d02d24379067fb782d5df87b7aa5d47a08567b7023765785",
+    "bench/b0plus_step3e_audit.py": "c3ec6545cc320746dbbcc9171cea8547705e64c9b9efafee8c27e8fb5c766a07",
+    "bench/b0plus_step3f_rule_witness.py": "80f353882139872c679efcb1d4b27e977139c7de11d188fd5ce40c6bb3953f97",
+    "bench/b0plus_step3g_core_review.py": "e32a0243314bbf49d397cda54de0d19b1704fe4bf8aff18ec165214052029345",
+    "bench/b0plus_step3h_replay_parity.py": "8a4fea119c3cdb6ab3401fd02800b4bd5a9361cda321f78ebbbb98bbab2d865b",
+    "bench/b0plus_step3i_premise_support.py": "da64194c5eb4b4b0a970e9553fb5936aa4df3d67895da216d895b313597c6ca8",
+    "bench/b0plus_step3j_scope_obligations.py": "d5f3ddebb4cf7140cb463d6fcad1ac7d0234193d87442d6878ae6f0e6a2b97a3",
+    "bench/b0plus_step3k_domain_bridge.py": "799445b258874fb1494c2d56f3eceaea57b9c35913f53a6fc1255058a32ccc70",
+    "bench/b0plus_step3l_role_scope.py": "c1b7750ec13df5abafcc53760e1f0ae1438d51db86ba7a5de069cff277c2849c",
+    "bench/b0plus_step3m_annotation_workflow.py": "0d1672fb84bbe1b9a8941725dc1db40d689da5d802ad4b73a751ddf0d287418c",
+    "bench/b0plus_step3n_gap_diagnostics.py": "8d8ac91ad1024620080494fd178e887994270a3e1b3542fa1db7a0ac05ae4c04",
+    "bench/b0plus_step3o_signed_exclusions.py": "66c621ab680c933fbb86558ca03fbbb0fb771b6a9d81fb3bcebe55f7beddf2e8",
+    "bench/b0plus_step3p_semantic_sensitivity.py": "e91f12b3caadae3eef4eb95cbaf64356e6d0cf9791133309c08eaaeb35f0b26f",
+    "bench/b0plus_step3q_fragment_review.py": "63f053bc0541c656c6a0a9bc9c01e3d8912178412d6098ea78586f5020b04544",
+    "bench/b0plus_step3r_review_triage.py": "a5b33f58aee0312f2e900e144307dceaf8a791478b10c0a76391fdcabfce361c",
+    "bench/b0plus_tp_at_risk.py": "ebfc6efde280292e3d31c12412ca3122574f0e09c9509035bda5d2447f98818c",
+    "bench/batch_run.py": "abf146a622bdb279c9e3ee4a8106750d3b493f827ad6e55e28ec722afed10966",
+    "bench/compare_b0plus_step3d.py": "8a7676a7f3ae9024ac0f0a5c6a7bfe211e673e72201c31f0915bcf8364c0c191",
+    "bench/experiment_store.py": "8d4e595e884d655e0f3ed297db713208b1f1dc75fb9e43c0a49292d5e95c9f02",
+    "bench/extract_conditionalqa.py": "bda032ba3114544b03b548a1274b9ade7d16522be1d2fa633fb72cb6bd61fa84",
+    "bench/frontend_audit.py": "7349a344730452c142af703a276dd9fa843f95d3613de2318247489796655e50",
+    "bench/gate_ablation_table.py": "8c57b352326386c9aa1eacfab9d1b210113ef11d74134b142b09c965a30f8bac",
+    "bench/make_heldout_split.py": "e76e177c10a68ba763978c8bce7e615491d2715dc7dc743a68a6a2bb636ddddb",
+    "bench/nl2logic_preprocessor.py": "35d0875768b2974b0d2b80e769a1dd6fe748a4197e94878effc8999e094da014",
+    "bench/policy_vocab.json": "5795091eedbd7d4531b7b1b6f29cac30f3881027200ec88f679d57d9ec37bb35",
+    "bench/prepare_next_fill_packs.py": "3071a51cf3c654532ac617b3a2fd8746fb470f2de7f79a678908c36d82fc6989",
+    "bench/refinement_runtime.py": "3915c9728dc28c30e920b47bb6591b926bd2a610b1f3c5d662c0eb68e112c9fc",
+    "bench/report.py": "2f8d30c66de64e8a92469c0686c4d2419dfc723ff2f3a0abd055fd4e5b80df42",
+    "bench/restore_refinement_round.py": "bad0d83b83c3a02acf8e2c5c2e670966377e183405debb6747d2fe249bf6e5c9",
+    "bench/run_ordinary_benchmark.py": "449cb1bed6216d36af36f1ee382785de22f4c4240fe87e4676686509498f1428",
+    "bench/sanitize_refinement_state.py": "04e9ca9e4c4552e8d25701e4370653507eb4aa3a67f959d9bf26d857fed8cc86",
+    "bench/summarize_bench_logs.py": "01fff1ceaeb7152cdb652c3845532a781dd58b95ccf73f7f367daf22a73fa9a8",
+    "bench/translation_acceptance.py": "e2e9e7dd416a56c283f5f8fd9a014e86a1173d209cf94c9b6cdd9ed7e50a6d4e",
+    "docs/b0plus_sep15_decision_drivers.md": "821eefae0ebfb8ba3e929a6055ebb83f391027a6a11a22400866274efe1c80e7",
+    "pyproject.toml": "a51bfbccd950995237f7acb7a2b1fe9a1fb28af7846fad14d4bbd0084b0498d1",
+    "requirements.txt": "485b4181b075c08e909a010bd2bf0c5d61aed073c4e79baf0ad32deda9334361",
+    "research/__init__.py": "7a85dd57737bb06478dd11373a514f5375f0011c3772bff822856cd6d0df0938",
+    "research/b0plus/__init__.py": "f64f5f4f6c84df3bcfcdcfc10ea13692855c5fddd0c50a602c564d06dc532be2",
+    "research/b0plus/branch_challenge.py": "31571b887e7ef8e1135b20c480e0f0053cf600ea1600a97af564596de88e0054",
+    "research/b0plus/historical_composer.py": "d57e1b1afda868d397df39c718311c5c562cc60db49da789763d44201e36cd87",
+    "scripts/prepare_step3d_replay.py": "f31ee10b1f2209494f4613693ff821d7ea7de506a861eeecedba3ca496b7e40f",
+    "scripts/run_step3r_verified.py": "00c1c52b86c6d6f24e95f0097d03f1b12537a0c67f4a2e969d42b4124d77e38a",
+    "scripts/run_step3s_branch_challenge.py": "53eb0e3577822d53823c0fddc100adbc89acbe39453bd7f155299400957eaeaf"
+  },
+  "reference_sha256": "88ee03a102036bc0e1bbc2c951853d1b61bebad68d7b178bc34a3ab4b72e0511",
+  "missing_fills": [],
+  "missing_or_stale_receipts": [],
+  "policy_passes": 8,
+  "policy_total": 8,
+  "item_passes": 8,
+  "item_total": 8,
+  "policies": [
+    {
+      "policy": "account-access",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 27,
+      "probe_differences": []
+    },
+    {
+      "policy": "workshop-list",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 27,
+      "probe_differences": []
+    },
+    {
+      "policy": "reading-alternatives",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 9,
+      "probe_differences": []
+    },
+    {
+      "policy": "permit-necessity",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 9,
+      "probe_differences": []
+    },
+    {
+      "policy": "storage-exception",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 9,
+      "probe_differences": []
+    },
+    {
+      "policy": "authority-role",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 0,
+      "probe_differences": []
+    },
+    {
+      "policy": "review-components",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 3,
+      "probe_differences": []
+    },
+    {
+      "policy": "section-scope",
+      "passed": true,
+      "counterexamples": {
+        "candidate_allows_reference_forbids": null,
+        "reference_allows_candidate_forbids": null
+      },
+      "missing_unsupported_quotes": [],
+      "probe_count": 6,
+      "probe_differences": []
+    }
+  ],
+  "items": [
+    {
+      "item": "account-access-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    },
+    {
+      "item": "workshop-list-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    },
+    {
+      "item": "reading-alternatives-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    },
+    {
+      "item": "permit-necessity-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    },
+    {
+      "item": "storage-exception-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    },
+    {
+      "item": "authority-role-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    },
+    {
+      "item": "review-components-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    },
+    {
+      "item": "section-scope-case",
+      "scenario_passed": true,
+      "question_passed": true,
+      "passed": true
+    }
+  ],
+  "acceptance_passed": true,
+  "model_acceptance_passed": false,
+  "unrecorded_model_fills": 0,
+  "note": "Development annotation agreement only; not an English-source certificate, held-out accuracy, or ordinary answer release."
+}
