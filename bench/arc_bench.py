@@ -2341,6 +2341,7 @@ def _compose_module_from_atoms(
         source_text = None
     composed = compose_envelope_from_atoms(
         atoms,
+        scope_definitions=[d.model_dump(exclude_none=True) for d in atom_list.scope_definitions],
         proposal_id=proposal_id,
         document_id=document_id,
         span_id=span_id,
@@ -2426,7 +2427,8 @@ def advance_frontier_bundle(
         if car_preflight == "strict":
             from app.llm.schemas import AtomListEnvelope
             AtomListEnvelope.model_validate(raw)
-        review = audit_car(source_text, [a.model_dump(exclude_none=True) for a in atom_list.atoms])
+        review = audit_car(source_text, [a.model_dump(exclude_none=True) for a in atom_list.atoms],
+                           scope_definitions=[d.model_dump(exclude_none=True) for d in atom_list.scope_definitions])
         (bundle_dir / "car_preflight.json").write_text(
             json.dumps(review, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         field("CAR citation preflight", f"{review['citation_errors']} citation error(s); "
@@ -4216,6 +4218,10 @@ def _partial_validate_atoms(
     """
     if not isinstance(coerced, dict) or not isinstance(coerced.get("atoms"), list):
         return [], 0
+    if coerced.get("scope_definitions") or any(
+        isinstance(a, dict) and a.get("scope_refs") for a in coerced["atoms"]
+    ):
+        raise ValueError("source-bound condition scopes cannot be partially salvaged")
     kept: list[Any] = []
     failed = 0
     for item in coerced["atoms"]:
@@ -5753,7 +5759,8 @@ def core_semantic_faithfulness_from_bundle(
     atoms = raw.get("atoms") if isinstance(raw, dict) else None
     current = _read_json_maybe_fenced(Path(bundle_dir) / "formalize_car.json")
     current_atoms = current.get("atoms") if isinstance(current, dict) else None
-    if not isinstance(reviews, list) or not isinstance(atoms, list) or atoms != current_atoms:
+    if (not isinstance(reviews, list) or not isinstance(atoms, list) or atoms != current_atoms
+            or raw.get("scope_definitions", []) != current.get("scope_definitions", [])):
         return {"trusted": False, "reason": "core_check changed/malformed CAR atoms", "reviewed": 0}
     by_rule = {str(r.get("rule_id") or ""): r for r in reviews if isinstance(r, dict)}
     failures: list[str] = []
@@ -7858,6 +7865,7 @@ def build_refine_car_prompt() -> str:
     verifier run, but this prompt never receives benchmark gold, scenario text,
     or question text.
     """
+    from app.llm.services import CONDITION_SCOPE_GUIDANCE
     return (
         "You are revising an ALREADY-FORMALIZED policy encoding (CAR atoms) "
         "in response to a small set of policy-local refinement targets.\n\n"
@@ -7914,7 +7922,9 @@ def build_refine_car_prompt() -> str:
         "an additional clear source-faithful error discovered while checking the target. "
         "Do not make stylistic rewrites. "
         "Return the FULL corrected atom list, not a diff. Write JSON only into "
-        "refine_car.json — no markdown or commentary."
+        "refine_car.json — no markdown or commentary. "
+        "Preserve/revise the full scope_definitions when present; never discard them.\n"
+        + CONDITION_SCOPE_GUIDANCE
     )
 
 
@@ -8432,7 +8442,8 @@ def build_core_check_prompt() -> str:
         "exclusion axioms that were also used in the proof. Listed for "
         "completeness; do not review them.\n"
         "  - outcome: the outcome expression the proof decided. Context only.\n"
-        "  - existing_atoms: the full atom list, {\"atoms\": [...]}.\n\n"
+        "  - existing_atoms: the full CAR object. If it includes scope_definitions, "
+        "return the complete scope_definitions alongside atoms; never omit governing conditions.\n\n"
         "You are NOT told the scenario, the question or the answer, and must "
         "not try to reconstruct them. Judge each rule against policy_text "
         "alone. Never change an encoding to make some outcome more or less "
@@ -8497,7 +8508,9 @@ def build_core_check_prompt() -> str:
         "existing_atoms.atoms, with any fixes applied... ]\n"
         "}\n"
         "Give exactly one review per entry in core_rules. Return the full "
-        "atom list, not a diff. Write JSON only into core_check.json."
+        "atom list, not a diff. Include the complete scope_definitions alongside atoms "
+        "when present in existing_atoms; preserve or explicitly source-revise them. "
+        "Write JSON only into core_check.json."
     )
 
 
@@ -8984,7 +8997,8 @@ def _apply_core_check(
         r for r in reviews if isinstance(r, dict) and r.get("verdict") == "revise"
     ]
 
-    if atoms == existing_atoms:
+    current_car = _read_json_maybe_fenced(bundle_dir / "formalize_car.json")
+    if atoms == existing_atoms and raw.get("scope_definitions", []) == current_car.get("scope_definitions", []):
         if flagged:
             warn(
                 f"{len(flagged)} rule(s) were marked 'revise' but atoms were returned "
@@ -10033,7 +10047,12 @@ def _refinement_semantic_view(phase: str, payload: Any) -> Any:
             )
             for atom in atoms
         ]
-        return tuple(sorted(encoded))
+        atom_view = tuple(sorted(encoded))
+        if payload.get("scope_definitions"):
+            scope_view = tuple(sorted(json.dumps(d, sort_keys=True, separators=(",", ":"))
+                                      for d in payload["scope_definitions"]))
+            return {"atoms": atom_view, "scope_definitions": scope_view}
+        return atom_view
     if phase in {"scenario", "question"}:
         return _canonical_json_value({
             k: v for k, v in payload.items() if k not in _REFINEMENT_IDENTITY_KEYS
@@ -10887,8 +10906,14 @@ def apply_refine_bundle(
             warn(f"Overwriting existing backup {backup_path.name} from a prior refine cycle.")
         if fc_path.exists():
             backup_path.write_text(fc_path.read_text(encoding="utf-8"), encoding="utf-8")
+        candidate = _read_json_maybe_fenced(bundle_dir / f"{source_phase}.json")
+        if existing_raw.get("scope_definitions") and "scope_definitions" not in candidate:
+            raise BenchConfigError("refined CAR must explicitly preserve/revise scope_definitions")
+        full_car = {"atoms": refined_atoms}
+        if "scope_definitions" in candidate:
+            full_car["scope_definitions"] = candidate["scope_definitions"]
         fc_path.write_text(
-            json.dumps({"atoms": refined_atoms}, ensure_ascii=False, indent=2), encoding="utf-8",
+            json.dumps(full_car, ensure_ascii=False, indent=2), encoding="utf-8",
         )
 
         # Unconditionally reset BEFORE re-advancing: the staleness check inside
@@ -10970,7 +10995,7 @@ def apply_refine_bundle(
     if refined_atoms is None:
         raise BenchConfigError(f"ERROR: {refine_path} has no 'atoms' list.")
 
-    if refined_atoms == existing_atoms:
+    if _refinement_semantically_equal("car", refined_raw, existing_raw):
         print(
             "  Rules were NOT changed by refine_car.json (identical to "
             "formalize_car.json's atoms)."
@@ -11336,6 +11361,7 @@ def _raw_formalize_car_monolithic(
     atoms = [atom_to_answer_dict(atom) for atom in atom_list.atoms]
     composed = compose_envelope_from_atoms(
         atoms, proposal_id=proposal_id, document_id=document_id,
+        scope_definitions=[d.model_dump(exclude_none=True) for d in atom_list.scope_definitions],
         span_id=span_id, proposer_id="arc_bench", source_text=evidence_text,
     )
     return PolicyUnitEnvelope.model_validate(composed)
@@ -11533,6 +11559,7 @@ def _raw_validate_composition_node(
             document_id=document_id,
             span_id=span_id,
             proposer_id="arc_bench_validator",
+            scope_definitions=[d.model_dump(exclude_none=True) for d in atom_list.scope_definitions],
             **compose_kwargs,
         )
         PolicyUnitEnvelope.model_validate(composed)  # sanity check only; result unused

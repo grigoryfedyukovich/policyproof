@@ -1,0 +1,113 @@
+{
+  "version": "0.12.7",
+  "tests": {
+    "passed": 1609,
+    "skipped": 2,
+    "seconds": 57.19
+  },
+  "skips": [
+    "optional external leak corpus",
+    "optional real semantic sensitivity cohort"
+  ],
+  "scope_tests": 43,
+  "scoped_ruff": "pass",
+  "compileall": "pass",
+  "historical_replay": {
+    "reports": 6,
+    "reviewed_obligations": 26,
+    "anchors": 13,
+    "certifications": 0,
+    "answer_releases": 0
+  },
+  "branch_challenge": {
+    "conditions": 5,
+    "certifications": 0
+  },
+  "captured_runs": 579,
+  "scores_and_verdicts_changed": 0,
+  "frozen_files_unchanged": 1995,
+  "replay_summary": {
+    "classical": {
+      "completed": 285,
+      "scores": {
+        "ABSTAIN": 280,
+        "TP": 4,
+        "FP": 1
+      },
+      "target_statuses": {
+        "UNSUPPORTED_QUESTION_FORM": 122,
+        "NO_TARGET": 122,
+        "MATCHED": 39,
+        "DIAGNOSTIC_ONLY": 2
+      },
+      "solver_reached": 41
+    },
+    "normal-case": {
+      "completed": 285,
+      "scores": {
+        "ABSTAIN": 280,
+        "TP": 4,
+        "FP": 1
+      },
+      "target_statuses": {
+        "UNSUPPORTED_QUESTION_FORM": 122,
+        "NO_TARGET": 122,
+        "MATCHED": 39,
+        "DIAGNOSTIC_ONLY": 2
+      },
+      "solver_reached": 41
+    },
+    "pilot": {
+      "completed": 9,
+      "scores": {
+        "ABSTAIN": 9
+      },
+      "target_statuses": {
+        "DIAGNOSTIC_ONLY": 1,
+        "UNSUPPORTED_QUESTION_FORM": 4,
+        "MATCHED": 2,
+        "NO_TARGET": 2
+      },
+      "solver_reached": 3
+    }
+  },
+  "preflight_recheck": [
+    {
+      "item": "dev-133",
+      "returncode": 0,
+      "phase2_emitted": true,
+      "citation_errors": 0,
+      "review_issue_count": 15,
+      "scope_schema_errors": 0,
+      "output_sha256": "746367f1bd22f4eda60f0d69c0d73ddba51e5714bb72c0ae5d6821a58c4e1fae"
+    },
+    {
+      "item": "dev-12",
+      "returncode": 2,
+      "phase2_emitted": false,
+      "citation_errors": null,
+      "review_issue_count": null,
+      "scope_schema_errors": 6,
+      "output_sha256": "114dd7fa211601a0d4fc95254f315ff7d1c7046871eed7ae0338e1c7445a5907"
+    },
+    {
+      "item": "dev-240",
+      "returncode": 0,
+      "phase2_emitted": true,
+      "citation_errors": 0,
+      "review_issue_count": 17,
+      "scope_schema_errors": 0,
+      "output_sha256": "1720275a00abb2e7c83975b8d4a324a6f207cef00ad01904c6dd95a5ebb0abde"
+    }
+  ],
+  "kernel_files_unchanged": {
+    "compiler": 4,
+    "verifier": 8,
+    "dsl": 7
+  },
+  "accuracy_gain_established": false,
+  "clean_package_targeted_tests": {
+    "passed": 77,
+    "seconds": 43.0
+  }
+}

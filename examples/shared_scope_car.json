@@ -1,0 +1,87 @@
+{
+  "scope_definitions": [
+    {
+      "scope_id": "trained_licensed",
+      "direction": "enables",
+      "condition": {
+        "expression": {
+          "op": "and",
+          "args": [
+            {
+              "op": "fact",
+              "label": "completed training"
+            },
+            {
+              "op": "fact",
+              "label": "holds active licence"
+            }
+          ]
+        }
+      },
+      "parents": [],
+      "evidence": {
+        "start": 0,
+        "end": 58,
+        "quote": "If you have completed training and hold an active licence:"
+      },
+      "members": [
+        {
+          "start": 59,
+          "end": 88,
+          "quote": "You may enter the laboratory."
+        },
+        {
+          "start": 89,
+          "end": 117,
+          "quote": "You may reserve the scanner."
+        }
+      ]
+    }
+  ],
+  "atoms": [
+    {
+      "condition": {
+        "expression": {
+          "op": "bool",
+          "bool_value": true
+        }
+      },
+      "action": {
+        "label": "enter the laboratory",
+        "modality": "may"
+      },
+      "relation": "enables",
+      "source_quote": "You may enter the laboratory.",
+      "source_evidence": {
+        "start": 59,
+        "end": 88,
+        "quote": "You may enter the laboratory."
+      },
+      "scope_refs": [
+        "trained_licensed"
+      ]
+    },
+    {
+      "condition": {
+        "expression": {
+          "op": "bool",
+          "bool_value": true
+        }
+      },
+      "action": {
+        "label": "reserve the scanner",
+        "modality": "may"
+      },
+      "relation": "enables",
+      "source_quote": "You may reserve the scanner.",
+      "source_evidence": {
+        "start": 89,
+        "end": 117,
+        "quote": "You may reserve the scanner."
+      },
+      "scope_refs": [
+        "trained_licensed"
+      ]
+    }
+  ]
+}

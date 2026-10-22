@@ -58,7 +58,7 @@ def run(work: Path, output: Path, *, pilot_size: int = 12, seed: str = "frontend
             if not isinstance(atoms, list) or not all(isinstance(a, dict) for a in atoms):
                 raise ValueError("CAR is not a filled atom list")
             source = _payload(bundle / "formalize_car.prompt.txt")["text"]
-            car = audit_car(source, atoms)
+            car = audit_car(source, atoms, scope_definitions=(raw.get("scope_definitions") if isinstance(raw, dict) else None))
             question = None
             qpath, prompt = bundle / "question.json", bundle / "question.prompt.txt"
             if qpath.exists() and prompt.exists():

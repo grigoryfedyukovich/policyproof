@@ -969,6 +969,8 @@ def compose_envelope_from_trees(
         witness_premise_facts_out if witness_premise_facts_out is not None else []
     )
     job_by_id = {j["id"]: j for j in (jobs or [])}
+    if any(a.get("scope_refs") for a in answers.values() if isinstance(a, dict)):
+        raise ValueError("condition scope references require the monolithic source-bound contract")
     decls_by_id: dict[str, dict] = {}
     rules: list[dict] = []
     unsupported: list[dict] = []
@@ -2025,6 +2027,7 @@ def compile_car_condition(condition: dict, ensure_condition: Callable[..., str])
 
 def compose_envelope_from_atoms(
     atoms: list[dict], *, proposal_id: str, document_id: str, span_id: str,
+    scope_definitions: list[dict] | None = None,
     proposer_id: str = "policyproof",
     source_text: str | None = None,
     canonical_condition_id: Callable[[str], str] = default_condition_id,
@@ -2040,6 +2043,8 @@ def compose_envelope_from_atoms(
     removed or strengthened based on a guess about the source's intent.
     """
     import json
+    from app.policy_builder.condition_scopes import resolve_condition_scopes
+    shared_scopes = resolve_condition_scopes(atoms, scope_definitions or [], source_text)
     declarations: dict[str, dict] = {}
     identities: dict[str, tuple] = {}
     action_labels: dict[str, str] = {}
@@ -2233,6 +2238,11 @@ def compose_envelope_from_atoms(
                 continue
             cond_exprs = [compile_car_condition(c, ensure_condition) for c in condition_list]
             ant = combine_condition_exprs(cond_exprs, logic)
+            if index in shared_scopes:
+                ant = combine_condition_exprs([
+                    ant, *[compile_car_condition(c, ensure_condition)
+                           for c in shared_scopes[index].conditions],
+                ], "all")
             primary = condition_list[0]
             aid = ensure_action(action, relation)
             modality = deontic_split(aid)[0]
@@ -2265,6 +2275,13 @@ def compose_envelope_from_atoms(
                 scope_ref = {"span_id": span_id, "start": scope_start,
                              "end": scope_start + len(scope_quote)}
                 lineage["provenance"] = [scope_ref, *lineage.get("provenance", [])]
+            if index in shared_scopes:
+                scoped = shared_scopes[index]
+                lineage["provenance"] = [
+                    {"span_id": span_id, "start": e.start, "end": e.end}
+                    for e in (*scoped.evidence, scoped.child)
+                ]
+                lineage["source_transform"] = "explicit_condition_scope_expansion"
             rule = {"rule_id": f"r-{len(rules)+1:03d}", "name": name,
                     "source_relation": "necessary" if relation == "necessary" else "enables",
                     "source_condition": ant, "source_outcome": ref(aid),

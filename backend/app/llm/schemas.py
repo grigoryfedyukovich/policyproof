@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.dsl.ast import Ambiguity, Claim, Declaration, Rule, UnsupportedFragment
 
-
 Actor = Literal["applicant", "employer", "agency", "court", "authority", "other"]
 
 
@@ -102,6 +101,33 @@ class AtomUnsupported(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class SourceExcerpt(BaseModel):
+    """Exact Unicode code-point offsets into the supplied policy span."""
+
+    model_config = ConfigDict(extra="forbid")
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    quote: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def nonempty_range(self) -> SourceExcerpt:
+        if self.end <= self.start or self.end - self.start != len(self.quote):
+            raise ValueError("source excerpt requires an exact nonempty half-open range")
+        return self
+
+
+class ConditionScope(BaseModel):
+    """Reuse of a source condition, never a new factual assertion/definition."""
+
+    model_config = ConfigDict(extra="forbid")
+    scope_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")
+    direction: Literal["enables", "necessary"]
+    condition: AtomCondition
+    parents: list[str] = Field(default_factory=list)
+    evidence: SourceExcerpt
+    members: list[SourceExcerpt] = Field(min_length=1)
+
+
 class AtomEnvelope(BaseModel):
     """Closed structured-output contract for one CAR (condition/action/relation)
     atom — one discourse-tree leaf's worth of English, per app.llm.services.ATOM_PROMPT.
@@ -133,9 +159,20 @@ class AtomEnvelope(BaseModel):
     scope_logic: Literal["all", "any"] = "all"
     scope_quote: str | None = None
     scope_id: str | None = None
+    scope_refs: list[str] = Field(default_factory=list)
+    source_evidence: SourceExcerpt | None = None
 
     @model_validator(mode="after")
     def supported_relation(self) -> AtomEnvelope:
+        if self.scope_refs:
+            if len(set(self.scope_refs)) != len(self.scope_refs):
+                raise ValueError("duplicate condition scope reference")
+            if self.source_evidence is None or self.source_evidence.quote != self.source_quote:
+                raise ValueError("scope references require exact child source_evidence matching source_quote")
+            if self.scope_conditions or self.scope_quote:
+                raise ValueError("use either scope references or legacy inherited scope metadata")
+            if self.unsupported or self.relation not in ("enables", "necessary") or not self.action:
+                raise ValueError("condition scope references require an enables/necessary action rule")
         if self.scope_conditions and (not self.scope_quote or not self.scope_quote.strip()):
             raise ValueError("inherited scope requires a verbatim scope_quote")
         if self.scope_quote and not self.scope_conditions:
@@ -182,6 +219,7 @@ class AtomListEnvelope(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     atoms: list[AtomEnvelope] = Field(default_factory=list)
+    scope_definitions: list[ConditionScope] = Field(default_factory=list, max_length=256)
 
 
 class PolicyUnitEnvelope(BaseModel):

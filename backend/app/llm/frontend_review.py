@@ -60,10 +60,12 @@ def _true_condition(atom: dict[str, Any]) -> bool:
     guard_true = not guard or (guard_expr.get("op") == "bool" and guard_expr.get("bool_value") is True)
     return (expr.get("op") == "bool" and expr.get("bool_value") is True
             and not atom.get("conditions") and guard_true
-            and not atom.get("exceptions") and not atom.get("scope_conditions"))
+            and not atom.get("exceptions") and not atom.get("scope_conditions")
+            and not atom.get("scope_refs"))
 
 
-def audit_car(source: str, atoms: list[dict[str, Any]]) -> dict[str, Any]:
+def audit_car(source: str, atoms: list[dict[str, Any]], *,
+              scope_definitions: list[dict] | None = None) -> dict[str, Any]:
     """Account for exact quotes and locate possible missing scope/force.
 
     Repeated quotes account for text but remain ambiguous: their occurrence and
@@ -77,11 +79,22 @@ def audit_car(source: str, atoms: list[dict[str, Any]]) -> dict[str, Any]:
     def issue(code: str, severity: str, **details: Any) -> None:
         issues.append({"code": code, "severity": severity, **details})
 
+    from app.policy_builder.condition_scopes import resolve_condition_scopes
+    try:
+        bindings = resolve_condition_scopes(atoms, scope_definitions or [], source)
+    except ValueError as exc:
+        bindings = {}
+        issue("invalid_condition_scope", "error", reason=str(exc))
+    for index, bound in bindings.items():
+        for excerpt in (*bound.evidence, bound.child):
+            citations.append({"atom_index": index, "kind": "bound_scope", "start": excerpt.start,
+                              "end": excerpt.end, "unique": True})
+
     for index, atom in enumerate(atoms):
         supported = bool(atom.get("action") and not atom.get("unsupported"))
         if supported and not atom.get("source_quote"):
             issue("missing_source_quote", "error", atom_index=index)
-        fields = [("supported", atom.get("source_quote"))] if supported else []
+        fields = [("supported", atom.get("source_quote"))] if supported and index not in bindings else []
         if supported and atom.get("scope_quote"):
             fields.append(("scope", atom["scope_quote"]))
         unsupported = atom.get("unsupported") or {}

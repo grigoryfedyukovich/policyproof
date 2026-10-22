@@ -347,6 +347,8 @@ def atom_to_answer_dict(atom: AtomEnvelope) -> dict[str, Any]:
         "scope_logic": atom.scope_logic,
         "scope_quote": atom.scope_quote,
         "scope_id": atom.scope_id,
+        **({"scope_refs": list(atom.scope_refs),
+            "source_evidence": atom.source_evidence.model_dump()} if atom.scope_refs else {}),
         "action": action,
         "relation": atom.relation,
         "declarations": [],
@@ -755,7 +757,7 @@ def _coerce_single_atom_dict(raw: Any) -> dict[str, Any]:
             candidate["conditions"] = [
                 item for item in (_coerce_condition_dict(x) for x in raw["conditions"]) if item is not None
             ]
-        for key in ("condition_logic", "overrides", "source_quote", "scope_logic", "scope_quote", "scope_id"):
+        for key in ("condition_logic", "overrides", "source_quote", "scope_logic", "scope_quote", "scope_id", "scope_refs", "source_evidence"):
             if key in raw:
                 candidate[key] = raw[key]
         if "scope_conditions" in raw and isinstance(raw["scope_conditions"], list):
@@ -824,7 +826,8 @@ def coerce_atom_list_envelope(raw: Any) -> Any:
     if not isinstance(atoms, list):
         return raw
 
-    return {"atoms": [_coerce_single_atom_dict(atom) for atom in atoms]}
+    return {"atoms": [_coerce_single_atom_dict(atom) for atom in atoms],
+            **({"scope_definitions": raw["scope_definitions"]} if "scope_definitions" in raw else {})}
 
 
 # Structured CAR contract used by every provider, including offline packs.
@@ -1149,6 +1152,27 @@ def _quantitative_signatures(text: str) -> set[str]:
     for number in _QUANTITATIVE_PERCENT_RE.findall(value):
         out.add(f"{number}%")
     return out
+
+
+# Shared condition syntax is opt-in and does not assert any eligibility fact.
+CONDITION_SCOPE_GUIDANCE = """
+SOURCE-BOUND CONDITION REUSE (optional scope_definitions):
+When a source condition governs multiple rules, declare its Boolean formula once
+and reuse its scope_id through each affected atom's scope_refs. Do not invent
+an umbrella fact such as eligible/applicable in place of the actual formula.
+A definition has direction enables or necessary, condition, parents, evidence,
+and members. Evidence and each governed member are exact {start,end,quote}
+Unicode-code-point half-open offsets into INPUT.text. Each referencing atom must
+provide source_evidence equal to one of the members and matching source_quote.
+Declare inheritance explicitly; parent members must include every nested member.
+Each definition and all parents must have the SAME direction as the rule relation.
+An enables reference conjoins conditions on the sufficient side; a necessary
+reference conjoins conditions on the necessary side. Never infer the converse.
+No factual head, eligibility equivalence, synonym merge or scenario fact is added.
+If the attachment or direction is unclear, retain the source as unsupported.
+Return the full atoms and scope_definitions, preserving the closed live schema.
+"""
+CAR_LIST_PROMPT += CONDITION_SCOPE_GUIDANCE
 
 
 def retain_quantitative_coverage_gaps(
@@ -1764,6 +1788,7 @@ class PolicyUnitFormalizationService:
             composed = relation_rules.compose_envelope_from_atoms(
                 atoms, proposal_id=proposal_id, document_id=document.document_id,
                 span_id=span_id, proposer_id=proposer_id, source_text=span.text,
+                scope_definitions=[d.model_dump(exclude_none=True) for d in parsed_atoms.scope_definitions],
             )
             all_declaration_lists.append(composed["declarations"])
             for rule in composed["rules"]:
