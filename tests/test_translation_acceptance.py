@@ -42,6 +42,8 @@ def authored_control(tmp_path, public, reference):
                 "ambiguities": [], "unsupported_fragments": []}
             if phase == "scenario":
                 reply.update(premise=expected["premise"], group_instantiations=[])
+                reply["unsupported_fragments"] = [{"text": quote, "reason": "Authored fixture: outside this policy vocabulary."}
+                    for quote in expected.get("scenario_unsupported_quotes", [])]
             else:
                 reply.update({k: expected[k] for k in ["question_kind", "matched", "conclusion"]})
                 if not expected["matched"]:
@@ -227,6 +229,72 @@ def test_car_stage_can_be_checked_before_dependent_fills(tmp_path, annotation):
     assert result["stage"] == "car" and result["acceptance_passed"]
     assert result["policy_passes"] == 8 and not result["items"]
     assert not result["model_acceptance_passed"]
+
+
+@pytest.mark.parametrize("item_id", ["authority-role-case", "review-components-case"])
+def test_unrepresentable_scenario_text_must_be_retained_without_asserting_it(tmp_path, annotation, item_id):
+    public, refs = annotation
+    run = authored_control(tmp_path, public, refs)
+    bundle = run / "items" / item_id
+    policy = next(p for p in public["policies"] if p["id"] == item_id.removesuffix("-case"))
+    module, _ = acceptance.compile_car(policy, refs["policies"][policy["id"]]["car"])
+    expected = refs["items"][item_id]
+    assert acceptance.check_phase(bundle, "scenario", expected, module)
+    reply = acceptance.read(bundle / "scenario.json")
+    reply["unsupported_fragments"] = []
+    acceptance.write(bundle / "scenario.json", reply)
+    assert not acceptance.check_phase(bundle, "scenario", expected, module)
+
+
+def test_diagnostics_cannot_replace_a_stated_scenario_fact(tmp_path, annotation):
+    public, refs = annotation
+    run = authored_control(tmp_path, public, refs)
+    bundle = run / "items/authority-role-case"
+    policy = next(p for p in public["policies"] if p["id"] == "authority-role")
+    module, _ = acceptance.compile_car(policy, refs["policies"][policy["id"]]["car"])
+    reply = acceptance.read(bundle / "scenario.json")
+    reply["premise"] = {"op": "bool", "bool_value": True}
+    acceptance.write(bundle / "scenario.json", reply)
+    assert not acceptance.check_phase(bundle, "scenario", refs["items"]["authority-role-case"], module)
+
+
+@pytest.mark.parametrize("diagnostic", [
+    {"text": "I am the authority.", "reason": "Invented source quote"},
+    {"text": "I am the applicant.", "reason": ""},
+    {"text": "My request is approved.", "reason": "Incorrectly discards an expressible fact"},
+    {"reason": "A diagnostic without a quoted fragment is incomplete"},
+])
+def test_invalid_scenario_diagnostic_cannot_pass(tmp_path, annotation, diagnostic):
+    public, refs = annotation
+    run = authored_control(tmp_path, public, refs)
+    bundle = run / "items/authority-role-case"
+    policy = next(p for p in public["policies"] if p["id"] == "authority-role")
+    module, _ = acceptance.compile_car(policy, refs["policies"][policy["id"]]["car"])
+    reply = acceptance.read(bundle / "scenario.json")
+    reply["unsupported_fragments"] = [diagnostic]
+    acceptance.write(bundle / "scenario.json", reply)
+    assert not acceptance.check_phase(bundle, "scenario", refs["items"]["authority-role-case"], module)
+
+
+def test_blocking_ambiguity_can_explain_unmatched_question_but_cannot_commit_it(tmp_path, annotation):
+    public, refs = annotation
+    run = authored_control(tmp_path, public, refs)
+    bundle = run / "items/authority-role-case"
+    policy = next(p for p in public["policies"] if p["id"] == "authority-role")
+    module, _ = acceptance.compile_car(policy, refs["policies"][policy["id"]]["car"])
+    expected = refs["items"]["authority-role-case"]
+    reply = acceptance.read(bundle / "question.json")
+    reply["unsupported_fragments"] = []
+    reply["ambiguities"] = [{"text": "I", "reason": "The available permission belongs to the authority.", "blocking": True}]
+    acceptance.write(bundle / "question.json", reply)
+    assert acceptance.check_phase(bundle, "question", expected, module)
+    reply["matched"] = True
+    acceptance.write(bundle / "question.json", reply)
+    assert not acceptance.check_phase(bundle, "question", {**expected, "matched": True}, module)
+    reply["matched"] = False
+    reply["ambiguities"][0]["text"] = "Invented role statement"
+    acceptance.write(bundle / "question.json", reply)
+    assert not acceptance.check_phase(bundle, "question", expected, module)
 
 
 def test_previous_and_current_profiles_keep_separate_prompt_contracts(tmp_path, annotation):

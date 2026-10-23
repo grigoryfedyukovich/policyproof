@@ -295,6 +295,25 @@ class QuestionReply(PhaseReply):
     conclusion: Expr
 
 
+def grounded_diagnostics(entries, source_text):
+    """Diagnostics must identify actual source text and explain the limitation."""
+    return all(isinstance(entry.get("text"), str) and entry["text"]
+               and entry["text"] in source_text
+               and isinstance(entry.get("reason"), str) and entry["reason"].strip()
+               for entry in entries)
+
+
+def scenario_diagnostics_match(reply, expected, source_text):
+    # Private annotations identify text that this policy-only vocabulary cannot
+    # assert. Retaining it is faithful translation, not ordinary answer release.
+    required = expected.get("scenario_unsupported_quotes", [])
+    actual = [entry.get("text") for entry in reply.unsupported_fragments]
+    return (grounded_diagnostics(reply.unsupported_fragments, source_text)
+            and all(quote in source_text for quote in required)
+            and all(text in required for text in actual)
+            and all(quote in actual for quote in required))
+
+
 def check_phase(bundle, phase, expected, module):
     arc._verify_prompt_hash(bundle, phase, read(bundle / "manifest.json"))
     _, payload = arc._split_phase_prompt_file(bundle, phase)
@@ -303,15 +322,19 @@ def check_phase(bundle, phase, expected, module):
     for field in ["translator_id", "policy_model_id", "policy_semantic_hash"]:
         if getattr(reply, field) != payload[field]:
             raise ValueError("stale " + phase + " identity")
-    if reply.schema_version != "0.2" or any(a.get("blocking", True) for a in reply.ambiguities):
+    if reply.schema_version != "0.2":
         return False
+    blocking = any(a.get("blocking", True) for a in reply.ambiguities)
     if phase == "scenario":
-        return (not reply.group_instantiations and not reply.unsupported_fragments
+        return (not blocking and not reply.group_instantiations
+                and scenario_diagnostics_match(reply, expected, payload["scenario"])
                 and equivalent_expr(reply.premise.model_dump(), expected["premise"], module))
     same_target = equivalent_expr(reply.conclusion.model_dump(), expected["conclusion"], module)
-    coverage = (not reply.unsupported_fragments if expected["matched"] else
-                any(isinstance(f.get("text"), str) and f["text"] and f["text"] in payload["question"]
-                    for f in reply.unsupported_fragments))
+    # A correctly unmatched question may explain its failure through either an
+    # unsupported fragment or a blocking ambiguity. Neither is a committed answer.
+    negative_diagnostics = reply.unsupported_fragments + [a for a in reply.ambiguities if a.get("blocking", True)]
+    coverage = (not blocking and not reply.unsupported_fragments if expected["matched"] else
+                bool(negative_diagnostics) and grounded_diagnostics(negative_diagnostics, payload["question"]))
     return same_target and coverage and reply.matched == expected["matched"] and reply.question_kind == expected["question_kind"]
 
 
@@ -370,7 +393,7 @@ def score(path, reference_path, stage="all"):
               "acceptance_passed": complete and all(r["passed"] for r in policies + items),
               "model_acceptance_passed": status == "MODEL_OUTPUTS_MEASURED" and all(r["passed"] for r in policies + items),
               "unrecorded_model_fills": sum(r["kind"] == "model" and r["model_id"] == "not recorded" for r in run["receipts"].values()),
-              "note": "Development annotation agreement only; not an English-source certificate, held-out accuracy, or ordinary answer release."}
+              "note": "Development annotation agreement only, including annotated unsupported text and correctly unmatched questions; not answerability, an English-source certificate, held-out accuracy, or ordinary answer release."}
     write(path / ("acceptance.json" if stage == "all" else "car_acceptance.json"), report)
     return report
 

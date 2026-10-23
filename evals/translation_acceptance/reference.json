@@ -468,7 +468,10 @@
       "conclusion": {
         "op": "bool",
         "bool_value": false
-      }
+      },
+      "scenario_unsupported_quotes": [
+        "I am the applicant."
+      ]
     },
     "review-components-case": {
       "premise": {
@@ -480,7 +483,10 @@
       "conclusion": {
         "op": "bool",
         "bool_value": false
-      }
+      },
+      "scenario_unsupported_quotes": [
+        "I would like to request a review."
+      ]
     },
     "section-scope-case": {
       "premise": {

@@ -1,3 +1,16 @@
+## 0.12.10 — retain faithful acceptance diagnostics (2026-10-22)
+
+- Correct development scoring for scenarios with source-quoted, annotated
+  unrepresentable text. Required diagnostics must be retained, grounded and
+  explained; the scenario expression must still match independently of policy.
+- Accept a correctly unmatched question's grounded blocking ambiguity as its
+  explanation. Blocking ambiguity still fails a matched positive translation.
+- Keep these translation agreements separate from answerability. Production
+  CAR/scenario/question prompts, schemas and ordinary release gates are unchanged.
+- Preserve the 0.12.9 first-pass and post-repair measurements. Replaying the
+  same replies under corrected annotations is a grader correction, not a model
+  or prompt gain. No 285-item regeneration is qualified by this change.
+
 ## 0.12.9 — governing-block filling and measured acceptance (2026-10-22)
 
 - Reconstruct complete governing blocks before emitting Boolean CAR records;

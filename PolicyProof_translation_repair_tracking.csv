@@ -3,3 +3,4 @@ policyproof-0.12.6-target-status.zip,Separate unresolved targets from logical ve
 policyproof-0.12.7-source-bound-conditions.zip,Reuse source-bound Boolean conditions without changing rule direction
 policyproof-0.12.8-source-alignment.zip,Align CAR citation evidence with normalized policy sources
 policyproof-0.12.9-block-filling.zip,Interpret governing policy blocks and measure translation fidelity
+policyproof-0.12.10-diagnostic-acceptance.zip,Preserve grounded diagnostics in translation acceptance

@@ -1,4 +1,32 @@
-# Governing-block filling and translation acceptance (0.12.9)
+# Governing-block filling and translation acceptance (0.12.10)
+
+## Diagnostic agreement correction
+
+Version 0.12.10 corrects the acceptance scorer, not the production translator or
+ordinary answer-release path. Two development scenarios contain text outside
+their policy-only vocabulary: an explicit speaker role, and an intention rather
+than an actual request. Their private annotations now require that exact text
+to remain in `unsupported_fragments`, with a grounded explanation. The premise
+must still match the annotated facts. Removing those diagnostics is a failure;
+adding unsupported text to unrelated cases is also a failure.
+
+For an annotated unmatched question, a source-grounded blocking ambiguity can
+explain the missing target instead of an unsupported fragment. The expected
+kind, matched flag and conclusion must still match. A blocking ambiguity cannot
+pass a matched question. A diagnostic must quote actual question text and give
+a nonempty reason. These are translation-agreement checks, not committed answers.
+
+The 0.12.9 first-pass CAR scores remain 7/8 in each profile. Both one-attempt
+schema repairs subsequently passed, yielding 8/8 after repair. The 28 dependent
+replies returned inside the scored evidence archive are exploratory: isolation
+is unestablished and their model identity was not separately recorded. Replaying
+those exact bytes with corrected scoring does not establish a model/prompt gain.
+Do not compare a 0.12.9 report with a 0.12.10 report as a paired model experiment.
+Keep original frozen runs and their implementation hashes intact; use a new
+0.12.10 workspace for replay. The cohort still has four missing dependent tasks
+for the two section-scope items, and does not justify rebuilding all 285 items.
+
+The following original workflow remains applicable to newly emitted runs.
 
 The 285-item generations remain frozen. This release changes the first-pass
 filling procedure and supplies a measured acceptance workflow before another
@@ -89,8 +117,8 @@ python3 bench/translation_acceptance.py emit \
 The supplied CAR-task archive contains the 16 isolated task ZIPs, separated under
 `previous/` and `current/`. Emit the two run directories above, then return the
 filled JSONs to the matching `car/<policy-id>/` folders in those runs. You may
-also return the filled task archive for grading. Keep this exact 0.12.9
-implementation while completing them; the harness binds runs to implementation,
+also return the filled task archive for grading. Keep the exact implementation
+that emitted those runs while completing them; the harness binds runs to implementation,
 public-input and prompt hashes. Do not regenerate tasks with a later version.
 
 Fill **only the 16 isolated CAR ZIPs**, eight per profile, in separate fresh
