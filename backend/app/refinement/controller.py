@@ -139,6 +139,8 @@ class Controller:
         for request in self.state.requests:
             if request.request_id == request_id:
                 if request.status == "pending":
+                    if self.state.stop_reason not in {None, Reason.EXHAUSTED}:
+                        raise RefinementStopped(self.state.stop_reason)
                     return request  # idempotent re-emission never spends another attempt
                 self._stop(Reason.REPEATED_DEFECT)
         if self.state.stop_reason is not None:

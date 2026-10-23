@@ -1,3 +1,10 @@
+# 0.12.14 — Strict acceptance of returned CAR repairs
+
+- Validate the complete raw CAR repair before preview, batch promotion or candidate acceptance. Do not turn malformed supported atoms into unsupported records or silently salvage a partial theory.
+- Reject an invalid policy repair before changing preview state or emitting dependent scenario/question packs. Keep compatibility parsing for unchanged legacy first-pass inputs.
+- Mark candidate-construction failures terminal in the persistent controller. Rejected pending requests cannot be reissued or previewed again; already-issued work remains finishable at an exhausted budget.
+- Add generic regression checks for whole-reply validation, atomic rejection, stale previews, valid Boolean conditions and persistent stopping. No source semantics, extraction prompts or ordinary answer gates change.
+
 # 0.12.13 — Repair ownership before the no-target exit
 
 - Restore the existing policy-first unsupported-source repair route for unmatched Boolean questions. The early return previously allowed only a question retry.

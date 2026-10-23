@@ -44,3 +44,27 @@ must not be reported as a count of confirmed translation errors. The normal
 consume path, initial extraction prompts, answer gates and verifier semantics are
 unchanged. Existing frozen fills are therefore expected to keep their answers
 until a source-warranted repair and its dependent translations are applied.
+
+## 0.12.14: raw repair acceptance
+
+Each filled `refine_car.json` must validate against the complete live
+`AtomListEnvelope` before a preview or promotion. Unlike legacy first-pass
+compatibility parsing, policy repair acceptance does not coerce bad supported
+records into unsupported text, drop atoms or accept a partially salvaged theory.
+A correct JSON shape is necessary, not a certificate of source faithfulness.
+
+This check precedes semantic no-op comparison and retirement of old preview or
+auxiliary artifacts. Candidate validation checks the raw policy again, so an
+older preview cannot bypass the rule. Unchanged legacy base CARs remain readable
+on scenario/question-only paths; newly submitted CAR repairs use the strict rule.
+
+Construction and validation failures mark the bounded session `rejected` without
+changing the live base files. Rejected requests cannot be reissued or previewed
+again. A fresh request is not created merely to rescue the same invalid reply.
+An exhausted budget still allows finishing work already issued before exhaustion.
+
+An operator that prepares packs programmatically must attach the existing
+`RefinementRuntime` before invoking the phase writer, or explicitly issue the
+same source-only payload through that runtime. The public CLI does this. Writing
+prompt files alone does not register a controller request. Do not fabricate
+controller JSON or past request histories to work around missing registration.

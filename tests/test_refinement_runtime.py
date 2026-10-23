@@ -169,3 +169,38 @@ def test_volatile_pack_ids_do_not_create_new_review_attempts(tmp_path):
     assert first.request_id == again.request_id
     with runtime.edit() as controller:
         assert len(controller.state.requests) == 1
+
+
+@pytest.mark.parametrize("mode", ["preview", "apply"])
+def test_candidate_construction_failure_is_terminal_and_leaves_live_files_alone(tmp_path, mode):
+    runtime, payload = fixture(tmp_path, validator=lambda *a: pytest.fail("validator should not run"))
+    phase = "refine_car" if mode == "preview" else "refine_question"
+    if mode == "preview":
+        prompt = runtime.bundle / "refine_car.prompt.txt"
+        prompt.write_text(json.dumps(payload))
+        manifest = json.loads((runtime.bundle / "manifest.json").read_text())
+        manifest["phases"][phase] = {"prompt_sha256": hashlib.sha256(prompt.read_bytes()).hexdigest()}
+        (runtime.bundle / "manifest.json").write_text(json.dumps(manifest))
+    runtime.issue(phase, payload)
+    before = {p.name: p.read_bytes() for p in runtime.bundle.iterdir()
+              if p.is_file() and p.name != runtime.filename}
+
+    def invalid_candidate(folder):
+        assert folder != runtime.bundle
+        (folder / "formalize_car.json").write_text('{"invalid candidate": true}')
+        raise ValueError("raw CAR schema rejected")
+
+    with pytest.raises(ValueError, match="raw CAR schema rejected"):
+        if mode == "preview":
+            runtime.preview(invalid_candidate)
+        else:
+            runtime.apply(invalid_candidate, ("question",))
+    assert {p.name: p.read_bytes() for p in runtime.bundle.iterdir()
+            if p.is_file() and p.name != runtime.filename} == before
+    with runtime.edit() as controller:
+        assert controller.state.stop_reason == Reason.REJECTED
+    with pytest.raises(RefinementStopped, match="rejected"):
+        runtime.issue(phase, payload)
+    if mode == "preview":
+        with pytest.raises(RefinementStopped, match="rejected"):
+            runtime.preview(lambda *a: pytest.fail("rejected preview was retried"))

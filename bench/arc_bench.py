@@ -2321,6 +2321,29 @@ def _parse_formalize_car_payload(raw: Any) -> Any:
     )
 
 
+def _parse_refinement_car_payload(raw: Any) -> Any:
+    """A submitted CAR repair must validate whole; compatibility salvage is unsafe.
+
+    Coercing a malformed supported record into unsupported can lose a governing
+    condition or restriction while retaining its grants. Keep legacy first-pass
+    parsing separate from acceptance of a newly submitted policy refinement.
+    """
+    from app.llm.schemas import AtomListEnvelope
+    from pydantic import ValidationError
+
+    try:
+        return AtomListEnvelope.model_validate(raw)
+    except ValidationError as exc:
+        details = "; ".join(
+            ".".join(map(str, error["loc"])) + ": " + error["msg"]
+            for error in exc.errors()
+        )
+        raise BenchConfigError(
+            "refine_car.json failed raw CAR schema validation; no compatibility "
+            "coercion or partial atom salvage is allowed for policy repairs. " + details
+        ) from exc
+
+
 def _report_unsupported_atom_rate(atom_list: Any) -> tuple[int, int, float]:
     """Print, persist, and return the CAR extraction unsupported rate."""
     atoms = list(getattr(atom_list, "atoms", ()) or ())
@@ -10427,7 +10450,7 @@ def apply_refine_car_only(
         return {"stage": "no_refinement", "reason": "no_filled_refine_car"}
     # Parse now so malformed JSON fails before we touch preview state.
     refined_raw = _read_json_maybe_fenced(refine_car_path)
-    _parse_formalize_car_payload(refined_raw)
+    _parse_refinement_car_payload(refined_raw)
 
     live_car_path = bundle_dir / "formalize_car.json"
     if _phase_filled(live_car_path):
@@ -10565,6 +10588,9 @@ def apply_refine_all_bundle(bundle_dir: Path) -> dict[str, Any]:
     filled promotable refinement in the batch is promoted atomically.
     """
     bundle_dir = Path(bundle_dir)
+    submitted_car = bundle_dir / "refine_car.json"
+    if _phase_filled(submitted_car):
+        _parse_refinement_car_payload(_read_json_maybe_fenced(submitted_car))
 
     # Action-identity review is consumed by its own verifier dry-run and must not
     # block the later CAR/scenario/question commit merely because its filled JSON
@@ -11020,6 +11046,7 @@ def apply_refine_bundle(
         return core_result
 
     refined_raw = _read_json_maybe_fenced(refine_path)
+    _parse_refinement_car_payload(refined_raw)
     refined_atoms = refined_raw.get("atoms") if isinstance(refined_raw, dict) else None
     if refined_atoms is None:
         raise BenchConfigError(f"ERROR: {refine_path} has no 'atoms' list.")
@@ -15734,7 +15761,8 @@ def _validate_refinement_candidate(
 
     raw = _read_json_maybe_fenced(bundle / "formalize_car.json")
     old = _read_json_maybe_fenced(_ACTIVE_REFINEMENT_RUNTIME.bundle / "formalize_car.json")
-    atoms = _parse_formalize_car_payload(raw)
+    atoms = (_parse_refinement_car_payload(raw) if car_only or raw != old
+             else _parse_formalize_car_payload(raw))
     old_parsed = _parse_formalize_car_payload(old)
     supplied_source = _car_reply_source(bundle, source_text)
     old_atoms = Counter(json.dumps(a.model_dump(mode="json"), sort_keys=True) for a in old_parsed.atoms)

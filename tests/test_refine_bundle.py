@@ -109,8 +109,8 @@ def _seed_bundle_dir(tmp_path: Path) -> Path:
     atoms_payload = {
         "atoms": [
             {
-                "condition": {"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None},
-                "action": {"label": "vote", "modality": "may", "symbol_id": None, "group": None},
+                "condition": {"label": "is a UK resident", "polarity": "positive", "group": None},
+                "action": {"label": "vote", "modality": "may", "group": None},
                 "relation": "enables",
                 "unsupported": None,
             }
@@ -225,8 +225,8 @@ def _seed_advanced_bundle_dir(arc, tmp_path: Path) -> dict:
         formalize_mode="car_monolithic", proposal_id=proposal_id,
     )
     atoms_payload = {"atoms": [{
-        "condition": {"label": "is a UK resident", "polarity": "positive", "symbol_id": None, "group": None},
-        "action": {"label": "vote in local elections", "modality": "may", "symbol_id": None, "group": None},
+        "condition": {"label": "is a UK resident", "polarity": "positive", "group": None},
+        "action": {"label": "vote in local elections", "modality": "may", "group": None},
         "relation": "enables", "unsupported": None,
     }]}
     (bundle_dir / "formalize_car.json").write_text(json.dumps(atoms_payload), encoding="utf-8")
@@ -383,8 +383,8 @@ def test_apply_refine_bundle_rules_changed_resets_scenario_question(arc, tmp_pat
     ctx = _seed_advanced_bundle_dir(arc, tmp_path)
     _seed_refine_car_pack(arc, ctx, targets=[{"rule_id": "r-001", "reason": "test reason"}])
     new_atoms_payload = {"atoms": [{
-        "condition": {"label": "is a UK resident aged 18 or over", "polarity": "positive", "symbol_id": None, "group": None},
-        "action": {"label": "vote in local elections", "modality": "may", "symbol_id": None, "group": None},
+        "condition": {"label": "is a UK resident aged 18 or over", "polarity": "positive", "group": None},
+        "action": {"label": "vote in local elections", "modality": "may", "group": None},
         "relation": "enables", "unsupported": None,
     }]}
     (ctx["bundle_dir"] / "refine_car.json").write_text(json.dumps(new_atoms_payload), encoding="utf-8")
@@ -770,8 +770,8 @@ def _run_apply_refine_car_only(arc, ctx: dict) -> dict:
 
 def _changed_vote_atoms() -> dict:
     return {"atoms": [{
-        "condition": {"label": "is a UK resident aged 18 or over", "polarity": "positive", "symbol_id": None, "group": None},
-        "action": {"label": "vote in local elections", "modality": "may", "symbol_id": None, "group": None},
+        "condition": {"label": "is a UK resident aged 18 or over", "polarity": "positive", "group": None},
+        "action": {"label": "vote in local elections", "modality": "may", "group": None},
         "relation": "enables", "unsupported": None,
     }]}
 
@@ -985,13 +985,13 @@ def test_apply_refine_all_requires_phase2_rebuilds_when_car_changed(arc, tmp_pat
 
 def test_car_semantic_noop_ignores_atom_order(arc) -> None:
     a = {
-        "condition": {"label": "A", "polarity": "positive", "symbol_id": None, "group": None},
-        "action": {"label": "X", "modality": "may", "symbol_id": None, "group": None},
+        "condition": {"label": "A", "polarity": "positive", "group": None},
+        "action": {"label": "X", "modality": "may", "group": None},
         "relation": "enables", "unsupported": None,
     }
     b = {
-        "condition": {"label": "B", "polarity": "positive", "symbol_id": None, "group": None},
-        "action": {"label": "Y", "modality": "must", "symbol_id": None, "group": None},
+        "condition": {"label": "B", "polarity": "positive", "group": None},
+        "action": {"label": "Y", "modality": "must", "group": None},
         "relation": "obligation", "unsupported": None,
     }
     assert arc._refinement_semantically_equal("car", {"atoms": [a, b]}, {"atoms": [b, a]})

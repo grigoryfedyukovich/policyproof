@@ -146,6 +146,8 @@ class RefinementRuntime:
             )
 
     def request_for(self, controller, phase):
+        if controller.state.stop_reason not in {None, Reason.EXHAUSTED}:
+            raise RefinementStopped(controller.state.stop_reason)
         prompt = self.bundle / f"{phase}.prompt.txt"
         manifest = json.loads((self.bundle / "manifest.json").read_text(encoding="utf-8"))
         expected = ((manifest.get("phases") or {}).get(phase) or {}).get("prompt_sha256")
@@ -223,22 +225,22 @@ class RefinementRuntime:
                 with tempfile.TemporaryDirectory(prefix="policyproof-car-preflight-") as temp:
                     candidate = Path(temp) / "bundle"
                     self._copy(candidate)
-                    with redirect_stdout(io.StringIO()):
-                        result = operation(candidate)
-                    if result.get("reason") == "semantic_car_noop":
-                        receipt = ValidationReceipt(
-                            context_hash=self.context_hash,
-                            candidate_hash=controller.state.current_generation,
-                            schema_valid=True,
-                            inputs_bound=True,
-                            generation_valid=True,
-                        )
-                        self.check_snapshot(original_inputs)
-                        controller.prepare((request_id,), receipt)
-                        # No base write is required for this preview no-op.
-                        controller.finish(controller.state.current_generation)
-                        return result
                     try:
+                        with redirect_stdout(io.StringIO()):
+                            result = operation(candidate)
+                        if result.get("reason") == "semantic_car_noop":
+                            receipt = ValidationReceipt(
+                                context_hash=self.context_hash,
+                                candidate_hash=controller.state.current_generation,
+                                schema_valid=True,
+                                inputs_bound=True,
+                                generation_valid=True,
+                            )
+                            self.check_snapshot(original_inputs)
+                            controller.prepare((request_id,), receipt)
+                            # No base write is required for this preview no-op.
+                            controller.finish(controller.state.current_generation)
+                            return result
                         with redirect_stdout(io.StringIO()):
                             self.validate_generation(candidate / ".refinement_preview", True)
                     except Exception:
@@ -256,16 +258,16 @@ class RefinementRuntime:
             with tempfile.TemporaryDirectory(prefix="policyproof-apply-preflight-") as temp:
                 candidate = Path(temp) / "bundle"
                 self._copy(candidate)
-                with redirect_stdout(io.StringIO()):
-                    result = operation(candidate)
-                after = self.generation(candidate)
-                after_hash = self.digest(after)
-                if (
-                    result.get("stage") == "no_refinement"
-                    or result.get("stage") == "no_scenario_grounding"
-                ):
-                    return result
                 try:
+                    with redirect_stdout(io.StringIO()):
+                        result = operation(candidate)
+                    after = self.generation(candidate)
+                    after_hash = self.digest(after)
+                    if (
+                        result.get("stage") == "no_refinement"
+                        or result.get("stage") == "no_scenario_grounding"
+                    ):
+                        return result
                     with redirect_stdout(io.StringIO()):
                         self.validate_generation(candidate, False)
                 except Exception:
