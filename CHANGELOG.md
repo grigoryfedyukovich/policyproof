@@ -1,3 +1,10 @@
+# 0.12.12 — Source-bound policy-overlap classification
+
+- Separate lexical candidate collection from answer release; remove free-form CAR reason strings as release authority.
+- Recognize a narrowly defined, source-bound communication act whose payload mentions a different queried action. Keep uncertain wording, restrictions, prerequisites and unverified source quotations blocking.
+- Save the classification audit and route only unresolved candidates into unsupported-policy repair. No new rules, facts, model calls or extraction schema changes.
+- Add generic source-scope regression checks and document the bounded algorithm and its limitations.
+
 # 0.12.11 — Source-bound CAR safeguards
 
 - Use a valid verbatim CAR source quote for local force checks and downgrade evidence, before lexical fallback. This prevents an unrelated advisory sentence from suppressing a source-backed duty.

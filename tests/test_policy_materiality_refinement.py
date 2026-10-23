@@ -48,6 +48,25 @@ def _fragments():
     ]
 
 
+def test_source_classified_message_does_not_enter_the_policy_repair_frontier(arc):
+    from app.translation.policy_overlap import classify_policy_overlap
+
+    message = "The department will send you information about how to renew your licence."
+    restriction = "You cannot renew your licence without approval."
+    source = message + "\nBackground\n" + restriction
+    fragments = [{"text": t, "reason": "unparsed"} for t in [message, restriction]]
+    conclusion = Expr.ref("may_renew_licence")
+    lexical = arc.unsupported_fragments_overlapping_query(fragments, "May I renew?", conclusion)
+    assert lexical == [message, restriction]
+    audit = classify_policy_overlap(lexical, policy_text=source,
+                                   target_actions={"may_renew_licence": {"renew"}})
+    candidates = arc.policy_materiality_review_candidates(
+        fragments, audit["blocking_fragments"], policy_text=source,
+        query_proposition="may renew licence", conclusion_expr=conclusion,
+    )
+    assert [c["fragment_text"] for c in candidates] == [restriction]
+
+
 def test_candidates_include_only_current_overlap_and_bound_source_context(arc) -> None:
     policy = (
         "VAT registration.\n"

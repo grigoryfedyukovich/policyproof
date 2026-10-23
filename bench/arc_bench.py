@@ -4830,43 +4830,6 @@ _HARD_POLICY_CUE_RE = re.compile(
     re.I,
 )
 
-_CLEARLY_NONBINDING_UNSUPPORTED_REASON_MARKERS = (
-    "descriptive",
-    "future factual",
-    "advisory",
-    "absence-of-obligation",
-    "absence of obligation",
-    "procedural",
-    "procedure",
-    "pure narrative",
-    "narrative",
-    "informational",
-)
-
-
-def _unsupported_fragment_clearly_nonbinding(fragment: Any) -> bool:
-    """Return True for source retained *because* it is non-binding narrative.
-
-    The initial CAR pass deliberately keeps descriptive/future/advisory units as
-    unsupported rather than inventing deontic force.  Once a matched deontic sink
-    exists, those units should not veto it merely because they share topic words.
-    Unknown reasons remain fail-closed, and any explicit hard policy cue in the
-    source text overrides this filter.
-    """
-    if isinstance(fragment, dict):
-        text_value = str(fragment.get("text", "") or "")
-        reason = str(fragment.get("reason", "") or "")
-    else:
-        text_value = str(getattr(fragment, "text", "") or "")
-        reason = str(getattr(fragment, "reason", "") or "")
-    if not reason:
-        return False
-    if _HARD_POLICY_CUE_RE.search(text_value):
-        return False
-    reason_low = reason.lower()
-    return any(marker in reason_low for marker in _CLEARLY_NONBINDING_UNSUPPORTED_REASON_MARKERS)
-
-
 def unsupported_fragments_overlapping_query(
     fragments: Any,
     question_text: str,
@@ -4876,37 +4839,15 @@ def unsupported_fragments_overlapping_query(
     overlap_mode: str = "lexical",
     policy_text: str = "",
 ) -> list[str]:
-    """Return unsupported policy texts that can materially affect the resolved action.
+    """Collect lexical candidates, independently of free-form CAR reasons.
 
-    ``overlap_mode="lexical"`` (default, and what every pre-existing caller
-    gets) is the token-overlap gate. ``"defeater"`` additionally keeps a match
-    only if the fragment or a bounded source window around it contains a
-    defeater cue (see ``_policy_overlap_defeater_filter``); it needs
-    ``policy_text`` to look at that window and fails closed without it.
-
-    The answer-layer gate is anchored to declared conclusion symbols, never to
-    arbitrary question words. For deontic sinks, source units explicitly retained
-    as descriptive/future/advisory narrative are excluded unless their text carries
-    a hard policy cue. This preserves fail-closed behavior for genuine restrictions
-    while avoiding topic-only vetoes from material the first pass intentionally
-    classified as non-binding.
+    Candidate collection does not certify materiality. Ordinary release uses
+    the separate source-bound classification after this inventory is recorded.
+    The experimental ``defeater`` ablation retains its existing behavior.
     """
     _ = question_text
-    symbol_ids = _conclusion_symbol_ids(conclusion_expr)
-    deontic_target = any(
-        _deontic_action_anchor(str(sid), (name_map or {}).get(str(sid)))
-        for sid in symbol_ids
-    )
-    effective_fragments = list(fragments or ())
-    if deontic_target:
-        effective_fragments = [
-            fragment for fragment in effective_fragments
-            if not _unsupported_fragment_clearly_nonbinding(fragment)
-        ]
     matches = _unsupported_fragments_overlapping_symbol_ids(
-        effective_fragments,
-        symbol_ids,
-        name_map=name_map,
+        fragments, _conclusion_symbol_ids(conclusion_expr), name_map=name_map,
     )
     if overlap_mode == "lexical":
         return matches
@@ -16923,20 +16864,36 @@ def main() -> None:
     policy_unsupported_query_matches = unsupported_fragments_overlapping_query(
         policy_unsupported_fragments, question_text, conclusion_expr, name_map=name_map
     )
-    # The answer gate may use a narrower overlap definition than the lexical one
-    # that feeds materiality review and refine routing (those stay lexical).
+    from app.translation.policy_overlap import classify_policy_overlap
+
+    policy_overlap_audit = classify_policy_overlap(
+        policy_unsupported_query_matches, policy_text=evidence_text,
+        target_actions={
+            str(sid): _expand_overlap_aliases({anchor}) if anchor else set()
+            for sid in _conclusion_symbol_ids(conclusion_expr)
+            for anchor in [_deontic_action_anchor(str(sid), name_map.get(str(sid)))]
+        },
+    )
+    policy_overlap_unresolved_matches = policy_overlap_audit["blocking_fragments"]
     if args.policy_overlap_gate == "lexical":
-        policy_gate_matches = list(policy_unsupported_query_matches)
+        policy_gate_matches = list(policy_overlap_unresolved_matches)
     else:
-        policy_gate_matches = unsupported_fragments_overlapping_query(
-            policy_unsupported_fragments, question_text, conclusion_expr,
-            name_map=name_map, overlap_mode=args.policy_overlap_gate,
-            policy_text=evidence_text,
+        # Explicit experimental ablation; the default always keeps unresolved
+        # classifications blocking, irrespective of the CAR explanation.
+        policy_gate_matches = _policy_overlap_defeater_filter(
+            policy_overlap_unresolved_matches, evidence_text,
         )
-        field(
-            "Policy overlap gate",
-            f"mode={args.policy_overlap_gate}; lexical_matches={len(policy_unsupported_query_matches)}; "
-            f"kept_after_filter={len(policy_gate_matches)}",
+    field(
+        "Policy overlap source audit",
+        f"algorithm={policy_overlap_audit['algorithm']}; "
+        f"lexical={len(policy_unsupported_query_matches)}; "
+        f"nonblocking={len(policy_overlap_audit['nonblocking_fragments'])}; "
+        f"unresolved={len(policy_overlap_unresolved_matches)}",
+    )
+    if consume_bundle is not None:
+        (Path(consume_bundle) / "policy_overlap_audit.json").write_text(
+            json.dumps(policy_overlap_audit, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
         )
     if policy_unsupported_query_matches:
         rule_local = _rule_local_overlap_audit(
@@ -16949,16 +16906,19 @@ def main() -> None:
             + " unresolved=" + str(len(rule_local["unresolved_fragments"]))
             + " release_certified=false",
         )
-        warn(
-            "Unsupported policy text strongly overlaps the resolved queried action; "
-            "any otherwise conclusive primary finding will be downgraded to abstain. Matching "
-            "fragment(s): " + " | ".join(policy_unsupported_query_matches[:3])
-        )
+        if policy_gate_matches:
+            warn(
+                "Unresolved unsupported policy text overlaps the queried action; "
+                "otherwise conclusive findings remain blocked. Fragment(s): "
+                + " | ".join(policy_gate_matches[:3])
+            )
     if consume_bundle is not None and consume_manifest:
         consume_manifest["car_extraction"] = {
             **_CAR_EXTRACTION_STATS,
             "policy_unsupported_fragment_count": len(policy_unsupported_fragments),
             "policy_unsupported_query_overlap_count": len(policy_unsupported_query_matches),
+            "policy_overlap_blocking_count": len(policy_overlap_unresolved_matches),
+            "policy_overlap_audit_algorithm": policy_overlap_audit["algorithm"],
         }
         _save_manifest(Path(consume_bundle), consume_manifest)
 
@@ -17814,11 +17774,11 @@ def main() -> None:
         and consume_bundle is not None
         and question_matched
         and finding_already_conclusive
-        and policy_unsupported_query_matches
+        and policy_overlap_unresolved_matches
     ):
         policy_materiality_candidates = policy_materiality_review_candidates(
             policy_unsupported_fragments,
-            policy_unsupported_query_matches,
+            policy_overlap_unresolved_matches,
             policy_text=evidence_text,
             query_proposition=render_expr(conclusion_expr, name_map=name_map),
             conclusion_expr=conclusion_expr,
@@ -17875,7 +17835,7 @@ def main() -> None:
                         "treating as uncertain."
                     )
                 policy_materiality_preview = build_policy_materiality_preview(
-                    policy_unsupported_query_matches, policy_materiality_decisions
+                    policy_overlap_unresolved_matches, policy_materiality_decisions
                 )
         elif materiality_preview_json.exists() and not _phase_filled(materiality_json):
             materiality_preview_json.unlink()
@@ -18600,8 +18560,8 @@ def main() -> None:
                 # the same source fragment through generic CAR repair before the
                 # materiality review distinguishes unrelated text from a real missing rule.
                 unsupported_policy_refine_matches = []
-            elif policy_unsupported_query_matches:
-                unsupported_policy_refine_matches = list(policy_unsupported_query_matches)
+            elif policy_overlap_unresolved_matches:
+                unsupported_policy_refine_matches = list(policy_overlap_unresolved_matches)
             elif not question_matched:
                 unsupported_policy_refine_matches = unsupported_fragments_relevant_to_unmatched_question(
                     policy_unsupported_fragments, question_text

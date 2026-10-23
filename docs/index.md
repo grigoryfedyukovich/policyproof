@@ -42,3 +42,5 @@ Two supplied evidence bundles are self-contained:
 Other historical runbooks require their explicitly named external inputs and are separate from the normal rebuild workflow. Review completion, quote integrity and Boolean replay do not certify source completeness or release an ordinary answer.
 
 - [Source-preserving front-end pilot (0.12.5)](FRONTEND_PILOT.md) — citation review, independent tasks and paired measurement.
+
+- [Source-bound policy overlap (0.12.12)](policy_overlap_source_scope.md)

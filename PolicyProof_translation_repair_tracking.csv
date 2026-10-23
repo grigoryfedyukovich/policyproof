@@ -5,3 +5,4 @@ policyproof-0.12.8-source-alignment.zip,Align CAR citation evidence with normali
 policyproof-0.12.9-block-filling.zip,Interpret governing policy blocks and measure translation fidelity
 policyproof-0.12.10-diagnostic-acceptance.zip,Preserve grounded diagnostics in translation acceptance
 policyproof-0.12.11-source-bound-safeguards.zip,Keep CAR safeguard checks bound to quoted source evidence
+policyproof-0.12.12-policy-overlap-scope.zip,Classify policy overlaps from source-bound communication scope
