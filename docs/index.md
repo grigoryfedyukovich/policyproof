@@ -44,3 +44,5 @@ Other historical runbooks require their explicitly named external inputs and are
 - [Source-preserving front-end pilot (0.12.5)](FRONTEND_PILOT.md) — citation review, independent tasks and paired measurement.
 
 - [Source-bound policy overlap (0.12.12)](policy_overlap_source_scope.md)
+
+- [Unmatched target repair ownership (0.12.13)](unmatched_target_refinement.md)

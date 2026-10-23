@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.12** (middle path)
+**Version 0.12.13** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 

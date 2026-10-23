@@ -7830,7 +7830,10 @@ def build_refine_car_prompt() -> str:
     verifier run, but this prompt never receives benchmark gold, scenario text,
     or question text.
     """
-    from app.llm.services import CONDITION_SCOPE_GUIDANCE
+    from app.llm.services import (
+        CONDITION_SCOPE_GUIDANCE, _STRUCTURED_CAR_CONTRACT,
+        render_car_atom_list_json_schema,
+    )
     return (
         "You are revising an ALREADY-FORMALIZED policy encoding (CAR atoms) "
         "in response to a small set of policy-local refinement targets.\n\n"
@@ -7862,11 +7865,13 @@ def build_refine_car_prompt() -> str:
         "atom(s). If it truly cannot be represented without changing meaning, "
         "leave it unsupported. Unsupported is not a convenience escape hatch.\n\n"
         "Eligibility guidance:\n"
-        "  - Do not reject a policy outcome solely because it uses wording such as "
-        "'may be eligible', 'may be able to', or 'could get'. In a policy section "
-        "that defines a benefit, leave, application, entitlement, or explicit "
-        "eligibility criteria, such wording commonly expresses a defeasible may "
-        "outcome. Preserve the conditions and encode modality=may when faithful.\n"
+        "  - Use the same eligibility-force contract as initial CAR extraction. "
+        "Tentative language such as 'may be eligible', 'may be able to', or "
+        "'could get' is not itself a definite grant. Preserve it as unsupported "
+        "unless another source-backed definite clause establishes the permission "
+        "and ALL its source-backed conditions are represented. A benefit section "
+        "or a list of necessary eligibility criteria alone does not establish "
+        "a sufficient grant.\n"
         "  - Pure speculation with no governed policy outcome remains unsupported.\n"
         "  - 'To qualify for X, C must hold' normally makes C a necessary condition "
         "for X; it is not automatically an obligation to make C true.\n"
@@ -7889,7 +7894,9 @@ def build_refine_car_prompt() -> str:
         "Return the FULL corrected atom list, not a diff. Write JSON only into "
         "refine_car.json — no markdown or commentary. "
         "Preserve/revise the full scope_definitions when present; never discard them.\n"
-        + CONDITION_SCOPE_GUIDANCE
+        + _STRUCTURED_CAR_CONTRACT
+        + CONDITION_SCOPE_GUIDANCE.replace("INPUT.text", "INPUT.policy_text")
+        + "\n" + render_car_atom_list_json_schema()
     )
 
 
@@ -8091,6 +8098,63 @@ def maybe_write_refine_bundle(
     print(f"  Refine zip:      {pack['zip']}")
     print("  Fill:            refine_car.json (then --apply-refine-car)")
     return pack
+
+
+def refine_unmatched_target(
+    bundle_dir: Path, *, proposal_id: str, target_status: Any,
+    policy_text: str, policy_fragments: Any, question_text: str,
+    candidate_ids: Any, blocking_ambiguity: bool,
+) -> set[str]:
+    """Use the existing bounded policy-first planner before a no-target exit.
+
+    Lexical candidates justify review only. They never create a target, a rule,
+    a solver claim or a release certificate. CAR evidence must bind verbatim to
+    the current policy; the CAR prompt receives no question or scenario.
+    """
+    from app.refinement.planner import (
+        Fallback, Owner, RoutingEvidence, StopReason, plan_refinement,
+    )
+    from app.translation.targets import TargetStatus
+
+    if target_status != TargetStatus.NO_TARGET:
+        return set()
+    policy_targets = [text for text in unsupported_fragments_relevant_to_unmatched_question(
+        policy_fragments, question_text
+    ) if text in policy_text]
+    evidence = RoutingEvidence(
+        core_check_enabled=False, unsupported_policy_targets=bool(policy_targets),
+        phase2_owners=(Owner.QUESTION,) if candidate_ids or blocking_ambiguity else (),
+        terminal_reason=StopReason.NO_TARGET,
+    )
+    plan = plan_refinement(evidence)
+    manifest = _load_manifest(Path(bundle_dir))
+    manifest["unmatched_target_refinement"] = {
+        "policy_candidate_texts": policy_targets,
+        "question_candidate_ids": list(candidate_ids),
+        "blocking_question_ambiguity": blocking_ambiguity,
+        "policy_fallback": plan.policy_fallback.value,
+        "verifier_ran": False,
+        "candidates_are_review_signals_only": True,
+    }
+    _save_manifest(Path(bundle_dir), manifest)
+    written: set[str] = set()
+    with RefinementRuntime.emission_guard():
+        if plan.policy_fallback == Fallback.EMIT:
+            pack = maybe_write_refine_bundle(
+                bundle_dir, proposal_id=proposal_id,
+                unsupported_fragment_texts=policy_targets, policy_text=policy_text,
+            )
+            if pack is not None:
+                written.add("refine_car")
+        elif Owner.QUESTION in plan.phase2_owners:
+            write_direct_phase2_refine_bundle(
+                bundle_dir, phase="question", proposal_id=proposal_id,
+                diagnostics=[{"source": "target_resolution", "reason":
+                    "No solver target; review the existing source-backed candidate or blocking ambiguity."}],
+                verifier_ran=False,
+            )
+            written.add("refine_question")
+    return written
 
 
 def _has_explicit_blocking_ambiguity(envelope: Any) -> bool:
@@ -17020,24 +17084,18 @@ def main() -> None:
     if not target_resolution.verifier_eligible:
         field("Verifier status", "NOT_REACHED")
         field("Gate reasons", "question_matched")
-        # Only a positive translation signal justifies another question attempt.
-        # Open forms and absent vocabulary do not produce endless refill packs.
+        # Resolve the review owner before returning: an absent CAR sink cannot
+        # be repaired by repeatedly asking the question translator to select it.
         written = set()
         if consume_bundle is not None and _REFINE_BUNDLE_MODE:
-            actionable = (target_resolution.status == TargetStatus.NO_TARGET and
-                          (unmatched_question_candidate_ids or question_envelope.ambiguities))
-            if actionable:
-                from contextlib import nullcontext
-                guard = (_ACTIVE_REFINEMENT_RUNTIME.emission_guard()
-                         if _ACTIVE_REFINEMENT_RUNTIME is not None else nullcontext())
-                with guard:
-                    pack = write_direct_phase2_refine_bundle(
-                        Path(consume_bundle), phase="question", proposal_id=proposal_id,
-                        diagnostics=[{"source": "target_resolution", "reason": target_resolution.reason}],
-                        verifier_ran=False,
-                    )
-                    written.add("refine_question")
-                    field("Refine-question zip", pack["zip"])
+            written = refine_unmatched_target(
+                Path(consume_bundle), proposal_id=proposal_id,
+                target_status=target_resolution.status,
+                policy_text=evidence_text, policy_fragments=policy_unsupported_fragments,
+                question_text=question_text, candidate_ids=unmatched_question_candidate_ids,
+                blocking_ambiguity=_has_explicit_blocking_ambiguity(question_envelope),
+            )
+            field("Unmatched refinement owner", ",".join(sorted(written)) or "none")
             _retire_unwritten_refine_fills(Path(consume_bundle), written)
         gt = ""
         if answers and not item.get("not_answerable"):

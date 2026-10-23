@@ -1,3 +1,12 @@
+# 0.12.13 — Repair ownership before the no-target exit
+
+- Restore the existing policy-first unsupported-source repair route for unmatched Boolean questions. The early return previously allowed only a question retry.
+- Bind CAR review targets to the current policy and issue the existing isolated refine_car phase through the bounded controller. Keep lexical matches as review signals only.
+- Preserve question-only fallback for existing candidate evidence or explicit blocking ambiguity; preserve no-target abstention and verifier skipping.
+- Align the CAR repair prompt with the first-pass eligibility-force contract: tentative wording or necessary criteria alone do not establish a sufficient grant.
+- Include the shared Boolean CAR contract and live JSON schema in isolated repair prompts; bind scope offsets to the actual policy_text input field.
+- Add regression coverage for source binding, policy precedence, unsupported forms, question fallback, controller stopping and repair-prompt force consistency. Ordinary consume behavior, initial extraction prompts and verifier semantics are unchanged.
+
 # 0.12.12 — Source-bound policy-overlap classification
 
 - Separate lexical candidate collection from answer release; remove free-form CAR reason strings as release authority.
