@@ -1,3 +1,10 @@
+# 0.12.11 — Source-bound CAR safeguards
+
+- Use a valid verbatim CAR source quote for local force checks and downgrade evidence, before lexical fallback. This prevents an unrelated advisory sentence from suppressing a source-backed duty.
+- Retain existing safeguards and legacy fallback for missing or invalid quoted evidence. No action synonym merging or new logical rules are introduced.
+- Add six regression cases, including reversed source order, quoted advice, and legacy fallback.
+- Real-policy replay restores one current EPA notification duty; shared CAR interpretation defects still prevent accepting either prompt profile as a corpus improvement.
+
 ## 0.12.10 — retain faithful acceptance diagnostics (2026-10-22)
 
 - Correct development scoring for scenarios with source-quoted, annotated

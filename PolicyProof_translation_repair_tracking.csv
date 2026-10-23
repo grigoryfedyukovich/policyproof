@@ -4,3 +4,4 @@ policyproof-0.12.7-source-bound-conditions.zip,Reuse source-bound Boolean condit
 policyproof-0.12.8-source-alignment.zip,Align CAR citation evidence with normalized policy sources
 policyproof-0.12.9-block-filling.zip,Interpret governing policy blocks and measure translation fidelity
 policyproof-0.12.10-diagnostic-acceptance.zip,Preserve grounded diagnostics in translation acceptance
+policyproof-0.12.11-source-bound-safeguards.zip,Keep CAR safeguard checks bound to quoted source evidence

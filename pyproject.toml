@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "policyproof"
-version = "0.12.10"
+version = "0.12.11"
 description = "Research kernel for neurosymbolic policy formalization and verification"
 requires-python = ">=3.12"
 dependencies = [

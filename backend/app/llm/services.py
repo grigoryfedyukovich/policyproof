@@ -1354,11 +1354,20 @@ def _car_nearest_force_kind(atom: AtomEnvelope, source_unit: str) -> str:
 def _best_source_unit_for_atom(atom: AtomEnvelope, source_text: str) -> tuple[str, float]:
     """Best lexical source unit for a supported atom; used only for conservative checks.
 
+    An exact source_quote binds this atom to its evidence. Do not replace that
+    evidence with a lexically similar sentence from another part of the policy:
+    the other sentence can govern a different act or carry different force.
+    Legacy atoms without valid quoted evidence retain lexical fallback.
+
     Governed-action overlap gets most of the weight. This matters for force checks:
     metadata such as ``condition=TRUE`` and ``relation=enables`` must not dilute a
     concise action so much that its source sentence falls below the safety threshold.
     Whole-atom overlap breaks ties when the same short action appears in several units.
     """
+    quote = (atom.source_quote or "").strip()
+    if quote and quote in source_text:
+        return quote, 1.0
+
     atom_tokens = _car_content_tokens(_car_atom_search_text(atom))
     action_tokens = _car_content_tokens(atom.action.label if atom.action is not None else "")
     if not atom_tokens and not action_tokens:
