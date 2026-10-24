@@ -8,4 +8,3 @@ policyproof-0.12.11-source-bound-safeguards.zip,Keep CAR safeguard checks bound 
 policyproof-0.12.12-policy-overlap-scope.zip,Classify policy overlaps from source-bound communication scope
 policyproof-0.12.13-unmatched-policy-routing.zip,Route unmatched targets to bounded source-backed policy repair
 policyproof-0.12.14-strict-car-refinement-preflight.zip,Reject invalid CAR refinements before preview or promotion
-policyproof-0.12.15-source-first-decisions.zip,Add source-first typed decisions and a reproducible pilot harness

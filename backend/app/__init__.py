@@ -1,4 +1,4 @@
 """PolicyProof research kernel package."""
 
-__version__ = "0.12.15"
+__version__ = "0.12.14"
 
