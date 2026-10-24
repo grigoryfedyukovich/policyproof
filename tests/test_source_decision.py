@@ -2,11 +2,18 @@
 import json
 
 import pytest
-
 from app.dsl.ast import Expr
 from app.llm.provider import FixtureStructuredOutputProvider
 from app.translation.decision import (
-    Citation, DecisionSymbol, Goal, Observation, PublicInput, Situation, SourceRule, Theory, decide,
+    Citation,
+    DecisionSymbol,
+    Goal,
+    Observation,
+    PublicInput,
+    Situation,
+    SourceRule,
+    Theory,
+    decide,
 )
 from app.translation.decision_service import request_for, run_live, validate_response
 
@@ -110,7 +117,8 @@ def test_stage_payload_isolation_and_dependency_binding():
     public, goal, theory, _ = case()
     a = request_for("policy", public, goal)
     assert set(a["payload"]) == {"policy_text", "goal"}
-    assert "scenario" not in request_for("goal", public)["payload"]
+    assert request_for("goal", public)["payload"]["scenario"] == public.scenario
+    assert "bindings" not in a["payload"]["goal"]
     assert set(request_for("scenario", public, goal, theory)["payload"]) == {"scenario", "symbols"}
     changed = goal.model_copy(update={"interpretation": "different scope"})
     assert request_for("policy", public, changed)["request_sha256"] != a["request_sha256"]

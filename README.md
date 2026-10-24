@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.16** (middle path)
+**Version 0.12.17** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -27,8 +27,17 @@ legacy fills. This is feasibility evidence, not independent API accuracy or a ne
 The [paired comparison runner](docs/PAIRED_DECISIONS.md) generates fresh replies
 for both paths with the same provider settings, or exports independent offline
 tasks. It separates pending work and process failures from completed abstentions.
-An additional 30-case cohort is fixed; it awaits generation and has no measured
-accuracy result yet.
+The additional 30-case offline comparison is complete under frozen 0.12.16:
+both paths committed zero answers and abstained on all 30, with zero processing
+errors. Reported settings differed and session independence was not verified.
+This failed to reproduce the interactive pilot's coverage gain.
+
+Version 0.12.17 adds cited question-reference binding, typed issue ownership and
+[bounded source-owned refinement](docs/SOURCE_REFINEMENT.md). Missing facts stay
+unknown; unresolved meaning stays blocking. Repairs use the existing finite
+controller and rebuild dependent translations before an atomic promotion.
+This is a new protocol with no measured accuracy improvement yet. The original
+0.12.16 comparison and replies remain frozen in the separate evidence checkpoint.
 
 `policyproof` (the package CLI) provides **development smoke-test and utility commands only** (`demo`, `llm-status`, `render-module`, `verify-json`); it is not an alternate product or experiment entry point.
 

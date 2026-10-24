@@ -31,7 +31,7 @@ from app.llm.config import LLMConfigurationError, LLMSettings
 from app.llm.provider import ProviderCallError
 from app.llm.schemas import AtomListEnvelope
 from app.translation.decision import PublicInput, decide, fingerprint
-from app.translation.decision_service import SCHEMAS, request_for, validate_response
+from app.translation.decision_service import PROTOCOL, SCHEMAS, request_for, validate_response
 
 from bench import arc_bench as arc
 from bench.b0plus_local_eval import runtime_versions, source_files
@@ -115,7 +115,8 @@ def prepare(
     write(out / "public-corpus/documents.json", [d for d in docs if d["url"] in urls])
     sealed = {str(p.relative_to(out)): sha(p) for p in out.rglob("*.json")}
     manifest = {
-        "protocol": "paired-decision-v1",
+        "protocol": "paired-decision-v2",
+        "source_protocol": PROTOCOL,
         "ids": ids,
         "split": split,
         "max_output_tokens": max_output_tokens,
@@ -465,6 +466,7 @@ def score(out):
     known = all(isinstance(r.get("settings"), dict) and r["settings"] for r in receipts)
     fresh = all(r.get("metadata", {}).get("cache_hit") is not True for r in receipts)
     qualification = {
+        "source_protocol": manifest["source_protocol"],
         "same_reported_model": len(models) == 1,
         "same_recorded_settings": known and len(configs) == 1,
         "no_reported_cache_hits": fresh,

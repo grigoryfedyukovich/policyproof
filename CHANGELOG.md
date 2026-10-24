@@ -1,3 +1,13 @@
+# 0.12.17 — Context-bound goals and bounded source-owned repair
+
+- Resolve question references using cited context within the existing goal phase. The policy extractor receives the resolved goal without binding quotations or upstream diagnostics; scenario grounding still receives only scenario/vocabulary inputs.
+- Replace new free-text issue lists with typed, phase-owned diagnostics. Missing facts remain logical unknowns. Historical string issues remain blocking and are never cleared by a heuristic migration.
+- Permit exclusion of a cited, fact-scoped policy gap only when scenario observations alone prove its scope false. Unknown scope, circular policy reasoning and inconsistent observations cannot dismiss it.
+- Report query symbols absent from policy rules without inventing synonym bridges or conclusions.
+- Reuse the existing finite controller for source-owned repairs, persistent owner budgets, normalized no-op/cycle stops, candidate consistency validation and generation history. Stage goal/policy dependency rebuilds before promoting one atomic session snapshot.
+- Add an isolated frontier CLI with whole-bundle preflight, bound receipts, immutable inputs/source/caps/budgets, independent duplicate-input tasks, and distinct provider errors. Initial legacy source replies can seed an explicitly adaptive repair run.
+- Close the separate frozen 0.12.16 offline cohort: legacy and source both abstained on 30/30, with no errors or committed answers. The five conclusive source findings were blocked; they are not reported as recovered accuracy. No 0.12.17 model-accuracy gain is claimed.
+
 # 0.12.16 — Fresh paired model comparison
 
 - Add fresh legacy/source-first generation with common provider settings, output budget, disabled response caching, bounded transport attempts and no semantic retries. Counterbalance arm order and preserve independent phase payloads.

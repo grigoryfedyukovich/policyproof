@@ -1,4 +1,4 @@
-# Fresh paired decision comparison
+# Fresh paired decision comparison (paired-decision-v2)
 
 `bench/paired_decision.py` compares fresh legacy CAR translations with fresh
 source-first translations. The previous 0.12.15 result compared frozen legacy
@@ -13,9 +13,13 @@ same-provider protocol. It does not claim that protocol has already been measure
   Translation sees only the public projection. The scorer parses the labels
   after both arms reach terminal states.
 - Legacy phases are policy-only CAR, scenario-only facts and question-only
-  mapping. Source-first phases are policy/question goal, policy/goal theory and
+  mapping. Source-first phases are policy/question/context goal, policy/goal theory and
   scenario/vocabulary observations. Each provider call has a fresh payload;
   no chat history is passed between phases.
+  In 0.12.17, the goal phase receives scenario context to resolve question
+  references with citations. The theory phase receives the resolved target but
+  no binding quotes or upstream diagnostics. This is an explicit protocol change
+  from the frozen 0.12.16 run; it is not scenario-blind goal extraction.
 - Both arms use the same provider instance/configuration, requested output cap,
   one provider-adapter transport attempt and one generation per phase. Response
   caching and validation/semantic retries are disabled for this comparison.
@@ -130,14 +134,21 @@ tokens, latency and optional cost. Review new commitments against the original
 policy/scenario/question before treating any gain as source-faithful. Same
 reported model/settings do not establish independent semantic correctness.
 
-## Current disposition
+## Completed 0.12.16 comparison and current disposition
 
-The implementing environment has no configured external provider. The additional
-30-case experiment is prepared, with 60 initial tasks and zero model calls; no
-new TP/TN result is claimed. Deterministic provider doubles test the complete API
-and three-round offline orchestration as controls, not as model-accuracy data.
+The frozen paired-decision-v1 experiment was completed with 180 offline replies.
+Legacy in each mode and the one classical source result all returned TP0/TN0/
+FP0/FN0/ABSTAIN30/ERROR0: zero coverage, selective accuracy undefined. Reported
+models agreed, recorded settings differed and independent sessions were not
+verified. This did not reproduce the earlier interactive coverage gain.
 
-Next task for the implementing agent: complete both arms through the configured
-provider or returned independent-session fills, finish dependency rounds, then
-score and source-review new commitments. Keep this 30-case result separate from
-the earlier interactive pilot and from the full 285-item measurement.
+Source code and the original run remain sealed in its separately delivered
+checkpoint. Use that exact 0.12.16 source to replay it. The 0.12.17 runner binds
+paired-decision-v2/source-decision-v2 and must initialize a new experiment.
+No provider is configured here and no new v2 accuracy result is claimed.
+Deterministic provider doubles exercise orchestration as controls, not accuracy.
+
+The next source experiment is an explicitly adaptive, bounded repair of the
+frozen drafts via `bench/source_refinement.py`, not a new untouched paired
+comparison. Report it separately, including unchanged inputs, issued attempts,
+dependency rebuilds, source review, and changes relative to the frozen baseline.

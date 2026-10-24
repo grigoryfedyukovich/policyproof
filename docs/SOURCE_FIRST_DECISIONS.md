@@ -1,4 +1,4 @@
-# Source-first decisions (0.12.15)
+# Source-first decisions (0.12.17, source-decision-v2)
 
 The legacy pipeline asks a question translator to select an existing CAR output.
 When extraction omits a status or eligibility proposition, the question has no
@@ -8,15 +8,23 @@ PolicyDSL compiler, consistency checks, entailment/refutation and proof evidence
 
 ## Algorithm and ownership
 
-1. **Goal:** give the model the full policy and question, without scenario or
-   labels. Define the requested Boolean proposition, its actor/object, kind and
+1. **Goal:** give the model the full policy, question and scenario context, without
+   labels. Use scenario context only to resolve question references and record
+   the exact mention and contextual evidence in `bindings`. Define the requested Boolean proposition, its actor/object, kind and
    exact question evidence. Its vocabulary may contain a new descriptive status
    or eligibility head. Preserve composite questions and material ambiguity.
-2. **Policy:** give the model the full policy and fixed goal, without scenario or
+   Missing ages/durations are factual prerequisites, not a defect in a question
+   that need not repeat its scenario. No observations or answer are emitted here.
+2. **Policy:** give the model the full policy and projected fixed goal, without scenario or
    labels. Reconstruct governing headings, definitions, lists and exceptions.
    Propose the rules and additional factual vocabulary needed for this goal.
    Unresolved governing passages become cited gaps; unrelated passages need not
    become query blockers.
+   The projection excludes reference-binding quotes and upstream diagnostics.
+   Every emitted gap is potentially governing. An optional `applies_when` must
+   use only factual symbols and have exact `scope_evidence`; it is excluded only
+   when scenario observations alone prove its scope false. Policy rules cannot
+   exclude their own unsupported scope.
 3. **Scenario:** give the model the scenario and declared vocabulary, without
    policy rules or labels. Translate stated facts and explain textual inferences.
    Missing information stays unknown. Scenario translation cannot directly
@@ -30,14 +38,24 @@ PolicyDSL compiler, consistency checks, entailment/refutation and proof evidence
    necessary rules and both directions for explicit equivalence. Heads are signed
    Boolean symbols. Exceptions must remain explicit in conditions.
 6. Verify consistency and then entailment/refutation. Release `yes` for VALID and
-   `no` for INVALID only when no query-relevant translation issue/gap remains.
+   `no` for INVALID only when no unresolved semantic issue or active gap remains.
+   New proposals must leave the historical `issues` list empty and instead use
+   typed `diagnostics`: `missing_fact`, `unresolved_reference`,
+   `unsupported_semantics` or `ambiguous_observation`, with their phase owner.
+   A `missing_fact` must name factual symbols; it leaves their truth unknown and
+   cannot veto an independent proof. Historical string issues remain blocking.
    Other findings abstain. Stop on underdetermination; do not cycle CAR rewrites
    until a preferred label appears. A changed goal invalidates downstream policy
    and scenario requests; changed policy vocabulary invalidates scenario requests.
 
-Provider/schema failures stop rather than entering a semantic-repair loop. A
+First-pass provider/schema failures stop rather than entering a semantic-repair loop. A
 transport/schema failure with no parseable response cannot use the citation/type
 repair step. Provider adapters retain their own bounded transport retry settings.
+
+The optional [source refinement adapter](SOURCE_REFINEMENT.md) uses the existing
+finite controller after an initial generation. It records owners, staged
+dependency rebuilds, atomic promotion and explicit stops. It accepts no labels.
+`query_coverage` reports unconnected targets; it never creates a rule or alias.
 
 ## Supported meanings
 
@@ -146,8 +164,15 @@ an independent accuracy estimate or an architecture-only ablation. Generation,
 schema and architecture all changed. Exact serving model/settings were not
 exposed and are recorded accordingly. No gain is claimed on all 285 items.
 
-The next implementation/evaluation task is an automated same-provider comparison
-on another fixed cohort, preserving phase isolation and recording actual model
-configuration and cost. Review new commitments against source before expanding
-to the full corpus. The separately delivered evidence archive contains all pilot
-replies, source scopes, proofs, frozen baseline inputs and reproducible results.
+The additional 30-case offline comparison under frozen 0.12.16 is now complete:
+both paths returned 30 abstentions, zero committed answers and zero errors.
+There were five conclusive source findings (four INVALID, one VALID), all blocked.
+The offline fills had differing recorded settings and unverified session history.
+This result failed to reproduce the interactive gain. It remains separate from
+the interactive pilot and from the 285-item benchmark.
+
+Version 0.12.17 changes the goal input and issue contract. It requires new bound
+requests; it cannot resume a frozen 0.12.16 experiment. No 0.12.17 accuracy result
+is claimed. Next implementing task: consume the isolated repair frontier,
+rebuild affected dependencies, and report a separate adaptive measurement and
+source review before another 285-item rebuild.

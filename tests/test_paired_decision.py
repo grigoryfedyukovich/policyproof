@@ -65,14 +65,14 @@ class RoutingProvider:
                     ]
                 ]
             }
-        elif name == "Goal":
+        elif name == paired.SCHEMAS["goal"].__name__:
             raw = {
                 "symbols": [symbol("may_enter", "permission")],
                 "query": Expr.ref("may_enter").model_dump(),
                 "question_evidence": [citation(payload["question"])],
                 "interpretation": "Permission to enter the archive.",
             }
-        elif name == "Theory":
+        elif name == paired.SCHEMAS["policy"].__name__:
             raw = {
                 "symbols": [symbol("certified")],
                 "rules": [
@@ -96,7 +96,7 @@ class RoutingProvider:
                     },
                 ],
             }
-        elif name == "Situation":
+        elif name == paired.SCHEMAS["scenario"].__name__:
             assertion = Expr.ref("certified")
             if "not" in payload["scenario"]:
                 assertion = Expr(op="not", arg=assertion)
@@ -189,9 +189,11 @@ def test_fresh_pair_both_modes_with_payload_isolation_and_usage(run):
         "answers" not in payload and "gold" not in payload for _, payload, _ in provider.calls
     )
     for schema, payload, _ in provider.calls:
-        if schema in ("Goal", "Theory", "AtomListEnvelope", "_BenchQuestionEnvelope"):
+        if schema == paired.SCHEMAS["goal"].__name__:
+            assert "scenario" in payload  # v2 reference binding, explicitly changed protocol
+        if schema in (paired.SCHEMAS["policy"].__name__, "AtomListEnvelope", "_BenchQuestionEnvelope"):
             assert "scenario" not in payload
-        if schema in ("Situation", "_BenchPremiseEnvelope"):
+        if schema in (paired.SCHEMAS["scenario"].__name__, "_BenchPremiseEnvelope"):
             assert "question" not in payload
     assert result["usage"]["source"]["input_tokens"] == 66
     assert result["usage"]["source"]["cost_usd"] is None
