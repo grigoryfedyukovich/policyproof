@@ -1,3 +1,20 @@
+# 0.12.16 — Fresh paired model comparison
+
+- Add fresh legacy/source-first generation with common provider settings, output budget, disabled response caching, bounded transport attempts and no semantic retries. Counterbalance arm order and preserve independent phase payloads.
+- Use a comparison-only JSON-object transport with local schema validation for both arms, including legacy diagnostic dictionaries; retain token caps and reject unsupported gateway parameters without an uncapped retry.
+- Support both configured APIs and isolated offline frontier export/import. Bind replies and result files to frozen inputs and source identity; refuse edited intake, stale dependencies and adoption of external replies as fresh API generations.
+- Report TP/TN/FP/FN/ABSTAIN/ERROR separately, with full-cohort coverage, actual reported model/settings agreement, token usage, generation latency and optional supplied-price estimates. Unavailable usage/cost remains unknown; pending work cannot be scored.
+- Share the existing legacy scenario/question wire schemas without changing their fields or answer semantics.
+- Freeze an additional 30-item development cohort excluding the earlier interactive pilot. No provider is configured in the implementation environment: zero new model calls and no new accuracy result are claimed.
+
+# 0.12.15 — Source-first typed decisions
+
+- Add an opt-in question-first translation service: define a typed goal directly from question and source, build its governing theory, then map scenario observations. Existing CAR output symbols do not restrict the goal.
+- Keep factual status, eligibility, permission and obligation distinct. Compile explicit sufficient, necessary and equivalent source relations, negative heads, Boolean conditions and unit-checked numeric comparisons into the existing verifier.
+- Provide live generation and dependency-bound offline packs through `bench/source_decision.py`, including a public-only ConditionalQA input projection. Compute unique exact quotation offsets deterministically and preserve model receipts.
+- Bound validation repair to one retry per phase. Missing facts, unresolved scope, inconsistent premises and exhausted validation do not become answers. Return the interpreted decision and proof-source citations with each result.
+- A fixed 30-policy interactive development replay improves from TP1/TN0/ABSTAIN29 to TP9/TN5/ABSTAIN16, with no observed FP/FN. Both translation generation and architecture changed; this is neither an independent live-model estimate nor a 285-item improvement claim.
+
 # 0.12.14 — Strict acceptance of returned CAR repairs
 
 - Validate the complete raw CAR repair before preview, batch promotion or candidate acceptance. Do not turn malformed supported atoms into unsupported records or silently salvage a partial theory.

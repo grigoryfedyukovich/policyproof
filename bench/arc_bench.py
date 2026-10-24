@@ -14788,21 +14788,7 @@ def _raw_translate_scenario(
     from app.llm.services import policy_vocabulary  # noqa: PLC0415
     from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415
 
-    class _BenchPremiseEnvelope(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        schema_version: str
-        translator_id: str
-        policy_model_id: str
-        policy_semantic_hash: str
-        premise: Expr
-        group_instantiations: list[dict[str, Any]] = Field(default_factory=list)
-        ambiguities: list[dict[str, Any]] = Field(default_factory=list)
-        unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
-        # Populated by _finalize_premise_envelope, never by the model's own
-        # JSON -- soundness-fix-plan.md Issue 1b. Empty unless a bare
-        # positive may_*/must_* premise fact survived a targeted repair
-        # pass with no scenario grounding found for it.
-        unwarranted_sink_symbols: list[str] = Field(default_factory=list)
+    from app.llm.benchmark_schemas import _BenchPremiseEnvelope  # noqa: PLC0415
 
     full_vocab = policy_vocabulary(module)
     # Progressive initial pass: retain policy facts/premise symbols, but do not
@@ -15183,17 +15169,7 @@ def _raw_encode_question(
     from app.llm.services import policy_vocabulary  # noqa: PLC0415
     from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415
 
-    class _BenchQuestionEnvelope(BaseModel):
-        model_config = ConfigDict(extra="forbid")
-        schema_version: str
-        translator_id: str
-        policy_model_id: str
-        policy_semantic_hash: str
-        question_kind: str = "OTHER"
-        matched: bool = True
-        conclusion: Expr
-        ambiguities: list[dict[str, Any]] = Field(default_factory=list)
-        unsupported_fragments: list[dict[str, Any]] = Field(default_factory=list)
+    from app.llm.benchmark_schemas import _BenchQuestionEnvelope  # noqa: PLC0415
 
     full_vocab = policy_vocabulary(module)
     # Structural, question-blind narrowing: Phase 2b sees only source-backed

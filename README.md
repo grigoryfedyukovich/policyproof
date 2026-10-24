@@ -1,14 +1,34 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.14** (middle path)
+**Version 0.12.16** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
-The **only benchmark / system entry point** is the terminal harness:
+The default benchmark entry point is the terminal harness:
 
 ```bash
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
 ```
+
+An opt-in [source-first decision path](docs/SOURCE_FIRST_DECISIONS.md) defines the
+question's typed proposition before building its policy theory. It supports factual
+status, eligibility, permission and obligation with the existing verifier:
+
+```bash
+python bench/source_decision.py --base /path/to/ConditionalQA/v1_0 \
+  --item dev-12 --out /path/to/new-run --action live
+```
+
+Its fixed 30-case **interactive development replay** produced 9 TP, 5 TN,
+0 FP/FN and 16 abstentions, compared with 1 TP and 29 abstentions on the frozen
+legacy fills. This is feasibility evidence, not independent API accuracy or a new
+285-item measurement. The legacy harness remains the default.
+
+The [paired comparison runner](docs/PAIRED_DECISIONS.md) generates fresh replies
+for both paths with the same provider settings, or exports independent offline
+tasks. It separates pending work and process failures from completed abstentions.
+An additional 30-case cohort is fixed; it awaits generation and has no measured
+accuracy result yet.
 
 `policyproof` (the package CLI) provides **development smoke-test and utility commands only** (`demo`, `llm-status`, `render-module`, `verify-json`); it is not an alternate product or experiment entry point.
 

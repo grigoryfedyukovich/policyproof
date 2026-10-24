@@ -1372,3 +1372,43 @@ The next meaningful experiment is to stabilize the current manifest-defined
 frontier and then run an ordinary 285-item measurement with no apply/refinement
 flag. Only that ordinary run should be compared with the stable benchmark
 checkpoint.
+
+
+# 24. Source-first decision development pilot (0.12.15)
+
+The next architecture experiment bypasses the legacy CAR output inventory when
+defining a question goal. A fixed, source-stratified 30-policy development cohort
+was translated interactively into distinct fact, eligibility, permission and
+obligation propositions, then compiled into the existing verifier. See
+[SOURCE_FIRST_DECISIONS.md](SOURCE_FIRST_DECISIONS.md) for the exact algorithm.
+
+Frozen legacy fills produced TP1/TN0/FP0/FN0/ABSTAIN29; source-first interactive
+proposals produced TP9/TN5/FP0/FN0/ABSTAIN16. Sixty fresh legacy runs reproduced
+both archived modes. The new path performs one classical verification without
+normal-case defaults. Thirteen additional correct commitments were observed.
+
+This is adaptive feasibility evidence: the assistant knew prior project context,
+performed source review and generated new translations. It was not a blinded
+staged API run, a same-model architecture ablation or a 285-item improvement.
+All pilot responses were frozen before scoring; no production item/policy
+branches were added. The next evaluation is a fixed-cohort automated comparison
+using an actual configured provider, before another full-corpus rebuild.
+
+
+# 25. Fresh paired generation protocol (0.12.16)
+
+The source-first pilot’s TP9/TN5/ABSTAIN16 result remains adaptive development
+evidence. It did not compare two fresh model generations. The new paired runner
+uses the same provider/configuration for fresh legacy and source-first replies,
+or generates a dependency-aware independent-session offline frontier. It retains
+the existing ordinary legacy consume semantics and source-first verifier.
+
+A further 30 distinct-policy cases are selected, excluding the earlier 30 items.
+They are development cases, not an unseen set. No provider is configured here;
+the initial 60-task frontier is prepared with zero model calls. No new accuracy
+result or full-285 improvement is claimed. Synthetic provider doubles validate
+the complete orchestration and three-round offline import/export as controls.
+
+See [PAIRED_DECISIONS.md](PAIRED_DECISIONS.md). The next implementing-agent task is
+to complete both fresh arms, score the fixed cohort, review new commitments
+against source and report coverage, errors and generation usage/cost.
