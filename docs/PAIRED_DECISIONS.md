@@ -1,5 +1,26 @@
 # Fresh paired decision comparison (paired-decision-v2)
 
+## Evaluation contract from 0.12.18
+
+Use original ConditionalQA rows with `not_answerable` and complete
+`[answer, conditions]` branches. A paired binary cohort must have exactly one
+Yes/No branch with an empty conditions list. Flat `[["yes"]]` reconstructions,
+conditional branches, multiple answers and unanswerable rows are rejected before
+a new run is created. Selected full annotations are sealed in
+`evaluation/annotations.json`; public/model payloads remain label-free.
+
+`python bench/conditionalqa_contract.py --input /path/v1_0/dev.json --out /new/split`
+creates `public.json` and separate evaluator annotations/tracks. The official
+285-item development corpus has 106 unconditional binary, 37 conditional binary,
+14 unanswerable and 128 other-answer items. This export does not generate model
+replies or implement conditional-answer scoring. Do not give its evaluation
+folder or complete archive to filling models.
+
+Historical paired v0.12.16 runs must be replayed with their exact frozen source.
+Their old first-branch labels are not silently rewritten by this release. See
+[the cohort audit](COHORT_FAILURE_PATTERNS.md) for the measured contract failure.
+
+
 `bench/paired_decision.py` compares fresh legacy CAR translations with fresh
 source-first translations. The previous 0.12.15 result compared frozen legacy
 fills with adaptive interactive fills; this runner supplies the missing

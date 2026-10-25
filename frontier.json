@@ -1,0 +1,126 @@
+{
+  "protocol": "source-refinement-frontier-v1",
+  "run_sha256": "483d51d4cf7fa7af669d174d71bbd9e285fd4004b372eef08cbac0d2476cdb8a",
+  "tasks": {
+    "task_50cd629aa06582f94959": {
+      "request_sha256": "157ae4d4eae9078aa3f2a5d8db4a29c7bb9fb357c9f7ccebb5ceb315cc6ec182",
+      "phase": "goal"
+    },
+    "task_dfa3bd285d839f2c5093": {
+      "request_sha256": "79b23d188779367717ba341ad7cccd11db4c800605dc4318e39e568d8d65e169",
+      "phase": "policy"
+    },
+    "task_195b3676c9d4f9a10b42": {
+      "request_sha256": "4afddb28154a58bab87857d2b1803c70adad9232506d54e7d7f33b0891a9bb89",
+      "phase": "goal"
+    },
+    "task_b0ee00529b3de98c0195": {
+      "request_sha256": "a30919012f0606f861742b918508b2a96275e49c054a9d50fcdeb8b3ab398a6d",
+      "phase": "goal"
+    },
+    "task_506b0b7345d703c8bf5f": {
+      "request_sha256": "f4bc8f44aa970332ab390f03730a0e62f3758f1c901688439c6f31be1475ba6a",
+      "phase": "scenario"
+    },
+    "task_fe0bf3e2785bbd54b5ef": {
+      "request_sha256": "9d6247ce100fc748427c747f788a4898788af3f5d8704f4066ed405da43f048d",
+      "phase": "goal"
+    },
+    "task_cf631479bd088088f455": {
+      "request_sha256": "2bad593971d9ff607ce690c6d13624c215d9c418f2c4e0909f8cb4cb2a0ffc07",
+      "phase": "goal"
+    },
+    "task_5450504faca167844c91": {
+      "request_sha256": "38b76a3edf654e0169c09bbf7935c59b6861d9926ca7afe288cc372cc9a4df27",
+      "phase": "goal"
+    },
+    "task_90c2cea99fcdb78c175a": {
+      "request_sha256": "cfa29e5fde81b4a2ecff769a2efdbc3b3f633cdcdd191d90a5033bbd15a61c24",
+      "phase": "policy"
+    },
+    "task_b62e6f71ef4cd8da737f": {
+      "request_sha256": "b4544ec22313843412720dcf3169de3fcd1b35751a57a06c11e3d822d4146b5e",
+      "phase": "goal"
+    },
+    "task_d2083c0a7ad227158a5e": {
+      "request_sha256": "62aeab478784df76cf079cdfad3b6b3f1a4e0df9964d972118f4d9ff79a17735",
+      "phase": "policy"
+    },
+    "task_6c3b0198e146971dc723": {
+      "request_sha256": "40eb4094ae7c3b79d2a6dbd65b9c568cc98a4112d9c731742385ae215dd70b7f",
+      "phase": "policy"
+    },
+    "task_2bd4266763acf57a3271": {
+      "request_sha256": "bce15c2002bf13951f8feb3193164468c1c2874618ef1a1a4647bd3e37a6a059",
+      "phase": "policy"
+    },
+    "task_ee65bdd7e822d4c959a6": {
+      "request_sha256": "f5c8560d6b36fbaa001bb1c08a304637a8c7d3592247a588dffe27dff39727a2",
+      "phase": "policy"
+    },
+    "task_88dd541708b21cc248fb": {
+      "request_sha256": "ae4ab4ad0b8e2cc7f9685d328ccdbd4538e905e688925538531127a03f86d8fd",
+      "phase": "policy"
+    },
+    "task_0011ff5704f140323da0": {
+      "request_sha256": "ffd7b995d4646aa3a78f37b310646a3a2c28b8808ea9d3e7b5c4b199d1b61afb",
+      "phase": "scenario"
+    },
+    "task_bbde17867c756fb766fa": {
+      "request_sha256": "fee37d52c252e1c7e98d13c929f7f9247707e47c3e0962803ae135be63d67246",
+      "phase": "policy"
+    },
+    "task_f4fd6a3db9ef30bf16e4": {
+      "request_sha256": "d807fd892091675fe9e265280dc2f347ca9784173623138d256583d750542011",
+      "phase": "policy"
+    },
+    "task_fdc9d7e1849fb4edc840": {
+      "request_sha256": "8a4d619cf047a0f5c35bda3335fa96b3dbe915ce1f991cbea80117b3fa100e7b",
+      "phase": "goal"
+    },
+    "task_ffad9be17d39d868babd": {
+      "request_sha256": "241798a4ca96f82fb81fc880bccec30636fab6d2b0cbdbafb74a59eee279c152",
+      "phase": "goal"
+    },
+    "task_abc8d76bea8a540af3e1": {
+      "request_sha256": "de54b5778251edad88fa66ecb507dc9e93ed1d0ad432a4d4ef8f23fb500cd87f",
+      "phase": "policy"
+    },
+    "task_5de60ee04e93df1e6547": {
+      "request_sha256": "31eac243895c8e2c8caacfee12a2e96e4d3cf963fac7d3d82b2aca8a4349e8b1",
+      "phase": "goal"
+    },
+    "task_47191a2f84e5d5a950b1": {
+      "request_sha256": "c040bac3632b3904a54cc24e96a16f6106300c0ff252eaf03637990e76379c4e",
+      "phase": "goal"
+    },
+    "task_c1ee9181c80877baecec": {
+      "request_sha256": "767b5e2280f175f43e30f3019b37fa6e479778aa1ad199168f0c24a673d89743",
+      "phase": "goal"
+    },
+    "task_7b1f39276ec4ec249dbe": {
+      "request_sha256": "365ad5fa61379740a585709dbc9ed516beb114da2f974511d9692cd2fd1aad36",
+      "phase": "scenario"
+    },
+    "task_891f7de9ac1a009e87df": {
+      "request_sha256": "b003ac585d1ba08eee21990da85a6b6149ae55ec7a057c047c06d227862b2ff0",
+      "phase": "scenario"
+    },
+    "task_b12bc99924ab2f55b7bd": {
+      "request_sha256": "b9a3c24faa356a9f5002f9a72190f613e9547b21b012419524cb36db9a25e1d5",
+      "phase": "policy"
+    },
+    "task_b8c0f70838710abd0e5a": {
+      "request_sha256": "b1e606e61c4b4c6f305818c3a400991a8d54ba964883b872547c28c521457b97",
+      "phase": "policy"
+    },
+    "task_95ecd5baa95e8829510b": {
+      "request_sha256": "c14b6581e48468160d5eed329e14b420bc0a39a9ddf4f9d891c96f8f7a126939",
+      "phase": "policy"
+    },
+    "task_03a8c6d6190ceab0998d": {
+      "request_sha256": "8ca40ccabf632a9c8b18c6ba351f45da71f54064d3bd9721178bbed2fb9d2d2e",
+      "phase": "policy"
+    }
+  }
+}

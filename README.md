@@ -1,10 +1,10 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.17** (middle path)
+**Version 0.12.18** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
-The default benchmark entry point is the terminal harness:
+The legacy translation and replay entry point is the terminal harness:
 
 ```bash
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
@@ -19,25 +19,31 @@ python bench/source_decision.py --base /path/to/ConditionalQA/v1_0 \
   --item dev-12 --out /path/to/new-run --action live
 ```
 
-Its fixed 30-case **interactive development replay** produced 9 TP, 5 TN,
-0 FP/FN and 16 abstentions, compared with 1 TP and 29 abstentions on the frozen
-legacy fills. This is feasibility evidence, not independent API accuracy or a new
-285-item measurement. The legacy harness remains the default.
+Version 0.12.18 fixes the evaluation input contract and adds a deterministic
+[cohort failure audit](docs/COHORT_FAILURE_PATTERNS.md). The reconstructed corpus
+had discarded answer conditions and alternative branches. Of its 143 first-label
+Yes/No items, only 106 are single unconditional binary items in the official data.
+New paired binary runs reject lossy, conditional and multi-answer inputs before
+model generation. A lossless exporter preserves annotations outside public inputs.
 
-The [paired comparison runner](docs/PAIRED_DECISIONS.md) generates fresh replies
-for both paths with the same provider settings, or exports independent offline
-tasks. It separates pending work and process failures from completed abstentions.
-The additional 30-case offline comparison is complete under frozen 0.12.16:
-both paths committed zero answers and abstained on all 30, with zero processing
-errors. Reported settings differed and session independence was not verified.
-This failed to reproduce the interactive pilot's coverage gain.
+The completed 0.12.17 adaptive cohort produced four No answers and 26 abstentions
+under the historical flattened labels. Thirteen of those 30 tasks actually have
+conditional answers. On the 17 truly unconditional items, unchanged predictions
+are 4 TN and 13 abstentions. This subset correction is not a model improvement.
+Earlier pilot and benchmark TP/TN figures used the old first-label projection;
+they are historical development measurements, not faithful ConditionalQA scores.
 
-Version 0.12.17 adds cited question-reference binding, typed issue ownership and
-[bounded source-owned refinement](docs/SOURCE_REFINEMENT.md). Missing facts stay
-unknown; unresolved meaning stays blocking. Repairs use the existing finite
-controller and rebuild dependent translations before an atomic promotion.
-This is a new protocol with no measured accuracy improvement yet. The original
-0.12.16 comparison and replies remain frozen in the separate evidence checkpoint.
+The support audit shows that scenario completion cannot resolve seven of the
+26 abstaining theories to either polarity. Restoring the data contract does not
+repair those translations. Conditional branch output, typed query/route binding
+and support-directed refinement are the next compiler work; no new accuracy gain
+or conditional-answer capability is claimed in this release. The old run and
+its exact 0.12.17 source remain frozen separately.
+
+The [paired runner](docs/PAIRED_DECISIONS.md) is the supported path for new binary
+comparisons. Use original ConditionalQA annotations and its unconditional track.
+The legacy harness remains a diagnostic/replay entry point; its historical
+first-label scoring must not be described as full ConditionalQA evaluation.
 
 `policyproof` (the package CLI) provides **development smoke-test and utility commands only** (`demo`, `llm-status`, `render-module`, `verify-json`); it is not an alternate product or experiment entry point.
 

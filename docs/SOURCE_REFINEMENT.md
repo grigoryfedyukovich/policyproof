@@ -122,9 +122,9 @@ separately from first-pass accuracy and from earlier interactive pilots.
 
 ## Next implementing action
 
-Import the delivered repair replies, complete only the dependency rebuilds
-actually emitted by the controller, and evaluate the terminal 30-case run against
-the unchanged frozen baseline. Review every new commitment. If a proposal is
-unchanged or information is absent, retain the explicit stop instead of issuing
-another speculative CAR rewrite. A full 285-item rebuild follows measured
-improvement and source review on this cohort.
+The fixed 30-case 0.12.17 repair is complete, with no pending replies. Stop the
+per-case filling loop. Version 0.12.18 restores the evaluation contract and
+provides [cohort-wide support diagnostics](COHORT_FAILURE_PATTERNS.md). Build
+conditional answer output and typed source/query routes before another broad
+rebuild. Do not alter the old source, translations or stop states; use their
+separate frozen checkpoint for replay and historical comparison.

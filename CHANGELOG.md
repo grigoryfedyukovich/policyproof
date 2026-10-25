@@ -1,3 +1,11 @@
+# 0.12.18 — Preserve evaluation semantics and audit proof support
+
+- Reject flattened, conditional, multiple-answer and unanswerable inputs in new paired binary runs; require the original answerability flag and [answer, conditions] schema before writing a run or generating replies.
+- Seal selected original annotations alongside labels. Add a lossless public/evaluator split and explicit unconditional-binary, conditional-binary, unanswerable and other-answer tracks.
+- Add a provider-free cohort audit for blocker ablations, consistency-guarded factual-completion support in both polarities, initial/current generation comparison, and normative-dependent factual prerequisites. Fourteen exhaustive Boolean controls check the quantified support calculation.
+- Correct README interpretation of historical first-label metrics. The 30-case repair is complete: four No and 26 abstentions under the frozen old projection; 13 items were conditional in the official annotations. No model-quality gain is claimed.
+- Document the next missing compiler stages: conditional outputs, typed query/route contracts, source-supported proof paths, and repair routing before dependent rebuilds. Verifier semantics and stored translations are unchanged.
+
 # 0.12.17 — Context-bound goals and bounded source-owned repair
 
 - Resolve question references using cited context within the existing goal phase. The policy extractor receives the resolved goal without binding quotations or upstream diagnostics; scenario grounding still receives only scenario/vocabulary inputs.

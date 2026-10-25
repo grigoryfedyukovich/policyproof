@@ -153,14 +153,16 @@ def run(tmp_path):
                 "url": "policy",
                 "scenario": "I am certified.",
                 "question": QUESTION,
-                "answers": [["yes"]],
+                "answers": [["yes", []]],
+                "not_answerable": False,
             },
             {
                 "id": "example-b",
                 "url": "policy",
                 "scenario": "I am not certified.",
                 "question": QUESTION,
-                "answers": [["no"]],
+                "answers": [["no", []]],
+                "not_answerable": False,
             },
         ],
     )

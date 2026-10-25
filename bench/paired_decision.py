@@ -68,6 +68,8 @@ def implementation():
 def prepare(
     base: Path, ids: list[str], out: Path, *, split="dev", max_output_tokens=12000, rates=None
 ):
+    from bench.conditionalqa_contract import annotations, unconditional_binary_label
+
     if out.exists():
         raise ValueError("new experiments require a new output directory")
     if split not in ("dev", "train") or not ids or len(ids) != len(set(ids)):
@@ -88,16 +90,16 @@ def prepare(
     docs = read(base / "documents.json")
     sources = {d["url"]: d for d in docs}
     labels = {}
+    evaluation_annotations = {}
     public = []
     projected = []
     for item in ids:
         r = indexed[item]
         # Binary eligibility is checked before generation; label polarity is
         # never used to select, order, translate or repair an item.
-        answer = r["answers"][0][0].strip().lower()
-        if answer not in ("yes", "no") or r.get("not_answerable"):
-            raise ValueError("comparison cohort must contain answerable binary items")
+        answer = unconditional_binary_label(r)
         labels[item] = answer
+        evaluation_annotations[item] = annotations(r)
         p = {k: r[k] for k in ("id", "url", "scenario", "question")}
         projected.append(p)
         public.append(
@@ -111,11 +113,13 @@ def prepare(
     out.mkdir(parents=True)
     write(out / "public.json", public)
     write(out / "evaluation/labels.json", labels)
+    write(out / "evaluation/annotations.json", evaluation_annotations)
     write(out / f"public-corpus/{split}.json", projected)
     write(out / "public-corpus/documents.json", [d for d in docs if d["url"] in urls])
     sealed = {str(p.relative_to(out)): sha(p) for p in out.rglob("*.json")}
     manifest = {
         "protocol": "paired-decision-v2",
+        "evaluation_contract": "single-unconditional-binary-branch-v1",
         "source_protocol": PROTOCOL,
         "ids": ids,
         "split": split,
@@ -466,6 +470,7 @@ def score(out):
     known = all(isinstance(r.get("settings"), dict) and r["settings"] for r in receipts)
     fresh = all(r.get("metadata", {}).get("cache_hit") is not True for r in receipts)
     qualification = {
+        "evaluation_contract": manifest.get("evaluation_contract", "legacy-first-branch-projection"),
         "source_protocol": manifest["source_protocol"],
         "same_reported_model": len(models) == 1,
         "same_recorded_settings": known and len(configs) == 1,
