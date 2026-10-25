@@ -145,10 +145,11 @@ evaluation files and never enter generation payloads.
 
 Keep the 106 unconditional binary items separate from the 37 conditional binary,
 14 unanswerable and 128 other-answer items in the original development release.
-TP/TN/FP/FN measure the first track. The paired binary scorer does not claim to
-score conditional answers; conditional answer/condition fidelity needs its own
-separately frozen evaluator. No new ConditionalQA accuracy result is established
-by this implementation or its synthetic controls.
+TP/TN/FP/FN measure the first track. The paired binary scorer does not score
+conditional answers. Version 0.12.20 adds [a separate conditional evaluator and
+source-only first-pass runner](CONDITIONAL_MEASUREMENT.md) covering both binary
+tracks. No new ConditionalQA accuracy result is established by implementation
+or synthetic controls alone.
 
 ## Scope and next implementing action
 

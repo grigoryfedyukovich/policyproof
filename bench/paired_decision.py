@@ -249,7 +249,8 @@ def response_for(folder, phase, request, schema, provider, settings, token_limit
     return receipt
 
 
-def source_item(row, folder, provider, settings, limit, *, source_protocol=route_service.PROTOCOL):
+def source_item(row, folder, provider, settings, limit, *, source_protocol=route_service.PROTOCOL,
+                answer_mode="determinate"):
     public = public_input(row)
     accepted = {}
     receipts = []
@@ -257,7 +258,7 @@ def source_item(row, folder, provider, settings, limit, *, source_protocol=route
     schemas = route_service.SCHEMAS if routed else SCHEMAS
     requester = route_service.request_for if routed else request_for
     validator = route_service.validate_response if routed else validate_response
-    options = {"answer_mode": "determinate"} if routed else {}
+    options = {"answer_mode": answer_mode} if routed else {}
     for phase in ("goal", "policy", "scenario"):
         req = requester(phase, public, accepted.get("goal"), accepted.get("policy"), **options)
         receipt = response_for(folder, phase, req, schemas[phase], provider, settings, limit)

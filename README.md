@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.19** (middle path)
+**Version 0.12.20** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -57,6 +57,17 @@ for first-pass binary comparisons, with determinate output and zero semantic
 reviews. Use original ConditionalQA annotations and its unconditional track.
 The legacy harness remains a diagnostic/replay entry point; its historical
 first-label scoring must not be described as full ConditionalQA evaluation.
+
+Version 0.12.20 adds [separate conditional scoring and frozen first-pass
+measurement](docs/CONDITIONAL_MEASUREMENT.md). `bench/route_measurement.py` measures
+the routed path across the 106 unconditional and 37 conditional binary items,
+with the same conditional output mode for every item and no semantic review.
+It projects only residual factual guards to exact original source units, while
+retaining their signed logical formulas. Terminal decision artifacts freeze
+before evaluation annotations are read. Pending tasks are never abstentions.
+The compatible text metrics and strict branch-set metrics remain separate from
+logical proof and source fidelity; passing synthetic controls is not a new
+dataset accuracy measurement.
 
 `policyproof` (the package CLI) provides **development smoke-test and utility commands only** (`demo`, `llm-status`, `render-module`, `verify-json`); it is not an alternate product or experiment entry point.
 

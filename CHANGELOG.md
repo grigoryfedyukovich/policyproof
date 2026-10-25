@@ -1,3 +1,11 @@
+# 0.12.20 — Score conditional answers and freeze first-pass measurement
+
+- Add ConditionalQA-compatible answer/condition metrics with polynomial assignment, exponential extra-answer discount and exact source-unit condition F1. Preserve strict answer/condition branch-set metrics separately. Validate against 256 synthetic controls produced by the original evaluator and retain its BSD license/provenance.
+- Project proved residual guards to original source units without reference annotations. Exclude known prerequisites, preserve signed formulas, merge same-answer alternatives as disjunctions and report unmapped projections explicitly.
+- Add a source-only frozen measurement runner for both original binary tracks. Fix conditional output mode for every item, disable semantic review, preserve model/settings provenance and never regenerate terminal items.
+- Freeze request/prompt/response/intake/result artifacts before reading labels for scoring. Keep pending, error, abstention and conditional outcomes distinct; preserve unconditional TP/TN/FP/FN alongside separately reported conditional metrics.
+- Add dependency-bound label-free offline task export/import and truthful not-run recording for disabled live providers. The 14 unanswerable and 128 other-answer items are explicitly outside the Boolean measurement cohort.
+
 # 0.12.19 — Compile source routes and prove conditional answers
 
 - Bind caller-selected answer form and exact actor/action/object/decision level in a question contract. Preserve raw HTML/Markdown heading parents and require explicit scope accounting.
