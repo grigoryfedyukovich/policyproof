@@ -1,3 +1,12 @@
+# 0.12.19 — Compile source routes and prove conditional answers
+
+- Bind caller-selected answer form and exact actor/action/object/decision level in a question contract. Preserve raw HTML/Markdown heading parents and require explicit scope accounting.
+- Compile source-backed sufficient/discretionary routes, shared necessary requirements, exceptions and separately certified exhaustive alternatives. Join governing restrictions before granting a head, preventing normative rules from manufacturing missing factual prerequisites.
+- Check query support and route consistency before scenario grounding. Bound source support review to one attempt, detect semantic no-ops, and stop missing-information cases without another scenario rewrite.
+- Return proved residual Yes-if/No-if branches with factual conditions, units, source evidence and existing-kernel verification. Require consistency for every factual completion inside each released condition and retain explicit coverage/truncation status. Preserve stated numeric bounds.
+- Default the standalone CLI and new paired experiments to `source-routes-v1`. Keep paired first-pass measurement determinate and free of semantic repair; keep historical source protocols explicit and frozen checkpoints unchanged.
+- Add exhaustive independent Boolean controls and a complete synthetic offline demo. No new ConditionalQA/model accuracy gain is claimed; official conditional answer/condition scoring remains a separate next step.
+
 # 0.12.18 — Preserve evaluation semantics and audit proof support
 
 - Reject flattened, conditional, multiple-answer and unanswerable inputs in new paired binary runs; require the original answerability flag and [answer, conditions] schema before writing a run or generating replies.

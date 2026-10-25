@@ -30,6 +30,8 @@ from app.llm.car_document import whole_policy_document
 from app.llm.config import LLMConfigurationError, LLMSettings
 from app.llm.provider import ProviderCallError
 from app.llm.schemas import AtomListEnvelope
+from app.translation import route_service
+from app.translation.conditional_answers import decide_routes, support_preflight
 from app.translation.decision import PublicInput, decide, fingerprint
 from app.translation.decision_service import PROTOCOL, SCHEMAS, request_for, validate_response
 
@@ -66,12 +68,15 @@ def implementation():
 
 
 def prepare(
-    base: Path, ids: list[str], out: Path, *, split="dev", max_output_tokens=12000, rates=None
+    base: Path, ids: list[str], out: Path, *, split="dev", max_output_tokens=12000, rates=None,
+    source_protocol=route_service.PROTOCOL,
 ):
     from bench.conditionalqa_contract import annotations, unconditional_binary_label
 
     if out.exists():
         raise ValueError("new experiments require a new output directory")
+    if source_protocol not in (PROTOCOL, route_service.PROTOCOL):
+        raise ValueError("unsupported source protocol")
     if split not in ("dev", "train") or not ids or len(ids) != len(set(ids)):
         raise ValueError("nonempty unique cohort and dev/train split required")
     if any(not re.fullmatch(r"[A-Za-z0-9_-]+", x) for x in ids):
@@ -120,7 +125,9 @@ def prepare(
     manifest = {
         "protocol": "paired-decision-v2",
         "evaluation_contract": "single-unconditional-binary-branch-v1",
-        "source_protocol": PROTOCOL,
+        "source_protocol": source_protocol,
+        "source_answer_mode": "determinate",
+        "source_support_reviews": 0,
         "ids": ids,
         "split": split,
         "max_output_tokens": max_output_tokens,
@@ -242,21 +249,33 @@ def response_for(folder, phase, request, schema, provider, settings, token_limit
     return receipt
 
 
-def source_item(row, folder, provider, settings, limit):
+def source_item(row, folder, provider, settings, limit, *, source_protocol=route_service.PROTOCOL):
     public = public_input(row)
     accepted = {}
     receipts = []
+    routed = source_protocol == route_service.PROTOCOL
+    schemas = route_service.SCHEMAS if routed else SCHEMAS
+    requester = route_service.request_for if routed else request_for
+    validator = route_service.validate_response if routed else validate_response
+    options = {"answer_mode": "determinate"} if routed else {}
     for phase in ("goal", "policy", "scenario"):
-        req = request_for(phase, public, accepted.get("goal"), accepted.get("policy"))
-        receipt = response_for(folder, phase, req, SCHEMAS[phase], provider, settings, limit)
+        req = requester(phase, public, accepted.get("goal"), accepted.get("policy"), **options)
+        receipt = response_for(folder, phase, req, schemas[phase], provider, settings, limit)
         if receipt is None:
             return {"status": "pending", "phase": phase}
-        accepted[phase] = validate_response(
-            phase, public, receipt["response"], accepted.get("goal"), accepted.get("policy")
+        accepted[phase] = validator(
+            phase, public, receipt["response"], accepted.get("goal"), accepted.get("policy"), **options
         )
         receipts.append(receipt)
+        if routed and phase == "policy":
+            preflight = support_preflight(public, accepted["goal"], accepted["policy"])
+            if not preflight["ready_for_scenario"]:
+                # First-pass measurement never enters semantic refinement.
+                # Structural abstention is terminal and is scored as abstention.
+                return {**route_service.review_result(preflight, receipts), "status": "completed"}
+    decider = decide_routes if routed else decide
     return {
-        **decide(public, accepted["goal"], accepted["policy"], accepted["scenario"]),
+        **decider(public, accepted["goal"], accepted["policy"], accepted["scenario"]),
         "status": "completed",
         "receipts": receipts,
     }
@@ -375,7 +394,8 @@ def advance(out, provider=None, settings=None):
             folder.mkdir(parents=True, exist_ok=True)
             try:
                 result = (
-                    source_item(row, folder, provider, settings, manifest["max_output_tokens"])
+                    source_item(row, folder, provider, settings, manifest["max_output_tokens"],
+                                source_protocol=manifest["source_protocol"])
                     if arm == "source"
                     else legacy_item(
                         row,
@@ -583,7 +603,7 @@ def export_frontier(out, destination):
 
 
 def import_replies(out, archive_path):
-    verify_run(out)
+    manifest = verify_run(out)
     with zipfile.ZipFile(archive_path) as archive:
         if len(archive.namelist()) != len(set(archive.namelist())):
             raise ValueError("duplicate archive member")
@@ -605,7 +625,8 @@ def import_replies(out, archive_path):
                 raise ValueError("actual model/provider missing")
             folder = out / binding["arm"] / binding["item"]
             phase = binding["phase"]
-            schema = LEGACY_SCHEMAS[phase] if binding["arm"] == "legacy" else SCHEMAS[phase]
+            source_schemas = route_service.SCHEMAS if manifest["source_protocol"] == route_service.PROTOCOL else SCHEMAS
+            schema = LEGACY_SCHEMAS[phase] if binding["arm"] == "legacy" else source_schemas[phase]
             schema.model_validate(data["response"])
             target = folder / f"{phase}.response.json"
             if target.exists() and read(target) != data:
@@ -737,6 +758,8 @@ def main():
     )
     parser.add_argument("--split", choices=("dev", "train"), default="dev")
     parser.add_argument("--max-output-tokens", type=int, default=12000)
+    parser.add_argument("--source-protocol", choices=("routes", "legacy"), default="routes",
+                        help="Source arm for a new experiment; sealed in its manifest")
     parser.add_argument("--item")
     parser.add_argument("--mode", choices=("classical", "normal-case"))
     parser.add_argument(
@@ -771,6 +794,7 @@ def main():
                 split=args.split,
                 max_output_tokens=args.max_output_tokens,
                 rates=read(args.rates) if args.rates else None,
+                source_protocol=route_service.PROTOCOL if args.source_protocol == "routes" else PROTOCOL,
             )
         if args.action in ("prepare", "advance", "run"):
             provider = settings = None

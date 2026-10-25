@@ -1,5 +1,10 @@
 # Source-first decisions (0.12.17, source-decision-v2)
 
+This document describes the historical Boolean protocol. Since 0.12.19, the
+standalone runner defaults to [typed routes and conditional answers](ROUTED_DECISIONS.md).
+Pass `--protocol legacy` explicitly for the commands and response schemas below.
+Keep old experiment checkpoints bound to their exact saved source and receipts.
+
 The legacy pipeline asks a question translator to select an existing CAR output.
 When extraction omits a status or eligibility proposition, the question has no
 target and the solver cannot answer it. This opt-in path removes that dependency.

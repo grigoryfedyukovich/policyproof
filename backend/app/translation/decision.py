@@ -301,7 +301,7 @@ def build_module(public: PublicInput, goal: Goal, theory: Theory) -> PolicyModul
 
 
 def build_claim(public: PublicInput, goal: Goal, theory: Theory,
-                situation: Situation) -> tuple[PolicyModule, Claim]:
+                situation: Situation, *, allow_numeric_bounds: bool = False) -> tuple[PolicyModule, Claim]:
     module = build_module(public, goal, theory)
     kinds = {s.symbol_id: s for s in (*goal.symbols, *theory.symbols)}
     validate_issues(public, situation.diagnostics, "scenario", kinds)
@@ -310,7 +310,8 @@ def build_claim(public: PublicInput, goal: Goal, theory: Theory,
         for c in observation.evidence:
             c.check(public.scenario)
         expr = observation.assertion
-        if expr.op == ExprOp.EQ:
+        if expr.op == ExprOp.EQ or allow_numeric_bounds and expr.op in (
+                ExprOp.LT, ExprOp.LE, ExprOp.GT, ExprOp.GE):
             if expr.left.op != ExprOp.REF or expr.right.op not in (ExprOp.INT, ExprOp.REAL):
                 raise ValueError("numeric observation must bind one symbol to a number")
             sid = expr.left.symbol_id
@@ -339,8 +340,9 @@ def query_coverage(goal: Goal, theory: Theory) -> dict:
 
 
 def decide(public: PublicInput, goal: Goal, theory: Theory, situation: Situation,
-           *, timeout_ms: int = 2_000) -> dict:
-    module, claim = build_claim(public, goal, theory, situation)
+           *, timeout_ms: int = 2_000, allow_numeric_bounds: bool = False) -> dict:
+    module, claim = build_claim(public, goal, theory, situation,
+                                allow_numeric_bounds=allow_numeric_bounds)
     result = verify_claim(module, claim, timeout_ms=timeout_ms)
     blockers = [*goal.issues, *situation.issues]
     dispositions = []

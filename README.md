@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.18** (middle path)
+**Version 0.12.19** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -10,16 +10,28 @@ The legacy translation and replay entry point is the terminal harness:
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
 ```
 
-An opt-in [source-first decision path](docs/SOURCE_FIRST_DECISIONS.md) defines the
-question's typed proposition before building its policy theory. It supports factual
-status, eligibility, permission and obligation with the existing verifier:
+The [typed route path](docs/ROUTED_DECISIONS.md) binds the question's actor,
+action, object and decision level before building source-backed policy routes.
+Its standalone runner now defaults to conditional answers with the existing verifier:
 
 ```bash
 python bench/source_decision.py --base /path/to/ConditionalQA/v1_0 \
   --item dev-12 --out /path/to/new-run --action live
 ```
 
-Version 0.12.18 fixes the evaluation input contract and adds a deterministic
+Version 0.12.19 joins shared necessary requirements into every affected grant,
+accounts for governing heading scope, and checks proof support before requesting
+scenario facts. It can return source-backed Yes-if and No-if branches, each with
+factual conditions and kernel verification. Missing information stops without
+another scenario rewrite; a bounded source review targets an actual support defect.
+Use `--answer-mode determinate` for current Yes/No-only output. Run the exhaustive
+synthetic controls and a complete local offline example with:
+
+```bash
+python bench/route_controls.py --out /new/controls.json --example /new/route-example
+```
+
+Version 0.12.18 restored the evaluation input contract and added a deterministic
 [cohort failure audit](docs/COHORT_FAILURE_PATTERNS.md). The reconstructed corpus
 had discarded answer conditions and alternative branches. Of its 143 first-label
 Yes/No items, only 106 are single unconditional binary items in the official data.
@@ -35,13 +47,14 @@ they are historical development measurements, not faithful ConditionalQA scores.
 
 The support audit shows that scenario completion cannot resolve seven of the
 26 abstaining theories to either polarity. Restoring the data contract does not
-repair those translations. Conditional branch output, typed query/route binding
-and support-directed refinement are the next compiler work; no new accuracy gain
-or conditional-answer capability is claimed in this release. The old run and
-its exact 0.12.17 source remain frozen separately.
+repair those translations. The new route compiler addresses those missing stages;
+its synthetic controls establish formal behavior, not a new ConditionalQA accuracy
+gain or certified English-source fidelity. The old run and its exact 0.12.17
+source remain frozen separately.
 
-The [paired runner](docs/PAIRED_DECISIONS.md) is the supported path for new binary
-comparisons. Use original ConditionalQA annotations and its unconditional track.
+The [paired runner](docs/PAIRED_DECISIONS.md) defaults to the new routed source arm
+for first-pass binary comparisons, with determinate output and zero semantic
+reviews. Use original ConditionalQA annotations and its unconditional track.
 The legacy harness remains a diagnostic/replay entry point; its historical
 first-label scoring must not be described as full ConditionalQA evaluation.
 

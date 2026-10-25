@@ -170,8 +170,58 @@ def run(tmp_path):
         base / "documents.json", [{"url": "policy", "title": "Archive", "contents": [POLICY]}]
     )
     out = tmp_path / "run"
-    paired.prepare(base, ["example-a", "example-b"], out)
+    paired.prepare(base, ["example-a", "example-b"], out, source_protocol=paired.PROTOCOL)
     return out
+
+
+def test_new_paired_experiments_default_to_routes_and_score_first_pass(run):
+    from app.translation import route_service
+
+    class RouteProvider(RoutingProvider):
+        def generate(self, *, schema, system_prompt, payload, max_output_tokens):
+            if schema not in route_service.SCHEMAS.values():
+                return super().generate(schema=schema, system_prompt=system_prompt,
+                                        payload=payload, max_output_tokens=max_output_tokens)
+            self.calls.append((schema.__name__, payload, max_output_tokens))
+            if schema is route_service.SCHEMAS["goal"]:
+                target = {"symbol_id": "may_enter", "actor": "applicant", "action": "enter",
+                          "object": "archive", "level": "permission"}
+                raw = {"symbols": [symbol("may_enter", "permission")], "query": Expr.ref("may_enter").model_dump(),
+                       "question_evidence": [citation(payload["question"])], "interpretation": "Permission to enter.",
+                       "contract": {"answer_mode": payload["answer_mode"], "targets": [{**target,
+                           "evidence": [citation(payload["question"])]}], "interpretation": "Archive entry permission."}}
+            elif schema is route_service.SCHEMAS["policy"]:
+                target = {k: v for k, v in payload["goal"]["contract"]["targets"][0].items() if k != "evidence"}
+                raw = {"symbols": [symbol("certified")], "routes": [
+                    {"route_id": "grant" if positive else "prohibit", "target": target,
+                     "polarity": "positive" if positive else "negative", "force": "sufficient",
+                     "prerequisites": [{"condition_id": "qualified" if positive else "unqualified",
+                         "assertion": (Expr.ref("certified") if positive else Expr(op="not", arg=Expr.ref("certified"))).model_dump(),
+                         "evidence": [citation(payload["policy_text"], quote)], "interpretation": "Explicit source prerequisite."}],
+                     "evidence": [citation(payload["policy_text"], quote)], "interpretation": "Explicit signed source rule."}
+                    for positive, quote in [(True, POLICY.split(". ")[0] + "."),
+                                             (False, "If not certified, you must not enter the archive.")]]}
+            else:
+                assertion = Expr.ref("certified")
+                if "not certified" in payload["scenario"]:
+                    assertion = Expr(op="not", arg=assertion)
+                raw = {"observations": [{"assertion": assertion.model_dump(),
+                                          "evidence": [citation(payload["scenario"])], "interpretation": "Stated certification."}]}
+            return ProviderResult(parsed=schema.model_validate(raw), provider=self.provider_name,
+                                  model_name=self.model_name, usage={"input_tokens": 1, "output_tokens": 1},
+                                  metadata={"cache_hit": False})
+
+    out = run.parent / "routed"
+    manifest = paired.prepare(run.parent / "corpus", ["example-a", "example-b"], out)
+    assert manifest["source_protocol"] == "source-routes-v1"
+    assert manifest["source_answer_mode"] == "determinate"
+    assert manifest["source_support_reviews"] == 0
+    provider = RouteProvider()
+    paired.advance(out, provider, {"model": provider.model_name, "sampling": "fixed"})
+    scored = paired.score(out)
+    for mode in ("classical", "normal-case"):
+        source = scored["comparisons"][mode]["source"]
+        assert (source["TP"], source["TN"], source["ERROR"], source["ABSTAIN"]) == (1, 1, 0, 0)
 
 
 def test_fresh_pair_both_modes_with_payload_isolation_and_usage(run):

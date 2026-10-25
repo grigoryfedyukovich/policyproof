@@ -122,9 +122,16 @@ separately from first-pass accuracy and from earlier interactive pilots.
 
 ## Next implementing action
 
-The fixed 30-case 0.12.17 repair is complete, with no pending replies. Stop the
-per-case filling loop. Version 0.12.18 restores the evaluation contract and
-provides [cohort-wide support diagnostics](COHORT_FAILURE_PATTERNS.md). Build
-conditional answer output and typed source/query routes before another broad
-rebuild. Do not alter the old source, translations or stop states; use their
-separate frozen checkpoint for replay and historical comparison.
+The fixed 30-case 0.12.17 repair is complete, with no pending replies. Its source,
+translations and stop states stay frozen in the separate replay checkpoint.
+Version 0.12.19 implements [typed source/query routes, conditional answers and
+support-directed review](ROUTED_DECISIONS.md). Its route protocol uses one bounded
+source support review before scenario generation, and stops missing-information
+cases without requesting another rewrite. This historical refinement adapter is
+not the route protocol's persistence format.
+
+Next: freeze new first-pass route generations and evaluate source fidelity plus
+unconditional accuracy before repair. Measure conditional branches/conditions
+separately; the paired binary runner does not score the conditional track. Use
+aggregate support failures to select compiler fixes. Do not reopen the completed
+per-case loop or launch another whole-corpus refill from old replies.

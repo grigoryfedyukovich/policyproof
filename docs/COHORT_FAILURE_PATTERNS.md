@@ -1,5 +1,9 @@
 # Cohort failure patterns and the missing compiler stages
 
+Historical 0.12.18 audit of the completed, frozen 0.12.17 cohort. Version 0.12.19
+implements [typed routes, conditional output and support-directed review](ROUTED_DECISIONS.md).
+The measurements below remain unchanged; they are not results of the new compiler.
+
 ## Main conclusion
 
 The largest shared problem is a mismatch between the task being evaluated and
