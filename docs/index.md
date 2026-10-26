@@ -2,11 +2,16 @@
 
 ## Current workflow
 
+[Bounded source-completeness review](CONSTRUCT_COMPLETENESS_REVIEW.md) is the
+0.12.24 default for new standalone runs. It reviews successful proofs as well as
+failed proposals, preserves frozen parents, and emits only current dependencies.
+The first-pass measurement runner remains an explicit unreviewed baseline.
+
 [Whole-construct binding compatibility and sealed phase replay](CONSTRUCT_BINDING_COMPATIBILITY.md)
 describes the 0.12.23 continuation of the source-construct workflow without policy refills.
 
 [Source construct coverage and observable facts](SOURCE_CONSTRUCT_CONTRACT.md)
-is the 0.12.22 default for new standalone runs and measurement CLI preparation.
+defines the underlying source inventory and factual language used by both modes.
 Historical source protocols remain explicit and frozen runs keep their exact source.
 
 [Typed routes](ROUTED_DECISIONS.md) and [conditional first-pass measurement](CONDITIONAL_MEASUREMENT.md)

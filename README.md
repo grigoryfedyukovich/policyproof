@@ -1,12 +1,15 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.23** (middle path)
+**Version 0.12.24** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
-Version 0.12.23 [canonicalizes whole-construct source bindings](docs/CONSTRUCT_BINDING_COMPATIBILITY.md)
-without changing executable policy formulas. A sealed phase-boundary replay can
-reuse unchanged replies while preserving the original incomplete measurement.
+Version 0.12.24 adds [bounded source-completeness review](docs/CONSTRUCT_COMPLETENESS_REVIEW.md).
+Every policy, including one that could already prove Yes or No, receives a
+source-wide review before scenario grounding or a commitment. Precise owner/unit
+and factual input/output diagnostics guide one structural repair. Missing
+observations stop without repeated scenario rewrites. Reviews remain model
+proposals; a valid solver proof does not certify English-source completeness.
 
 The legacy translation and replay entry point is the terminal harness:
 
@@ -14,11 +17,11 @@ The legacy translation and replay entry point is the terminal harness:
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
 ```
 
-The [source construct contract](docs/SOURCE_CONSTRUCT_CONTRACT.md) is the default
-for new standalone runs. It binds every original source unit to an explicit
+The [reviewed source construct contract](docs/CONSTRUCT_COMPLETENESS_REVIEW.md) is
+the default for new standalone runs (`--protocol constructs-reviewed`). It binds every original source unit to an explicit
 disposition, checks typed construct references, and expands global acyclic factual
 definitions into primitive observations and expressions. Existing route and legacy
-contracts remain available with `--protocol routes` and `--protocol legacy`.
+contracts remain available with `--protocol constructs` (unreviewed), `--protocol routes` and `--protocol legacy`.
 
 The [typed route path](docs/ROUTED_DECISIONS.md) binds the question's actor,
 action, object and decision level before building source-backed policy routes.
@@ -72,6 +75,10 @@ Version 0.12.20 adds [separate conditional scoring and frozen first-pass
 measurement](docs/CONDITIONAL_MEASUREMENT.md). `bench/route_measurement.py` measures
 the routed path across the 106 unconditional and 37 conditional binary items,
 with the same conditional output mode for every item and no semantic review.
+Use `bench/construct_refinement.py` for a separately identified reviewed child
+of a completed frozen source-construct run; the first-pass runner cannot consume
+or overwrite a reviewed child. Accepted replies are reused only by complete
+request identity. See the [review workflow](docs/CONSTRUCT_COMPLETENESS_REVIEW.md).
 It projects only residual factual guards to exact original source units, while
 retaining their signed logical formulas. Terminal decision artifacts freeze
 before evaluation annotations are read. Pending tasks are never abstentions.

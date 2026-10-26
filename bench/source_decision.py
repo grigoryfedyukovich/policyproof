@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.translation import construct_service, route_service
+from app.translation import construct_review, construct_service, route_service
 from app.translation.decision import PublicInput, decide, fingerprint
 from app.translation.decision_service import request_for, run_live, validate_response
 
@@ -128,6 +128,27 @@ def consume_route_phases(public: PublicInput, folder: Path, *, prepare: bool,
             "status": "completed", "receipts": receipts}
 
 
+def consume_reviewed_phases(public, folder, *, prepare, answer_mode="conditional"):
+    def take(name, request):
+        path = folder / (name + ".request.json")
+        if path.exists() and json.loads(path.read_text()) != request:
+            raise ValueError("stale reviewed dependency; use a new output directory")
+        if not path.exists():
+            if not prepare:
+                raise ValueError("missing reviewed dependency request")
+            write_json(path, request)
+            (folder / (name + ".prompt.txt")).write_text(request["prompt"] + "\nINPUT:\n"
+                + json.dumps(request["payload"], ensure_ascii=False, indent=2) + "\nJSON SCHEMA:\n"
+                + json.dumps(request["schema"], indent=2) + "\n")
+        response = folder / (name + ".response.json")
+        if not response.exists():
+            if prepare:
+                return None
+            raise ValueError("missing reviewed dependency response")
+        return json.loads(response.read_text())
+    return construct_review.run_reviewed(public, take, answer_mode=answer_mode)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -138,8 +159,8 @@ def main() -> int:
     parser.add_argument("--item", action="append", help="Optional item id, repeatable; default is all public inputs")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--action", choices=("prepare", "consume", "live"), required=True)
-    parser.add_argument("--protocol", choices=("constructs", "routes", "legacy"), default="constructs",
-                        help="Source constructs by default; routes and legacy retain their old contracts")
+    parser.add_argument("--protocol", choices=("constructs-reviewed", "constructs", "routes", "legacy"), default="constructs-reviewed",
+                        help="Use constructs-reviewed for bounded completeness review; other modes preserve their existing contracts")
     parser.add_argument("--answer-mode", choices=("conditional", "determinate"), default="conditional",
                         help="Caller output contract for routes; unknown facts become conditions by default")
     args = parser.parse_args()
@@ -178,6 +199,16 @@ def main() -> int:
             parser.error(f"changed input for {item}; use a new output directory")
         if args.action == "live" and folder.exists():
             parser.error(f"live output already exists for {item}; use a new output directory")
+        if args.protocol != "constructs-reviewed" and (folder / "translation-contract.json").exists():
+            parser.error(f"reviewed output for {item} cannot be consumed by an unreviewed protocol")
+        if args.protocol == "constructs-reviewed":
+            config = {"protocol": construct_review.PROTOCOL, "answer_mode": args.answer_mode}
+            path = folder / "translation-contract.json"
+            if path.exists() and json.loads(path.read_text()) != config:
+                parser.error(f"changed translation contract for {item}; use a new output directory")
+            old_result = folder / "result.json"
+            if not path.exists() and old_result.exists():
+                parser.error(f"reviewed translation for {item} requires a new output directory")
     results = []
     errors = 0
     for item, public in parsed:
@@ -185,14 +216,22 @@ def main() -> int:
         folder.mkdir(exist_ok=True)
         if not (folder / "input.json").exists():
             write_json(folder / "input.json", public.model_dump(mode="json"))
+        if args.protocol == "constructs-reviewed" and not (folder / "translation-contract.json").exists():
+            write_json(folder / "translation-contract.json", {"protocol": construct_review.PROTOCOL, "answer_mode": args.answer_mode})
         try:
-            adapter = construct_service if args.protocol == "constructs" else route_service
-            service = adapter.run_live if args.protocol != "legacy" else run_live
-            consumer = consume_route_phases if args.protocol != "legacy" else consume_phases
-            options = {"answer_mode": args.answer_mode} if args.protocol != "legacy" else {}
-            result = (service(public, provider, **options) if provider else
-                      consumer(public, folder, prepare=args.action == "prepare",
-                               **options, **({"service": adapter} if args.protocol != "legacy" else {})))
+            if args.protocol == "constructs-reviewed":
+                result = (construct_review.run_live(public, provider, answer_mode=args.answer_mode) if provider else
+                          consume_reviewed_phases(public, folder, prepare=args.action == "prepare", answer_mode=args.answer_mode))
+                if result.get("status") == "error":
+                    result["status"] = "translation_invalid"
+            else:
+                adapter = construct_service if args.protocol == "constructs" else route_service
+                service = adapter.run_live if args.protocol != "legacy" else run_live
+                consumer = consume_route_phases if args.protocol != "legacy" else consume_phases
+                options = {"answer_mode": args.answer_mode} if args.protocol != "legacy" else {}
+                result = (service(public, provider, **options) if provider else
+                          consumer(public, folder, prepare=args.action == "prepare",
+                                   **options, **({"service": adapter} if args.protocol != "legacy" else {})))
         except (ValueError, OSError, KeyError) as error:
             result = {"answer": "abstain", "status": "translation_invalid", "error": str(error)}
         if result.get("status") == "translation_invalid":

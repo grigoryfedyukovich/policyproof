@@ -149,6 +149,8 @@ def accepted_phases(public, result, *, source_protocol=route_service.PROTOCOL):
 
 def advance(out, provider=None, settings=None):
     manifest = verify(out)
+    if manifest.get("refinement"):
+        raise ValueError("use bench/construct_refinement.py for this reviewed run")
     if provider is not None:
         if not isinstance(settings, dict) or not settings:
             raise ValueError("live measurement requires recorded generation settings")
@@ -202,6 +204,8 @@ def advance(out, provider=None, settings=None):
 
 def export(out, archive):
     manifest = verify(out)
+    if manifest.get("refinement"):
+        raise ValueError("use bench/construct_refinement.py for this reviewed run")
     if archive.exists():
         raise ValueError("use a new task archive")
     tasks = []
@@ -232,6 +236,8 @@ def export(out, archive):
 
 def import_replies(out, archive):
     manifest = verify(out)
+    if manifest.get("refinement"):
+        raise ValueError("use bench/construct_refinement.py for this reviewed run")
     adapter = construct_service if manifest["source_protocol"] == construct_service.PROTOCOL else route_service
     indexed = {r["id"]: r for r in read(out / "public.json")}
     progress = {r["id"]: r for r in read(out / "progress.json")["rows"]}
@@ -287,6 +293,12 @@ def import_replies(out, archive):
 
 def score(out):
     manifest = verify(out)
+    if manifest.get("refinement"):
+        raise ValueError("use bench/construct_refinement.py to verify and score reviewed runs")
+    return _score_verified(out, manifest)
+
+
+def _score_verified(out, manifest):
     if not (out / "progress.json").exists():
         raise ValueError("pending first-pass tasks must be advanced before scoring")
     progress = read(out / "progress.json")["rows"]
@@ -338,7 +350,8 @@ def score(out):
     profiles = sorted({(str(r.get("provider")), str(r.get("model"))) for r in receipts})
     replayed = sum(1 for _ in (out / "items").glob("*/*.replay.json"))
     report = {"protocol": PROTOCOL, "experiment_id": manifest["experiment_id"],
-        "qualification": ("development code replay with reused replies; no fresh model-quality measurement; " if manifest.get("replay") else "first-pass development measurement; no semantic refinement; ")
+        "qualification": ("bounded development source review; not a fresh first-pass measurement; " if manifest.get("refinement") else
+                          "development code replay with reused replies; no fresh model-quality measurement; " if manifest.get("replay") else "first-pass development measurement; no semantic refinement; ")
                          + "text condition metrics are not semantic-fidelity proofs",
         "tracks": summary, "details": details,
         "frozen_decisions": {"freeze_sha256": sha(out / "decision-freeze.json"),

@@ -23,6 +23,10 @@ from app.translation.decision import (
 from app.translation.route_models import RouteGoal, RouteTheory, TargetIdentity
 from app.translation.source_outline import governing_headings
 
+KIND_FOR_LEVEL = {"application": "permission", "permission": "permission",
+                  "possible_route": "eligibility", "eligibility": "eligibility", "approval": "eligibility",
+                  "award": "eligibility", "obligation": "obligation", "fact": "fact"}
+
 
 def all_of(items) -> Expr:
     items = tuple(items)
@@ -63,10 +67,7 @@ def _validate_target(target, symbols):
     s = symbols.get(target.symbol_id)
     if s is None or (s.actor, s.object) != (target.actor, target.object):
         raise ValueError("target actor/object must match its declared symbol")
-    expected = {"application": "permission", "permission": "permission",
-                "possible_route": "eligibility", "eligibility": "eligibility", "approval": "eligibility",
-                "award": "eligibility", "obligation": "obligation", "fact": "fact"}
-    if s.kind != expected[target.level]:
+    if s.kind != KIND_FOR_LEVEL[target.level]:
         raise ValueError("target decision level disagrees with proposition kind")
 
 
