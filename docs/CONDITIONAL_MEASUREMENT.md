@@ -158,8 +158,10 @@ into a live-generation claim or change the recorded settings mid-run.
 
 ## Next action
 
-Validate the returned first-pass goal replies and generate their dependent source
-packs. Complete the frozen cohort and score it once, before any semantic repair.
+Complete a frozen cohort and score it once, before any semantic repair.
+After a compiler contract defect, use a [separately identified code
+replay](ROUTE_CONTRACT_REPLAY.md) to reuse only unchanged bound replies. Preserve
+the original first-pass errors and scores; do not overwrite the parent checkpoint.
 Aggregate missing support, source inconsistencies, observation errors, projection
 failures and condition disagreement across the cohort. Use those shared causes
 to choose compiler changes; preserve these first-pass decisions as the baseline.

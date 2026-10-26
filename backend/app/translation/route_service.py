@@ -4,10 +4,16 @@ from __future__ import annotations
 from copy import deepcopy
 
 from app.llm.provider import ProviderCallError
-from app.translation.conditional_answers import decide_routes, support_preflight
+from app.translation.conditional_answers import decide_routes as decide_routes
+from app.translation.conditional_answers import support_preflight
 from app.translation.decision import PublicInput, Situation, build_claim, fingerprint
 from app.translation.decision_service import COMMON
-from app.translation.route_compiler import compile_routes, route_semantic_hash, validate_route_goal
+from app.translation.route_compiler import (
+    compile_routes,
+    normalize_route_theory,
+    validate_route_goal,
+)
+from app.translation.route_compiler import route_semantic_hash as route_semantic_hash
 from app.translation.route_models import RouteGoal, RouteTheory
 from app.translation.source_outline import outline_payload
 
@@ -101,6 +107,7 @@ def request_for(phase, public: PublicInput, goal=None, theory=None, *, repair_fo
     elif phase == "scenario":
         if goal is None or theory is None:
             raise ValueError("route scenario request requires a goal and route theory")
+        theory = normalize_route_theory(goal, theory)
         compile_routes(public, goal, theory)
         preflight = support_preflight(public, goal, theory)
         if not preflight["ready_for_scenario"]:
@@ -143,6 +150,7 @@ def validate_response(phase, public, response, goal=None, theory=None, *, answer
         if answer_mode is not None and value.contract.answer_mode != answer_mode:
             raise ValueError("question proposal changed the caller's answer mode")
     elif phase == "policy":
+        value = normalize_route_theory(goal, value)
         compile_routes(public, goal, value)
     else:
         compiled = compile_routes(public, goal, theory)
@@ -157,7 +165,7 @@ def review_result(preflight, receipts, *, no_progress=False):
             "receipts": receipts, "protocol": PROTOCOL}
 
 
-def run_live(public, provider, *, max_output_tokens=12000, validation_retries=0,
+def _run_live_with_service(public, provider, *, service, max_output_tokens=12000, validation_retries=0,
              max_support_reviews=1, answer_mode="conditional"):
     if validation_retries not in (0, 1) or max_support_reviews not in (0, 1):
         raise ValueError("at most one validation retry and one support review")
@@ -171,12 +179,12 @@ def run_live(public, provider, *, max_output_tokens=12000, validation_retries=0,
                        "actual_payload_sha256": fingerprint(payload)}
             receipts.append(receipt)
             try:
-                response = provider.generate(schema=SCHEMAS[phase], system_prompt=request["prompt"],
+                response = provider.generate(schema=service.SCHEMAS[phase], system_prompt=request["prompt"],
                                              payload=payload, max_output_tokens=max_output_tokens)
                 raw = response.parsed.model_dump(mode="json")
                 receipt.update(response=raw, provider=response.provider, model=response.model_name,
                                response_id=response.response_id, usage=response.usage, metadata=response.metadata)
-                value = validate_response(phase, public, raw, accepted.get("goal"), accepted.get("policy"),
+                value = service.validate_response(phase, public, raw, accepted.get("goal"), accepted.get("policy"),
                                           answer_mode=answer_mode)
                 receipt.update(accepted=True, accepted_response=value.model_dump(mode="json"))
                 return value
@@ -192,28 +200,33 @@ def run_live(public, provider, *, max_output_tokens=12000, validation_retries=0,
         return None
 
     for phase in ("goal", "policy", "scenario"):
-        request = request_for(phase, public, accepted.get("goal"), accepted.get("policy"),
+        request = service.request_for(phase, public, accepted.get("goal"), accepted.get("policy"),
                               answer_mode=answer_mode)
         value = obtain(phase, request)
         if value is None:
             return {"answer": "abstain", "status": "translation_invalid", "receipts": receipts,
-                    "protocol": PROTOCOL}
+                    "protocol": service.PROTOCOL}
         accepted[phase] = value
         if phase == "policy":
-            preflight = support_preflight(public, accepted["goal"], value)
+            preflight = service.support_preflight(public, accepted["goal"], value)
             if not preflight["ready_for_scenario"]:
                 if not max_support_reviews or preflight["next_owner"] != "policy":
-                    return review_result(preflight, receipts)
-                request = request_for("policy", public, accepted["goal"], value, repair_focus=preflight)
+                    return service.review_result(preflight, receipts)
+                request = service.request_for("policy", public, accepted["goal"], value, repair_focus=preflight)
                 repaired = obtain("policy", request)
                 if repaired is None:
                     return {"answer": "abstain", "status": "translation_invalid", "receipts": receipts,
-                            "protocol": PROTOCOL}
+                            "protocol": service.PROTOCOL}
                 accepted["policy"] = repaired
-                next_preflight = support_preflight(public, accepted["goal"], repaired)
+                next_preflight = service.support_preflight(public, accepted["goal"], repaired)
                 if not next_preflight["ready_for_scenario"]:
-                    return review_result(next_preflight, receipts,
-                                         no_progress=route_semantic_hash(public, accepted["goal"], repaired)
-                                         == route_semantic_hash(public, accepted["goal"], value))
-    return {**decide_routes(public, accepted["goal"], accepted["policy"], accepted["scenario"]),
+                    return service.review_result(next_preflight, receipts,
+                                         no_progress=service.route_semantic_hash(public, accepted["goal"], repaired)
+                                         == service.route_semantic_hash(public, accepted["goal"], value))
+    return {**service.decide_routes(public, accepted["goal"], accepted["policy"], accepted["scenario"]),
             "status": "completed", "receipts": receipts}
+
+
+def run_live(public, provider, **options):
+    import sys
+    return _run_live_with_service(public, provider, service=sys.modules[__name__], **options)

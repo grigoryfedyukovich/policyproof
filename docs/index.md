@@ -2,9 +2,19 @@
 
 ## Current workflow
 
-[Governing-block filling and measured acceptance](BLOCK_FILLING.md) is the current
-0.12.9 next-step procedure. Keep both 285-item generations frozen pending its
-actual-model comparison; schema/fixture passes alone do not justify regeneration.
+[Source construct coverage and observable facts](SOURCE_CONSTRUCT_CONTRACT.md)
+is the 0.12.22 default for new standalone runs and measurement CLI preparation.
+Historical source protocols remain explicit and frozen runs keep their exact source.
+
+[Typed routes](ROUTED_DECISIONS.md) and [conditional first-pass measurement](CONDITIONAL_MEASUREMENT.md)
+are the current source-first workflow. [Bound declaration compatibility and code
+replay](ROUTE_CONTRACT_REPLAY.md) explains 0.12.21, preserving frozen first-pass
+errors while reusing unchanged requests in a separate implementation replay.
+Keep evaluation material outside generation and report conditional outcomes separately.
+
+[Governing-block filling and measured acceptance](BLOCK_FILLING.md) records the
+historical 0.12.9 CAR procedure. Its 285-item generations remain historical;
+schema/fixture passes alone do not justify a new model accuracy claim.
 
 [Translation repair](TRANSLATION_REPAIR.md) and [0.12.8 validation](source_alignment/VALIDATION.md)
 cover the current CAR contract, source alignment and continuation of the 285-item run.

@@ -30,8 +30,7 @@ from app.llm.car_document import whole_policy_document
 from app.llm.config import LLMConfigurationError, LLMSettings
 from app.llm.provider import ProviderCallError
 from app.llm.schemas import AtomListEnvelope
-from app.translation import route_service
-from app.translation.conditional_answers import decide_routes, support_preflight
+from app.translation import construct_service, route_service
 from app.translation.decision import PublicInput, decide, fingerprint
 from app.translation.decision_service import PROTOCOL, SCHEMAS, request_for, validate_response
 
@@ -254,10 +253,11 @@ def source_item(row, folder, provider, settings, limit, *, source_protocol=route
     public = public_input(row)
     accepted = {}
     receipts = []
-    routed = source_protocol == route_service.PROTOCOL
-    schemas = route_service.SCHEMAS if routed else SCHEMAS
-    requester = route_service.request_for if routed else request_for
-    validator = route_service.validate_response if routed else validate_response
+    adapter = construct_service if source_protocol == construct_service.PROTOCOL else route_service
+    routed = source_protocol in {route_service.PROTOCOL, construct_service.PROTOCOL}
+    schemas = adapter.SCHEMAS if routed else SCHEMAS
+    requester = adapter.request_for if routed else request_for
+    validator = adapter.validate_response if routed else validate_response
     options = {"answer_mode": answer_mode} if routed else {}
     for phase in ("goal", "policy", "scenario"):
         req = requester(phase, public, accepted.get("goal"), accepted.get("policy"), **options)
@@ -269,12 +269,12 @@ def source_item(row, folder, provider, settings, limit, *, source_protocol=route
         )
         receipts.append(receipt)
         if routed and phase == "policy":
-            preflight = support_preflight(public, accepted["goal"], accepted["policy"])
+            preflight = adapter.support_preflight(public, accepted["goal"], accepted["policy"])
             if not preflight["ready_for_scenario"]:
                 # First-pass measurement never enters semantic refinement.
                 # Structural abstention is terminal and is scored as abstention.
-                return {**route_service.review_result(preflight, receipts), "status": "completed"}
-    decider = decide_routes if routed else decide
+                return {**adapter.review_result(preflight, receipts), "status": "completed"}
+    decider = adapter.decide_routes if routed else decide
     return {
         **decider(public, accepted["goal"], accepted["policy"], accepted["scenario"]),
         "status": "completed",

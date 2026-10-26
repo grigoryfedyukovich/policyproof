@@ -96,6 +96,7 @@ class CompiledRoutes:
 
 def route_semantic_hash(public, goal, proposal):
     """Ignore rewritten explanations/IDs/offsets, preserve formulas and meanings."""
+    proposal = normalize_route_theory(goal, proposal)
     compiled = compile_routes(public, goal, proposal)
     rules = [{"relation": r.relation,
               "condition": canonicalize_expr(r.condition).model_dump(mode="json"),
@@ -111,8 +112,38 @@ def route_semantic_hash(public, goal, proposal):
                                         for d in proposal.diagnostics]})
 
 
+def normalize_route_theory(goal: RouteGoal, proposal: RouteTheory) -> RouteTheory:
+    """Import identical bound declarations once; reject any changed meaning.
+
+    Both self-contained and additional-declarations-only policy proposals are
+    valid. Equality includes every typed field after schema defaults. Repeated
+    declarations inside the policy itself are still an error.
+    """
+    for values, label in ((proposal.symbols, "symbol"), (proposal.targets, "target")):
+        ids = [v.symbol_id for v in values]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate policy " + label + " declaration")
+    bound_symbols = {s.symbol_id: s for s in goal.symbols}
+    bound_targets = {t.symbol_id: identity(t) for t in goal.contract.targets}
+    symbols, targets = [], []
+    for symbol in proposal.symbols:
+        if symbol.symbol_id in bound_symbols:
+            if symbol != bound_symbols[symbol.symbol_id]:
+                raise ValueError("route theory conflicts with a question symbol")
+        else:
+            symbols.append(symbol)
+    for target in proposal.targets:
+        if target.symbol_id in bound_targets:
+            if target != bound_targets[target.symbol_id]:
+                raise ValueError("route theory conflicts with a bound decision target")
+        else:
+            targets.append(target)
+    return proposal.model_copy(update={"symbols": tuple(symbols), "targets": tuple(targets)})
+
+
 def compile_routes(public: PublicInput, goal: RouteGoal, proposal: RouteTheory) -> CompiledRoutes:
     validate_route_goal(public, goal)
+    proposal = normalize_route_theory(goal, proposal)
     symbols = (*goal.symbols, *proposal.symbols)
     by_id = {s.symbol_id: s for s in symbols}
     if len(by_id) != len(symbols):

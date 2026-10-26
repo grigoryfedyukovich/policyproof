@@ -1,6 +1,6 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.20** (middle path)
+**Version 0.12.22** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
 
@@ -9,6 +9,12 @@ The legacy translation and replay entry point is the terminal harness:
 ```bash
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
 ```
+
+The [source construct contract](docs/SOURCE_CONSTRUCT_CONTRACT.md) is the default
+for new standalone runs. It binds every original source unit to an explicit
+disposition, checks typed construct references, and expands global acyclic factual
+definitions into primitive observations and expressions. Existing route and legacy
+contracts remain available with `--protocol routes` and `--protocol legacy`.
 
 The [typed route path](docs/ROUTED_DECISIONS.md) binds the question's actor,
 action, object and decision level before building source-backed policy routes.
@@ -70,6 +76,12 @@ logical proof and source fidelity; passing synthetic controls is not a new
 dataset accuracy measurement.
 
 `policyproof` (the package CLI) provides **development smoke-test and utility commands only** (`demo`, `llm-status`, `render-module`, `verify-json`); it is not an alternate product or experiment entry point.
+
+Version 0.12.21 accepts exact repeated question declarations in a policy proposal
+as imported references, while rejecting conflicting meanings and duplicate local
+declarations. A [separately identified code replay](docs/ROUTE_CONTRACT_REPLAY.md)
+reuses unchanged bound replies without rewriting the frozen first-pass baseline.
+This compiler compatibility check establishes no new model accuracy result.
 
 There is **no** multi-tenant SaaS app, OIDC/RBAC, FastAPI product API, or browser review/annotate UI in this tree. Those surfaces were removed; recover them only from [git history](https://github.com/grigoryfedyukovich/policyproof/commit/5d48cd0f11ab9dae47655a6f2df4e43d10b5a273) if needed.
 

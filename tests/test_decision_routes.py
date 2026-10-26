@@ -8,7 +8,11 @@ from app.dsl.ast import Expr
 from app.llm.provider import FixtureStructuredOutputProvider
 from app.translation.conditional_answers import decide_routes, support_preflight
 from app.translation.decision import Citation, DecisionSymbol, Observation, PublicInput, Situation
-from app.translation.route_compiler import compile_routes
+from app.translation.route_compiler import (
+    compile_routes,
+    normalize_route_theory,
+    route_semantic_hash,
+)
 from app.translation.route_models import (
     DecisionContract,
     DecisionRoute,
@@ -74,6 +78,64 @@ def situation(public, **facts):
 
 def branches(result):
     return {b["answer"]: Expr.model_validate(b["condition"]) for b in result["conditional_branches"]}
+
+
+def test_identical_imported_declarations_preserve_proofs_and_scenario_vocabulary():
+    public, goal, theory = case(requirement=True)
+    target = theory.routes[0].target
+    repeated = theory.model_copy(update={"symbols": (*goal.symbols, *theory.symbols), "targets": (target,)})
+    assert normalize_route_theory(goal, repeated) == theory
+    assert normalize_route_theory(goal, normalize_route_theory(goal, repeated)) == theory
+    assert compile_routes(public, goal, repeated) == compile_routes(public, goal, theory)
+    assert route_semantic_hash(public, goal, repeated) == route_semantic_hash(public, goal, theory)
+    raw = repeated.model_dump(mode="json")
+    snapshot = json.dumps(raw)
+    assert validate_response("policy", public, raw, goal) == theory
+    assert json.dumps(raw) == snapshot
+    assert request_for("scenario", public, goal, repeated) == request_for("scenario", public, goal, theory)
+    for observed in ({}, {"registered": True}, {"adult": False}, {"registered": True, "adult": True}):
+        facts = situation(public, **observed)
+        imported_result = decide_routes(public, goal, repeated, facts)
+        original_result = decide_routes(public, goal, theory, facts)
+        # The raw proposal hashes retain their different input inventories.
+        assert imported_result.pop("route_theory_sha256") != original_result.pop("route_theory_sha256")
+        assert imported_result == original_result
+
+
+@pytest.mark.parametrize("field,value", [
+    ("kind", "eligibility"), ("actor", "someone else"), ("object", "another application"),
+    ("description", "different meaning"), ("unit", "days"),
+])
+def test_repeated_question_symbol_cannot_change_any_bound_field(field, value):
+    public, goal, theory = case()
+    changed = goal.symbols[0].model_copy(update={field: value})
+    repeated = theory.model_copy(update={"symbols": (changed, *theory.symbols)})
+    with pytest.raises(ValueError, match="conflicts with a question symbol"):
+        compile_routes(public, goal, repeated)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("actor", "another applicant"), ("action", "approve"), ("object", "another application"),
+    ("level", "award"),
+])
+def test_repeated_target_cannot_change_the_bound_decision(field, value):
+    public, goal, theory = case()
+    changed = theory.routes[0].target.model_copy(update={field: value})
+    with pytest.raises(ValueError, match="conflicts with a bound decision target"):
+        compile_routes(public, goal, theory.model_copy(update={"targets": (changed,)}))
+
+
+@pytest.mark.parametrize("kind", ["imported_symbol", "local_symbol", "imported_target"])
+def test_duplicate_declarations_inside_one_policy_are_still_errors(kind):
+    public, goal, theory = case()
+    if kind == "imported_target":
+        target = theory.routes[0].target
+        repeated = theory.model_copy(update={"targets": (target, target)})
+    else:
+        symbol = goal.symbols[0] if kind == "imported_symbol" else theory.symbols[0]
+        repeated = theory.model_copy(update={"symbols": (symbol, symbol)})
+    with pytest.raises(ValueError, match="duplicate policy"):
+        compile_routes(public, goal, repeated)
 
 
 def test_open_sufficient_route_returns_yes_if_and_never_closed_world_no():

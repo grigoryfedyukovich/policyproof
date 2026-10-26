@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 
 from app.llm.config import LLMConfigurationError
-from app.translation import route_service
+from app.translation import construct_service, route_service
 from app.translation.condition_sources import project_source_answers, units_from_contents
 from app.translation.decision import fingerprint
 
@@ -28,7 +28,9 @@ TRACKS = ("unconditional_binary", "conditional_binary")
 read, write, sha = paired.read, paired.write, paired.sha
 
 
-def prepare(base, out, ids=None, *, split="dev", max_output_tokens=12000):
+def prepare(base, out, ids=None, *, split="dev", max_output_tokens=12000, source_protocol=route_service.PROTOCOL):
+    if source_protocol not in {route_service.PROTOCOL, construct_service.PROTOCOL}:
+        raise ValueError("unsupported source measurement protocol")
     if out.exists() or split not in {"dev", "train"} or type(max_output_tokens) is not int or max_output_tokens < 1:
         raise ValueError("use a new run, dev/train split and positive token budget")
     corpus = read(base / f"{split}.json")
@@ -60,7 +62,7 @@ def prepare(base, out, ids=None, *, split="dev", max_output_tokens=12000):
     for name, value in (("public.json", public), ("evaluation/annotations.json", evaluation),
                         ("evaluation/tracks.json", tracks)):
         write(out / name, value)
-    manifest = {"protocol": PROTOCOL, "source_protocol": route_service.PROTOCOL,
+    manifest = {"protocol": PROTOCOL, "source_protocol": source_protocol,
                 "ids": selected, "split": split, "answer_mode": "conditional",
                 "support_reviews": 0, "validation_retries": 0, "max_output_tokens": max_output_tokens,
                 "cache_enabled": False, "transport_attempts": 1,
@@ -110,6 +112,17 @@ def verify(out):
                 if api.exists() and read(api) != {"response_sha256": sha(response),
                         "settings_sha256": fingerprint(read(out / "generation-settings.json"))}:
                     raise ValueError("recorded API response/settings binding changed")
+            for marker in folder.glob("*.replay.json"):
+                phase = marker.name.removesuffix(".replay.json")
+                original = out / "replay-inputs/items" / row["id"]
+                request = read(folder / f"{phase}.request.json")
+                expected = {"parent_experiment_id": manifest.get("replay", {}).get("parent_experiment_id"),
+                            "source_response_sha256": sha(original / f"{phase}.response.json"),
+                            "request_sha256": request["request_sha256"]}
+                if (read(marker) != expected
+                        or read(folder / f"{phase}.response.json") != read(original / f"{phase}.response.json")
+                        or request != read(original / f"{phase}.request.json")):
+                    raise ValueError("code replay changed an original bound request or reply")
     freeze = out / "decision-freeze.json"
     if freeze.exists() and read(freeze) != decision_freeze(out, manifest):
         raise ValueError("frozen first-pass decision artifacts changed")
@@ -123,12 +136,13 @@ def decision_freeze(out, manifest):
             "generation_settings_sha256": sha(settings) if settings.exists() else None}
 
 
-def accepted_phases(public, result):
+def accepted_phases(public, result, *, source_protocol=route_service.PROTOCOL):
+    adapter = construct_service if source_protocol == construct_service.PROTOCOL else route_service
     accepted = {}
     for receipt in result.get("receipts", []):
         # The first-pass source adapter stores receipts in dependency order.
         phase = ("goal", "policy", "scenario")[len(accepted)]
-        accepted[phase] = route_service.validate_response(phase, public, receipt["response"],
+        accepted[phase] = adapter.validate_response(phase, public, receipt["response"],
             accepted.get("goal"), accepted.get("policy"), answer_mode="conditional")
     return accepted
 
@@ -160,8 +174,11 @@ def advance(out, provider=None, settings=None):
             if result["status"] == "completed":
                 public = paired.public_input(row)
                 if result.get("answer") in {"yes", "no", "conditional"}:
-                    accepted = accepted_phases(public, result)
-                    projection = project_source_answers(public, accepted["goal"], accepted["policy"],
+                    accepted = accepted_phases(public, result, source_protocol=manifest["source_protocol"])
+                    policy = accepted["policy"]
+                    if manifest["source_protocol"] == construct_service.PROTOCOL:
+                        policy = construct_service.lower_constructs(public, accepted["goal"], policy).theory
+                    projection = project_source_answers(public, accepted["goal"], policy,
                         accepted["scenario"], result, row["source_units"])
                 else:
                     projection = {"answers": [], "complete": True, "groups": [], "unmapped": []}
@@ -198,7 +215,8 @@ def export(out, archive):
     archive.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("frontier.json", json.dumps(frontier, indent=2) + "\n")
-        z.writestr("README.txt", "Independent first-pass tasks. Read each prompt.txt and fill response.json's response using its schema. Preserve request_sha256; record the actual model and provider. Use only supplied public text. Return the entire ZIP. No evaluator annotations are included. This is a filling pack, not a repository update.\n")
+        kind = "code-replay experiment" if manifest.get("replay") else "first-pass experiment"
+        z.writestr("README.txt", f"Independent tasks for this {kind}. Read each prompt.txt and fill response.json's response using its schema. Preserve request_sha256; record the actual model and provider. Use only supplied public text. Return the entire ZIP. No evaluator annotations are included. This is a filling pack, not a repository update.\n")
         for task in tasks:
             folder = out / "items" / task["id"]
             request = read(folder / f"{task['phase']}.request.json")
@@ -214,6 +232,7 @@ def export(out, archive):
 
 def import_replies(out, archive):
     manifest = verify(out)
+    adapter = construct_service if manifest["source_protocol"] == construct_service.PROTOCOL else route_service
     indexed = {r["id"]: r for r in read(out / "public.json")}
     progress = {r["id"]: r for r in read(out / "progress.json")["rows"]}
     writes = []
@@ -249,7 +268,7 @@ def import_replies(out, archive):
             try:
                 for phase in ("goal", "policy", "scenario"):
                     response = receipt if phase == task["phase"] else read(folder / f"{phase}.response.json")
-                    accepted[phase] = route_service.validate_response(phase, public, response["response"],
+                    accepted[phase] = adapter.validate_response(phase, public, response["response"],
                         accepted.get("goal"), accepted.get("policy"), answer_mode=manifest["answer_mode"])
                     if phase == task["phase"]:
                         break
@@ -317,8 +336,10 @@ def score(out):
     api_count = sum(p.exists() for p in (p.with_name(p.name.replace(".intake.json", ".api.json"))
                                        for p in (out / "items").glob("*/*.intake.json")))
     profiles = sorted({(str(r.get("provider")), str(r.get("model"))) for r in receipts})
+    replayed = sum(1 for _ in (out / "items").glob("*/*.replay.json"))
     report = {"protocol": PROTOCOL, "experiment_id": manifest["experiment_id"],
-        "qualification": "first-pass development measurement; no semantic refinement; text condition metrics are not semantic-fidelity proofs",
+        "qualification": ("development code replay with reused replies; no fresh model-quality measurement; " if manifest.get("replay") else "first-pass development measurement; no semantic refinement; ")
+                         + "text condition metrics are not semantic-fidelity proofs",
         "tracks": summary, "details": details,
         "frozen_decisions": {"freeze_sha256": sha(out / "decision-freeze.json"),
                              "decisions_frozen_before_scoring": True,
@@ -326,7 +347,8 @@ def score(out):
                              "scoring_references_sha256": sha(out / "evaluation/scoring-references.json"),
                              "results": {r["id"]: r["result_sha256"] for r in progress}},
         "model_provenance": profiles,
-        "generation_provenance": {"mode": "live" if api_count == len(receipts) and receipts else "offline" if not api_count else "mixed",
+        "generation_provenance": {"mode": "code_replay_with_offline_replies" if replayed else "live" if api_count == len(receipts) and receipts else "offline" if not api_count else "mixed",
+                                  "reused_bound_responses": replayed,
                                   "same_reported_model": len(profiles) == 1,
                                   "admitted_responses": len(receipts), "recorded_api_responses": api_count,
                                   "reported_cache_hits": sum(isinstance(r.get("metadata"), dict)
@@ -344,13 +366,15 @@ def main():
     parser.add_argument("--split", default="dev", choices=("dev", "train"))
     parser.add_argument("--max-output-tokens", type=int, default=12000)
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--source-protocol", choices=("constructs", "routes"), default="constructs")
     args = parser.parse_args()
     try:
         if args.action == "prepare":
             if args.base is None:
                 parser.error("prepare requires original corpus base")
             prepare(args.base, args.out, read(args.cohort) if args.cohort else None,
-                    split=args.split, max_output_tokens=args.max_output_tokens)
+                    split=args.split, max_output_tokens=args.max_output_tokens,
+                    source_protocol=construct_service.PROTOCOL if args.source_protocol == "constructs" else route_service.PROTOCOL)
         if args.action in {"prepare", "advance", "run"}:
             provider = settings = None
             if args.action == "run":

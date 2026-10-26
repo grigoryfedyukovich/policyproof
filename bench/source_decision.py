@@ -10,11 +10,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.translation import route_service
-from app.translation.conditional_answers import decide_routes, support_preflight
+from app.translation import construct_service, route_service
 from app.translation.decision import PublicInput, decide, fingerprint
 from app.translation.decision_service import request_for, run_live, validate_response
-from app.translation.route_compiler import route_semantic_hash
 
 
 def write_json(path: Path, value: object) -> None:
@@ -68,7 +66,7 @@ def consume_phases(public: PublicInput, folder: Path, *, prepare: bool) -> dict:
 
 
 def consume_route_phases(public: PublicInput, folder: Path, *, prepare: bool,
-                          answer_mode="conditional") -> dict:
+                          answer_mode="conditional", service=route_service) -> dict:
     """One bound support review before scenario; old receipt protocols stay distinct."""
     accepted = {}
     receipts = []
@@ -95,38 +93,38 @@ def consume_route_phases(public: PublicInput, folder: Path, *, prepare: bool,
             raise ValueError(f"stale {name} response")
         if not all(isinstance(receipt.get(k), str) and receipt[k].strip() for k in ("model", "provider")):
             raise ValueError("record actual filling model and provider")
-        value = route_service.validate_response(phase, public, receipt["response"],
+        value = service.validate_response(phase, public, receipt["response"],
                                                 accepted.get("goal"), accepted.get("policy"), answer_mode=answer_mode)
         receipts.append({**receipt, "phase": phase, "accepted": True,
                          "accepted_response": value.model_dump(mode="json")})
         return value
 
     for phase in ("goal", "policy", "scenario"):
-        request = route_service.request_for(phase, public, accepted.get("goal"), accepted.get("policy"),
+        request = service.request_for(phase, public, accepted.get("goal"), accepted.get("policy"),
                                               answer_mode=answer_mode)
         value = consume(phase, phase, request)
         if value is None:
-            return {"status": "awaiting_" + phase, "protocol": route_service.PROTOCOL,
+            return {"status": "awaiting_" + phase, "protocol": service.PROTOCOL,
                     "request_sha256": request["request_sha256"]}
         accepted[phase] = value
         if phase == "policy":
-            preflight = support_preflight(public, accepted["goal"], value)
+            preflight = service.support_preflight(public, accepted["goal"], value)
             if not preflight["ready_for_scenario"]:
                 if preflight["next_owner"] != "policy":
-                    return route_service.review_result(preflight, receipts)
-                request = route_service.request_for("policy", public, accepted["goal"], value,
+                    return service.review_result(preflight, receipts)
+                request = service.request_for("policy", public, accepted["goal"], value,
                                                      repair_focus=preflight)
                 repaired = consume("policy", "policy.review", request)
                 if repaired is None:
-                    return {"status": "awaiting_policy_review", "protocol": route_service.PROTOCOL,
+                    return {"status": "awaiting_policy_review", "protocol": service.PROTOCOL,
                             "request_sha256": request["request_sha256"], "proof_support": preflight}
                 accepted["policy"] = repaired
-                next_preflight = support_preflight(public, accepted["goal"], repaired)
+                next_preflight = service.support_preflight(public, accepted["goal"], repaired)
                 if not next_preflight["ready_for_scenario"]:
-                    return route_service.review_result(next_preflight, receipts,
-                                                        no_progress=route_semantic_hash(public, accepted["goal"], repaired)
-                                                        == route_semantic_hash(public, accepted["goal"], value))
-    return {**decide_routes(public, accepted["goal"], accepted["policy"], accepted["scenario"]),
+                    return service.review_result(next_preflight, receipts,
+                                                        no_progress=service.route_semantic_hash(public, accepted["goal"], repaired)
+                                                        == service.route_semantic_hash(public, accepted["goal"], value))
+    return {**service.decide_routes(public, accepted["goal"], accepted["policy"], accepted["scenario"]),
             "status": "completed", "receipts": receipts}
 
 
@@ -140,8 +138,8 @@ def main() -> int:
     parser.add_argument("--item", action="append", help="Optional item id, repeatable; default is all public inputs")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--action", choices=("prepare", "consume", "live"), required=True)
-    parser.add_argument("--protocol", choices=("routes", "legacy"), default="routes",
-                        help="New typed routes by default; legacy reproduces the historical Boolean path")
+    parser.add_argument("--protocol", choices=("constructs", "routes", "legacy"), default="constructs",
+                        help="Source constructs by default; routes and legacy retain their old contracts")
     parser.add_argument("--answer-mode", choices=("conditional", "determinate"), default="conditional",
                         help="Caller output contract for routes; unknown facts become conditions by default")
     args = parser.parse_args()
@@ -188,11 +186,13 @@ def main() -> int:
         if not (folder / "input.json").exists():
             write_json(folder / "input.json", public.model_dump(mode="json"))
         try:
-            service = route_service.run_live if args.protocol == "routes" else run_live
-            consumer = consume_route_phases if args.protocol == "routes" else consume_phases
-            options = {"answer_mode": args.answer_mode} if args.protocol == "routes" else {}
+            adapter = construct_service if args.protocol == "constructs" else route_service
+            service = adapter.run_live if args.protocol != "legacy" else run_live
+            consumer = consume_route_phases if args.protocol != "legacy" else consume_phases
+            options = {"answer_mode": args.answer_mode} if args.protocol != "legacy" else {}
             result = (service(public, provider, **options) if provider else
-                      consumer(public, folder, prepare=args.action == "prepare", **options))
+                      consumer(public, folder, prepare=args.action == "prepare",
+                               **options, **({"service": adapter} if args.protocol != "legacy" else {})))
         except (ValueError, OSError, KeyError) as error:
             result = {"answer": "abstain", "status": "translation_invalid", "error": str(error)}
         if result.get("status") == "translation_invalid":
