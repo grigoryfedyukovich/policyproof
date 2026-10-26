@@ -94,3 +94,60 @@ def test_contract_upgrade_reuses_only_unchanged_goal_frame(frozen_parent, tmp_pa
     assert request['protocol'] == construct_service.PROTOCOL
     assert 'source_units' in request['payload']
     assert m.read(out / 'run.json')['source_protocol'] == construct_service.PROTOCOL
+
+
+def pending_parent(parent, tmp_path):
+    # Reconstruct the public corpus without reading its evaluation references.
+    row = m.read(parent / 'public.json')[0]
+    from app.translation.decision import fingerprint
+
+    from bench import paired_decision
+    out = tmp_path / 'pending'
+    out.mkdir()
+    for name in ('public.json', 'evaluation/annotations.json', 'evaluation/tracks.json'):
+        import shutil
+        dst = out / name
+        dst.parent.mkdir(exist_ok=True)
+        shutil.copy2(parent / name, dst)
+    manifest = m.read(parent / 'run.json')
+    manifest.pop('experiment_id')
+    manifest['implementation'] = paired_decision.implementation()
+    manifest['experiment_id'] = fingerprint(manifest)
+    m.write(out / 'run.json', manifest)
+    m.advance(out)
+    request = m.read(out / 'items' / row['id'] / 'goal.request.json')
+    receipt = m.read(parent / 'items' / row['id'] / 'goal.response.json')
+    assert request['request_sha256'] == receipt['request_sha256']
+    m.write(out / 'items' / row['id'] / 'goal.response.json', receipt)
+    m.advance(out)
+    return out
+
+
+def test_phase_boundary_replay_seals_pending_parent_without_premature_score(frozen_parent, tmp_path):
+    parent = pending_parent(frozen_parent, tmp_path)
+    before = inventory(parent)
+    out = tmp_path / 'phase-replay'
+    result = prepare_replay(parent, ROOT, out, allow_pending_parent=True)
+    assert result['reused_replies'] == {'goal': 1}
+    assert result['progress'] == {'pending:policy': 1}
+    manifest = m.read(out / 'run.json')
+    assert manifest['replay']['protocol'] == 'phase-replay-v1'
+    assert manifest['replay']['parent_complete'] is False
+    assert manifest['replay']['parent_decision_freeze_sha256'] is None
+    assert inventory(parent) == before
+    assert m.read(out / 'replay-inputs/parent-checkpoint.json') == before
+    assert not (out / 'decision-freeze.json').exists()
+    with pytest.raises(ValueError, match='pending'):
+        m.score(out)
+    snapshot = out / 'replay-inputs/parent-checkpoint.json'
+    snapshot.write_text(snapshot.read_text() + ' ')
+    with pytest.raises(ValueError, match='inputs changed'):
+        m.verify(out)
+
+
+def test_pending_parent_still_requires_validated_journal(frozen_parent, tmp_path):
+    parent = pending_parent(frozen_parent, tmp_path)
+    result = parent / 'items/example/result.json'
+    result.write_text(result.read_text() + ' ')
+    with pytest.raises(ValueError, match='parent checkpoint verification failed'):
+        prepare_replay(parent, ROOT, tmp_path / 'invalid-phase-replay', allow_pending_parent=True)

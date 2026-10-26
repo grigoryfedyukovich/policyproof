@@ -2,6 +2,9 @@
 
 ## Current workflow
 
+[Whole-construct binding compatibility and sealed phase replay](CONSTRUCT_BINDING_COMPATIBILITY.md)
+describes the 0.12.23 continuation of the source-construct workflow without policy refills.
+
 [Source construct coverage and observable facts](SOURCE_CONSTRUCT_CONTRACT.md)
 is the 0.12.22 default for new standalone runs and measurement CLI preparation.
 Historical source protocols remain explicit and frozen runs keep their exact source.

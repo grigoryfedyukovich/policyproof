@@ -1,8 +1,12 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.22** (middle path)
+**Version 0.12.23** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
+
+Version 0.12.23 [canonicalizes whole-construct source bindings](docs/CONSTRUCT_BINDING_COMPATIBILITY.md)
+without changing executable policy formulas. A sealed phase-boundary replay can
+reuse unchanged replies while preserving the original incomplete measurement.
 
 The legacy translation and replay entry point is the terminal harness:
 

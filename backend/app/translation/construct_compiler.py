@@ -92,7 +92,7 @@ def validate_inventory(public, proposal):
             for uid, unit in units.items():
                 if citation.start < unit.end and citation.end > unit.start:
                     required.add((uid, key))
-    seen = set()
+    seen, raw_seen = set(), set()
     for uid, item in actual.items():
         if item.disposition == "irrelevant":
             if item.bindings:
@@ -101,10 +101,16 @@ def validate_inventory(public, proposal):
         if not item.bindings:
             raise ValueError("structured or unsupported units need source bindings")
         for binding in item.bindings:
-            key = (binding.kind, binding.owner_id, binding.condition_id)
-            pair = (uid, key)
-            if pair in seen:
+            raw_key = (binding.kind, binding.owner_id, binding.condition_id)
+            if (uid, raw_key) in raw_seen:
                 raise ValueError("duplicate source unit binding")
+            raw_seen.add((uid, raw_key))
+            # Only guard bindings address a condition. Whole-construct owners
+            # already identify their complete relation; extra condition hints
+            # do not change that executable meaning or its source evidence.
+            condition = binding.condition_id if binding.kind in {"prerequisite", "scope", "exception"} else None
+            key = (binding.kind, binding.owner_id, condition)
+            pair = (uid, key)
             if pair not in required:
                 raise ValueError("source binding has wrong relation, owner, guard or evidence unit")
             if item.disposition == "unsupported" and binding.kind not in {"gap", "diagnostic"}:

@@ -72,6 +72,44 @@ def test_fact_definitions_expand_to_observable_numeric_and_boolean_conditions():
     assert not result['conditional_search_truncated']
 
 
+def test_whole_construct_condition_hints_preserve_executable_meaning():
+    public, goal, policy, scenario = fixture({'registered': True, 'age': 18, 'local': True, 'suspended': False})
+    raw = policy.model_dump(mode='json')
+    binding = raw['units'][3]['bindings'][0]
+    raw['units'][3]['bindings'] += [
+        {**binding, 'condition_id': 'guard_active'},
+        {**binding, 'condition_id': 'unused_component_hint'},
+    ]
+    accepted = valid(raw, public, goal)
+    assert lower_constructs(public, goal, accepted).theory == lower_constructs(public, goal, policy).theory
+    assert construct_service.decide_routes(public, goal, accepted, scenario)['answer'] == construct_service.decide_routes(public, goal, policy, scenario)['answer']
+    assert accepted.model_dump(mode='json') == raw
+
+
+def test_identical_source_binding_duplicates_still_fail():
+    _, _, policy, _ = fixture()
+    raw = policy.model_dump(mode='json')
+    raw['units'][3]['bindings'].append(dict(raw['units'][3]['bindings'][0]))
+    with pytest.raises(ValueError, match='duplicate source unit binding'):
+        valid(raw)
+
+
+@pytest.mark.parametrize('defect', ['owner', 'relation', 'evidence_unit'])
+def test_condition_hints_cannot_repair_wrong_construct_identity_or_evidence(defect):
+    _, _, policy, _ = fixture()
+    raw = policy.model_dump(mode='json')
+    binding = raw['units'][3]['bindings'][0]
+    binding['condition_id'] = 'guard_active'
+    if defect == 'owner':
+        binding['owner_id'] = 'requirement:unknown'
+    elif defect == 'relation':
+        binding['kind'] = 'sufficient'
+    else:
+        raw['units'][0].update(disposition='structured', bindings=[dict(binding)])
+    with pytest.raises(ValueError):
+        valid(raw)
+
+
 def test_grouped_irrelevant_units_retain_exact_once_coverage():
     public, goal, policy, _ = fixture()
     public = public.model_copy(update={'policy_text': public.policy_text + '\nContact information.\nPublication date.'})

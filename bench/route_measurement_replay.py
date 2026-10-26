@@ -21,7 +21,7 @@ from app.translation.decision import fingerprint
 from bench import route_measurement as m
 
 
-def prepare_replay(parent, parent_source, out, *, source_protocol=None):
+def prepare_replay(parent, parent_source, out, *, source_protocol=None, allow_pending_parent=False):
     """Verify with the old source, then reuse only byte-identical request frames.
 
     Public/evaluation inputs and original receipts are copied without changing
@@ -33,7 +33,8 @@ def prepare_replay(parent, parent_source, out, *, source_protocol=None):
         raise ValueError("unsupported replay source protocol")
     if out.exists() or out.is_relative_to(parent) or out.is_relative_to(parent_source):
         raise ValueError("code replay requires a new directory outside its parent and source")
-    if not (parent / "decision-freeze.json").is_file():
+    complete = (parent / "decision-freeze.json").is_file()
+    if not complete and not allow_pending_parent:
         raise ValueError("freeze the complete parent decisions before code replay")
     program = (
         "import json,sys; from pathlib import Path; "
@@ -46,6 +47,9 @@ def prepare_replay(parent, parent_source, out, *, source_protocol=None):
     if checked.returncode:
         raise ValueError("parent checkpoint verification failed: " + checked.stderr[-2000:])
     old = json.loads(checked.stdout)
+    # A phase-boundary replay seals the complete validated parent journal,
+    # without pretending its pending tasks are terminal decisions.
+    snapshot = {p.relative_to(parent).as_posix(): m.sha(p) for p in sorted(parent.rglob("*")) if p.is_file()}
     out.mkdir(parents=True)
     inputs = {}
 
@@ -58,8 +62,10 @@ def prepare_replay(parent, parent_source, out, *, source_protocol=None):
     for name in old["inputs"]:
         if not name.startswith("replay-inputs/"):
             copy(parent / name, name)
-    for name in ("run.json", "decision-freeze.json"):
+    for name in (("run.json", "decision-freeze.json") if complete else ("run.json", "progress.json")):
         copy(parent / name, "replay-inputs/parent-" + name)
+    m.write(out / "replay-inputs/parent-checkpoint.json", snapshot)
+    inputs["replay-inputs/parent-checkpoint.json"] = m.sha(out / "replay-inputs/parent-checkpoint.json")
     for response in sorted((parent / "items").glob("*/*.response.json")):
         phase = response.name.removesuffix(".response.json")
         if phase not in {"goal", "policy", "scenario"}:
@@ -67,12 +73,16 @@ def prepare_replay(parent, parent_source, out, *, source_protocol=None):
         for suffix in ("request.json", "response.json"):
             name = f"items/{response.parent.name}/{phase}.{suffix}"
             copy(parent / name, "replay-inputs/" + name)
+    if snapshot != {p.relative_to(parent).as_posix(): m.sha(p) for p in sorted(parent.rglob("*")) if p.is_file()}:
+        raise ValueError("parent checkpoint changed while preparing replay")
     manifest = {k: v for k, v in old.items() if k not in {"experiment_id", "replay"}}
     manifest.update(implementation=m.paired.implementation(), runtime=m.paired.runtime_versions(), inputs=inputs,
-        qualification="development code replay of frozen replies; no fresh model-quality measurement",
-        replay={"protocol": "code-replay-v1", "parent_experiment_id": old["experiment_id"],
+        qualification="development code replay of sealed replies; no fresh model-quality measurement",
+        replay={"protocol": "code-replay-v1" if complete else "phase-replay-v1", "parent_experiment_id": old["experiment_id"],
                 "parent_manifest_sha256": m.sha(parent / "run.json"),
-                "parent_decision_freeze_sha256": m.sha(parent / "decision-freeze.json"),
+                "parent_decision_freeze_sha256": m.sha(parent / "decision-freeze.json") if complete else None,
+                "parent_complete": complete,
+                "parent_checkpoint_sha256": fingerprint(snapshot),
                 "reuse_policy": "unchanged complete request and original receipt values only"})
     if source_protocol is not None:
         manifest["source_protocol"] = source_protocol
@@ -123,11 +133,14 @@ def main():
     parser.add_argument("--parent-source", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--source-protocol", choices=("constructs", "routes"))
+    parser.add_argument("--allow-pending-parent", action="store_true",
+                        help="Seal a validated phase-boundary journal without declaring pending decisions complete")
     args = parser.parse_args()
     try:
         protocol = (m.construct_service.PROTOCOL if args.source_protocol == "constructs" else
                     m.route_service.PROTOCOL if args.source_protocol == "routes" else None)
-        print(json.dumps(prepare_replay(args.parent, args.parent_source, args.out, source_protocol=protocol), indent=2))
+        print(json.dumps(prepare_replay(args.parent, args.parent_source, args.out, source_protocol=protocol,
+                                      allow_pending_parent=args.allow_pending_parent), indent=2))
     except (ValueError, KeyError, OSError, zipfile.BadZipFile) as error:
         parser.exit(2, f"route code replay: {error}\n")
 
