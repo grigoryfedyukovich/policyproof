@@ -1,8 +1,18 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.25** (middle path)
+**Version 0.12.26** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
+
+Version 0.12.26 implements [source obligations before route assembly](docs/SOURCE_OBLIGATIONS.md).
+One question-independent catalog records a policy's clauses and governing
+relationships. A fresh question-bound assembly must attach the full governing
+closure to actual guards, constraints, definitions or explicit gaps. The compiler
+derives owner/guard/unit inventory rows. Primitive grounding follows source
+support checks; an empty observation vocabulary completes deterministically.
+The default standalone protocol is now `obligations`. The completed 0.12.25
+measurement remains a separate frozen baseline; this implementation alone does
+not establish a dataset accuracy gain.
 
 Version 0.12.25 [preserves explicit gaps in source review](docs/EXPLICIT_GAP_REVIEW.md).
 Correctly cited, named unsupported units reach the existing query-local gap
@@ -23,8 +33,8 @@ The legacy translation and replay entry point is the terminal harness:
 python bench/arc_bench.py --base /path/to/ConditionalQA/v1_0 --item dev-12
 ```
 
-The [reviewed source construct contract](docs/CONSTRUCT_COMPLETENESS_REVIEW.md) is
-the default for new standalone runs (`--protocol constructs-reviewed`). It binds every original source unit to an explicit
+The [reviewed source construct contract](docs/CONSTRUCT_COMPLETENESS_REVIEW.md)
+remains available with `--protocol constructs-reviewed`. It binds every original source unit to an explicit
 disposition, checks typed construct references, and expands global acyclic factual
 definitions into primitive observations and expressions. Existing route and legacy
 contracts remain available with `--protocol constructs` (unreviewed), `--protocol routes` and `--protocol legacy`.
@@ -34,7 +44,7 @@ action, object and decision level before building source-backed policy routes.
 Its standalone runner now defaults to conditional answers with the existing verifier:
 
 ```bash
-python bench/source_decision.py --base /path/to/ConditionalQA/v1_0 \
+python bench/source_decision.py --protocol routes --base /path/to/ConditionalQA/v1_0 \
   --item dev-12 --out /path/to/new-run --action live
 ```
 

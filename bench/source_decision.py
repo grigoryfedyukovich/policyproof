@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Experimental question-first harness; no benchmark labels enter translation."""
+"""Experimental source-to-decision harness; no benchmark labels enter translation."""
+# ruff: noqa: E402
 from __future__ import annotations
 
 import argparse
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parents[1] / "backend")]
 
 from app.translation import construct_review, construct_service, route_service
 from app.translation.decision import PublicInput, decide, fingerprint
@@ -149,6 +151,41 @@ def consume_reviewed_phases(public, folder, *, prepare, answer_mode="conditional
     return construct_review.run_reviewed(public, take, answer_mode=answer_mode)
 
 
+def consume_obligations(parsed, args, parser):
+    from bench import obligation_measurement as controller
+
+    requested = [{"id": item, **public.model_dump(mode="json")} for item, public in parsed]
+    try:
+        if not (args.out / "run.json").exists():
+            controller.prepare_public(requested, args.out, answer_mode=args.answer_mode,
+                                      max_output_tokens=args.max_output_tokens)
+        manifest = controller.verify(args.out)
+        actual = [{k: row[k] for k in ["id", "policy_text", "question", "scenario"]}
+                  for row in controller.read(args.out / "public.json")]
+        if actual != requested or manifest["answer_mode"] != args.answer_mode or manifest["max_output_tokens"] != args.max_output_tokens:
+            parser.error("changed public inputs or translation contract; use a new output directory")
+        if args.archive:
+            controller.import_replies(args.out, args.archive)
+        provider = settings = None
+        if args.action == "live" and not (args.out / "decision-freeze.json").exists():
+            provider, settings = controller.m.paired.live_provider()
+        rows = controller.advance(args.out, provider, settings)
+        current = controller.frontier(args.out)
+        archive = None
+        if current["tasks"]:
+            archive = args.out / "tasks" / (fingerprint(current) + ".zip")
+            if not archive.exists():
+                controller.export(args.out, archive)
+        errors = sum(row["status"] == "error" for row in rows)
+        write_json(args.out / "results.json", {"items": len(rows), "errors": errors, "rows": rows})
+        print(json.dumps({"items": len(rows), "errors": errors,
+                          "pending_tasks": len(current["tasks"]), "task_archive": str(archive) if archive else None,
+                          "answers": {a: sum(r["answer"] == a for r in rows) for a in ["yes", "no", "conditional", "abstain"]}}))
+        return int(errors > 0)
+    except (ValueError, OSError, KeyError, zipfile.BadZipFile) as error:
+        parser.error(str(error))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -159,8 +196,10 @@ def main() -> int:
     parser.add_argument("--item", action="append", help="Optional item id, repeatable; default is all public inputs")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--action", choices=("prepare", "consume", "live"), required=True)
-    parser.add_argument("--protocol", choices=("constructs-reviewed", "constructs", "routes", "legacy"), default="constructs-reviewed",
-                        help="Use constructs-reviewed for bounded completeness review; other modes preserve their existing contracts")
+    parser.add_argument("--protocol", choices=("obligations", "constructs-reviewed", "constructs", "routes", "legacy"), default="obligations",
+                        help="Source-wide obligations followed by complete assembly; explicit older modes retain their contracts")
+    parser.add_argument("--archive", type=Path, help="Returned obligations filling ZIP; import before advancing")
+    parser.add_argument("--max-output-tokens", type=int, default=24000)
     parser.add_argument("--answer-mode", choices=("conditional", "determinate"), default="conditional",
                         help="Caller output contract for routes; unknown facts become conditions by default")
     args = parser.parse_args()
@@ -184,6 +223,14 @@ def main() -> int:
             parser.error("item ids must be unique safe path components")
         seen.add(item)
         parsed.append((item, PublicInput.model_validate({k: v for k, v in row.items() if k != "id"})))
+    if args.protocol == "obligations":
+        return consume_obligations(parsed, args, parser)
+    if args.archive:
+        parser.error("--archive belongs to the obligations protocol")
+    if (args.out / "run.json").exists():
+        bound = json.loads((args.out / "run.json").read_text())
+        if bound.get("source_protocol") == "source-obligations-v1":
+            parser.error("an obligations run cannot be consumed by another protocol")
     provider = None
     if args.action == "live":
         from app.llm.openai_provider import create_structured_output_provider_from_env

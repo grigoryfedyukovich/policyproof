@@ -131,8 +131,14 @@ def verify(out):
 
 def decision_freeze(out, manifest):
     settings = out / "generation-settings.json"
+    directories = manifest.get("artifact_directories", ["items"])
+    if (not isinstance(directories, list) or not directories or "items" not in directories
+            or len(set(directories)) != len(directories)
+            or not set(directories) <= {"items", "documents", "returns"}):
+        raise ValueError("invalid decision artifact directories")
     return {"experiment_id": manifest["experiment_id"], "progress_sha256": sha(out / "progress.json"),
-            "artifacts": {p.relative_to(out).as_posix(): sha(p) for p in sorted((out / "items").rglob("*")) if p.is_file()},
+            "artifacts": {p.relative_to(out).as_posix(): sha(p) for p in sorted(
+                p for name in directories for p in (out / name).rglob("*") if p.is_file())},
             "generation_settings_sha256": sha(settings) if settings.exists() else None}
 
 

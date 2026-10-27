@@ -59,10 +59,12 @@ guarantee that the reviewer found every omission. Accuracy must be measured.
 
 ## Standalone use
 
-New `bench/source_decision.py` runs default to `constructs-reviewed`:
+This historical reviewed path is selected explicitly with `constructs-reviewed`.
+Since 0.12.26, new standalone runs default to the
+[source-obligation path](SOURCE_OBLIGATIONS.md):
 
 ```bash
-python bench/source_decision.py --input public.json --out /new/reviewed --action prepare
+python bench/source_decision.py --protocol constructs-reviewed --input public.json --out /new/reviewed --action prepare
 ```
 
 Fill the emitted response in a separate session, recording the actual provider

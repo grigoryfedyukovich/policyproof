@@ -412,14 +412,14 @@ def test_offline_support_review_finishes_without_creating_a_scenario_request(tmp
     assert not (tmp_path / "scenario.request.json").exists()
 
 
-def test_source_cli_defaults_to_the_new_route_contract(tmp_path):
+def test_source_cli_preserves_the_explicit_route_contract(tmp_path):
     import subprocess
     import sys
     from pathlib import Path
     public, _, _ = case()
     source = tmp_path / "public.json"
     source.write_text(public.model_dump_json())
-    result = subprocess.run([sys.executable, "bench/source_decision.py", "--input", str(source),
+    result = subprocess.run([sys.executable, "bench/source_decision.py", "--protocol", "routes", "--input", str(source),
                              "--out", str(tmp_path / "run"), "--action", "prepare"],
                             cwd=Path(__file__).parents[1], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

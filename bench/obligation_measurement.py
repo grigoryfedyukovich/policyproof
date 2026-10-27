@@ -1,0 +1,809 @@
+#!/usr/bin/env python3
+"""Shared source documents, bounded assembly and the existing frozen score contract."""
+
+# ruff: noqa: E402
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from collections import Counter
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+
+from app.llm.provider import ProviderCallError
+from app.translation import obligation_service as service
+from app.translation.condition_sources import units_from_contents
+from app.translation.decision import PublicInput, fingerprint
+from app.translation.obligation_compiler import assemble, validate_catalog
+from app.translation.obligation_models import SourceAssembly
+
+from bench import route_measurement as m
+from bench.construct_refinement import loads, prompt_text, snapshot
+
+read, write, sha = m.read, m.write, m.sha
+DOCUMENT_PHASES = {"source_obligations", "source_repair"}
+ITEM_PHASES = {"assembly", "assembly_repair", "scenario"}
+ARTIFACTS = ["items", "documents", "returns"]
+
+
+def document_index(public):
+    index = {}
+    for row in public:
+        frame = service.source_request(row["policy_text"])
+        key = frame["request_sha256"]
+        entry = index.setdefault(
+            key, {"source_sha256": frame["payload"]["source_sha256"], "items": []}
+        )
+        entry["items"].append(row["id"])
+    return dict(sorted(index.items()))
+
+
+def _initialize(
+    public, out, *, inherited=None, inputs=None, answer_mode="conditional", max_output_tokens=24000
+):
+    if (
+        out.exists()
+        or answer_mode not in {"conditional", "determinate"}
+        or type(max_output_tokens) is not int
+        or max_output_tokens < 1
+    ):
+        raise ValueError("use a new directory, valid answer mode and positive token bound")
+    ids = [r["id"] for r in public]
+    if (
+        not ids
+        or len(set(ids)) != len(ids)
+        or any(not isinstance(i, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", i) for i in ids)
+    ):
+        raise ValueError("cohort IDs must be distinct safe path components")
+    for row in public:
+        m.paired.public_input(row)
+    index = document_index(public)
+    out.mkdir(parents=True)
+    write(out / "public.json", public)
+    write(out / "document-index.json", index)
+    sealed = {n: sha(out / n) for n in ["public.json", "document-index.json"]}
+    for name, original in (inputs or {}).items():
+        path = out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(original, path)
+        sealed[name] = sha(path)
+    parent = inherited or {}
+    manifest = {
+        k: v
+        for k, v in parent.items()
+        if k
+        not in {
+            "experiment_id",
+            "inputs",
+            "implementation",
+            "refinement",
+            "replay",
+            "artifact_directories",
+        }
+    }
+    manifest.update(
+        protocol=m.PROTOCOL,
+        source_protocol=service.PROTOCOL,
+        ids=ids,
+        answer_mode=answer_mode,
+        max_output_tokens=max_output_tokens,
+        support_reviews=0,
+        validation_retries=1,
+        cache_enabled=False,
+        transport_attempts=1,
+        text_projection="residual-source-units-v1",
+        implementation=m.paired.implementation(),
+        runtime=m.paired.runtime_versions(),
+        inputs=sealed,
+        artifact_directories=ARTIFACTS,
+        evaluation_enabled="evaluation/annotations.json" in sealed,
+        qualification="source-obligation development child; source extraction is a model proposal",
+        refinement={
+            "protocol": service.PROTOCOL,
+            "budgets": service.BUDGETS,
+            "parent_experiment_id": parent.get("experiment_id"),
+            "selection": "all frozen cohort items; document sharing uses only complete public request identity",
+            "document_sharing": "source bytes, prompt, schema and protocol; no question or previous answer",
+            "reuse": "identical complete scenario requests and original receipt values only",
+        },
+    )
+    manifest["experiment_id"] = fingerprint(manifest)
+    write(out / "run.json", manifest)
+    advance(out)
+    return manifest
+
+
+def prepare_public(rows, out, *, answer_mode="conditional", max_output_tokens=24000):
+    public = []
+    for row in rows:
+        if set(row) != {"id", "policy_text", "question", "scenario"}:
+            raise ValueError("standalone input must contain only id/policy_text/question/scenario")
+        value = PublicInput.model_validate({k: v for k, v in row.items() if k != "id"})
+        public.append(
+            {
+                "id": row["id"],
+                **value.model_dump(mode="json"),
+                "source_units": [
+                    u.model_dump(mode="json")
+                    for u in units_from_contents(value.policy_text.split("\n"))
+                ],
+            }
+        )
+    return _initialize(
+        public, Path(out), answer_mode=answer_mode, max_output_tokens=max_output_tokens
+    )
+
+
+def prepare(parent, parent_source, out, *, max_output_tokens=24000):
+    parent, parent_source, out = [Path(p).resolve() for p in (parent, parent_source, out)]
+    if out.exists() or out.is_relative_to(parent) or out.is_relative_to(parent_source):
+        raise ValueError("use a new child outside its parent and exact source")
+    if not (parent / "decision-freeze.json").exists():
+        raise ValueError("finish and freeze the parent first")
+    parent_protocol = read(parent / "run.json").get("refinement", {}).get("protocol")
+    parent_module = {
+        None: "route_measurement",
+        "construct-review-v1": "construct_refinement",
+        service.PROTOCOL: "obligation_measurement",
+    }.get(parent_protocol)
+    if parent_module is None:
+        raise ValueError("unsupported frozen parent protocol")
+    program = (
+        "import json,sys;from pathlib import Path;sys.path[:0]=[sys.argv[1],str(Path(sys.argv[1])/'backend')];"
+        f"from bench import {parent_module} as c;print(json.dumps(c.verify(Path(sys.argv[2]))))"
+    )
+    checked = subprocess.run(
+        [sys.executable, "-c", program, str(parent_source), str(parent)],
+        cwd=parent_source,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if checked.returncode:
+        raise ValueError(
+            "parent verification with its exact source failed: " + checked.stderr[-2000:]
+        )
+    old = json.loads(checked.stdout)
+    if any(r["status"] == "pending" for r in read(parent / "progress.json")["rows"]):
+        raise ValueError("parent has pending items")
+    inventory = snapshot(parent)
+    inputs = {n: parent / n for n in ["evaluation/annotations.json", "evaluation/tracks.json"]}
+    inputs.update(
+        {
+            "baseline-inputs/parent-run.json": parent / "run.json",
+            "baseline-inputs/parent-decision-freeze.json": parent / "decision-freeze.json",
+        }
+    )
+    # Copy original scenario frames opaquely, irrespective of labels/outcomes.
+    for item in old["ids"]:
+        for prefix in ["items", "refinement-inputs/items"]:
+            folder = parent / prefix / item
+            if (folder / "scenario.response.json").exists():
+                for suffix in ["request.json", "response.json"]:
+                    name = "scenario." + suffix
+                    inputs[f"scenario-seeds/items/{item}/{name}"] = folder / name
+                break
+    # This snapshot is an input, not a rewritten parent manifest.
+    checkpoint = out.parent / (out.name + ".parent-checkpoint.json")
+    if checkpoint.exists():
+        raise ValueError("parent checkpoint path already exists")
+    write(checkpoint, inventory)
+    try:
+        inputs["baseline-inputs/parent-checkpoint.json"] = checkpoint
+        result = _initialize(
+            read(parent / "public.json"),
+            out,
+            inherited=old,
+            inputs=inputs,
+            answer_mode=old["answer_mode"],
+            max_output_tokens=max_output_tokens,
+        )
+    finally:
+        checkpoint.unlink()
+    if snapshot(parent) != inventory:
+        raise ValueError("frozen parent changed during preparation")
+    return result
+
+
+def _journal(folder, allowed, out):
+    for path in folder.glob("*.request.json"):
+        frame = read(path)
+        phase = path.name.removesuffix(".request.json")
+        if (
+            phase not in allowed
+            or frame.get("phase") != phase
+            or fingerprint({k: v for k, v in frame.items() if k != "request_sha256"})
+            != frame.get("request_sha256")
+        ):
+            raise ValueError("source-obligation request identity changed")
+    for path in folder.glob("*.response.json"):
+        phase = path.name.removesuffix(".response.json")
+        if phase not in allowed:
+            raise ValueError("unknown source-obligation response phase")
+        frame = read(folder / (phase + ".request.json"))
+        service.validate_envelope(frame, read(path))
+        marker = folder / (phase + ".intake.json")
+        if not marker.exists() or read(marker) != {
+            "request_sha256": frame["request_sha256"],
+            "response_sha256": sha(path),
+        }:
+            raise ValueError("source-obligation reply changed after admission")
+        validation = folder / (phase + ".import-validation.json")
+        if validation.exists() and read(validation)["response_sha256"] != sha(path):
+            raise ValueError("schema-admission record changed")
+        automatic = folder / (phase + ".automatic.json")
+        if automatic.exists() and (
+            read(path) != service.empty_grounding(frame)
+            or read(automatic) != {"response_sha256": sha(path)}
+        ):
+            raise ValueError("deterministic empty grounding changed")
+        api = folder / (phase + ".api.json")
+        if api.exists() and read(api) != {
+            "response_sha256": sha(path),
+            "settings_sha256": fingerprint(read(out / "generation-settings.json")),
+        }:
+            raise ValueError("API response/settings binding changed")
+
+
+def _row(key, path, result):
+    return {
+        "id": key,
+        "status": result["status"],
+        "phase": result.get("phase"),
+        "answer": result.get("answer"),
+        "result_sha256": sha(path),
+    }
+
+
+def verify(out):
+    out = Path(out)
+    manifest = m.verify(out)
+    config = manifest.get("refinement", {})
+    if (
+        manifest.get("source_protocol") != service.PROTOCOL
+        or config.get("protocol") != service.PROTOCOL
+        or config.get("budgets") != service.BUDGETS
+        or manifest.get("artifact_directories") != ARTIFACTS
+    ):
+        raise ValueError("source-obligation algorithm or budget changed")
+    public = read(out / "public.json")
+    index = read(out / "document-index.json")
+    if document_index(public) != index:
+        raise ValueError("shared source index changed")
+    by_id = {r["id"]: r for r in public}
+    documents = (
+        read(out / "documents-progress.json")["rows"]
+        if (out / "documents-progress.json").exists()
+        else []
+    )
+    if documents and [r["id"] for r in documents] != list(index):
+        raise ValueError("source document cohort changed")
+    for row in documents:
+        folder = out / "documents" / row["id"]
+        result = read(folder / "result.json")
+        if row != _row(row["id"], folder / "result.json", result):
+            raise ValueError("source extraction result changed after transition")
+        _journal(folder, DOCUMENT_PHASES, out)
+        expected = service.source_request(by_id[index[row["id"]]["items"][0]]["policy_text"])
+        if read(folder / "source_obligations.request.json") != expected:
+            raise ValueError("shared source request acquired question-specific inputs")
+        if row["status"] == "pending":
+            pending = read(folder / (row["phase"] + ".request.json"))
+            if result["request_sha256"] != pending["request_sha256"]:
+                raise ValueError("pending source extraction dependency changed")
+        repair_path = folder / "source_repair.request.json"
+        if repair_path.exists():
+            saved_repair = read(repair_path)
+            raw = read(folder / "source_obligations.response.json")["response"]
+            try:
+                validate_catalog(expected["payload"]["policy_text"], raw)
+            except ValueError:
+                # The original error text is immutable input to this request;
+                # dependency integrity does not regenerate versioned parser wording.
+                repaired = service._repair(
+                    expected, raw, saved_repair["payload"]["structural_diagnostics"]["reason"]
+                )
+            else:
+                raise ValueError("unjustified source repair")
+            if read(repair_path) != repaired:
+                raise ValueError(
+                    "source repair changed its original invalid proposal or diagnostics"
+                )
+        if result["status"] == "completed":
+            catalog = validate_catalog(expected["payload"]["policy_text"], result["catalog"])
+            phase = (
+                "source_repair"
+                if (folder / "source_repair.response.json").exists()
+                else "source_obligations"
+            )
+            original = validate_catalog(
+                expected["payload"]["policy_text"],
+                read(folder / (phase + ".response.json"))["response"],
+            )
+            if catalog != original or result["catalog_sha256"] != fingerprint(catalog):
+                raise ValueError("accepted source catalog differs from its immutable reply")
+    doc_results = {r["id"]: read(out / "documents" / r["id"] / "result.json") for r in documents}
+    for row in read(out / "progress.json")["rows"] if (out / "progress.json").exists() else []:
+        folder = out / "items" / row["id"]
+        result = read(folder / "result.json")
+        _journal(folder, ITEM_PHASES, out)
+        document = doc_results[result["source_document"]]
+        assembly_path = folder / "assembly.request.json"
+        if assembly_path.exists():
+            expected = service.assembly_request(
+                m.paired.public_input(by_id[row["id"]]),
+                document["catalog"],
+                answer_mode=manifest["answer_mode"],
+            )
+            if read(assembly_path) != expected:
+                raise ValueError("assembly acquired changed source, question or context")
+        repair_path = folder / "assembly_repair.request.json"
+        if repair_path.exists():
+            if not assembly_path.exists():
+                raise ValueError("assembly repair has no original request")
+            saved_repair = read(repair_path)
+            raw = read(folder / "assembly.response.json")["response"]
+            try:
+                assemble(
+                    m.paired.public_input(by_id[row["id"]]),
+                    document["catalog"],
+                    raw,
+                    answer_mode=manifest["answer_mode"],
+                )
+            except ValueError:
+                repaired = service._repair(
+                    expected, raw, saved_repair["payload"]["structural_diagnostics"]["reason"]
+                )
+            else:
+                raise ValueError("unjustified assembly repair")
+            if read(repair_path) != repaired:
+                raise ValueError(
+                    "assembly repair changed its original invalid proposal or diagnostics"
+                )
+        if row["status"] == "pending":
+            dependency = result["dependency"]
+            frame = read(out / dependency)
+            if (
+                frame["request_sha256"] != result["request_sha256"]
+                or frame["phase"] != row["phase"]
+            ):
+                raise ValueError("pending source-obligation dependency changed")
+        if result.get("answer") in {"yes", "no", "conditional"}:
+            phase = (
+                "assembly_repair"
+                if (folder / "assembly_repair.response.json").exists()
+                else "assembly"
+            )
+            proposal = SourceAssembly.model_validate(
+                read(folder / (phase + ".response.json"))["response"]
+            )
+            trace = result["source_obligations"]
+            if trace["catalog_sha256"] != document["catalog_sha256"] or trace[
+                "assembly_sha256"
+            ] != fingerprint(proposal):
+                raise ValueError("decision lacks its source-catalog/assembly binding")
+            assemble(
+                m.paired.public_input(by_id[row["id"]]),
+                document["catalog"],
+                proposal,
+                answer_mode=manifest["answer_mode"],
+            )
+        marker = folder / "scenario.reused.json"
+        if marker.exists():
+            seed = out / "scenario-seeds/items" / row["id"]
+            if (
+                read(folder / "scenario.request.json") != read(seed / "scenario.request.json")
+                or read(folder / "scenario.response.json") != read(seed / "scenario.response.json")
+                or read(marker) != {"source_response_sha256": sha(seed / "scenario.response.json")}
+            ):
+                raise ValueError("reused scenario request or original receipt changed")
+    for path in (out / "returns").glob("*.zip"):
+        if path.stem != sha(path):
+            raise ValueError("raw return archive changed")
+    return manifest
+
+
+def _bind(folder, frame):
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (frame["phase"] + ".request.json")
+    if path.exists() and read(path) != frame:
+        raise ValueError("dependency changed; preserve this run")
+    if not path.exists():
+        write(path, frame)
+
+
+def _admit(folder, frame, receipt):
+    service.validate_envelope(frame, receipt)
+    path = folder / (frame["phase"] + ".response.json")
+    if path.exists():
+        if read(path) != receipt:
+            raise ValueError("a first submitted attempt cannot be replaced")
+        return
+    write(path, receipt)
+    write(
+        folder / (frame["phase"] + ".intake.json"),
+        {"request_sha256": frame["request_sha256"], "response_sha256": sha(path)},
+    )
+    error = None
+    try:
+        service.schema_for(frame["phase"]).model_validate(receipt["response"])
+    except ValueError as failure:
+        error = str(failure)
+    write(
+        folder / (frame["phase"] + ".import-validation.json"),
+        {
+            "response_sha256": sha(path),
+            "valid": error is None,
+            "error": error,
+            "scope": "schema; context is checked during advance",
+        },
+    )
+
+
+def advance(out, provider=None, settings=None):
+    out = Path(out)
+    manifest = verify(out)
+    if (out / "decision-freeze.json").exists():
+        return read(out / "progress.json")["rows"]
+    if provider is not None:
+        if not isinstance(settings, dict) or not settings:
+            raise ValueError("live generation requires recorded public settings")
+        path = out / "generation-settings.json"
+        if path.exists() and read(path) != settings:
+            raise ValueError("generation settings changed")
+        for path in [
+            *(out / "items").glob("*/*.response.json"),
+            *(out / "documents").glob("*/*.response.json"),
+        ]:
+            if not any(
+                path.with_name(path.name.replace(".response.json", suffix)).exists()
+                for suffix in [".api.json", ".automatic.json", ".reused.json"]
+            ):
+                raise ValueError("live generation cannot adopt offline replies")
+        write(out / "generation-settings.json", settings)
+
+    def taker(folder):
+        def take(phase, frame):
+            _bind(folder, frame)
+            path = folder / (phase + ".response.json")
+            failure = folder / (phase + ".error.json")
+            if failure.exists():
+                raise ValueError("terminal provider error: " + read(failure)["reason"])
+            if not path.exists() and provider is not None:
+                try:
+                    value = provider.generate(
+                        schema=service.schema_for(phase),
+                        system_prompt=frame["prompt"],
+                        payload=frame["payload"],
+                        max_output_tokens=manifest["max_output_tokens"],
+                    )
+                except ProviderCallError as error:
+                    write(
+                        failure, {"request_sha256": frame["request_sha256"], "reason": str(error)}
+                    )
+                    raise ValueError("provider failure: " + str(error)) from error
+                _admit(
+                    folder,
+                    frame,
+                    {
+                        "request_sha256": frame["request_sha256"],
+                        "provider": value.provider,
+                        "model": value.model_name,
+                        "usage": value.usage,
+                        "response_id": value.response_id,
+                        "response": value.parsed.model_dump(mode="json"),
+                    },
+                )
+                write(
+                    folder / (phase + ".api.json"),
+                    {"response_sha256": sha(path), "settings_sha256": fingerprint(settings)},
+                )
+            return read(path) if path.exists() else None
+
+        return take
+
+    public = read(out / "public.json")
+    by_id = {r["id"]: r for r in public}
+    index = read(out / "document-index.json")
+    previous_docs = (
+        {r["id"]: r for r in read(out / "documents-progress.json")["rows"]}
+        if (out / "documents-progress.json").exists()
+        else {}
+    )
+    documents = []
+    for key, entry in index.items():
+        if key in previous_docs and previous_docs[key]["status"] != "pending":
+            documents.append(previous_docs[key])
+            continue
+        folder = out / "documents" / key
+        result = service.run_document(by_id[entry["items"][0]]["policy_text"], taker(folder))
+        write(folder / "result.json", result)
+        documents.append(_row(key, folder / "result.json", result))
+    write(out / "documents-progress.json", {"rows": documents})
+    doc_results = {r["id"]: read(out / "documents" / r["id"] / "result.json") for r in documents}
+    item_documents = {item: key for key, entry in index.items() for item in entry["items"]}
+    previous = (
+        {r["id"]: r for r in read(out / "progress.json")["rows"]}
+        if (out / "progress.json").exists()
+        else {}
+    )
+    rows = []
+    for public_row in public:
+        item = public_row["id"]
+        if item in previous and previous[item]["status"] != "pending":
+            rows.append(previous[item])
+            continue
+        folder = out / "items" / item
+        doc_id = item_documents[item]
+        document = doc_results[doc_id]
+        if document["status"] != "completed":
+            result = {k: v for k, v in document.items() if k != "events"}
+            if result["status"] == "pending":
+                result["dependency"] = f"documents/{doc_id}/{result['phase']}.request.json"
+        else:
+            seed_folder = out / "scenario-seeds/items" / item
+            seed = (
+                {
+                    "request": read(seed_folder / "scenario.request.json"),
+                    "receipt": read(seed_folder / "scenario.response.json"),
+                }
+                if (seed_folder / "scenario.response.json").exists()
+                else None
+            )
+            result = service.run_item(
+                m.paired.public_input(public_row),
+                document["catalog"],
+                taker(folder),
+                scenario_seed=seed,
+                answer_mode=manifest["answer_mode"],
+                projection_units=public_row["source_units"],
+            )
+            if result["status"] == "pending":
+                result["dependency"] = f"items/{item}/{result['phase']}.request.json"
+            trace = result["source_obligations"]
+            automatic = trace.get("automatic_grounding")
+            if automatic:
+                frame, receipt = automatic["request"], automatic["receipt"]
+                _bind(folder, frame)
+                _admit(folder, frame, receipt)
+                write(
+                    folder / "scenario.automatic.json",
+                    {"response_sha256": sha(folder / "scenario.response.json")},
+                )
+            elif any(e["origin"] == "identical_parent_request" for e in trace["events"]):
+                _bind(folder, seed["request"])
+                _admit(folder, seed["request"], seed["receipt"])
+                write(
+                    folder / "scenario.reused.json",
+                    {"source_response_sha256": sha(seed_folder / "scenario.response.json")},
+                )
+        result["source_document"] = doc_id
+        write(folder / "result.json", result)
+        rows.append(_row(item, folder / "result.json", result))
+    write(out / "progress.json", {"rows": rows})
+    verify(out)
+    if all(r["status"] != "pending" for r in rows):
+        write(out / "decision-freeze.json", m.decision_freeze(out, manifest))
+    return rows
+
+
+def frontier(out):
+    manifest = verify(out)
+    tasks = []
+    for section in ["documents", "items"]:
+        progress = out / ("documents-progress.json" if section == "documents" else "progress.json")
+        for row in read(progress)["rows"]:
+            if row["status"] == "pending" and (
+                section == "documents" or row["phase"] in ITEM_PHASES
+            ):
+                folder = f"{section}/{row['id']}"
+                frame = read(out / folder / (row["phase"] + ".request.json"))
+                tasks.append(
+                    {
+                        "task": f"task-{len(tasks) + 1:04d}-{row['phase']}",
+                        "id": row["id"],
+                        "section": section,
+                        "phase": row["phase"],
+                        "request_sha256": frame["request_sha256"],
+                        "folder": folder,
+                    }
+                )
+    return {
+        "protocol": service.PROTOCOL,
+        "experiment_id": manifest["experiment_id"],
+        "tasks": tasks,
+    }
+
+
+def export(out, archive):
+    out, archive = Path(out), Path(archive)
+    current = frontier(out)
+    if archive.exists():
+        raise ValueError("use a new filling archive")
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("frontier.json", json.dumps(current, indent=2) + "\n")
+        z.writestr(
+            "README.txt",
+            "Fill each independent prompt.txt into response.json. Preserve requests/prompts and request_sha256. Record the actual provider/model. Only supplied public inputs are permitted. Return the whole ZIP. This is a filling pack, not a repository update.\n",
+        )
+        for task in current["tasks"]:
+            frame = read(out / task["folder"] / (task["phase"] + ".request.json"))
+            prefix = task["task"] + "/"
+            z.writestr(
+                prefix + "request.json", json.dumps(frame, ensure_ascii=False, indent=2) + "\n"
+            )
+            z.writestr(prefix + "prompt.txt", prompt_text(frame))
+            z.writestr(
+                prefix + "response.json",
+                json.dumps(
+                    {
+                        "request_sha256": frame["request_sha256"],
+                        "provider": "",
+                        "model": "",
+                        "response": None,
+                    },
+                    indent=2,
+                )
+                + "\n",
+            )
+    write(out / "frontiers" / (fingerprint(current) + ".json"), current)
+    return {
+        "tasks": len(current["tasks"]),
+        "phases": dict(Counter(t["phase"] for t in current["tasks"])),
+    }
+
+
+def import_replies(out, archive):
+    out, archive = Path(out), Path(archive)
+    verify(out)
+    if (out / "decision-freeze.json").exists():
+        raise ValueError("completed decisions are frozen; no further imports")
+    writes, errors = [], []
+    with zipfile.ZipFile(archive) as z:
+        if len(z.namelist()) != len(set(z.namelist())) or z.testzip() is not None:
+            raise ValueError("duplicate or corrupt task archive")
+        current = loads(z.read("frontier.json"))
+        saved = out / "frontiers" / (fingerprint(current) + ".json")
+        if not saved.exists() or read(saved) != current:
+            raise ValueError("task frontier is not an exported dependency of this experiment")
+        expected = {"frontier.json", "README.txt"}
+        active = {
+            (t["section"], t["id"], t["phase"], t["request_sha256"]) for t in frontier(out)["tasks"]
+        }
+        for task in current["tasks"]:
+            prefix = task["task"] + "/"
+            expected |= {prefix + name for name in ["request.json", "prompt.txt", "response.json"]}
+            folder = out / task["folder"]
+            frame = read(folder / (task["phase"] + ".request.json"))
+            if loads(z.read(prefix + "request.json")) != frame or z.read(
+                prefix + "prompt.txt"
+            ).decode() != prompt_text(frame):
+                raise ValueError("returned public request or prompt changed")
+            raw = z.read(prefix + "response.json")
+            if len(raw) > 8_000_000:
+                raise ValueError("response exceeds the supported bound")
+            receipt = loads(raw)
+            if receipt.get("response") is None:
+                continue
+            service.validate_envelope(frame, receipt)
+            target = folder / (task["phase"] + ".response.json")
+            if target.exists():
+                if read(target) != receipt:
+                    raise ValueError("a submitted attempt cannot be replaced")
+                continue
+            if (task["section"], task["id"], task["phase"], task["request_sha256"]) not in active:
+                raise ValueError("task is not the current dependency")
+            try:
+                service.schema_for(task["phase"]).model_validate(receipt["response"])
+            except ValueError as failure:
+                errors.append({"id": task["id"], "phase": task["phase"], "reason": str(failure)})
+            writes.append((folder, frame, receipt))
+        if set(z.namelist()) != expected:
+            raise ValueError("unexpected or missing task archive members")
+    destination = out / "returns" / (sha(archive) + ".zip")
+    if not destination.exists():
+        destination.parent.mkdir(exist_ok=True)
+        shutil.copy2(archive, destination)
+    for folder, frame, receipt in writes:
+        _admit(folder, frame, receipt)
+    return {"imported": len(writes), "schema_errors": errors}
+
+
+def score(out):
+    out = Path(out)
+    manifest = verify(out)
+    if not manifest["evaluation_enabled"]:
+        raise ValueError("standalone public input has no evaluation annotations")
+    result = m._score_verified(out, manifest)
+    result["qualification"] = (
+        "bounded source-obligation development experiment; extracted meaning is a model proposal; not a held-out quality claim"
+    )
+    paths = [
+        *(out / "documents").glob("*/*.response.json"),
+        *(out / "items").glob("*/*.response.json"),
+    ]
+    result["model_provenance"] = sorted({(read(p)["provider"], read(p)["model"]) for p in paths})
+    result["generation_provenance"] = {
+        "mode": "source_obligations_with_shared_documents",
+        "distinct_documents": len(read(out / "document-index.json")),
+        "admitted_phase_receipts": len(paths),
+        "reused_scenario_receipts": len(list((out / "items").glob("*/scenario.reused.json"))),
+        "deterministic_empty_groundings": len(
+            list((out / "items").glob("*/scenario.automatic.json"))
+        ),
+        "recorded_api_responses": sum(
+            p.with_name(p.name.replace(".response.json", ".api.json")).exists() for p in paths
+        ),
+        "profiles_are_self_reported_for_offline_receipts": True,
+    }
+    result["refinement"] = manifest["refinement"]
+    write(out / "scores.json", result)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--action",
+        choices=["prepare", "advance", "run", "export", "import", "score"],
+        required=True,
+    )
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--parent", type=Path)
+    parser.add_argument("--parent-source", type=Path)
+    parser.add_argument("--input", type=Path)
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--max-output-tokens", type=int, default=24000)
+    args = parser.parse_args()
+    try:
+        if args.action == "prepare":
+            if args.input:
+                if args.parent or args.parent_source:
+                    parser.error("choose public input or a frozen parent")
+                raw = read(args.input)
+                value = prepare_public(
+                    raw if isinstance(raw, list) else [raw],
+                    args.out,
+                    max_output_tokens=args.max_output_tokens,
+                )
+            else:
+                if not args.parent or not args.parent_source:
+                    parser.error("prepare requires a frozen parent and its exact source")
+                value = prepare(
+                    args.parent,
+                    args.parent_source,
+                    args.out,
+                    max_output_tokens=args.max_output_tokens,
+                )
+            value = {
+                "experiment_id": value["experiment_id"],
+                "tasks": len(frontier(args.out)["tasks"]),
+            }
+        elif args.action in {"advance", "run"}:
+            provider, settings = m.paired.live_provider() if args.action == "run" else (None, None)
+            value = dict(Counter(r["status"] for r in advance(args.out, provider, settings)))
+        elif args.action in {"export", "import"}:
+            if not args.archive:
+                parser.error("export/import requires --archive")
+            value = (
+                export(args.out, args.archive)
+                if args.action == "export"
+                else import_replies(args.out, args.archive)
+            )
+        else:
+            value = score(args.out)["tracks"]
+        print(json.dumps(value, indent=2))
+    except (ValueError, KeyError, OSError, zipfile.BadZipFile) as error:
+        parser.exit(2, "source obligations: " + str(error) + "\n")
+
+
+if __name__ == "__main__":
+    main()

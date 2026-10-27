@@ -253,7 +253,7 @@ def test_live_path_requires_the_same_review_between_policy_and_grounding():
     ]
 
 
-def test_standalone_default_emits_review_before_grounding_and_binds_answer_mode(
+def test_explicit_reviewed_path_emits_review_before_grounding_and_binds_answer_mode(
     tmp_path, monkeypatch
 ):
     import json
@@ -265,7 +265,7 @@ def test_standalone_default_emits_review_before_grounding_and_binds_answer_mode(
     source = tmp_path / "public.json"
     source.write_text(json.dumps({"id": "example", **public.model_dump(mode="json")}))
     out = tmp_path / "run"
-    args = ["source_decision", "--input", str(source), "--out", str(out), "--action", "prepare"]
+    args = ["source_decision", "--input", str(source), "--out", str(out), "--action", "prepare", "--protocol", "constructs-reviewed"]
     for phase, proposal in [("goal", goal), ("policy", policy)]:
         monkeypatch.setattr(sys, "argv", args)
         assert main() == 0
