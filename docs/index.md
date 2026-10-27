@@ -2,6 +2,9 @@
 
 ## Current workflow
 
+[Explicit gap review and sealed review replay](EXPLICIT_GAP_REVIEW.md) explains
+the 0.12.25 compatibility correction and early stop for unconditional source gaps.
+
 [Bounded source-completeness review](CONSTRUCT_COMPLETENESS_REVIEW.md) is the
 0.12.24 default for new standalone runs. It reviews successful proofs as well as
 failed proposals, preserves frozen parents, and emits only current dependencies.

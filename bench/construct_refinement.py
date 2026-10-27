@@ -9,6 +9,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -54,7 +55,7 @@ def loads(raw):
     return json.loads(raw, object_pairs_hook=unique_object)
 
 
-def prepare(parent, parent_source, out):
+def prepare(parent, parent_source, out, *, review_parent=None, review_parent_source=None):
     parent, parent_source, out = [Path(p).resolve() for p in (parent, parent_source, out)]
     if out.exists() or out.is_relative_to(parent) or out.is_relative_to(parent_source):
         raise ValueError("use a new child directory outside the frozen parent and source")
@@ -77,6 +78,44 @@ def prepare(parent, parent_source, out):
     old = json.loads(checked.stdout)
     if old["source_protocol"] != construct_service.PROTOCOL or old.get("refinement"):
         raise ValueError("this controller requires a completed first-pass constructs parent")
+    if (review_parent is None) != (review_parent_source is None):
+        raise ValueError("review replay requires both its original journal and exact source")
+    old_review, review_snapshot = None, None
+    if review_parent is not None:
+        review_parent, review_parent_source = [
+            Path(p).resolve() for p in (review_parent, review_parent_source)
+        ]
+        if out.is_relative_to(review_parent) or out.is_relative_to(review_parent_source):
+            raise ValueError(
+                "review replay requires a new directory outside its journal and source"
+            )
+        review_program = program.replace("route_measurement as m", "construct_refinement as m")
+        checked_review = subprocess.run(
+            [sys.executable, "-c", review_program, str(review_parent_source), str(review_parent)],
+            cwd=review_parent_source,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if checked_review.returncode:
+            raise ValueError(
+                "original review journal verification failed: " + checked_review.stderr[-2000:]
+            )
+        old_review = json.loads(checked_review.stdout)
+        config = old_review.get("refinement", {})
+        if (
+            config.get("parent_experiment_id") != old["experiment_id"]
+            or config.get("budgets") != review.BUDGETS
+            or old_review["ids"] != old["ids"]
+            or old_review["answer_mode"] != old["answer_mode"]
+        ):
+            raise ValueError(
+                "review replay must preserve the same frozen parent, cohort, output contract and budgets"
+            )
+        for name in ("public.json", "evaluation/annotations.json", "evaluation/tracks.json"):
+            if sha(review_parent / name) != sha(parent / name):
+                raise ValueError("review replay inputs differ from the frozen parent")
+        review_snapshot = snapshot(review_parent)
     frozen = snapshot(parent)
     if any(r["status"] == "pending" for r in read(parent / "progress.json")["rows"]):
         raise ValueError("the frozen parent has pending work")
@@ -103,6 +142,26 @@ def prepare(parent, parent_source, out):
     inputs["refinement-inputs/parent-checkpoint.json"] = sha(
         out / "refinement-inputs/parent-checkpoint.json"
     )
+    if old_review is not None:
+        for name in ("run.json", "progress.json"):
+            copy(review_parent / name, "review-replay-inputs/parent-" + name)
+        if (review_parent / "decision-freeze.json").exists():
+            copy(
+                review_parent / "decision-freeze.json",
+                "review-replay-inputs/parent-decision-freeze.json",
+            )
+        for response in sorted((review_parent / "items").glob("*/*.response.json")):
+            phase = response.name.removesuffix(".response.json")
+            if phase in PHASES:
+                for suffix in ("request.json", "response.json"):
+                    name = f"items/{response.parent.name}/{phase}.{suffix}"
+                    copy(review_parent / name, "review-replay-inputs/" + name)
+        write(out / "review-replay-inputs/parent-checkpoint.json", review_snapshot)
+        inputs["review-replay-inputs/parent-checkpoint.json"] = sha(
+            out / "review-replay-inputs/parent-checkpoint.json"
+        )
+        if review_snapshot != snapshot(review_parent):
+            raise ValueError("original review journal changed during replay preparation")
     if frozen != snapshot(parent):
         raise ValueError("parent changed during review preparation")
     manifest = {k: v for k, v in old.items() if k not in {"experiment_id", "replay"}}
@@ -124,6 +183,15 @@ def prepare(parent, parent_source, out):
             "reuse": "unchanged complete request frame and original receipt values only",
         },
     )
+    if old_review is not None:
+        manifest["refinement"]["compatibility_replay"] = {
+            "protocol": "bound-review-replay-v1",
+            "review_experiment_id": old_review["experiment_id"],
+            "review_manifest_sha256": sha(review_parent / "run.json"),
+            "review_checkpoint_sha256": fingerprint(review_snapshot),
+            "review_complete": (review_parent / "decision-freeze.json").is_file(),
+            "reuse": "unchanged complete request frames and original response values only",
+        }
     manifest["experiment_id"] = fingerprint(manifest)
     write(out / "run.json", manifest)
     advance(out)
@@ -169,6 +237,24 @@ def verify(out):
                 "response_sha256": sha(response),
             }:
                 raise ValueError("review response lacks its immutable admission binding")
+        for marker in folder.glob("*.review-reuse.json"):
+            phase = marker.name.removesuffix(".review-reuse.json")
+            original = out / "review-replay-inputs/items" / row["id"]
+            request = read(folder / (phase + ".request.json"))
+            expected = {
+                "review_experiment_id": config.get("compatibility_replay", {}).get(
+                    "review_experiment_id"
+                ),
+                "request_sha256": request["request_sha256"],
+                "source_response_sha256": sha(original / (phase + ".response.json")),
+            }
+            if (
+                read(marker) != expected
+                or request != read(original / (phase + ".request.json"))
+                or read(folder / (phase + ".response.json"))
+                != read(original / (phase + ".response.json"))
+            ):
+                raise ValueError("review replay changed a bound request or original reply")
         if result.get("answer") in {"yes", "no", "conditional"}:
             gate = result.get("refinement", {}).get("source_review")
             if not gate or gate.get("outcome") not in {"approved", "revised"}:
@@ -386,16 +472,76 @@ def score(out):
         for event in read(out / "items" / row["id"] / "result.json")["refinement"]["events"]
     ]
     result["model_provenance"] = sorted({(e["provider"], e["model"]) for e in events})
+    replayed_reviews = sum(1 for _ in (out / "items").glob("*/*.review-reuse.json"))
     result["generation_provenance"] = {
         "mode": "bounded_review_with_offline_replies",
-        "new_bound_replies": sum(e["origin"] == "new_bound_reply" for e in events),
-        "reused_bound_replies": sum(e["origin"] == "identical_parent_request" for e in events),
+        "new_bound_replies": sum(e["origin"] == "new_bound_reply" for e in events)
+        - replayed_reviews,
+        "reused_bound_replies": sum(e["origin"] == "identical_parent_request" for e in events)
+        + replayed_reviews,
+        "reused_review_replies": replayed_reviews,
         "recorded_api_responses": 0,
         "reported_model_profiles_are_self_reported": True,
     }
     result["refinement"] = manifest["refinement"]
     write(out / "scores.json", result)
     return result
+
+
+def replay_reviews(out):
+    """Explicitly re-index only identical original requests onto the child frontier."""
+    manifest = verify(out)
+    lineage = manifest["refinement"].get("compatibility_replay")
+    if lineage is None:
+        raise ValueError("no sealed original review journal was supplied")
+    reused = Counter()
+    with tempfile.TemporaryDirectory(prefix="policyproof-review-replay-") as temporary:
+        temporary = Path(temporary)
+        for wave in range(len(PHASES)):
+            empty, filled = temporary / f"empty-{wave}.zip", temporary / f"filled-{wave}.zip"
+            export(out, empty)
+            admissions, replacements = [], {}
+            with (
+                zipfile.ZipFile(empty) as z,
+                zipfile.ZipFile(filled, "w", zipfile.ZIP_DEFLATED) as target,
+            ):
+                for task in loads(z.read("frontier.json"))["tasks"]:
+                    phase = task["phase"]
+                    original = out / "review-replay-inputs/items" / task["id"]
+                    response = original / (phase + ".response.json")
+                    current = out / "items" / task["id"]
+                    if not response.exists() or read(original / (phase + ".request.json")) != read(
+                        current / (phase + ".request.json")
+                    ):
+                        continue
+                    replacements[task["task"] + "/response.json"] = response.read_bytes()
+                    admissions.append((task, original, current))
+                for name in z.namelist():
+                    target.writestr(name, replacements.get(name, z.read(name)))
+            if not admissions:
+                break
+            imported = import_replies(out, filled)
+            if imported["imported"] != len(admissions):
+                raise ValueError("unexpected review replay admission count")
+            for task, original, current in admissions:
+                phase = task["phase"]
+                write(
+                    current / (phase + ".review-reuse.json"),
+                    {
+                        "review_experiment_id": lineage["review_experiment_id"],
+                        "request_sha256": task["request_sha256"],
+                        "source_response_sha256": sha(original / (phase + ".response.json")),
+                    },
+                )
+                reused[phase] += 1
+            advance(out)
+    verify(out)
+    return {
+        "reused_replies": dict(reused),
+        "new_external_model_calls": 0,
+        "original_review_experiment_id": lineage["review_experiment_id"],
+        "experiment_id": manifest["experiment_id"],
+    }
 
 
 def main():
@@ -406,6 +552,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--parent", type=Path)
     parser.add_argument("--parent-source", type=Path)
+    parser.add_argument("--review-parent", type=Path)
+    parser.add_argument("--review-parent-source", type=Path)
     parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
     try:
@@ -413,8 +561,16 @@ def main():
             if args.parent is None or args.parent_source is None:
                 parser.error("prepare requires --parent and its exact --parent-source")
             value = {
-                "experiment_id": prepare(args.parent, args.parent_source, args.out)["experiment_id"]
+                "experiment_id": prepare(
+                    args.parent,
+                    args.parent_source,
+                    args.out,
+                    review_parent=args.review_parent,
+                    review_parent_source=args.review_parent_source,
+                )["experiment_id"]
             }
+            if args.review_parent is not None:
+                value.update(replay_reviews(args.out))
         elif args.action == "advance":
             value = dict(
                 Counter(

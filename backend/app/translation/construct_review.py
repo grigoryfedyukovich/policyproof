@@ -231,7 +231,23 @@ def validate_review(public, goal, candidate, response):
         ) != len(assessment.owner_ids):
             raise ValueError("review roles and owners must be distinct")
         if assessment.relevance == "unresolved":
-            raise ValueError("unresolved source relevance cannot approve a policy")
+            # A named, cited gap is an honest source account, not an omission
+            # or a grant. Keep it in the policy so query-local scope checking
+            # can block it or establish that observations place it out of scope.
+            if assessment.exclusion_basis is not None or "unsupported" not in assessment.roles:
+                raise ValueError("unresolved source units require explicit unsupported coverage")
+            for uid in ids:
+                item = dispositions[uid]
+                if (
+                    item.disposition != "unsupported"
+                    or not item.bindings
+                    or any(b.kind not in {"gap", "diagnostic"} for b in item.bindings)
+                    or {b.owner_id for b in item.bindings} != set(assessment.owner_ids)
+                ):
+                    raise ValueError(
+                        "unresolved source units must bind their exact named gap or diagnostic"
+                    )
+            continue
         if assessment.relevance == "excluded":
             if assessment.exclusion_basis is None or assessment.owner_ids:
                 raise ValueError(
@@ -422,6 +438,25 @@ def run_reviewed(public, take, *, seeds=None, answer_mode="conditional", project
                 "goal" if review.outcome == "ambiguous_target" else "policy",
                 review.summary,
             )
+        unconditional = [g for g in policy.gaps if g.affects_query and g.applies_when is None]
+        if unconditional:
+            # These gaps block the kernel for every possible observation.
+            # Requesting facts cannot repair unsupported source interpretation.
+            result = stop(
+                "unconditional_source_gap",
+                "policy",
+                "Unconditional query-relevant source gaps require source interpretation, not more scenario observations.",
+            )
+            result["source_gaps"] = [
+                {
+                    "gap_id": g.gap_id,
+                    "reason": g.reason,
+                    "evidence": g.evidence.model_dump(mode="json"),
+                }
+                for g in unconditional
+            ]
+            result["repair_plan"]["action"] = "stop_unresolved_source_semantics"
+            return result
         preflight = service.support_preflight(public, goal, policy)
         if not preflight["ready_for_scenario"]:
             result = service.review_result(preflight, [])

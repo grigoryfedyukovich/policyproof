@@ -1,8 +1,14 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.24** (middle path)
+**Version 0.12.25** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
+
+Version 0.12.25 [preserves explicit gaps in source review](docs/EXPLICIT_GAP_REVIEW.md).
+Correctly cited, named unsupported units reach the existing query-local gap
+checks. An unconditional query gap stops before requesting observations that
+cannot resolve it. A separately sealed compatibility replay reuses unchanged
+review replies while preserving the original phase journal and its errors.
 
 Version 0.12.24 adds [bounded source-completeness review](docs/CONSTRUCT_COMPLETENESS_REVIEW.md).
 Every policy, including one that could already prove Yes or No, receives a

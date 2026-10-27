@@ -236,3 +236,40 @@ def test_duplicate_json_keys_are_rejected_before_consumption(run, tmp_path):
     with pytest.raises(ValueError, match="duplicate JSON key"):
         controller.import_replies(child, returned)
     assert controller.snapshot(child) == before
+
+
+def test_sealed_review_phase_replay_reuses_only_exact_frames_and_preserves_original(run, tmp_path):
+    parent, original, translations = run
+    archive, returned = tmp_path / "tasks.zip", tmp_path / "returned.zip"
+    controller.export(original, archive)
+    fill(
+        archive,
+        returned,
+        lambda task, request: approved_review(translations[int(task["id"].split("-")[-1])][1]),
+    )
+    controller.import_replies(original, returned)
+    before = controller.snapshot(original)
+    replay = tmp_path / "compatibility-replay"
+    manifest = controller.prepare(
+        parent, ROOT, replay, review_parent=original, review_parent_source=ROOT
+    )
+    assert manifest["refinement"]["compatibility_replay"]["review_complete"] is False
+    result = controller.replay_reviews(replay)
+    assert result["reused_replies"] == {"policy_review": 2}
+    assert controller.snapshot(original) == before
+    assert controller.score(replay)["generation_provenance"]["new_bound_replies"] == 0
+    assert controller.score(replay)["generation_provenance"]["reused_review_replies"] == 2
+    for item in ["synthetic-0", "synthetic-1"]:
+        assert controller.read(
+            replay / "items" / item / "policy_review.response.json"
+        ) == controller.read(original / "items" / item / "policy_review.response.json")
+    marker = replay / "items/synthetic-0/policy_review.review-reuse.json"
+    marker.write_text("{}")
+    with pytest.raises(ValueError, match="replay changed|decision artifacts changed"):
+        controller.verify(replay)
+
+
+def test_review_replay_rejects_an_unpaired_source_argument(run, tmp_path):
+    parent, original, _ = run
+    with pytest.raises(ValueError, match="both its original journal and exact source"):
+        controller.prepare(parent, ROOT, tmp_path / "invalid-replay", review_parent=original)
