@@ -216,7 +216,15 @@ def _check_role(clause, key, policy):
             raise ValueError("a procedure cannot grant eligibility, approval or an award")
 
 
-def assemble(public, catalog, response, *, answer_mode="conditional"):
+def assemble(
+    public,
+    catalog,
+    response,
+    *,
+    answer_mode="conditional",
+    generated_antecedents=None,
+    output_symbols=(),
+):
     catalog = validate_catalog(public.policy_text, catalog)
     assembly = SourceAssembly.model_validate(response)
     if assembly.catalog_sha256 != fingerprint(catalog):
@@ -229,6 +237,20 @@ def assemble(public, catalog, response, *, answer_mode="conditional"):
     lookup = {(owner, condition): key for key in constructs for _, owner, condition in [key]}
     clauses = {c.clause_id: c for c in catalog.clauses}
     uses = {u.clause_id: u for u in assembly.uses}
+    antecedents = {}
+    for cid, guard in (generated_antecedents or {}).items():
+        if cid not in clauses or clauses[cid].kind not in OPERATIVE:
+            raise ValueError("generated antecedent requires an operative source clause")
+        owner = "route:r_" + cid
+        key = lookup.get((owner, "when_" + cid))
+        route = next((r for r in body.routes if "route:" + r.route_id == owner), None)
+        if (
+            key != ("prerequisite", owner, "when_" + cid)
+            or route is None
+            or guard not in route.prerequisites
+        ):
+            raise ValueError("generated antecedent differs from its compiled factual guard")
+        antecedents[cid] = key
     if len(uses) != len(assembly.uses) or set(uses) != set(clauses):
         raise ValueError("assembly must assess every catalog clause exactly once")
     bound, represented = {}, set()
@@ -250,7 +272,8 @@ def assemble(public, catalog, response, *, answer_mode="conditional"):
             key = lookup.get((reference.owner_id, reference.condition_id))
             if key is None:
                 raise ValueError("unknown construct/guard for source clause " + cid)
-            _check_role(clause, key, body)
+            if key != antecedents.get(cid):
+                _check_role(clause, key, body)
             keys.append(key)
         if len(set(keys)) != len(keys):
             raise ValueError("duplicate source-clause construct binding")
@@ -285,6 +308,11 @@ def assemble(public, catalog, response, *, answer_mode="conditional"):
             unused[uid] = " ".join(dict.fromkeys(u.rationale for u in accounts))
     policy = ConstructTheory(**body.model_dump(), units=derive_inventory(public, body, unused))
     policy = service.validate_response(
-        "policy", public, policy.model_dump(mode="json"), goal, answer_mode=answer_mode
+        "policy",
+        public,
+        policy.model_dump(mode="json"),
+        goal,
+        answer_mode=answer_mode,
+        output_symbols=output_symbols,
     )
     return assembly, goal, policy

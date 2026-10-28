@@ -409,16 +409,27 @@ def run_item(
 
 
 def run_live(
-    public, provider, *, answer_mode="conditional", source_cache=None, max_output_tokens=24000
+    public,
+    provider,
+    *,
+    answer_mode="conditional",
+    source_cache=None,
+    max_output_tokens=24000,
+    engine=None,
 ):
     """One request-identity cache can be shared across unrelated questions."""
     from app.llm.provider import ProviderCallError
+
+    if engine is None:
+        import sys
+
+        engine = sys.modules[__name__]
 
     receipts = []
 
     def take(name, frame):
         value = provider.generate(
-            schema=schema_for(name),
+            schema=engine.schema_for(name),
             system_prompt=frame["prompt"],
             payload=frame["payload"],
             max_output_tokens=max_output_tokens,
@@ -433,12 +444,12 @@ def run_live(
         return receipt
 
     try:
-        frame = source_request(public.policy_text)
+        frame = engine.source_request(public.policy_text)
         cache_key = frame["request_sha256"]
         cached = (source_cache or {}).get(cache_key)
         if cached is not None and cached["request"] != frame:
             raise ValueError("source cache request changed")
-        document = cached["result"] if cached else run_document(public.policy_text, take)
+        document = cached["result"] if cached else engine.run_document(public.policy_text, take)
         if document["status"] != "completed":
             return {**document, "receipts": receipts}
         canonical = validate_catalog(public.policy_text, document["catalog"])
@@ -446,7 +457,7 @@ def run_live(
             raise ValueError("source cache catalog changed after extraction")
         if source_cache is not None and cached is None:
             source_cache[cache_key] = {"request": frame, "result": document}
-        result = run_item(public, document["catalog"], take, answer_mode=answer_mode)
+        result = engine.run_item(public, document["catalog"], take, answer_mode=answer_mode)
         return {**result, "source_document": document, "receipts": receipts}
     except ProviderCallError as error:
         return {"status": "error", "answer": "abstain", "reason": str(error), "receipts": receipts}

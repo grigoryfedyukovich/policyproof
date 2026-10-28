@@ -60,8 +60,8 @@ guarantee that the reviewer found every omission. Accuracy must be measured.
 ## Standalone use
 
 This historical reviewed path is selected explicitly with `constructs-reviewed`.
-Since 0.12.26, new standalone runs default to the
-[source-obligation path](SOURCE_OBLIGATIONS.md):
+Since 0.12.27, new standalone runs default to [typed clause plans](CLAUSE_PLANS.md).
+The [source-obligation assembly path](SOURCE_OBLIGATIONS.md) remains explicit:
 
 ```bash
 python bench/source_decision.py --protocol constructs-reviewed --input public.json --out /new/reviewed --action prepare

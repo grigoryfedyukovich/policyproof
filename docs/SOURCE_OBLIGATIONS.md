@@ -1,5 +1,10 @@
 # Source obligations before route assembly — 0.12.26
 
+This is the retained `source-obligations-v1` assembly protocol. Since 0.12.27,
+new standalone runs default to [typed clause plans](CLAUSE_PLANS.md), reusing the
+unchanged source-catalog contract and generating binding structure in code.
+Select this historical path explicitly with `--protocol obligations`.
+
 The completed 0.12.25 review did not increase correct binary commitments or
 eliminate either false positive. Of its 84 abstentions, 80 stopped before
 grounding. Its source-unit accounting could approve a candidate while excluding
@@ -82,10 +87,10 @@ their actual provider/model; deterministic steps are not attributed to a model.
 
 ## Standalone use
 
-The default protocol of `bench/source_decision.py` is `obligations`:
+Select the historical obligation protocol explicitly:
 
 ```bash
-python bench/source_decision.py --input public.json --out /new/run --action prepare
+python bench/source_decision.py --protocol obligations --input public.json --out /new/run --action prepare
 ```
 
 Input is an object or list with only `id`, `policy_text`, `question`, `scenario`.
@@ -94,7 +99,7 @@ ZIP containing the current independent tasks. Fill its `response.json` files,
 preserve requests/prompts, record actual filling model/provider, and return it:
 
 ```bash
-python bench/source_decision.py --input public.json --out /new/run \
+python bench/source_decision.py --protocol obligations --input public.json --out /new/run \
   --action consume --archive returned.zip
 ```
 

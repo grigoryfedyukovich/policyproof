@@ -1,3 +1,12 @@
+# 0.12.27 — Compile typed clause plans and validate public packs
+
+- Replace model-written route/guard/owner/unit binding tables with typed source-clause meanings and primitive predicates. Derive catalog force/polarity, stable identities, transitive governing bindings, evidence/heading accounting and fact cards through the existing checked kernel path.
+- Preserve necessary constraints, explicit negatives, discretion, source-exhaustive alternatives, global factual definitions and partial-observation conditional answers. Temporal antecedents require matching event/reference anchors; unsupported effects remain explicit gaps.
+- Add public read-only contextual pack validation and operator-bound validation. Preserve raw invalid attempts and validation reports, allow one structural plan repair, and retain zero scenario retries.
+- Align new diagnostic schemas with runtime owners. Keep query symbols out of primitive observations in the new protocol while preserving historical defaults. Separate errors from completed abstentions in the standalone summary.
+- Reuse the shared journal/intake/freezing controller across protocols. Copy matching verified source catalogs and original attempt journals from a frozen parent. New standalone runs default to plans; historical runs and contracts remain available explicitly.
+- Add independent possible-world and workflow controls. No dataset accuracy improvement is claimed before the new cohort is complete and frozen.
+
 # 0.12.20 — Score conditional answers and freeze first-pass measurement
 
 - Add ConditionalQA-compatible answer/condition metrics with polynomial assignment, exponential extra-answer discount and exact source-unit condition F1. Preserve strict answer/condition branch-set metrics separately. Validate against 256 synthetic controls produced by the original evaluator and retain its BSD license/provenance.

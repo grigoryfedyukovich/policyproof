@@ -14,3 +14,10 @@ policyproof-0.12.17-context-owned-refinement.zip,Add context-bound goals and bou
 policyproof-0.12.18-lossless-evaluation-and-support-audit.zip,Preserve conditional annotations and audit source proof support
 policyproof-0.12.19-typed-routes-and-conditional-answers.zip,Compile source-backed decision routes and prove conditional answers
 policyproof-0.12.20-conditional-scoring-and-frozen-measurement.zip,Score conditional answers and freeze first-pass route measurements
+policyproof-0.12.21-bound-route-declarations-and-code-replay.zip,Accept identical bound route declarations and replay frozen replies separately
+policyproof-0.12.22-source-constructs-and-observable-facts.zip,Compile source construct coverage and observable factual definitions
+policyproof-0.12.23-construct-binding-compatibility.zip,Canonicalize whole construct bindings and seal phase replay lineage
+policyproof-0.12.24-bounded-source-completeness-review.zip,Review complete policy sources with bounded repairs and exact dependent reuse
+policyproof-0.12.25-explicit-gap-review-and-replay.zip,Account for explicit source gaps and replay bound reviews safely
+policyproof-0.12.26-source-obligations-and-route-assembly.zip,Extract shared source obligations before assembling decision routes
+policyproof-0.12.27-typed-clause-plans-and-public-validation.zip,Compile typed clause plans and validate public packs before intake

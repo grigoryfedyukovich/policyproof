@@ -1,8 +1,19 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.26** (middle path)
+**Version 0.12.27** (middle path)
 
-PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes structured formalizations; deterministic validation and the solver are the authority.
+PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
+
+Version 0.12.27 replaces model-written assembly bindings with
+[typed clause plans](docs/CLAUSE_PLANS.md). Models supply clause meanings and
+primitive predicates; code derives stable owner/guard IDs, catalog force and
+polarity, governing closure, heading/evidence bindings and source inventories.
+The shared source-catalog request is unchanged. A public read-only validator
+checks contextual constraints without private operator or evaluator files.
+New goal/scenario diagnostic schemas agree with runtime owners. Standalone runs
+now default to `plans`; the earlier `obligations` protocol remains explicit.
+Generic controls establish compiler behavior; a new dataset TP/TN result requires
+a complete, separately frozen clause-plan run.
 
 Version 0.12.26 implements [source obligations before route assembly](docs/SOURCE_OBLIGATIONS.md).
 One question-independent catalog records a policy's clauses and governing
@@ -10,7 +21,7 @@ relationships. A fresh question-bound assembly must attach the full governing
 closure to actual guards, constraints, definitions or explicit gaps. The compiler
 derives owner/guard/unit inventory rows. Primitive grounding follows source
 support checks; an empty observation vocabulary completes deterministically.
-The default standalone protocol is now `obligations`. The completed 0.12.25
+This historical protocol is selected with `--protocol obligations`. The completed 0.12.25
 measurement remains a separate frozen baseline; this implementation alone does
 not establish a dataset accuracy gain.
 

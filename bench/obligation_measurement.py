@@ -22,7 +22,6 @@ from app.translation import obligation_service as service
 from app.translation.condition_sources import units_from_contents
 from app.translation.decision import PublicInput, fingerprint
 from app.translation.obligation_compiler import assemble, validate_catalog
-from app.translation.obligation_models import SourceAssembly
 
 from bench import route_measurement as m
 from bench.construct_refinement import loads, prompt_text, snapshot
@@ -31,6 +30,40 @@ read, write, sha = m.read, m.write, m.sha
 DOCUMENT_PHASES = {"source_obligations", "source_repair"}
 ITEM_PHASES = {"assembly", "assembly_repair", "scenario"}
 ARTIFACTS = ["items", "documents", "returns"]
+
+
+def engine_for(manifest):
+    if manifest.get("source_protocol") == service.PROTOCOL:
+        return service
+    from app.translation import clause_plan_service
+
+    if manifest.get("source_protocol") == clause_plan_service.PROTOCOL:
+        return clause_plan_service
+    raise ValueError("unsupported source-planning protocol")
+
+
+def item_contract(engine):
+    if engine is service:
+        return (
+            "assembly",
+            "assembly_repair",
+            "source_obligations",
+            "assembly_sha256",
+            engine.assembly_request,
+            assemble,
+        )
+    return (
+        engine.ITEM_PHASE,
+        engine.REPAIR_PHASE,
+        engine.TRACE_KEY,
+        engine.PROPOSAL_HASH,
+        engine.item_request,
+        engine.compile_plan,
+    )
+
+
+def repair_request(engine, *args):
+    return (engine._repair if engine is service else engine.repair_request)(*args)
 
 
 def document_index(public):
@@ -46,7 +79,15 @@ def document_index(public):
 
 
 def _initialize(
-    public, out, *, inherited=None, inputs=None, answer_mode="conditional", max_output_tokens=24000
+    public,
+    out,
+    *,
+    inherited=None,
+    inputs=None,
+    answer_mode="conditional",
+    max_output_tokens=24000,
+    engine=service,
+    document_seeds=None,
 ):
     if (
         out.exists()
@@ -90,7 +131,7 @@ def _initialize(
     }
     manifest.update(
         protocol=m.PROTOCOL,
-        source_protocol=service.PROTOCOL,
+        source_protocol=engine.PROTOCOL,
         ids=ids,
         answer_mode=answer_mode,
         max_output_tokens=max_output_tokens,
@@ -106,8 +147,8 @@ def _initialize(
         evaluation_enabled="evaluation/annotations.json" in sealed,
         qualification="source-obligation development child; source extraction is a model proposal",
         refinement={
-            "protocol": service.PROTOCOL,
-            "budgets": service.BUDGETS,
+            "protocol": engine.PROTOCOL,
+            "budgets": engine.BUDGETS,
             "parent_experiment_id": parent.get("experiment_id"),
             "selection": "all frozen cohort items; document sharing uses only complete public request identity",
             "document_sharing": "source bytes, prompt, schema and protocol; no question or previous answer",
@@ -115,12 +156,39 @@ def _initialize(
         },
     )
     manifest["experiment_id"] = fingerprint(manifest)
+    if document_seeds:
+        manifest["refinement"]["catalog_reuse"] = {
+            "documents": sorted(document_seeds),
+            "origin": "verified frozen parent; unchanged complete request and original immutable journal",
+        }
+        manifest["experiment_id"] = fingerprint(
+            {k: v for k, v in manifest.items() if k != "experiment_id"}
+        )
     write(out / "run.json", manifest)
+    if document_seeds:
+        by_id = {r["id"]: r for r in public}
+        rows = []
+        for key, entry in index.items():
+            folder = out / "documents" / key
+            if key in document_seeds:
+                result = read(folder / "result.json")
+            else:
+
+                def pending(phase, frame, folder=folder):
+                    _bind(folder, frame)
+                    return None
+
+                result = engine.run_document(by_id[entry["items"][0]]["policy_text"], pending)
+                write(folder / "result.json", result)
+            rows.append(_row(key, folder / "result.json", result))
+        write(out / "documents-progress.json", {"rows": rows})
     advance(out)
     return manifest
 
 
-def prepare_public(rows, out, *, answer_mode="conditional", max_output_tokens=24000):
+def prepare_public(
+    rows, out, *, answer_mode="conditional", max_output_tokens=24000, engine=service
+):
     public = []
     for row in rows:
         if set(row) != {"id", "policy_text", "question", "scenario"}:
@@ -137,11 +205,17 @@ def prepare_public(rows, out, *, answer_mode="conditional", max_output_tokens=24
             }
         )
     return _initialize(
-        public, Path(out), answer_mode=answer_mode, max_output_tokens=max_output_tokens
+        public,
+        Path(out),
+        answer_mode=answer_mode,
+        max_output_tokens=max_output_tokens,
+        engine=engine,
     )
 
 
-def prepare(parent, parent_source, out, *, max_output_tokens=24000):
+def prepare(
+    parent, parent_source, out, *, max_output_tokens=24000, engine=service, reuse_catalogs=False
+):
     parent, parent_source, out = [Path(p).resolve() for p in (parent, parent_source, out)]
     if out.exists() or out.is_relative_to(parent) or out.is_relative_to(parent_source):
         raise ValueError("use a new child outside its parent and exact source")
@@ -152,6 +226,7 @@ def prepare(parent, parent_source, out, *, max_output_tokens=24000):
         None: "route_measurement",
         "construct-review-v1": "construct_refinement",
         service.PROTOCOL: "obligation_measurement",
+        "clause-plans-v1": "obligation_measurement",
     }.get(parent_protocol)
     if parent_module is None:
         raise ValueError("unsupported frozen parent protocol")
@@ -174,13 +249,39 @@ def prepare(parent, parent_source, out, *, max_output_tokens=24000):
     if any(r["status"] == "pending" for r in read(parent / "progress.json")["rows"]):
         raise ValueError("parent has pending items")
     inventory = snapshot(parent)
-    inputs = {n: parent / n for n in ["evaluation/annotations.json", "evaluation/tracks.json"]}
+    inputs = (
+        {n: parent / n for n in ["evaluation/annotations.json", "evaluation/tracks.json"]}
+        if old.get("evaluation_enabled", True)
+        else {}
+    )
     inputs.update(
         {
             "baseline-inputs/parent-run.json": parent / "run.json",
             "baseline-inputs/parent-decision-freeze.json": parent / "decision-freeze.json",
         }
     )
+    document_seeds = {}
+    if reuse_catalogs and (parent / "documents-progress.json").exists():
+        public = read(parent / "public.json")
+        index = document_index(public)
+        for row in read(parent / "documents-progress.json")["rows"]:
+            key = row["id"]
+            if key not in index or row["status"] != "completed":
+                continue
+            folder = parent / "documents" / key
+            original = read(folder / "source_obligations.request.json")
+            source = next(p["policy_text"] for p in public if p["id"] == index[key]["items"][0])
+            if original != engine.source_request(source):
+                continue
+            validate_catalog(source, read(folder / "result.json")["catalog"])
+            for path in sorted(folder.iterdir()):
+                if path.is_file():
+                    inputs[f"documents/{key}/{path.name}"] = path
+            if any(folder.glob("*.api.json")):
+                inputs[f"documents/{key}/catalog-generation-settings.json"] = (
+                    parent / "generation-settings.json"
+                )
+            document_seeds[key] = row
     # Copy original scenario frames opaquely, irrespective of labels/outcomes.
     for item in old["ids"]:
         for prefix in ["items", "refinement-inputs/items"]:
@@ -204,6 +305,8 @@ def prepare(parent, parent_source, out, *, max_output_tokens=24000):
             inputs=inputs,
             answer_mode=old["answer_mode"],
             max_output_tokens=max_output_tokens,
+            engine=engine,
+            document_seeds=document_seeds,
         )
     finally:
         checkpoint.unlink()
@@ -245,9 +348,12 @@ def _journal(folder, allowed, out):
         ):
             raise ValueError("deterministic empty grounding changed")
         api = folder / (phase + ".api.json")
+        settings_path = folder / "catalog-generation-settings.json"
+        if not settings_path.exists():
+            settings_path = out / "generation-settings.json"
         if api.exists() and read(api) != {
             "response_sha256": sha(path),
-            "settings_sha256": fingerprint(read(out / "generation-settings.json")),
+            "settings_sha256": fingerprint(read(settings_path)),
         }:
             raise ValueError("API response/settings binding changed")
 
@@ -265,11 +371,15 @@ def _row(key, path, result):
 def verify(out):
     out = Path(out)
     manifest = m.verify(out)
+    engine = engine_for(manifest)
+    first_phase, second_phase, trace_key, proposal_hash, make_request, compile_response = (
+        item_contract(engine)
+    )
     config = manifest.get("refinement", {})
     if (
-        manifest.get("source_protocol") != service.PROTOCOL
-        or config.get("protocol") != service.PROTOCOL
-        or config.get("budgets") != service.BUDGETS
+        manifest.get("source_protocol") != engine.PROTOCOL
+        or config.get("protocol") != engine.PROTOCOL
+        or config.get("budgets") != engine.BUDGETS
         or manifest.get("artifact_directories") != ARTIFACTS
     ):
         raise ValueError("source-obligation algorithm or budget changed")
@@ -333,33 +443,36 @@ def verify(out):
     for row in read(out / "progress.json")["rows"] if (out / "progress.json").exists() else []:
         folder = out / "items" / row["id"]
         result = read(folder / "result.json")
-        _journal(folder, ITEM_PHASES, out)
+        _journal(folder, {first_phase, second_phase, "scenario"}, out)
         document = doc_results[result["source_document"]]
-        assembly_path = folder / "assembly.request.json"
+        assembly_path = folder / (first_phase + ".request.json")
         if assembly_path.exists():
-            expected = service.assembly_request(
+            expected = make_request(
                 m.paired.public_input(by_id[row["id"]]),
                 document["catalog"],
                 answer_mode=manifest["answer_mode"],
             )
             if read(assembly_path) != expected:
                 raise ValueError("assembly acquired changed source, question or context")
-        repair_path = folder / "assembly_repair.request.json"
+        repair_path = folder / (second_phase + ".request.json")
         if repair_path.exists():
             if not assembly_path.exists():
                 raise ValueError("assembly repair has no original request")
             saved_repair = read(repair_path)
-            raw = read(folder / "assembly.response.json")["response"]
+            raw = read(folder / (first_phase + ".response.json"))["response"]
             try:
-                assemble(
+                compile_response(
                     m.paired.public_input(by_id[row["id"]]),
                     document["catalog"],
                     raw,
                     answer_mode=manifest["answer_mode"],
                 )
             except ValueError:
-                repaired = service._repair(
-                    expected, raw, saved_repair["payload"]["structural_diagnostics"]["reason"]
+                repaired = repair_request(
+                    engine,
+                    expected,
+                    raw,
+                    saved_repair["payload"]["structural_diagnostics"]["reason"],
                 )
             else:
                 raise ValueError("unjustified assembly repair")
@@ -375,26 +488,40 @@ def verify(out):
                 or frame["phase"] != row["phase"]
             ):
                 raise ValueError("pending source-obligation dependency changed")
-        if result.get("answer") in {"yes", "no", "conditional"}:
+        if result.get("answer") in {"yes", "no", "conditional"} or (
+            engine is not service and result.get(trace_key, {}).get(proposal_hash)
+        ):
             phase = (
-                "assembly_repair"
-                if (folder / "assembly_repair.response.json").exists()
-                else "assembly"
+                second_phase
+                if (folder / (second_phase + ".response.json")).exists()
+                else first_phase
             )
-            proposal = SourceAssembly.model_validate(
+            proposal = engine.schema_for(first_phase).model_validate(
                 read(folder / (phase + ".response.json"))["response"]
             )
-            trace = result["source_obligations"]
+            trace = result[trace_key]
             if trace["catalog_sha256"] != document["catalog_sha256"] or trace[
-                "assembly_sha256"
+                proposal_hash
             ] != fingerprint(proposal):
                 raise ValueError("decision lacks its source-catalog/assembly binding")
-            assemble(
+            _, goal, policy = compile_response(
                 m.paired.public_input(by_id[row["id"]]),
                 document["catalog"],
                 proposal,
                 answer_mode=manifest["answer_mode"],
             )
+            if engine is not service:
+                if trace["compiled_policy_sha256"] != fingerprint(policy):
+                    raise ValueError("compiled clause-plan policy changed")
+                scenario_path = folder / "scenario.request.json"
+                if scenario_path.exists() and read(scenario_path) != engine.scenario_request(
+                    m.paired.public_input(by_id[row["id"]]),
+                    goal,
+                    policy,
+                    proposal,
+                    answer_mode=manifest["answer_mode"],
+                ):
+                    raise ValueError("primitive observation request changed")
         marker = folder / "scenario.reused.json"
         if marker.exists():
             seed = out / "scenario-seeds/items" / row["id"]
@@ -433,7 +560,9 @@ def _admit(folder, frame, receipt):
     )
     error = None
     try:
-        service.schema_for(frame["phase"]).model_validate(receipt["response"])
+        engine_for(read(folder.parents[1] / "run.json")).schema_for(frame["phase"]).model_validate(
+            receipt["response"]
+        )
     except ValueError as failure:
         error = str(failure)
     write(
@@ -450,6 +579,8 @@ def _admit(folder, frame, receipt):
 def advance(out, provider=None, settings=None):
     out = Path(out)
     manifest = verify(out)
+    engine = engine_for(manifest)
+    trace_key = item_contract(engine)[2]
     if (out / "decision-freeze.json").exists():
         return read(out / "progress.json")["rows"]
     if provider is not None:
@@ -462,9 +593,19 @@ def advance(out, provider=None, settings=None):
             *(out / "items").glob("*/*.response.json"),
             *(out / "documents").glob("*/*.response.json"),
         ]:
-            if not any(
-                path.with_name(path.name.replace(".response.json", suffix)).exists()
-                for suffix in [".api.json", ".automatic.json", ".reused.json"]
+            relative = path.relative_to(out).as_posix()
+            reused_catalog = (
+                path.parent.parent == out / "documents"
+                and path.parent.name
+                in manifest.get("refinement", {}).get("catalog_reuse", {}).get("documents", [])
+                and manifest["inputs"].get(relative) == sha(path)
+            )
+            if (
+                not any(
+                    path.with_name(path.name.replace(".response.json", suffix)).exists()
+                    for suffix in [".api.json", ".automatic.json", ".reused.json"]
+                )
+                and not reused_catalog
             ):
                 raise ValueError("live generation cannot adopt offline replies")
         write(out / "generation-settings.json", settings)
@@ -479,7 +620,7 @@ def advance(out, provider=None, settings=None):
             if not path.exists() and provider is not None:
                 try:
                     value = provider.generate(
-                        schema=service.schema_for(phase),
+                        schema=engine.schema_for(phase),
                         system_prompt=frame["prompt"],
                         payload=frame["payload"],
                         max_output_tokens=manifest["max_output_tokens"],
@@ -523,7 +664,7 @@ def advance(out, provider=None, settings=None):
             documents.append(previous_docs[key])
             continue
         folder = out / "documents" / key
-        result = service.run_document(by_id[entry["items"][0]]["policy_text"], taker(folder))
+        result = engine.run_document(by_id[entry["items"][0]]["policy_text"], taker(folder))
         write(folder / "result.json", result)
         documents.append(_row(key, folder / "result.json", result))
     write(out / "documents-progress.json", {"rows": documents})
@@ -557,7 +698,7 @@ def advance(out, provider=None, settings=None):
                 if (seed_folder / "scenario.response.json").exists()
                 else None
             )
-            result = service.run_item(
+            result = engine.run_item(
                 m.paired.public_input(public_row),
                 document["catalog"],
                 taker(folder),
@@ -567,7 +708,7 @@ def advance(out, provider=None, settings=None):
             )
             if result["status"] == "pending":
                 result["dependency"] = f"items/{item}/{result['phase']}.request.json"
-            trace = result["source_obligations"]
+            trace = result[trace_key]
             automatic = trace.get("automatic_grounding")
             if automatic:
                 frame, receipt = automatic["request"], automatic["receipt"]
@@ -596,13 +737,13 @@ def advance(out, provider=None, settings=None):
 
 def frontier(out):
     manifest = verify(out)
+    engine = engine_for(manifest)
+    phases = set(item_contract(engine)[:2]) | {"scenario"}
     tasks = []
     for section in ["documents", "items"]:
         progress = out / ("documents-progress.json" if section == "documents" else "progress.json")
         for row in read(progress)["rows"]:
-            if row["status"] == "pending" and (
-                section == "documents" or row["phase"] in ITEM_PHASES
-            ):
+            if row["status"] == "pending" and (section == "documents" or row["phase"] in phases):
                 folder = f"{section}/{row['id']}"
                 frame = read(out / folder / (row["phase"] + ".request.json"))
                 tasks.append(
@@ -616,7 +757,7 @@ def frontier(out):
                     }
                 )
     return {
-        "protocol": service.PROTOCOL,
+        "protocol": engine.PROTOCOL,
         "experiment_id": manifest["experiment_id"],
         "tasks": tasks,
     }
@@ -634,6 +775,10 @@ def export(out, archive):
             "README.txt",
             "Fill each independent prompt.txt into response.json. Preserve requests/prompts and request_sha256. Record the actual provider/model. Only supplied public inputs are permitted. Return the whole ZIP. This is a filling pack, not a repository update.\n",
         )
+        if current["protocol"] != service.PROTOCOL:
+            from app.translation.clause_pack_validation import VALIDATION_README
+
+            z.writestr("VALIDATE.txt", VALIDATION_README)
         for task in current["tasks"]:
             frame = read(out / task["folder"] / (task["phase"] + ".request.json"))
             prefix = task["task"] + "/"
@@ -661,11 +806,53 @@ def export(out, archive):
     }
 
 
+def validate_archive(out, archive, *, manifest=None):
+    """Contextual checks and operator authority without changing the run."""
+    from app.translation.clause_pack_validation import read_pack, validate_pack
+
+    out, archive = Path(out), Path(archive)
+    manifest = manifest or verify(out)
+    if engine_for(manifest) is service:
+        raise ValueError("public contextual validation requires a clause-plan run")
+    current, entries = read_pack(archive)
+    saved = out / "frontiers" / (fingerprint(current) + ".json")
+    if (
+        current["experiment_id"] != manifest["experiment_id"]
+        or not saved.exists()
+        or read(saved) != current
+    ):
+        raise ValueError("task frontier is not an exported dependency of this experiment")
+    pending = set()
+    for section, name in [("documents", "documents-progress.json"), ("items", "progress.json")]:
+        for row in read(out / name)["rows"]:
+            if row["status"] == "pending":
+                pending.add((section, row["id"], row["phase"]))
+    for task, frame, receipt in entries:
+        folder = out / task["folder"]
+        if read(folder / (task["phase"] + ".request.json")) != frame:
+            raise ValueError("returned request differs from its immutable operator frame")
+        if receipt.get("response") is None:
+            continue
+        destination = folder / (task["phase"] + ".response.json")
+        if destination.exists():
+            if read(destination) != receipt:
+                raise ValueError("a submitted attempt cannot be replaced")
+        elif (task["section"], task["id"], task["phase"]) not in pending:
+            raise ValueError("task is not the current dependency")
+    report = validate_pack(archive)
+    report.update(operator_binding_verified=True, archive_sha256=sha(archive))
+    return report
+
+
 def import_replies(out, archive):
     out, archive = Path(out), Path(archive)
-    verify(out)
+    manifest = verify(out)
+    engine = engine_for(manifest)
     if (out / "decision-freeze.json").exists():
         raise ValueError("completed decisions are frozen; no further imports")
+    context_report = (
+        validate_archive(out, archive, manifest=manifest) if engine is not service else None
+    )
     writes, errors = [], []
     with zipfile.ZipFile(archive) as z:
         if len(z.namelist()) != len(set(z.namelist())) or z.testzip() is not None:
@@ -675,6 +862,8 @@ def import_replies(out, archive):
         if not saved.exists() or read(saved) != current:
             raise ValueError("task frontier is not an exported dependency of this experiment")
         expected = {"frontier.json", "README.txt"}
+        if engine is not service:
+            expected.add("VALIDATE.txt")
         active = {
             (t["section"], t["id"], t["phase"], t["request_sha256"]) for t in frontier(out)["tasks"]
         }
@@ -702,7 +891,7 @@ def import_replies(out, archive):
             if (task["section"], task["id"], task["phase"], task["request_sha256"]) not in active:
                 raise ValueError("task is not the current dependency")
             try:
-                service.schema_for(task["phase"]).model_validate(receipt["response"])
+                engine.schema_for(task["phase"]).model_validate(receipt["response"])
             except ValueError as failure:
                 errors.append({"id": task["id"], "phase": task["phase"], "reason": str(failure)})
             writes.append((folder, frame, receipt))
@@ -712,6 +901,8 @@ def import_replies(out, archive):
     if not destination.exists():
         destination.parent.mkdir(exist_ok=True)
         shutil.copy2(archive, destination)
+    if context_report is not None:
+        write(out / "returns" / (sha(archive) + ".context-validation.json"), context_report)
     for folder, frame, receipt in writes:
         _admit(folder, frame, receipt)
     return {"imported": len(writes), "schema_errors": errors}
@@ -720,6 +911,7 @@ def import_replies(out, archive):
 def score(out):
     out = Path(out)
     manifest = verify(out)
+    engine = engine_for(manifest)
     if not manifest["evaluation_enabled"]:
         raise ValueError("standalone public input has no evaluation annotations")
     result = m._score_verified(out, manifest)
@@ -732,7 +924,9 @@ def score(out):
     ]
     result["model_provenance"] = sorted({(read(p)["provider"], read(p)["model"]) for p in paths})
     result["generation_provenance"] = {
-        "mode": "source_obligations_with_shared_documents",
+        "mode": "source_obligations_with_shared_documents"
+        if engine is service
+        else "typed_clause_plans_with_shared_documents",
         "distinct_documents": len(read(out / "document-index.json")),
         "admitted_phase_receipts": len(paths),
         "reused_scenario_receipts": len(list((out / "items").glob("*/scenario.reused.json"))),
@@ -749,11 +943,11 @@ def score(out):
     return result
 
 
-def main():
+def main(*, default_protocol=service.PROTOCOL):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--action",
-        choices=["prepare", "advance", "run", "export", "import", "score"],
+        choices=["prepare", "advance", "run", "export", "import", "validate", "score"],
         required=True,
     )
     parser.add_argument("--out", type=Path, required=True)
@@ -761,9 +955,19 @@ def main():
     parser.add_argument("--parent-source", type=Path)
     parser.add_argument("--input", type=Path)
     parser.add_argument("--archive", type=Path)
+    parser.add_argument(
+        "--protocol", choices=[service.PROTOCOL, "clause-plans-v1"], default=default_protocol
+    )
+    parser.add_argument("--report", type=Path)
     parser.add_argument("--max-output-tokens", type=int, default=24000)
     args = parser.parse_args()
     try:
+        engine = engine_for({"source_protocol": args.protocol})
+        if (
+            args.action != "prepare"
+            and read(args.out / "run.json")["source_protocol"] != engine.PROTOCOL
+        ):
+            parser.error("output belongs to another source-planning protocol")
         if args.action == "prepare":
             if args.input:
                 if args.parent or args.parent_source:
@@ -773,6 +977,7 @@ def main():
                     raw if isinstance(raw, list) else [raw],
                     args.out,
                     max_output_tokens=args.max_output_tokens,
+                    engine=engine,
                 )
             else:
                 if not args.parent or not args.parent_source:
@@ -782,6 +987,8 @@ def main():
                     args.parent_source,
                     args.out,
                     max_output_tokens=args.max_output_tokens,
+                    engine=engine,
+                    reuse_catalogs=engine is not service,
                 )
             value = {
                 "experiment_id": value["experiment_id"],
@@ -790,20 +997,35 @@ def main():
         elif args.action in {"advance", "run"}:
             provider, settings = m.paired.live_provider() if args.action == "run" else (None, None)
             value = dict(Counter(r["status"] for r in advance(args.out, provider, settings)))
-        elif args.action in {"export", "import"}:
+        elif args.action in {"export", "import", "validate"}:
             if not args.archive:
                 parser.error("export/import requires --archive")
             value = (
-                export(args.out, args.archive)
-                if args.action == "export"
-                else import_replies(args.out, args.archive)
+                validate_archive(args.out, args.archive)
+                if args.action == "validate"
+                else (
+                    export(args.out, args.archive)
+                    if args.action == "export"
+                    else import_replies(args.out, args.archive)
+                )
             )
         else:
             value = score(args.out)["tracks"]
+        if args.report:
+            if (
+                args.action != "validate"
+                or args.report.resolve().is_relative_to(args.out.resolve())
+                or args.report.resolve() == args.archive.resolve()
+            ):
+                parser.error(
+                    "validation report must be outside the immutable run and input archive"
+                )
+            write(args.report, value)
         print(json.dumps(value, indent=2))
+        return int(args.action == "validate" and not value["ready_for_intake"])
     except (ValueError, KeyError, OSError, zipfile.BadZipFile) as error:
         parser.exit(2, "source obligations: " + str(error) + "\n")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

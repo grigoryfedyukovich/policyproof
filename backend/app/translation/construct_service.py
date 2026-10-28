@@ -1,4 +1,5 @@
 """Source inventory pipeline; primitive grounding and existing kernel proofs."""
+
 from __future__ import annotations
 
 from copy import deepcopy
@@ -14,7 +15,9 @@ from app.translation.route_models import RouteGoal
 
 PROTOCOL = "source-constructs-v2"
 SCHEMAS = {"goal": RouteGoal, "policy": ConstructTheory, "scenario": route_service.RouteSituation}
-POLICY_PROMPT = route_service.PROMPTS["policy"] + """
+POLICY_PROMPT = (
+    route_service.PROMPTS["policy"]
+    + """
 Return the complete construct contract. Dispose EVERY supplied source unit exactly
 once in unit_ids: structured with typed bindings, irrelevant with a reason, or unsupported
 with a named gap. Group irrelevant unit_ids sharing the same reason in one
@@ -47,13 +50,17 @@ all its headings in each affected route/requirement's heading_scope. Global
 definitions can have descriptive headings only. No source-coverage or citation
 check certifies that your English interpretation is correct.
 """
-SCENARIO_PROMPT = route_service.PROMPTS["scenario"] + """
+)
+SCENARIO_PROMPT = (
+    route_service.PROMPTS["scenario"]
+    + """
 The supplied facts are primitive observation cards. Answer their factual
 observation_question using only the scenario, retaining unknowns. Source-defined
 classifications are computed by the compiler and are not observation targets.
 Never infer that a planned act already occurred. Your observation and diagnostic
 symbol IDs must be among these supplied primitive cards.
 """
+)
 
 
 def _align(public, value, source):
@@ -66,8 +73,10 @@ def _align(public, value, source):
         elif isinstance(node, dict):
             if {"start", "end", "quote"} <= node.keys():
                 text = getattr(public, node.get("source", source))
-                if not (0 <= node["start"] < node["end"] <= len(text)
-                        and text[node["start"]:node["end"]] == node["quote"]):
+                if not (
+                    0 <= node["start"] < node["end"] <= len(text)
+                    and text[node["start"] : node["end"]] == node["quote"]
+                ):
                     start = text.find(node["quote"])
                     if start < 0 or text.find(node["quote"], start + 1) >= 0:
                         raise ValueError("citation offsets invalid; quote absent or ambiguous")
@@ -75,17 +84,28 @@ def _align(public, value, source):
             else:
                 for child in node.values():
                     visit(child)
+
     visit(raw)
     return type(value).model_validate(raw)
 
 
-def request_for(phase, public, goal=None, theory=None, *, repair_focus=None, answer_mode="conditional"):
+def request_for(
+    phase,
+    public,
+    goal=None,
+    theory=None,
+    *,
+    repair_focus=None,
+    answer_mode="conditional",
+    output_symbols=(),
+):
     # The unchanged v1 goal frame intentionally remains reusable by exact hash.
     if phase == "goal":
         return route_service.request_for(phase, public, answer_mode=answer_mode)
     if phase == "policy":
-        request = route_service.request_for(phase, public, goal, theory,
-            repair_focus=repair_focus, answer_mode=answer_mode)
+        request = route_service.request_for(
+            phase, public, goal, theory, repair_focus=repair_focus, answer_mode=answer_mode
+        )
         payload = {**request["payload"], "source_units": source_units(public.policy_text)}
         prompt = POLICY_PROMPT
     elif phase == "scenario":
@@ -93,30 +113,44 @@ def request_for(phase, public, goal=None, theory=None, *, repair_focus=None, ans
             raise ValueError("unknown caller answer mode")
         if goal is None or theory is None:
             raise ValueError("construct grounding requires the source contract")
-        lowered = lower_constructs(public, goal, theory)
+        lowered = lower_constructs(public, goal, theory, output_symbols=output_symbols)
         preflight = _preflight(public, goal, lowered.theory)
         if not preflight["ready_for_scenario"]:
             raise ValueError("source support preflight requires review before scenario grounding")
-        payload, prompt = {"scenario": public.scenario, "facts": list(lowered.primitive_facts)}, SCENARIO_PROMPT
+        payload, prompt = (
+            {"scenario": public.scenario, "facts": list(lowered.primitive_facts)},
+            SCENARIO_PROMPT,
+        )
     else:
         raise ValueError("unknown construct phase")
-    request = {"protocol": PROTOCOL, "phase": phase, "prompt": prompt,
-               "payload": payload, "schema": SCHEMAS[phase].model_json_schema()}
+    request = {
+        "protocol": PROTOCOL,
+        "phase": phase,
+        "prompt": prompt,
+        "payload": payload,
+        "schema": SCHEMAS[phase].model_json_schema(),
+    }
     return {**request, "request_sha256": fingerprint(request)}
 
 
-def validate_response(phase, public, response, goal=None, theory=None, *, answer_mode=None):
+def validate_response(
+    phase, public, response, goal=None, theory=None, *, answer_mode=None, output_symbols=()
+):
     if phase == "goal":
         return route_service.validate_response(phase, public, response, answer_mode=answer_mode)
     if goal is None:
         raise ValueError("construct validation requires a bound goal")
     if answer_mode is not None and goal.contract.answer_mode != answer_mode:
         raise ValueError("question proposal changed the caller's answer mode")
-    value = _align(public, SCHEMAS[phase].model_validate(response), "policy_text" if phase == "policy" else "scenario")
+    value = _align(
+        public,
+        SCHEMAS[phase].model_validate(response),
+        "policy_text" if phase == "policy" else "scenario",
+    )
     if phase == "policy":
-        lower_constructs(public, goal, value)
+        lower_constructs(public, goal, value, output_symbols=output_symbols)
     else:
-        lowered = lower_constructs(public, goal, theory)
+        lowered = lower_constructs(public, goal, theory, output_symbols=output_symbols)
         allowed = {s["symbol_id"] for s in lowered.primitive_facts}
         used = {sid for o in value.observations for sid in refs(o.assertion)}
         used |= {sid for issue in value.diagnostics for sid in issue.symbols}
@@ -127,24 +161,34 @@ def validate_response(phase, public, response, goal=None, theory=None, *, answer
     return value
 
 
-def support_preflight(public, goal, theory):
-    lowered = lower_constructs(public, goal, theory)
+def support_preflight(public, goal, theory, *, output_symbols=()):
+    lowered = lower_constructs(public, goal, theory, output_symbols=output_symbols)
     return {**_preflight(public, goal, lowered.theory), "source_coverage": lowered.coverage}
 
 
-def decide_routes(public, goal, theory, scenario):
-    lowered = lower_constructs(public, goal, theory)
-    return {**_decide(public, goal, lowered.theory, scenario), "protocol": PROTOCOL,
-            "source_coverage": lowered.coverage, "construct_theory_sha256": fingerprint(theory)}
+def decide_routes(public, goal, theory, scenario, *, output_symbols=()):
+    lowered = lower_constructs(public, goal, theory, output_symbols=output_symbols)
+    return {
+        **_decide(public, goal, lowered.theory, scenario),
+        "protocol": PROTOCOL,
+        "source_coverage": lowered.coverage,
+        "construct_theory_sha256": fingerprint(theory),
+    }
 
 
 route_semantic_hash = semantic_hash
 
 
 def review_result(preflight, receipts, *, no_progress=False):
-    return {**route_service.review_result(preflight, receipts, no_progress=no_progress), "protocol": PROTOCOL}
+    return {
+        **route_service.review_result(preflight, receipts, no_progress=no_progress),
+        "protocol": PROTOCOL,
+    }
 
 
 def run_live(public, provider, **options):
     import sys
-    return route_service._run_live_with_service(public, provider, service=sys.modules[__name__], **options)
+
+    return route_service._run_live_with_service(
+        public, provider, service=sys.modules[__name__], **options
+    )
