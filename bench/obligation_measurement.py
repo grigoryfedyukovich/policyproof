@@ -35,10 +35,12 @@ ARTIFACTS = ["items", "documents", "returns"]
 def engine_for(manifest):
     if manifest.get("source_protocol") == service.PROTOCOL:
         return service
-    from app.translation import clause_plan_service
+    from app.translation import clause_plan_service, source_program_service
 
     if manifest.get("source_protocol") == clause_plan_service.PROTOCOL:
         return clause_plan_service
+    if manifest.get("source_protocol") == source_program_service.PROTOCOL:
+        return source_program_service
     raise ValueError("unsupported source-planning protocol")
 
 
@@ -64,6 +66,10 @@ def item_contract(engine):
 
 def repair_request(engine, *args):
     return (engine._repair if engine is service else engine.repair_request)(*args)
+
+
+def item_source(engine, document):
+    return engine.item_source(document) if hasattr(engine, "item_source") else document["catalog"]
 
 
 def document_index(public):
@@ -170,13 +176,14 @@ def _initialize(
         rows = []
         for key, entry in index.items():
             folder = out / "documents" / key
-            if key in document_seeds:
+            if key in document_seeds and not document_seeds[key].get("catalog_only"):
                 result = read(folder / "result.json")
             else:
 
                 def pending(phase, frame, folder=folder):
                     _bind(folder, frame)
-                    return None
+                    path = folder / (phase + ".response.json")
+                    return read(path) if path.exists() else None
 
                 result = engine.run_document(by_id[entry["items"][0]]["policy_text"], pending)
                 write(folder / "result.json", result)
@@ -187,7 +194,13 @@ def _initialize(
 
 
 def prepare_public(
-    rows, out, *, answer_mode="conditional", max_output_tokens=24000, engine=service
+    rows,
+    out,
+    *,
+    answer_mode="conditional",
+    max_output_tokens=24000,
+    engine=service,
+    sealed_inputs=None,
 ):
     public = []
     for row in rows:
@@ -210,6 +223,7 @@ def prepare_public(
         answer_mode=answer_mode,
         max_output_tokens=max_output_tokens,
         engine=engine,
+        inputs=sealed_inputs,
     )
 
 
@@ -227,6 +241,7 @@ def prepare(
         "construct-review-v1": "construct_refinement",
         service.PROTOCOL: "obligation_measurement",
         "clause-plans-v1": "obligation_measurement",
+        "source-programs-v1": "obligation_measurement",
     }.get(parent_protocol)
     if parent_module is None:
         raise ValueError("unsupported frozen parent protocol")
@@ -274,14 +289,24 @@ def prepare(
             if original != engine.source_request(source):
                 continue
             validate_catalog(source, read(folder / "result.json")["catalog"])
+            catalog_only = hasattr(engine, "program_request") and (
+                not (folder / "source_program.request.json").exists()
+                or read(folder / "source_program.request.json")
+                != engine.program_request(source, read(folder / "result.json")["catalog"])
+            )
             for path in sorted(folder.iterdir()):
                 if path.is_file():
-                    inputs[f"documents/{key}/{path.name}"] = path
+                    if catalog_only and not path.name.startswith(
+                        ("source_obligations.", "source_repair.", "catalog-generation-settings.")
+                    ):
+                        inputs[f"baseline-inputs/documents/{key}/{path.name}"] = path
+                    else:
+                        inputs[f"documents/{key}/{path.name}"] = path
             if any(folder.glob("*.api.json")):
                 inputs[f"documents/{key}/catalog-generation-settings.json"] = (
                     parent / "generation-settings.json"
                 )
-            document_seeds[key] = row
+            document_seeds[key] = {**row, **({"catalog_only": True} if catalog_only else {})}
     # Copy original scenario frames opaquely, irrespective of labels/outcomes.
     for item in old["ids"]:
         for prefix in ["items", "refinement-inputs/items"]:
@@ -349,6 +374,8 @@ def _journal(folder, allowed, out):
             raise ValueError("deterministic empty grounding changed")
         api = folder / (phase + ".api.json")
         settings_path = folder / "catalog-generation-settings.json"
+        if phase not in {"source_obligations", "source_repair"}:
+            settings_path = out / "generation-settings.json"
         if not settings_path.exists():
             settings_path = out / "generation-settings.json"
         if api.exists() and read(api) != {
@@ -400,7 +427,7 @@ def verify(out):
         result = read(folder / "result.json")
         if row != _row(row["id"], folder / "result.json", result):
             raise ValueError("source extraction result changed after transition")
-        _journal(folder, DOCUMENT_PHASES, out)
+        _journal(folder, getattr(engine, "DOCUMENT_PHASES", DOCUMENT_PHASES), out)
         expected = service.source_request(by_id[index[row["id"]]["items"][0]]["policy_text"])
         if read(folder / "source_obligations.request.json") != expected:
             raise ValueError("shared source request acquired question-specific inputs")
@@ -439,6 +466,8 @@ def verify(out):
             )
             if catalog != original or result["catalog_sha256"] != fingerprint(catalog):
                 raise ValueError("accepted source catalog differs from its immutable reply")
+        if hasattr(engine, "verify_document"):
+            engine.verify_document(expected["payload"]["policy_text"], folder, result)
     doc_results = {r["id"]: read(out / "documents" / r["id"] / "result.json") for r in documents}
     for row in read(out / "progress.json")["rows"] if (out / "progress.json").exists() else []:
         folder = out / "items" / row["id"]
@@ -449,7 +478,7 @@ def verify(out):
         if assembly_path.exists():
             expected = make_request(
                 m.paired.public_input(by_id[row["id"]]),
-                document["catalog"],
+                item_source(engine, document),
                 answer_mode=manifest["answer_mode"],
             )
             if read(assembly_path) != expected:
@@ -463,7 +492,7 @@ def verify(out):
             try:
                 compile_response(
                     m.paired.public_input(by_id[row["id"]]),
-                    document["catalog"],
+                    item_source(engine, document),
                     raw,
                     answer_mode=manifest["answer_mode"],
                 )
@@ -506,7 +535,7 @@ def verify(out):
                 raise ValueError("decision lacks its source-catalog/assembly binding")
             _, goal, policy = compile_response(
                 m.paired.public_input(by_id[row["id"]]),
-                document["catalog"],
+                item_source(engine, document),
                 proposal,
                 answer_mode=manifest["answer_mode"],
             )
@@ -514,14 +543,29 @@ def verify(out):
                 if trace["compiled_policy_sha256"] != fingerprint(policy):
                     raise ValueError("compiled clause-plan policy changed")
                 scenario_path = folder / "scenario.request.json"
+                scenario_options = (
+                    {"document": item_source(engine, document)}
+                    if hasattr(engine, "item_source")
+                    else {}
+                )
                 if scenario_path.exists() and read(scenario_path) != engine.scenario_request(
                     m.paired.public_input(by_id[row["id"]]),
                     goal,
                     policy,
                     proposal,
                     answer_mode=manifest["answer_mode"],
+                    **scenario_options,
                 ):
                     raise ValueError("primitive observation request changed")
+                if hasattr(engine, "compilation_trace"):
+                    expected_trace = engine.compilation_trace(
+                        m.paired.public_input(by_id[row["id"]]),
+                        item_source(engine, document),
+                        proposal,
+                        answer_mode=manifest["answer_mode"],
+                    )
+                    if any(trace.get(k) != v for k, v in expected_trace.items()):
+                        raise ValueError("source-program dependency ledger changed")
         marker = folder / "scenario.reused.json"
         if marker.exists():
             seed = out / "scenario-seeds/items" / row["id"]
@@ -700,7 +744,7 @@ def advance(out, provider=None, settings=None):
             )
             result = engine.run_item(
                 m.paired.public_input(public_row),
-                document["catalog"],
+                item_source(engine, document),
                 taker(folder),
                 scenario_seed=seed,
                 answer_mode=manifest["answer_mode"],
@@ -924,9 +968,11 @@ def score(out):
     ]
     result["model_provenance"] = sorted({(read(p)["provider"], read(p)["model"]) for p in paths})
     result["generation_provenance"] = {
-        "mode": "source_obligations_with_shared_documents"
-        if engine is service
-        else "typed_clause_plans_with_shared_documents",
+        "mode": {
+            "source-obligations-v1": "source_obligations_with_shared_documents",
+            "clause-plans-v1": "typed_clause_plans_with_shared_documents",
+            "source-programs-v1": "shared_source_programs_with_question_bindings",
+        }[engine.PROTOCOL],
         "distinct_documents": len(read(out / "document-index.json")),
         "admitted_phase_receipts": len(paths),
         "reused_scenario_receipts": len(list((out / "items").glob("*/scenario.reused.json"))),
@@ -956,7 +1002,9 @@ def main(*, default_protocol=service.PROTOCOL):
     parser.add_argument("--input", type=Path)
     parser.add_argument("--archive", type=Path)
     parser.add_argument(
-        "--protocol", choices=[service.PROTOCOL, "clause-plans-v1"], default=default_protocol
+        "--protocol",
+        choices=[service.PROTOCOL, "clause-plans-v1", "source-programs-v1"],
+        default=default_protocol,
     )
     parser.add_argument("--report", type=Path)
     parser.add_argument("--max-output-tokens", type=int, default=24000)

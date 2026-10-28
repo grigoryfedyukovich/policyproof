@@ -21,3 +21,4 @@ policyproof-0.12.24-bounded-source-completeness-review.zip,Review complete polic
 policyproof-0.12.25-explicit-gap-review-and-replay.zip,Account for explicit source gaps and replay bound reviews safely
 policyproof-0.12.26-source-obligations-and-route-assembly.zip,Extract shared source obligations before assembling decision routes
 policyproof-0.12.27-typed-clause-plans-and-public-validation.zip,Compile typed clause plans and validate public packs before intake
+policyproof-0.12.28-shared-source-programs-and-question-bindings.zip,Share executable source programs and bind question dependencies with complete preflight

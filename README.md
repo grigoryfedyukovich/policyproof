@@ -1,10 +1,20 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.27** (middle path)
+**Version 0.12.28** (middle path)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
 
-Version 0.12.27 replaces model-written assembly bindings with
+Version 0.12.28 separates [shared executable source programs and question bindings](docs/SOURCE_PROGRAMS.md).
+One source interpretation serves all questions for a document. Code closes each
+query's dependencies, retains all supported rules for consistency, derives the
+necessary observations and reports independent structural faults together before
+one repair per owner. Unsupported scope remains blocking when relevance is
+unknown. Start with the nine-document blind qualification pack before another
+corpus round; fixture success is not evidence of improved model TP/TN rates.
+Select this protocol with `--protocol programs` or `bench/program_measurement.py`.
+The standalone default stays `plans` for existing runs while qualification is pending.
+
+Version 0.12.27 replaced model-written assembly bindings with
 [typed clause plans](docs/CLAUSE_PLANS.md). Models supply clause meanings and
 primitive predicates; code derives stable owner/guard IDs, catalog force and
 polarity, governing closure, heading/evidence bindings and source inventories.

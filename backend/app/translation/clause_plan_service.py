@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 from app.translation import construct_service, obligation_service
-from app.translation.clause_plan_compiler import compile_plan
+from app.translation.clause_plan_compiler import compile_plan as compile_plan
 from app.translation.clause_plan_models import ClausePlan, PlanSituation
 from app.translation.condition_sources import project_source_answers, units_from_contents
 from app.translation.construct_compiler import lower_constructs
@@ -152,15 +152,23 @@ def scenario_request(public, goal, policy, plan, *, answer_mode="conditional"):
 
 
 def run_item(
-    public, catalog, take, *, scenario_seed=None, answer_mode="conditional", projection_units=None
+    public,
+    catalog,
+    take,
+    *,
+    scenario_seed=None,
+    answer_mode="conditional",
+    projection_units=None,
+    engine=None,
 ):
+    adapter = engine or sys.modules[__name__]
     events = []
     automatic = None
     owner = "source"
-    trace = {"protocol": PROTOCOL, "budgets": BUDGETS, "events": events}
+    trace = {"protocol": adapter.PROTOCOL, "budgets": adapter.BUDGETS, "events": events}
 
     def finish(result):
-        return {**result, TRACE_KEY: {**trace, "automatic_grounding": automatic}}
+        return {**result, adapter.TRACE_KEY: {**trace, "automatic_grounding": automatic}}
 
     def stop(code, reason):
         return finish(
@@ -170,7 +178,9 @@ def run_item(
                 "stop_code": code,
                 "reason": reason,
                 "repair_plan": {
-                    "owner": "source",
+                    "owner": adapter.stop_owner(code)
+                    if hasattr(adapter, "stop_owner")
+                    else "source",
                     "action": "stop_missing_support"
                     if code == "source_support_stop"
                     else "resolve_source_obligation",
@@ -185,36 +195,60 @@ def run_item(
         )
 
     try:
-        catalog = validate_catalog(public.policy_text, catalog)
-        owner = ITEM_PHASE
-        frame = item_request(public, catalog, answer_mode=answer_mode)
+        catalog = (
+            adapter.validate_item_source(public, catalog)
+            if hasattr(adapter, "validate_item_source")
+            else validate_catalog(public.policy_text, catalog)
+        )
+        owner = adapter.ITEM_PHASE
+        frame = adapter.item_request(public, catalog, answer_mode=answer_mode)
         raw = obligation_service._obtain(take, frame, events)
         try:
-            plan, goal, policy = compile_plan(public, catalog, raw, answer_mode=answer_mode)
+            plan, goal, policy = adapter.compile_plan(public, catalog, raw, answer_mode=answer_mode)
         except ValueError as error:
-            repaired = obligation_service._obtain(take, repair_request(frame, raw, error), events)
+            repaired = obligation_service._obtain(
+                take, adapter.repair_request(frame, raw, error), events
+            )
             if fingerprint(raw) == fingerprint(repaired):
                 raise ValueError(
                     "no progress: plan repair repeated the invalid proposal"
                 ) from error
-            plan, goal, policy = compile_plan(public, catalog, repaired, answer_mode=answer_mode)
+            plan, goal, policy = adapter.compile_plan(
+                public, catalog, repaired, answer_mode=answer_mode
+            )
         outputs = refs(goal.query)
         trace.update(
-            catalog_sha256=fingerprint(catalog),
-            plan_sha256=fingerprint(plan),
+            catalog_sha256=fingerprint(catalog["catalog"] if engine else catalog),
             compiled_policy_sha256=fingerprint(policy),
-            source_clauses=len(catalog.clauses),
+            source_clauses=len(catalog["catalog"]["clauses"] if engine else catalog.clauses),
             derived_inventory_units=sum(len(u.unit_ids) for u in policy.units),
         )
+        trace[adapter.PROPOSAL_HASH] = fingerprint(plan)
+        if hasattr(adapter, "compilation_trace"):
+            trace.update(adapter.compilation_trace(public, catalog, plan, answer_mode=answer_mode))
+            if trace["dependency_slice"]["unresolved_source_targets"]:
+                return stop(
+                    "unresolved_source_relevance",
+                    "Uncertain source-target relevance blocks a definite answer.",
+                )
         if any(g.affects_query and g.applies_when is None for g in policy.gaps):
             return stop(
                 "unconditional_source_gap",
                 "A selected source meaning has a specific unsupported interpretation.",
             )
-        if not policy.routes and not policy.requirements:
+        if (
+            not policy.routes
+            and not policy.requirements
+            or "dependency_slice" in trace
+            and not trace["dependency_slice"]["query_has_source_support"]
+        ):
             return stop(
                 "source_support_stop",
-                "The complete plan selected no executable source route or necessary constraint for this question.",
+                getattr(
+                    adapter,
+                    "SUPPORT_STOP_REASON",
+                    "The complete plan selected no executable source route or necessary constraint for this question.",
+                ),
             )
         preflight = construct_service.support_preflight(
             public, goal, policy, output_symbols=outputs
@@ -234,7 +268,13 @@ def run_item(
                 }
             )
         owner = "scenario"
-        frame = scenario_request(public, goal, policy, plan, answer_mode=answer_mode)
+        frame = (
+            adapter.scenario_request(
+                public, goal, policy, plan, answer_mode=answer_mode, document=catalog
+            )
+            if engine
+            else adapter.scenario_request(public, goal, policy, plan, answer_mode=answer_mode)
+        )
         receipt = None
         if not frame["payload"]["facts"]:
             receipt = empty_grounding(frame)
@@ -258,6 +298,8 @@ def run_item(
             )
             raw = receipt["response"]
         scenario = PlanSituation.model_validate(raw)
+        if hasattr(adapter, "validate_scenario"):
+            adapter.validate_scenario(frame, raw)
         scenario = construct_service.validate_response(
             "scenario",
             public,
@@ -286,7 +328,12 @@ def run_item(
             else {"answers": [], "complete": True, "groups": [], "unmapped": []}
         )
         return finish(
-            {**result, "status": "completed", "protocol": PROTOCOL, "source_projection": projection}
+            {
+                **result,
+                "status": "completed",
+                "protocol": adapter.PROTOCOL,
+                "source_projection": projection,
+            }
         )
     except Pending as pending:
         return finish(
@@ -297,6 +344,8 @@ def run_item(
             }
         )
     except (ValueError, KeyError) as error:
+        if hasattr(error, "report"):
+            trace["preflight"] = error.report
         return finish(
             {
                 "status": "error",

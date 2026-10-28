@@ -1,3 +1,12 @@
+# 0.12.28 — Share executable source meaning and bind question dependencies
+
+- Add a document-wide typed source program followed by a separate question binding. Derive source targets from catalog subjects and preserve all alternatives, explicit negatives, necessities, procedure/discretion force and nested exemptions through the existing checked compiler/kernel.
+- Close query dependencies and unsupported-target relevance with complete source/question provenance. Unknown relevance stays blocking. Retain every supported formal rule; slice observations with additional consistency inputs instead of dropping unrelated constraints.
+- Collect established structural diagnostics before one repair per source-program/question owner. Treat surplus primitive declarations as warnings while retaining missing-input errors. Preserve raw attempts and exact provider/model metadata; keep zero scenario retries.
+- Diagnose legacy procedure/fact executable-facet conflicts source-wide. Permit cited revisions only for those diagnosed clauses, preserving all source units and original attempts; validate the effective catalog with the existing force/facet/governance checks. Support procedural factual governors and contextual primitive-card subjects. Reject conflicting multi-instance mappings.
+- Reuse exact verified parent catalogs/program journals without overwriting frozen parents. Share the bounded executor, read-only public validator and freeze-before-scoring controller; preserve historical protocol defaults and proof semantics.
+- Add generic possible-world controls and a reproducible blind qualification gate with nine source-program tasks for 15 items. Keep expected outcomes private until all outcomes are frozen. No new corpus accuracy result is claimed.
+
 # 0.12.27 — Compile typed clause plans and validate public packs
 
 - Replace model-written route/guard/owner/unit binding tables with typed source-clause meanings and primitive predicates. Derive catalog force/polarity, stable identities, transitive governing bindings, evidence/heading accounting and fact cards through the existing checked kernel path.

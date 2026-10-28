@@ -457,7 +457,10 @@ def run_live(
             raise ValueError("source cache catalog changed after extraction")
         if source_cache is not None and cached is None:
             source_cache[cache_key] = {"request": frame, "result": document}
-        result = engine.run_item(public, document["catalog"], take, answer_mode=answer_mode)
+        item_source = (
+            engine.item_source(document) if hasattr(engine, "item_source") else document["catalog"]
+        )
+        result = engine.run_item(public, item_source, take, answer_mode=answer_mode)
         return {**result, "source_document": document, "receipts": receipts}
     except ProviderCallError as error:
         return {"status": "error", "answer": "abstain", "reason": str(error), "receipts": receipts}

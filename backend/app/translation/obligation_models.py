@@ -18,25 +18,28 @@ class SourceSubject(Record):
     level: DecisionLevel
 
 
+SourceClauseKind = Literal[
+    "grant",
+    "negative",
+    "discretion",
+    "necessary",
+    "condition",
+    "scope",
+    "exception",
+    "temporal",
+    "definition",
+    "fact",
+    "procedure",
+    "exhaustive",
+    "context",
+    "structural",
+    "unsupported",
+]
+
+
 class SourceClause(Record):
     clause_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    kind: Literal[
-        "grant",
-        "negative",
-        "discretion",
-        "necessary",
-        "condition",
-        "scope",
-        "exception",
-        "temporal",
-        "definition",
-        "fact",
-        "procedure",
-        "exhaustive",
-        "context",
-        "structural",
-        "unsupported",
-    ]
+    kind: SourceClauseKind
     unit_ids: tuple[str, ...] = Field(min_length=1)
     statement: str = Field(min_length=8)
     subject: SourceSubject | None = None

@@ -225,11 +225,15 @@ def consume_reviewed_phases(public, folder, *, prepare, answer_mode="conditional
 
 
 def consume_obligations(parsed, args, parser):
-    from app.translation import clause_plan_service
+    from app.translation import clause_plan_service, source_program_service
 
     from bench import obligation_measurement as controller
 
-    engine = clause_plan_service if args.protocol == "plans" else controller.service
+    engine = {
+        "plans": clause_plan_service,
+        "programs": source_program_service,
+        "obligations": controller.service,
+    }[args.protocol]
 
     requested = [{"id": item, **public.model_dump(mode="json")} for item, public in parsed]
     try:
@@ -307,7 +311,15 @@ def main() -> int:
     parser.add_argument("--action", choices=("prepare", "consume", "live"), required=True)
     parser.add_argument(
         "--protocol",
-        choices=("plans", "obligations", "constructs-reviewed", "constructs", "routes", "legacy"),
+        choices=(
+            "programs",
+            "plans",
+            "obligations",
+            "constructs-reviewed",
+            "constructs",
+            "routes",
+            "legacy",
+        ),
         default="plans",
         help="Source-wide obligations followed by complete assembly; explicit older modes retain their contracts",
     )
@@ -347,13 +359,17 @@ def main() -> int:
         parsed.append(
             (item, PublicInput.model_validate({k: v for k, v in row.items() if k != "id"}))
         )
-    if args.protocol in {"obligations", "plans"}:
+    if args.protocol in {"obligations", "plans", "programs"}:
         return consume_obligations(parsed, args, parser)
     if args.archive:
         parser.error("--archive belongs to the obligations protocol")
     if (args.out / "run.json").exists():
         bound = json.loads((args.out / "run.json").read_text())
-        if bound.get("source_protocol") in {"source-obligations-v1", "clause-plans-v1"}:
+        if bound.get("source_protocol") in {
+            "source-obligations-v1",
+            "clause-plans-v1",
+            "source-programs-v1",
+        }:
             parser.error("an obligations run cannot be consumed by another protocol")
     provider = None
     if args.action == "live":

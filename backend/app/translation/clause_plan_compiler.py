@@ -32,7 +32,15 @@ from app.translation.route_models import (
 from app.translation.source_outline import governing_headings
 
 
-def compile_plan(public, catalog, response, *, answer_mode="conditional"):
+def compile_plan(
+    public,
+    catalog,
+    response,
+    *,
+    answer_mode="conditional",
+    allow_surplus_predicates=False,
+    allow_procedure_conditions=False,
+):
     catalog = validate_catalog(public.policy_text, catalog)
     plan = ClausePlan.model_validate(response)
     if plan.catalog_sha256 != fingerprint(catalog):
@@ -161,8 +169,10 @@ def compile_plan(public, catalog, response, *, answer_mode="conditional"):
         clause = clauses[cid]
         allowed = {
             "decision": clause.kind in OPERATIVE,
-            "condition": clause.kind
-            in {"necessary", "condition", "scope", "exception", "temporal"},
+            "condition": clause.kind in {"necessary", "condition", "scope", "exception", "temporal"}
+            or allow_procedure_conditions
+            and clause.kind == "procedure"
+            and bool(clause.governs),
             "definition": clause.kind == "definition",
             "exhaustive": clause.kind == "exhaustive",
             "excluded": True,
@@ -453,7 +463,10 @@ def compile_plan(public, catalog, response, *, answer_mode="conditional"):
         bind(cid, "coverage:" + value.coverage_id)
     used_symbols -= targets.keys()
     defined = {d.symbol_id for d in derived}
-    if set(predicates) != used_symbols - defined:
+    required_primitives = used_symbols - defined
+    if allow_surplus_predicates and required_primitives <= predicates.keys():
+        predicates = {sid: p for sid, p in predicates.items() if sid in required_primitives}
+    if set(predicates) != required_primitives:
         raise ValueError(
             "declare exactly the primitive predicates used by the selected clause plan"
         )

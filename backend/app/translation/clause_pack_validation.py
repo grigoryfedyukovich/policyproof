@@ -69,7 +69,19 @@ def public_from_frame(frame):
     )
 
 
-def canonical_frame(frame):
+def _engine(protocol):
+    if protocol == service.PROTOCOL:
+        return service
+    from app.translation import source_program_service
+
+    if protocol == source_program_service.PROTOCOL:
+        return source_program_service
+    raise ValueError("unsupported public planning protocol")
+
+
+def canonical_frame(frame, *, engine=None):
+    if engine is not None and engine is not service:
+        return engine.canonical_frame(frame)
     phase, p = frame["phase"], frame["payload"]
     if phase in {"source_obligations", "source_repair"}:
         expected = service.source_request(p["policy_text"])
@@ -104,11 +116,9 @@ def read_pack(archive):
         if z.testzip() is not None:
             raise ValueError("corrupt archive member")
         current = loads(z.read("frontier.json"))
-        if (
-            set(current) != {"protocol", "experiment_id", "tasks"}
-            or current["protocol"] != service.PROTOCOL
-        ):
+        if set(current) != {"protocol", "experiment_id", "tasks"}:
             raise ValueError("not a clause-plan frontier")
+        engine = _engine(current["protocol"])
         if not re.fullmatch(r"[0-9a-f]{64}", current["experiment_id"]):
             raise ValueError("invalid experiment identity")
         expected = {"frontier.json", "README.txt", "VALIDATE.txt"}
@@ -132,9 +142,9 @@ def read_pack(archive):
                 raise ValueError("duplicate logical task dependency")
             dependencies.add(dependency)
             phases = (
-                {"source_obligations", "source_repair"}
+                getattr(engine, "DOCUMENT_PHASES", {"source_obligations", "source_repair"})
                 if task["section"] == "documents"
-                else {service.ITEM_PHASE, service.REPAIR_PHASE, "scenario"}
+                else {engine.ITEM_PHASE, engine.REPAIR_PHASE, "scenario"}
                 if task["section"] == "items"
                 else set()
             )
@@ -146,7 +156,7 @@ def read_pack(archive):
             if (
                 task["phase"] != frame["phase"]
                 or task["request_sha256"] != frame["request_sha256"]
-                or canonical_frame(frame) != frame
+                or canonical_frame(frame, engine=engine) != frame
             ):
                 raise ValueError("public request/prompt/schema identity changed")
             if z.read(prefix + "prompt.txt").decode() != prompt_text(frame):
@@ -201,7 +211,9 @@ def validate_scenario(frame, raw):
     return value
 
 
-def validate_response(frame, receipt):
+def validate_response(frame, receipt, *, engine=None):
+    if engine is not None and engine is not service:
+        return engine.validate_public_response(frame, receipt)
     service.validate_envelope(frame, receipt)
     phase, p = frame["phase"], frame["payload"]
     service.schema_for(phase).model_validate(receipt["response"])
@@ -237,6 +249,7 @@ def validate_response(frame, receipt):
 
 def validate_pack(archive):
     frontier, entries = read_pack(archive)
+    engine = _engine(frontier["protocol"])
     rows = []
     for task, frame, receipt in entries:
         row = {
@@ -249,14 +262,16 @@ def validate_pack(archive):
             row.update(status="unfilled", valid=False)
         else:
             try:
-                validate_response(frame, receipt)
+                validate_response(frame, receipt, engine=engine)
             except (ValueError, KeyError) as error:
                 row.update(status="invalid", valid=False, reason=str(error))
+                if hasattr(error, "report"):
+                    row["preflight"] = error.report
             else:
                 row.update(status="valid", valid=True)
         rows.append(row)
     return {
-        "protocol": service.PROTOCOL,
+        "protocol": engine.PROTOCOL,
         "experiment_id": frontier["experiment_id"],
         "archive_sha256": hashlib.sha256(Path(archive).read_bytes()).hexdigest(),
         "items": len(rows),
