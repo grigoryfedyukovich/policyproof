@@ -205,10 +205,29 @@ def decide_routes(public: PublicInput, goal: RouteGoal, proposal: RouteTheory,
     if timeout_ms <= 0 or not 1 <= max_candidates <= 1024:
         raise ValueError("positive timeout and 1..1024 candidates required")
     routes = compile_routes(public, goal, proposal)
+    return decide_compiled(
+        public, goal, routes, situation,
+        symbols=(*goal.symbols, *proposal.symbols),
+        proposal_sha256=fingerprint(proposal),
+        preflight=lambda: support_preflight(public, goal, proposal, timeout_ms=timeout_ms),
+        timeout_ms=timeout_ms, max_candidates=max_candidates,
+    )
+
+
+def decide_compiled(public, goal, routes, situation, *, symbols, proposal_sha256,
+                    preflight, timeout_ms=2000, max_candidates=128):
+    """Shared answer logic for checked source compilers, without a model call.
+
+    ``routes`` contains the complete retained theory and explicit source
+    supports. Callers own structural validation; this function owns the same
+    consistency, totality and branch proof checks for every frontend.
+    """
+    if timeout_ms <= 0 or not 1 <= max_candidates <= 1024:
+        raise ValueError("positive timeout and 1..1024 candidates required")
     result = decide(public, goal, routes.theory, situation, timeout_ms=timeout_ms,
                     allow_numeric_bounds=True)
     logic = RouteLogic(public, goal, routes, situation, timeout_ms)
-    preflight = support_preflight(public, goal, proposal, timeout_ms=timeout_ms)
+    preflight = preflight() if callable(preflight) else preflight
     branches = []
     rejected = []
     candidates, truncated = _candidates(goal.query, routes.supports, max_candidates)
@@ -244,7 +263,7 @@ def decide_routes(public: PublicInput, goal: RouteGoal, proposal: RouteTheory,
                     continue
                 branch = {"answer": answer, "condition": condition.model_dump(mode="json"),
                           "required_facts": sorted(refs(condition)),
-                          "condition_symbols": [s.model_dump(mode="json") for s in (*goal.symbols, *proposal.symbols)
+                          "condition_symbols": [s.model_dump(mode="json") for s in symbols
                                                 if s.symbol_id in refs(condition)],
                           "source_rule_ids": list(item["rule_ids"]),
                           "source_evidence": [c.model_dump(mode="json") for c in item["evidence"]],
@@ -316,7 +335,7 @@ def decide_routes(public: PublicInput, goal: RouteGoal, proposal: RouteTheory,
     elif "unknown" in preflight["support"].values():
         plan = {"owner": None, "action": "stop_solver_unknown"}
     else:
-        inputs = {s.symbol_id for s in (*goal.symbols, *proposal.symbols) if s.kind == "fact"}
+        inputs = {s.symbol_id for s in symbols if s.kind == "fact"}
         needed = sorted({s for items in candidates.values() for item in items
                          for s in refs(logic.residual(item["condition"]))} & inputs)
         if not needed:
@@ -324,7 +343,7 @@ def decide_routes(public: PublicInput, goal: RouteGoal, proposal: RouteTheory,
         plan = {"owner": None, "action": "stop_missing_information", "missing_symbols": needed,
                 "reason": "Missing observations require new information, not another scenario rewrite."}
     return {**result, "protocol": "source-routes-v1", "contract": goal.contract.model_dump(mode="json"),
-            "route_theory_sha256": fingerprint(proposal), "proof_support": preflight,
+            "route_theory_sha256": proposal_sha256, "proof_support": preflight,
             "conditional_branches": branches if goal.contract.answer_mode == "conditional" else [],
             "conditional_coverage_complete": covered if goal.contract.answer_mode == "conditional" else False,
             "conditional_search_truncated": truncated, "rejected_conditions": rejected,

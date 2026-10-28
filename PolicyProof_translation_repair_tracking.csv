@@ -22,3 +22,5 @@ policyproof-0.12.25-explicit-gap-review-and-replay.zip,Account for explicit sour
 policyproof-0.12.26-source-obligations-and-route-assembly.zip,Extract shared source obligations before assembling decision routes
 policyproof-0.12.27-typed-clause-plans-and-public-validation.zip,Compile typed clause plans and validate public packs before intake
 policyproof-0.12.28-shared-source-programs-and-question-bindings.zip,Share executable source programs and bind question dependencies with complete preflight
+policyproof-0.12.29-september-baseline-restart.zip,Restore the September CAR baseline with verified offline reproduction
+policyproof-0.12.30-direct-policy-merge-candidate.zip,Merge shared direct source translation with typed verification and bounded repairs

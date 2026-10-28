@@ -1,6 +1,16 @@
 # PolicyProof documentation map
 
-## Current workflow
+## Current candidate and frozen baselines
+
+[Direct shared-policy merge candidate](DIRECT_POLICY_MERGE.md) describes the
+0.12.30 comparison, implementation, finite repair algorithm and pending source
+pack. Corpus accuracy is unqualified. The September restoration is a frozen
+comparator, and the 0.12.28 qualification checkpoint remains paused.
+
+## Historical workflows
+
+The versioned descriptions below apply to their own saved releases. Their old
+next-step instructions are not prerequisites for the direct merge experiment.
 
 [Explicit gap review and sealed review replay](EXPLICIT_GAP_REVIEW.md) explains
 the 0.12.25 compatibility correction and early stop for unconditional source gaps.

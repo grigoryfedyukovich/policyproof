@@ -1,8 +1,17 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.28** (middle path)
+**Version 0.12.30** (merge candidate; corpus accuracy not yet qualified)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
+
+Version 0.12.30 adds a [direct shared-policy comparison candidate](docs/DIRECT_POLICY_MERGE.md).
+It combines a complete document model, typed question bindings and primitive
+observations with the existing consistency and conditional-answer kernel.
+One independent source review and finite owner repairs replace the candidate's
+catalog/plan/program chain. Historical protocols and their defaults remain
+available. The September implementation is a frozen comparator, not a blanket
+replacement. No corpus TP/TN gain is claimed until the new run is complete and
+frozen. Use `bench/direct_measurement.py` for this offline candidate.
 
 Version 0.12.28 separates [shared executable source programs and question bindings](docs/SOURCE_PROGRAMS.md).
 One source interpretation serves all questions for a document. Code closes each
