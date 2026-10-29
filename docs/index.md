@@ -2,9 +2,15 @@
 
 ## Current candidate and frozen baselines
 
+[Joint source repair agendas](BATCH_REFINEMENT.md) describes the 0.12.31 candidate:
+collect source findings and all question-target demands before semantic repair,
+audit every old gap and preserve exact replay lineage. Its model accuracy is
+unmeasured. [The completed 0.12.30 measurement](DIRECT_POLICY_FINAL_MEASUREMENT.md)
+records its failed coverage and the separate citation-only replay.
+
 [Direct shared-policy merge candidate](DIRECT_POLICY_MERGE.md) describes the
-0.12.30 comparison, implementation, finite repair algorithm and pending source
-pack. Corpus accuracy is unqualified. The September restoration is a frozen
+historical 0.12.30 comparison, implementation and finite repair algorithm.
+That run is complete and failed coverage. The September restoration is a frozen
 comparator, and the 0.12.28 qualification checkpoint remains paused.
 
 ## Historical workflows

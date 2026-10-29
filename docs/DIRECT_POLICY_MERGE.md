@@ -1,5 +1,10 @@
 # Direct shared-policy merge candidate — 0.12.30
 
+Historical release: the run is now complete and failed coverage. See
+[the frozen measurement](DIRECT_POLICY_FINAL_MEASUREMENT.md) and the
+[0.12.31 repair-agenda candidate](BATCH_REFINEMENT.md). The source-pack next steps
+below describe the original release and are not current filling instructions.
+
 This is an unqualified candidate on the 0.12.28 source tree. It preserves the
 existing compiler, verifier and historical workflows. It does not deploy the
 0.12.29 blanket restoration, remove recent source code, or claim a new accuracy

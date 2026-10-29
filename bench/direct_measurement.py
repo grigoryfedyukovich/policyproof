@@ -231,7 +231,7 @@ def advance(out):
                 if task["status"] == "PENDING":
                     break
                 try:
-                    aligned, alignments = align_citations(raw, text)
+                    aligned, alignments = align_citations(raw, text, default_source="policy_text")
                     policy = validate_policy(text, aligned)
                 except ValueError as error:
                     reject(out, state, tid, error)
@@ -254,7 +254,9 @@ def advance(out):
                 if task["status"] == "PENDING":
                     break
                 try:
-                    aligned, alignments = align_citations(response(out, state, tid), text)
+                    aligned, alignments = align_citations(
+                        response(out, state, tid), text, default_source="policy_text"
+                    )
                     review = validate_review(text, policy, aligned)
                 except ValueError as error:
                     reject(out, state, tid, error)
@@ -418,7 +420,9 @@ def advance(out):
                             continue
                         raw = response(out, state, tid)
                         try:
-                            aligned, alignments = align_citations(raw, public[item].scenario)
+                            aligned, alignments = align_citations(
+                                raw, public[item].scenario, default_source="scenario"
+                            )
                             situation = Situation.model_validate(aligned)
                             result = decide_document(public[item], policy, question, situation)
                         except ValueError as error:

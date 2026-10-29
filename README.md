@@ -1,17 +1,32 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.30** (merge candidate; corpus accuracy not yet qualified)
+**Version 0.12.31** (refinement candidate; corpus accuracy unqualified)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
 
-Version 0.12.30 adds a [direct shared-policy comparison candidate](docs/DIRECT_POLICY_MERGE.md).
+Version 0.12.31 adds [joint source repair agendas](docs/BATCH_REFINEMENT.md).
+Initial source review and all provisional question bindings complete before the
+single semantic repair is spent. Each repair accounts for every previous gap;
+structural corrections have a separate finite allowance. Changed sources require
+an audited review and bound questions before scenario grounding. Schema-valid
+single-phase diagnostic citations are now accepted without cross-phase evidence.
+Use `bench/refinement_measurement.py`; `seed` creates an explicit child of a frozen
+run and replays only identical complete requests, preserving original failures.
+The completed 0.12.30 run failed coverage: zero commitments on 106 unconditional
+items. A separate citation-fix replay recovers two correct commitments (1.89%
+coverage), still below September's 26. The new agenda workflow is unmeasured;
+fixture success and replay are not evidence of improved model accuracy.
+
+Version 0.12.30 added a [direct shared-policy comparison candidate](docs/DIRECT_POLICY_MERGE.md).
 It combines a complete document model, typed question bindings and primitive
 observations with the existing consistency and conditional-answer kernel.
 One independent source review and finite owner repairs replace the candidate's
 catalog/plan/program chain. Historical protocols and their defaults remain
 available. The September implementation is a frozen comparator, not a blanket
-replacement. No corpus TP/TN gain is claimed until the new run is complete and
-frozen. Use `bench/direct_measurement.py` for this offline candidate.
+replacement. Its frozen result and the separate citation replay are recorded in
+[the completed measurement](docs/DIRECT_POLICY_FINAL_MEASUREMENT.md).
+Use its saved exact release to reproduce the original run. The older controller
+remains available, with the citation correction in this release.
 
 Version 0.12.28 separates [shared executable source programs and question bindings](docs/SOURCE_PROGRAMS.md).
 One source interpretation serves all questions for a document. Code closes each

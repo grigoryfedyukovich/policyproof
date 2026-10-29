@@ -143,7 +143,7 @@ SCHEMAS = {
 }
 
 
-def align_citations(response, default_text, *, public=None):
+def align_citations(response, default_text, *, public=None, default_source=None):
     """Only repair offsets for a unique EXACT quote; retain the raw reply.
 
     Already valid offsets are preserved even for repeated quotes. Nothing is
@@ -159,13 +159,16 @@ def align_citations(response, default_text, *, public=None):
             if {"start", "end", "quote"} <= value.keys() and isinstance(value["quote"], str):
                 text = default_text
                 if "source" in value:
-                    if public is None or value["source"] not in (
+                    if value["source"] not in (
                         "policy_text",
                         "question",
                         "scenario",
                     ):
                         raise ValueError("citation names a phase input that is unavailable")
-                    text = getattr(public, value["source"])
+                    if public is not None:
+                        text = getattr(public, value["source"])
+                    elif value["source"] != default_source:
+                        raise ValueError("citation names a phase input that is unavailable")
                 start, end, quote = value["start"], value["end"], value["quote"]
                 if not (
                     isinstance(start, int)

@@ -24,3 +24,4 @@ policyproof-0.12.27-typed-clause-plans-and-public-validation.zip,Compile typed c
 policyproof-0.12.28-shared-source-programs-and-question-bindings.zip,Share executable source programs and bind question dependencies with complete preflight
 policyproof-0.12.29-september-baseline-restart.zip,Restore the September CAR baseline with verified offline reproduction
 policyproof-0.12.30-direct-policy-merge-candidate.zip,Merge shared direct source translation with typed verification and bounded repairs
+policyproof-0.12.31-joint-repair-agendas.zip,Batch source repair after question binding and audit gap dispositions
