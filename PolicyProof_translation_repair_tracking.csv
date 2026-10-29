@@ -25,3 +25,4 @@ policyproof-0.12.28-shared-source-programs-and-question-bindings.zip,Share execu
 policyproof-0.12.29-september-baseline-restart.zip,Restore the September CAR baseline with verified offline reproduction
 policyproof-0.12.30-direct-policy-merge-candidate.zip,Merge shared direct source translation with typed verification and bounded repairs
 policyproof-0.12.31-joint-repair-agendas.zip,Batch source repair after question binding and audit gap dispositions
+policyproof-0.12.32-claim-first-governing-scope.zip,Compile frozen claims with scoped source audits and reviewed rejections

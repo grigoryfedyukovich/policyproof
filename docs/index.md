@@ -2,7 +2,14 @@
 
 ## Current candidate and frozen baselines
 
-[Joint source repair agendas](BATCH_REFINEMENT.md) describes the 0.12.31 candidate:
+[Claim-first compilation](CLAIM_FIRST.md) describes the explicit 0.12.32 candidate:
+freeze the question, independently check rejections, compile its governing source
+scope and audit that scope against the full source. All submitted rules and
+genuine governing gaps retain the existing kernel checks. See
+[implementation validation](CLAIM_FIRST_VALIDATION.md). Model performance remains
+unmeasured; use a separate experiment rather than resetting old recordings.
+
+[Joint source repair agendas](BATCH_REFINEMENT.md) describes the paused 0.12.31 candidate:
 collect source findings and all question-target demands before semantic repair,
 audit every old gap and preserve exact replay lineage. Its model accuracy is
 unmeasured. [The completed 0.12.30 measurement](DIRECT_POLICY_FINAL_MEASUREMENT.md)

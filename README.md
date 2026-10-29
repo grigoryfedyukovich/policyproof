@@ -1,10 +1,24 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.31** (refinement candidate; corpus accuracy unqualified)
+**Version 0.12.32** (claim-first candidate; corpus accuracy unqualified)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
 
-Version 0.12.31 adds [joint source repair agendas](docs/BATCH_REFINEMENT.md).
+Version 0.12.32 implements [claim-first compilation and governing-source audits](docs/CLAIM_FIRST.md).
+Interpret and freeze the asked claim before compiling a compact typed source
+module. Independently check rejected questions. Read the whole source, audit all
+potentially governing restrictions and exceptions, and require evidence for
+exclusions. Unknown governing gaps remain blocking; every submitted rule stays
+in consistency checking. Structural corrections and one semantic repair have
+separate finite budgets. Source-writing packs contain no scenario context.
+Use `bench/claim_measurement.py` for this explicitly selected experiment,
+`bench/validate_claim_pack.py` for read-only public validation, and
+`bench/claim_score.py` only after every outcome is frozen. Historical defaults
+and recordings retain their saved code. This implementation does not establish
+improved coverage or accuracy; [validation](docs/CLAIM_FIRST_VALIDATION.md)
+records code controls separately from the new unmeasured corpus run.
+
+Version 0.12.31 added [joint source repair agendas](docs/BATCH_REFINEMENT.md).
 Initial source review and all provisional question bindings complete before the
 single semantic repair is spent. Each repair accounts for every previous gap;
 structural corrections have a separate finite allowance. Changed sources require
@@ -14,8 +28,10 @@ Use `bench/refinement_measurement.py`; `seed` creates an explicit child of a fro
 run and replays only identical complete requests, preserving original failures.
 The completed 0.12.30 run failed coverage: zero commitments on 106 unconditional
 items. A separate citation-fix replay recovers two correct commitments (1.89%
-coverage), still below September's 26. The new agenda workflow is unmeasured;
-fixture success and replay are not evidence of improved model accuracy.
+coverage), still below September's 26. The agenda workflow is paused and
+incomplete: 41 accepted revised document models retain global unknown gaps
+blocking 206 pending items. All three returned post-revision reviews report
+material findings. Recorded replies and budgets are preserved without reset.
 
 Version 0.12.30 added a [direct shared-policy comparison candidate](docs/DIRECT_POLICY_MERGE.md).
 It combines a complete document model, typed question bindings and primitive

@@ -1,5 +1,12 @@
 # Joint source repair agendas — 0.12.31
 
+**Historical, paused and incomplete.** The latest intake has 245 pending and
+40 abstaining items. Forty-one accepted revised models retain global gaps
+blocking 206 pending items; all three returned post-revision audits have findings.
+The 598 first replies and original budgets are preserved. Continue new work with
+the separately registered [claim-first candidate](CLAIM_FIRST.md). Do not reset
+this run, relabel it as a completed score or refill its historical packs.
+
 The 0.12.30 run spent its source repair before most questions were interpreted.
 It then stopped 184 items on remaining review findings and 44 on missing targets.
 All 138 previous gaps in its accepted repair cohort remained unchanged. This

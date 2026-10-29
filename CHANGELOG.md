@@ -1,3 +1,10 @@
+# 0.12.32 — Compile frozen claims and audit their governing source scope
+
+- Interpret and freeze typed claims before source compilation. Independently check every rejected question; missing vocabulary and missing scenario facts are not rejection kinds.
+- Compile compact claim modules from complete original sources, with evidence-backed exclusions and audits of all governing restrictions, alternatives, exceptions and headings. Audit findings bind asked target IDs. Unknown governing gaps remain blocking and every submitted rule stays in consistency checking.
+- Retain signed modalities, necessary/sufficient direction, typed identities, primitive observations, consistency, witnesses and conditional-totality checks. Separate one structural correction per author from one semantic repair per claim, with no review/scenario retries.
+- Register public-pack membership and nonresponse hashes, preserve first replies and exact-request lineage, separate author/reviewer roles, and verify a complete freeze before scoring. The paused 0.12.31 run remains intact. No improved model performance is claimed before measurement.
+
 # 0.12.28 — Share executable source meaning and bind question dependencies
 
 - Add a document-wide typed source program followed by a separate question binding. Derive source targets from catalog subjects and preserve all alternatives, explicit negatives, necessities, procedure/discretion force and nested exemptions through the existing checked compiler/kernel.
