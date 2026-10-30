@@ -1,8 +1,24 @@
 # PolicyProof — neurosymbolic policy verification research kernel
 
-**Version 0.12.32** (claim-first candidate; corpus accuracy unqualified)
+**Version 0.12.33** (solver-first experimental conversion; provisional answers)
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
+
+Version 0.12.33 adds [solver-first conversion and calibration](docs/SOLVER_FIRST.md).
+Run recorded or newly proposed formulas immediately, before source-approval and
+identity-metadata warnings. Report global and query-component SAT results,
+checked witnesses, counterexamples, cores and all remaining interpretation risks.
+One combined calibration prompt can revise source rules, facts and the actual
+query. It receives public inputs and SAT feedback, never evaluator labels.
+The query-local September comparison gives 27 correct / 4 wrong provisional
+answers. Merging an additional current factual candidate gives 28 / 4 across
+32 provisional answers on the same 106 items, versus 22 / 4 across 26 originally. All 22 old correct
+answers are retained. Query-local answers report off-component contradictions
+and remain provisional. This is adaptive retrospective evidence, not a fresh
+model result or a whole-policy soundness claim. Strict workflows and the kernel
+are unchanged. Use `bench/solver_first_measurement.py` and its separate scorer.
+The 0.12.32 run is paused after 728 replies: 136 ABSTAIN, 21 ERROR, 128 PENDING;
+zero solver decisions. Its old pending packs are not prerequisites for this path.
 
 Version 0.12.32 implements [claim-first compilation and governing-source audits](docs/CLAIM_FIRST.md).
 Interpret and freeze the asked claim before compiling a compact typed source

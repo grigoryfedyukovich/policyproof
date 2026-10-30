@@ -1,6 +1,14 @@
 # PolicyProof documentation map
 
-## Current candidate and frozen baselines
+## Current experiment and frozen baselines
+
+[Solver-first conversion and calibration](SOLVER_FIRST.md) describes the explicit
+0.12.33 experiment: execute formulas first, retain semantic warnings, inspect
+global/query-local SAT evidence and perform one combined refinement. Its
+retrospective provisional comparison preserves all 22 old correct answers and
+adds five correct answers, while removing one old FP and adding one FN. The
+strict claim-first run below is paused; its pending packs are historical.
+
 
 [Claim-first compilation](CLAIM_FIRST.md) describes the explicit 0.12.32 candidate:
 freeze the question, independently check rejections, compile its governing source

@@ -1,3 +1,11 @@
+# 0.12.33 — Execute formula candidates before bounded SAT-guided calibration
+
+- Add an independent formula compiler/evaluator with global consistency, both query polarities, witness checks, rule cores and factual-completion support. Query-component slicing and criteria completion are explicit experimental hypotheses; missing facts have no default values.
+- Add a separate solver-first controller: recorded seeds execute immediately, identity/citation/source uncertainties are warnings, and one combined prompt can revise rules, primitive observations and the actual query. All outputs remain provisional; strict paths and kernel semantics are unchanged.
+- Preserve exact request/pack bindings, raw first replies, invalid attempts and whole-cohort freezes. A malformed calibration retains an executable seed with the error visible. Score provisional predictions separately from verified commitments.
+- Reproduce all 285 September recordings and 1,237 calls under both old and modern kernels. Independent diagnostics agree with all 164 actual primary kernel calls. Four old correct answers were lost to global inconsistencies, not an observed solver implementation mismatch.
+- Compare 14 frozen methods on the same 106 unconditional items. The query-local September-formula experiment yields 22 TP / 5 TN / 3 FP / 1 FN, versus 19 / 3 / 4 / 0 originally. These adaptive provisional results do not certify English fidelity or a fresh conversion improvement. Conditional and other tasks stay separate. Pause the 0.12.32 pre-solver chain with all 728 first replies intact.
+
 # 0.12.32 — Compile frozen claims and audit their governing source scope
 
 - Interpret and freeze typed claims before source compilation. Independently check every rejected question; missing vocabulary and missing scenario facts are not rejection kinds.

@@ -26,3 +26,4 @@ policyproof-0.12.29-september-baseline-restart.zip,Restore the September CAR bas
 policyproof-0.12.30-direct-policy-merge-candidate.zip,Merge shared direct source translation with typed verification and bounded repairs
 policyproof-0.12.31-joint-repair-agendas.zip,Batch source repair after question binding and audit gap dispositions
 policyproof-0.12.32-claim-first-governing-scope.zip,Compile frozen claims with scoped source audits and reviewed rejections
+policyproof-0.12.33-solver-first-calibration.zip,Add solver-first conversion diagnostics and bounded SAT-guided refinement
