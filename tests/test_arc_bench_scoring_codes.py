@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import ast
 from pathlib import Path
 
@@ -7,7 +8,7 @@ _ARC = Path(__file__).resolve().parents[1] / "bench" / "arc_bench.py"
 
 
 def _load(*names: str):
-    tree = ast.parse(_ARC.read_text(encoding="utf-8"), filename=str(_ARC))
+    tree = arc_bench_tree(_ARC)
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
     assert {n.name for n in nodes} == set(names)
     mod = ast.Module(body=nodes, type_ignores=[])
@@ -41,7 +42,7 @@ def test_abstain_and_nonbinary_are_not_confusion_matrix_entries() -> None:
 
 
 def test_run_manifest_persists_short_score_codes() -> None:
-    source = _ARC.read_text(encoding="utf-8")
+    source = arc_bench_source(_ARC)
     assert '"score_code": _evaluation_code(verdict_str, ground_truth)' in source
     assert '"confusion_matrix": _confusion_matrix_code(verdict_str, ground_truth)' in source
     assert '"score_code": _evaluation_code("DEFERRED", ground_truth)' in source

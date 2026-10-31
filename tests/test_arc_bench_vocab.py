@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import importlib.util
 import sys
 from pathlib import Path
@@ -842,7 +843,7 @@ def test_arc_bench_repair_payload_sites_use_leak_safe_validation_errors() -> Non
     """All repair-payload construction sites must use the minimal safe
     diagnostic projection rather than raw Pydantic error serialization.
     """
-    src = (Path(_arc_bench.__file__)).read_text(encoding="utf-8")
+    src = arc_bench_source(Path(_arc_bench.__file__))
     assert '"validation_error": first_exc.errors()' not in src
     assert '"validation_error": json.loads(first_exc.json())' not in src
     assert src.count('"validation_error": _safe_validation_error_details(first_exc)') == 5

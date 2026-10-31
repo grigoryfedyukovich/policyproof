@@ -20,6 +20,7 @@ Run:  python tests/test_permission_encoding.py      (or: pytest tests/...)
 """
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import inspect
 import sys
 from pathlib import Path
@@ -174,7 +175,7 @@ _FORBIDDEN = (
 
 
 def test_no_prompt_or_log_line_teaches_ban_negation_for_permission():
-    src = inspect.getsource(ab)
+    src = arc_bench_source(ab.__file__)
     for text in _FORBIDDEN:
         assert text not in src, text
     # the atom prompt no longer tells the model to select {must_not_X, polarity=negative}
@@ -190,7 +191,7 @@ def test_live_prompt_teaches_may_x_for_permission():
 
 
 def test_llm_audit_prompt_rejects_ban_literal_for_permission():
-    src = inspect.getsource(ab)
+    src = arc_bench_source(ab.__file__)
     assert "is NOT the same" in src and "Return supported=false for it." in src
 
 

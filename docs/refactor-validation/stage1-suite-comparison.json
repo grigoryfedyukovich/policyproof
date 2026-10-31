@@ -1,0 +1,473 @@
+{
+  "equivalent": true,
+  "original_statuses_preserved": true,
+  "original_causes_preserved": true,
+  "allowed_new_statuses": [
+    "passed"
+  ],
+  "identity_fields": [
+    "classname",
+    "name"
+  ],
+  "matched_original_cases": 2359,
+  "original": {
+    "path": "/workspace/scratch/004b9d0678fc/validation/baseline-pytest.xml",
+    "sha256": "4faa0422444b736e655d91a12e8acf1e2669d12bb50d92b20ca032cf78590ebb",
+    "testcases": 2359,
+    "unique_identities": 2359,
+    "statuses": {
+      "passed": 2331,
+      "failed": 15,
+      "error": 11,
+      "skipped": 2
+    },
+    "issues": []
+  },
+  "new": {
+    "path": "/workspace/scratch/004b9d0678fc/validation/stage1-pytest.xml",
+    "sha256": "b3a571ba8bbc447c88cec8c6a97e4d806247f0090c549229616d3f1977ddf98d",
+    "testcases": 2387,
+    "unique_identities": 2387,
+    "statuses": {
+      "passed": 2359,
+      "failed": 15,
+      "error": 11,
+      "skipped": 2
+    },
+    "issues": []
+  },
+  "missing_original_cases": [],
+  "status_changes": [],
+  "cause_changes": [],
+  "added_cases": [
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_absolute_loads_of_different_checkouts_use_their_own_package",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_dictionary_patching_changes_the_actual_execution_globals",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_dictionary_patching_owned_helpers_reaches_cross_module_callers",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_exported_functions_and_exceptions_unpickle_in_a_fresh_process",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_name_deletion_and_restore_reaches_original_slots",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_names_round_trip_and_patch_undo[Path]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_names_round_trip_and_patch_undo[TYPE_CHECKING]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_names_round_trip_and_patch_undo[argparse]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_names_round_trip_and_patch_undo[datetime]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_names_round_trip_and_patch_undo[json]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_names_round_trip_and_patch_undo[sys]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_imported_names_round_trip_and_patch_undo[time]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_module_annotations_and_exported_definition_metadata_survive",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_namespace_is_complete_before_attributes_are_read",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_registered_module_can_be_reexecuted",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_retained_namespace_tracks_internal_run_state_changes",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_facade_contract",
+      "name": "test_unregistered_loads_release_private_module_registrations",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_cli_help_runs_from_a_foreign_cwd",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_each_load_is_an_independent_copy",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_every_former_top_level_name_is_reachable",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_file_relative_vocab_paths_still_point_at_bench",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_main_guard_exit_codes[BenchConfigError-2-stderr-error: probe-message]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_main_guard_exit_codes[BenchmarkLeakError-2-stderr-error: refinement/application: probe-message]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_main_guard_exit_codes[EmitPending-0-stdout-probe-message]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_main_guard_exit_codes[ValueError-2-stderr-error: refinement/application: probe-message]",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_monkeypatch_reaches_callers_in_other_modules_and_restores",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_plain_assignment_of_run_state_is_visible_to_the_owning_module",
+      "status": "passed",
+      "cause": null
+    },
+    {
+      "classname": "tests.test_arc_bench_split_compat",
+      "name": "test_repo_root_override_is_honoured_by_main",
+      "status": "passed",
+      "cause": null
+    }
+  ],
+  "invalid_added_cases": [],
+  "original_nonpasses": [
+    {
+      "classname": "",
+      "name": "tests.test_clause_plan_workflow",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_conditionalqa_contract",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_construct_contract",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_construct_refinement",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_generality_cleanup",
+      "status": "error",
+      "cause": {
+        "type": "ImportError",
+        "message": "cannot import name 'make_heldout_split' from 'bench' (unknown location)"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_obligation_measurement",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_paired_decision",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_program_qualification",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_route_code_replay",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_route_measurement",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "",
+      "name": "tests.test_source_program_workflow",
+      "status": "error",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "tests.test_arc_bench_prompt_leakage",
+      "name": "test_no_ngram_overlap_with_corpus",
+      "status": "skipped",
+      "cause": {
+        "type": "pytest.skip",
+        "message": "no leak corpus available -- set ARC_BENCH_LEAK_CORPUS to a trace directory, or add traces under tests/leak_corpus/, to enable this check"
+      }
+    },
+    {
+      "classname": "tests.test_b0plus_step3p_semantic_sensitivity",
+      "name": "test_full_six_report_chain_when_archives_available",
+      "status": "skipped",
+      "cause": {
+        "type": "pytest.skip",
+        "message": "real cohort archives not installed"
+      }
+    },
+    {
+      "classname": "tests.test_decision_routes",
+      "name": "test_paired_first_pass_uses_routes_without_semantic_reviews",
+      "status": "failed",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "tests.test_decision_routes",
+      "name": "test_paired_structural_abstention_is_terminal_without_a_scenario_fill",
+      "status": "failed",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "tests.test_frontend_pilot",
+      "name": "test_unmatched_placeholders_are_completed_abstentions_without_solver_findings[OTHER-UNSUPPORTED_QUESTION_FORM]",
+      "status": "failed",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "tests.test_frontend_pilot",
+      "name": "test_unmatched_placeholders_are_completed_abstentions_without_solver_findings[YES_NO_PERMISSION-NO_TARGET]",
+      "status": "failed",
+      "cause": {
+        "type": "ModuleNotFoundError",
+        "message": "No module named 'bench.summarize_bench_logs'"
+      }
+    },
+    {
+      "classname": "tests.test_heldout_split",
+      "name": "test_bucket_is_deterministic_and_salt_sensitive",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/make_heldout_split.py'"
+      }
+    },
+    {
+      "classname": "tests.test_heldout_split",
+      "name": "test_split_manifest_never_places_excluded_controls_in_heldout",
+      "status": "failed",
+      "cause": {
+        "type": "subprocess.CalledProcessError",
+        "message": "Command '['/workspace/scratch/004b9d0678fc/.venv/bin/python', '<ROOT>/bench/make_heldout_split.py', '--base', '<PYTEST_TMP>/test_split_manifest_never_plac0/ConditionalQA', '--split', 'dev', '--heldout-fraction', '0.5', '--salt', 'frozen-step24', '--exclude-from-heldout', 'dev-6', 'dev-28', 'dev-132', '--output', '<PYTEST_TMP>/test_split_manifest_never_plac0/split.json']' returned non-zero exit status 2."
+      }
+    },
+    {
+      "classname": "tests.test_restore_refinement_round",
+      "name": "test_restore_backs_up_current_state_and_restores_originals",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/restore_refinement_round.py'"
+      }
+    },
+    {
+      "classname": "tests.test_restore_refinement_round",
+      "name": "test_restore_is_dry_run_until_apply",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/restore_refinement_round.py'"
+      }
+    },
+    {
+      "classname": "tests.test_summarize_frontier_diagnostics",
+      "name": "test_frontier_diagnostics_are_parsed",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/summarize_bench_logs.py'"
+      }
+    },
+    {
+      "classname": "tests.test_summarize_frontier_diagnostics",
+      "name": "test_parse_action_identity_v2_review_and_dry_run",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/summarize_bench_logs.py'"
+      }
+    },
+    {
+      "classname": "tests.test_summarize_frontier_diagnostics",
+      "name": "test_policy_materiality_review_is_parsed",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/summarize_bench_logs.py'"
+      }
+    },
+    {
+      "classname": "tests.test_summarize_frontier_diagnostics",
+      "name": "test_proof_trust_review_is_parsed",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/summarize_bench_logs.py'"
+      }
+    },
+    {
+      "classname": "tests.test_summarize_frontier_diagnostics",
+      "name": "test_scenario_grounding_commit_is_parsed",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/summarize_bench_logs.py'"
+      }
+    },
+    {
+      "classname": "tests.test_summarize_frontier_diagnostics",
+      "name": "test_step23_provenance_and_target_fidelity_are_parsed",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/summarize_bench_logs.py'"
+      }
+    },
+    {
+      "classname": "tests.test_summarize_frontier_diagnostics",
+      "name": "test_step24_consolidated_trust_is_parsed",
+      "status": "failed",
+      "cause": {
+        "type": "FileNotFoundError",
+        "message": "[Errno 2] No such file or directory: '<ROOT>/bench/summarize_bench_logs.py'"
+      }
+    }
+  ],
+  "normalization": {
+    "original_root": "/workspace/scratch/004b9d0678fc/baseline/policyproof-main",
+    "new_root": "/workspace/scratch/004b9d0678fc/work/policyproof-main",
+    "pytest_temporary_run_prefix": true,
+    "failure_causes": "terminal pytest E-line, or result message"
+  }
+}

@@ -1,0 +1,132 @@
+[
+  {
+    "node": "::tests.test_clause_plan_workflow",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_conditionalqa_contract",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_construct_contract",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_construct_refinement",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_generality_cleanup",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_obligation_measurement",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_paired_decision",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_program_qualification",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_route_code_replay",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_route_measurement",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "::tests.test_source_program_workflow",
+    "kind": "error",
+    "message": "collection failure"
+  },
+  {
+    "node": "tests.test_decision_routes::test_paired_first_pass_uses_routes_without_semantic_reviews",
+    "kind": "failure",
+    "message": "ModuleNotFoundError: No module named 'bench.summarize_bench_logs'"
+  },
+  {
+    "node": "tests.test_decision_routes::test_paired_structural_abstention_is_terminal_without_a_scenario_fill",
+    "kind": "failure",
+    "message": "ModuleNotFoundError: No module named 'bench.summarize_bench_logs'"
+  },
+  {
+    "node": "tests.test_frontend_pilot::test_unmatched_placeholders_are_completed_abstentions_without_solver_findings[OTHER-UNSUPPORTED_QUESTION_FORM]",
+    "kind": "failure",
+    "message": "ModuleNotFoundError: No module named 'bench.summarize_bench_logs'"
+  },
+  {
+    "node": "tests.test_frontend_pilot::test_unmatched_placeholders_are_completed_abstentions_without_solver_findings[YES_NO_PERMISSION-NO_TARGET]",
+    "kind": "failure",
+    "message": "ModuleNotFoundError: No module named 'bench.summarize_bench_logs'"
+  },
+  {
+    "node": "tests.test_heldout_split::test_bucket_is_deterministic_and_salt_sensitive",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/make_heldout_split.py'"
+  },
+  {
+    "node": "tests.test_heldout_split::test_split_manifest_never_places_excluded_controls_in_heldout",
+    "kind": "failure",
+    "message": "subprocess.CalledProcessError: Command '['/workspace/scratch/004b9d0678fc/.venv/bin/python', '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/make_heldout_split.py', '--base', '/tmp/pytest-of-root/pytest-0/test_split_manifest_never_plac0/ConditionalQA', '--split', 'dev', '--heldout-fraction', '0.5', '--salt', 'frozen-step24', '--exclude-from-heldout', 'dev-6', 'dev-28', 'dev-132', '--output', '/tmp/pytest-of-root/pytest-0/test_split_manifest_never_plac0/split.json']' returned non...\n[truncated; full report in element text]"
+  },
+  {
+    "node": "tests.test_restore_refinement_round::test_restore_is_dry_run_until_apply",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/restore_refinement_round.py'"
+  },
+  {
+    "node": "tests.test_restore_refinement_round::test_restore_backs_up_current_state_and_restores_originals",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/restore_refinement_round.py'"
+  },
+  {
+    "node": "tests.test_summarize_frontier_diagnostics::test_frontier_diagnostics_are_parsed",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/summarize_bench_logs.py'"
+  },
+  {
+    "node": "tests.test_summarize_frontier_diagnostics::test_parse_action_identity_v2_review_and_dry_run",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/summarize_bench_logs.py'"
+  },
+  {
+    "node": "tests.test_summarize_frontier_diagnostics::test_scenario_grounding_commit_is_parsed",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/summarize_bench_logs.py'"
+  },
+  {
+    "node": "tests.test_summarize_frontier_diagnostics::test_policy_materiality_review_is_parsed",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/summarize_bench_logs.py'"
+  },
+  {
+    "node": "tests.test_summarize_frontier_diagnostics::test_proof_trust_review_is_parsed",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/summarize_bench_logs.py'"
+  },
+  {
+    "node": "tests.test_summarize_frontier_diagnostics::test_step23_provenance_and_target_fidelity_are_parsed",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/summarize_bench_logs.py'"
+  },
+  {
+    "node": "tests.test_summarize_frontier_diagnostics::test_step24_consolidated_trust_is_parsed",
+    "kind": "failure",
+    "message": "FileNotFoundError: [Errno 2] No such file or directory: '/workspace/scratch/004b9d0678fc/baseline/policyproof-main/bench/summarize_bench_logs.py'"
+  }
+]

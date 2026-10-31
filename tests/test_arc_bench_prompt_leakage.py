@@ -51,6 +51,7 @@ signal rather than noise to be squinted at.
 
 from __future__ import annotations
 
+from _arc_source import arc_bench_source
 import importlib.util
 import os
 import re
@@ -158,7 +159,9 @@ def test_no_known_corpus_phrases_in_runtime_source() -> None:
         _REPO_ROOT / "bench" / "arc_bench.py",
         _REPO_ROOT / "backend" / "app" / "llm" / "services.py",
     ):
-        low = path.read_text(encoding="utf-8").lower()
+        text = (arc_bench_source(path) if path.name == "arc_bench.py"
+                else path.read_text(encoding="utf-8"))
+        low = text.lower()
         for phrase in _KNOWN_CORPUS_PHRASES:
             if phrase.lower() in low:
                 offenders.append(f"{path.relative_to(_REPO_ROOT)}: {phrase!r}")

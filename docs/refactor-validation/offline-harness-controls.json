@@ -1,0 +1,30 @@
+[
+  {
+    "case": "only_exact_primary_finding_field_is_parsed",
+    "passed": true
+  },
+  {
+    "case": "matching_terminal_and_saved_finding_pass",
+    "passed": true
+  },
+  {
+    "case": "prompt_only",
+    "passed": true
+  },
+  {
+    "case": "invalid_is_not_valid",
+    "passed": true
+  },
+  {
+    "case": "missing_artifact_log",
+    "passed": true
+  },
+  {
+    "case": "artifact_failure",
+    "passed": true
+  },
+  {
+    "case": "saved_finding_must_agree",
+    "passed": true
+  }
+]

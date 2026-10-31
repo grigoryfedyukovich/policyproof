@@ -8,6 +8,7 @@ policy text. --apply-refine consumes the filled pack.
 
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import importlib.util
 import json
 import sys
@@ -499,7 +500,7 @@ def test_retire_keeps_fills_of_packs_written_this_round(arc, tmp_path) -> None:
 
 
 def test_no_core_check_flag_is_declared(arc) -> None:
-    src = (_REPO_ROOT / "bench" / "arc_bench.py").read_text(encoding="utf-8")
+    src = arc_bench_source(_REPO_ROOT / "bench" / "arc_bench.py")
     assert '"--no-core-check"' in src
 
 

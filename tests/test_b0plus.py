@@ -5,6 +5,7 @@ Fixtures run the compiler and verify_claim end-to-end.
 """
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 from app.dsl.ast import Claim, Expr, PolicyModule
 from app.llm.schemas import AtomAction, AtomCondition, AtomEnvelope, AtomListEnvelope
 from app.llm.services import atom_to_answer_dict
@@ -255,9 +256,7 @@ def test_coerce_normalizes_actors_inside_conditions_and_exceptions() -> None:
 def test_exception_default_cli_flag_defaults_classical() -> None:
     from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "bench" / "arc_bench.py").read_text(
-        encoding="utf-8",
-    )
+    src = arc_bench_source(Path(__file__).resolve().parents[1] / "bench" / "arc_bench.py")
     assert "--exception-default" in src
     assert 'choices=("classical", "normal-case")' in src
     assert 'default="classical"' in src

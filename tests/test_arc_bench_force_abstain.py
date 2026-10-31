@@ -9,6 +9,7 @@ Run:
 """
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import ast
 import unittest
 from pathlib import Path
@@ -34,7 +35,7 @@ def _arc_bench_path() -> Path:
 
 def _load_fns(*names: str) -> dict[str, object]:
     path = _arc_bench_path()
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    tree = arc_bench_tree(path)
     wanted = [
         node
         for node in tree.body
@@ -51,7 +52,7 @@ def _load_fns(*names: str) -> dict[str, object]:
 
 
 def _source() -> str:
-    return _arc_bench_path().read_text(encoding="utf-8")
+    return arc_bench_source(_arc_bench_path())
 
 
 _COMMIT = dict(

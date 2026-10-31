@@ -1,0 +1,319 @@
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_force_abstain.py b/tests/test_arc_bench_force_abstain.py
+--- a/tests/test_arc_bench_force_abstain.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_arc_bench_force_abstain.py	2026-10-31 21:46:50.918184715 +0000
+@@ -9,6 +9,7 @@
+ """
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import ast
+ import unittest
+ from pathlib import Path
+@@ -34,7 +35,7 @@
+ 
+ def _load_fns(*names: str) -> dict[str, object]:
+     path = _arc_bench_path()
+-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
++    tree = arc_bench_tree(path)
+     wanted = [
+         node
+         for node in tree.body
+@@ -51,7 +52,7 @@
+ 
+ 
+ def _source() -> str:
+-    return _arc_bench_path().read_text(encoding="utf-8")
++    return arc_bench_source(_arc_bench_path())
+ 
+ 
+ _COMMIT = dict(
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_hardening_fixes.py b/tests/test_arc_bench_hardening_fixes.py
+--- a/tests/test_arc_bench_hardening_fixes.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_arc_bench_hardening_fixes.py	2026-10-31 21:46:50.920809584 +0000
+@@ -37,6 +37,7 @@
+ """
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import importlib.util
+ import sys
+ from pathlib import Path
+@@ -204,7 +205,7 @@
+     main() has substantial side effects (argument parsing, network calls)
+     out of scope here.
+     """
+-    src = Path(arc.__file__).read_text(encoding="utf-8")
++    src = arc_bench_source(Path(arc.__file__))
+     tail = src[src.rindex('if __name__ == "__main__":'):]
+     assert "except BenchConfigError" in tail
+     assert "sys.exit(2)" in tail
+@@ -272,7 +273,7 @@
+     Source-level check since exercising the function itself needs a live LLM
+     client / PolicyModule fixture.
+     """
+-    src = Path(arc.__file__).read_text(encoding="utf-8")
++    src = arc_bench_source(Path(arc.__file__))
+     start = src.index("def _raw_translate_scenario(")
+     body = src[start:start + 4000]
+     assert "filtered_vocab = initial_scenario_vocabulary(module, full_vocab)" in body
+@@ -286,7 +287,7 @@
+     check (sanitization happened unconditionally afterward regardless) is
+     gone -- just the direct traversal check remains.
+     """
+-    src = Path(arc.__file__).read_text(encoding="utf-8")
++    src = arc_bench_source(Path(arc.__file__))
+     assert "re.fullmatch(r\"[A-Za-z0-9._-]+(?:[A-Za-z0-9._-]+)*\"" not in src
+     assert 'if "/" in args.item or "\\\\" in args.item or ".." in args.item:' in src
+ 
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_phase2.py b/tests/test_arc_bench_phase2.py
+--- a/tests/test_arc_bench_phase2.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_arc_bench_phase2.py	2026-10-31 21:47:29.648484046 +0000
+@@ -27,6 +27,7 @@
+ """
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import importlib.util
+ import sys
+ from pathlib import Path
+@@ -1004,7 +1005,7 @@
+ 
+ def test_question_prompt_still_requires_rule_backed_matches(arc) -> None:
+     import inspect
+-    source = inspect.getsource(arc)
++    source = arc_bench_source(arc.__file__)
+     assert "typed_declared_vocabulary" in source
+     assert "unsupported question fragment" in source
+     assert "not obligated" in source and "permitted to refuse" in source
+@@ -1012,7 +1013,7 @@
+ 
+ def test_question_prompt_drops_conservative_framing_and_uses_yes_answer_criterion(arc) -> None:
+     import inspect
+-    source = inspect.getsource(arc)
++    source = arc_bench_source(arc.__file__)
+     assert "typed_declared_vocabulary" in source
+     assert "unsupported question fragment" in source
+     assert "not obligated" in source and "permitted to refuse" in source
+@@ -1020,7 +1021,7 @@
+ 
+ def test_question_prompt_treats_qualifying_phrases_as_scenario_conditions(arc) -> None:
+     import inspect
+-    source = inspect.getsource(arc)
++    source = arc_bench_source(arc.__file__)
+     assert "typed_declared_vocabulary" in source
+     assert "unsupported question fragment" in source
+     assert "not obligated" in source and "permitted to refuse" in source
+@@ -1028,7 +1029,7 @@
+ 
+ def test_question_prompt_qualifying_phrase_examples_are_synthetic_not_leaked(arc) -> None:
+     import inspect
+-    source = inspect.getsource(arc)
++    source = arc_bench_source(arc.__file__)
+     assert "typed_declared_vocabulary" in source
+     assert "unsupported question fragment" in source
+     assert "not obligated" in source and "permitted to refuse" in source
+@@ -1369,7 +1370,7 @@
+     on why), so this pins the source-level shape of the fix directly
+     rather than exercising it through the full pipeline.
+     """
+-    src = Path(arc.__file__).read_text(encoding="utf-8")
++    src = arc_bench_source(Path(arc.__file__))
+     assert "formalization_uncertain = bool(errors)" in src
+     assert "formalization_uncertain = bool(errors or warnings)" not in src
+ 
+@@ -1384,7 +1385,7 @@
+ 
+ def test_semantic_link_audit_failure_no_longer_forces_a_negative_judgment(arc) -> None:
+     import inspect
+-    source = inspect.getsource(arc)
++    source = arc_bench_source(arc.__file__)
+     assert "typed_declared_vocabulary" in source
+     assert "unsupported question fragment" in source
+     assert "not obligated" in source and "permitted to refuse" in source
+@@ -1404,7 +1405,7 @@
+     fully disabling it (compare the quantified 13-true-positive/6-false-
+     reject evidence behind demoting conclusion_relevant_to_question to
+     advisory elsewhere in this file)."""
+-    src = Path(arc.__file__).read_text(encoding="utf-8")
++    src = arc_bench_source(Path(arc.__file__))
+     start = src.index("def _require_semantic_link")
+     end = src.index("\n    try:\n        content = _once()", start)
+     body = src[start:end]
+@@ -1423,7 +1424,7 @@
+     different-claim, and the guard against inferring equivalence from
+     lexical overlap alone, are both still present -- only the auto-reject-
+     on-breadth clause is gone."""
+-    src = Path(arc.__file__).read_text(encoding="utf-8")
++    src = arc_bench_source(Path(arc.__file__))
+     start = src.index("def _require_semantic_link")
+     end = src.index("\n    try:\n        content = _once()", start)
+     body = src[start:end]
+@@ -1458,7 +1459,7 @@
+ 
+ def test_negated_positive_modality_guard_consulted_on_both_findings(arc) -> None:
+     import inspect
+-    source = inspect.getsource(arc)
++    source = arc_bench_source(arc.__file__)
+     assert "typed_declared_vocabulary" in source
+     assert "unsupported question fragment" in source
+     assert "not obligated" in source and "permitted to refuse" in source
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_prompt_leakage.py b/tests/test_arc_bench_prompt_leakage.py
+--- a/tests/test_arc_bench_prompt_leakage.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_arc_bench_prompt_leakage.py	2026-10-31 21:50:12.469207137 +0000
+@@ -51,6 +51,7 @@
+ 
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source
+ import importlib.util
+ import os
+ import re
+@@ -158,7 +159,9 @@
+         _REPO_ROOT / "bench" / "arc_bench.py",
+         _REPO_ROOT / "backend" / "app" / "llm" / "services.py",
+     ):
+-        low = path.read_text(encoding="utf-8").lower()
++        text = (arc_bench_source(path) if path.name == "arc_bench.py"
++                else path.read_text(encoding="utf-8"))
++        low = text.lower()
+         for phrase in _KNOWN_CORPUS_PHRASES:
+             if phrase.lower() in low:
+                 offenders.append(f"{path.relative_to(_REPO_ROOT)}: {phrase!r}")
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_scoring_codes.py b/tests/test_arc_bench_scoring_codes.py
+--- a/tests/test_arc_bench_scoring_codes.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_arc_bench_scoring_codes.py	2026-10-31 21:46:50.922817943 +0000
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import ast
+ from pathlib import Path
+ 
+@@ -7,7 +8,7 @@
+ 
+ 
+ def _load(*names: str):
+-    tree = ast.parse(_ARC.read_text(encoding="utf-8"), filename=str(_ARC))
++    tree = arc_bench_tree(_ARC)
+     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+     assert {n.name for n in nodes} == set(names)
+     mod = ast.Module(body=nodes, type_ignores=[])
+@@ -41,7 +42,7 @@
+ 
+ 
+ def test_run_manifest_persists_short_score_codes() -> None:
+-    source = _ARC.read_text(encoding="utf-8")
++    source = arc_bench_source(_ARC)
+     assert '"score_code": _evaluation_code(verdict_str, ground_truth)' in source
+     assert '"confusion_matrix": _confusion_matrix_code(verdict_str, ground_truth)' in source
+     assert '"score_code": _evaluation_code("DEFERRED", ground_truth)' in source
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_vocab.py b/tests/test_arc_bench_vocab.py
+--- a/tests/test_arc_bench_vocab.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_arc_bench_vocab.py	2026-10-31 21:46:50.921935515 +0000
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import importlib.util
+ import sys
+ from pathlib import Path
+@@ -842,7 +843,7 @@
+     """All repair-payload construction sites must use the minimal safe
+     diagnostic projection rather than raw Pydantic error serialization.
+     """
+-    src = (Path(_arc_bench.__file__)).read_text(encoding="utf-8")
++    src = arc_bench_source(Path(_arc_bench.__file__))
+     assert '"validation_error": first_exc.errors()' not in src
+     assert '"validation_error": json.loads(first_exc.json())' not in src
+     assert src.count('"validation_error": _safe_validation_error_details(first_exc)') == 5
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_b0plus.py b/tests/test_b0plus.py
+--- a/tests/test_b0plus.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_b0plus.py	2026-10-31 21:46:50.924702352 +0000
+@@ -5,6 +5,7 @@
+ """
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ from app.dsl.ast import Claim, Expr, PolicyModule
+ from app.llm.schemas import AtomAction, AtomCondition, AtomEnvelope, AtomListEnvelope
+ from app.llm.services import atom_to_answer_dict
+@@ -255,9 +256,7 @@
+ def test_exception_default_cli_flag_defaults_classical() -> None:
+     from pathlib import Path
+ 
+-    src = (Path(__file__).resolve().parents[1] / "bench" / "arc_bench.py").read_text(
+-        encoding="utf-8",
+-    )
++    src = arc_bench_source(Path(__file__).resolve().parents[1] / "bench" / "arc_bench.py")
+     assert "--exception-default" in src
+     assert 'choices=("classical", "normal-case")' in src
+     assert 'default="classical"' in src
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_core_check.py b/tests/test_core_check.py
+--- a/tests/test_core_check.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_core_check.py	2026-10-31 21:46:50.924139310 +0000
+@@ -8,6 +8,7 @@
+ 
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import importlib.util
+ import json
+ import sys
+@@ -499,7 +500,7 @@
+ 
+ 
+ def test_no_core_check_flag_is_declared(arc) -> None:
+-    src = (_REPO_ROOT / "bench" / "arc_bench.py").read_text(encoding="utf-8")
++    src = arc_bench_source(_REPO_ROOT / "bench" / "arc_bench.py")
+     assert '"--no-core-check"' in src
+ 
+ 
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_permission_encoding.py b/tests/test_permission_encoding.py
+--- a/tests/test_permission_encoding.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_permission_encoding.py	2026-10-31 21:47:29.649451256 +0000
+@@ -20,6 +20,7 @@
+ """
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import inspect
+ import sys
+ from pathlib import Path
+@@ -174,7 +175,7 @@
+ 
+ 
+ def test_no_prompt_or_log_line_teaches_ban_negation_for_permission():
+-    src = inspect.getsource(ab)
++    src = arc_bench_source(ab.__file__)
+     for text in _FORBIDDEN:
+         assert text not in src, text
+     # the atom prompt no longer tells the model to select {must_not_X, polarity=negative}
+@@ -190,7 +191,7 @@
+ 
+ 
+ def test_llm_audit_prompt_rejects_ban_literal_for_permission():
+-    src = inspect.getsource(ab)
++    src = arc_bench_source(ab.__file__)
+     assert "is NOT the same" in src and "Return supported=false for it." in src
+ 
+ 
+diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_sep30_batch_regressions.py b/tests/test_sep30_batch_regressions.py
+--- a/tests/test_sep30_batch_regressions.py	2026-10-30 11:09:02.000000000 +0000
++++ b/tests/test_sep30_batch_regressions.py	2026-10-31 21:46:50.923649564 +0000
+@@ -5,6 +5,7 @@
+ """
+ from __future__ import annotations
+ 
++from _arc_source import arc_bench_source, arc_bench_tree
+ import importlib.util
+ import re
+ import sys
+@@ -128,7 +129,7 @@
+ 
+ 
+ def test_solver_status_is_reported_separately_from_verifier_finding() -> None:
+-    source = (_ROOT / "bench" / "arc_bench.py").read_text(encoding="utf-8")
++    source = arc_bench_source(_ROOT / "bench" / "arc_bench.py")
+     assert "Solver checks" in source
+     assert "Proof query" in source
+     assert "Rules ∧ Scenario ∧ ¬Conclusion = UNSAT" in source

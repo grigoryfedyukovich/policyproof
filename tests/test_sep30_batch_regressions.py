@@ -5,6 +5,7 @@ benchmark-agnostic; these fixtures exercise generic matching/control-flow code.
 """
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import importlib.util
 import re
 import sys
@@ -128,7 +129,7 @@ def test_question_prompt_delegates_applicability_to_solver(arc) -> None:
 
 
 def test_solver_status_is_reported_separately_from_verifier_finding() -> None:
-    source = (_ROOT / "bench" / "arc_bench.py").read_text(encoding="utf-8")
+    source = arc_bench_source(_ROOT / "bench" / "arc_bench.py")
     assert "Solver checks" in source
     assert "Proof query" in source
     assert "Rules ∧ Scenario ∧ ¬Conclusion = UNSAT" in source

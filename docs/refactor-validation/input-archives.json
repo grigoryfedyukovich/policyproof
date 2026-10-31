@@ -1,0 +1,37 @@
+[
+  {
+    "filename": "arcbench-split-overlay.zip",
+    "size_bytes": 384003,
+    "sha256": "ffa5f5967e99ecbe735baa1ddb50ec6a5daa29e75e201ef7bcef64ab4f7e933e",
+    "file_count": 67
+  },
+  {
+    "filename": "arcbench-split-report.md",
+    "size_bytes": 10704,
+    "sha256": "b7f4e7712a0d0c8181ce58cb1611ed64834f11c5dbe9d87b9320e0daef70c20f"
+  },
+  {
+    "filename": "policyproof-0.12.34-grounded-refinement-and-stage-metrics.zip",
+    "size_bytes": 67508,
+    "sha256": "371bfede007646d54ce61866656e8ca30769416b5819f8afac88ca81515bfe9e",
+    "file_count": 15
+  },
+  {
+    "filename": "policyproof-0.12.38-shared-policy-programs.zip",
+    "size_bytes": 68869,
+    "sha256": "1d65c8c49c558498543183f18c14767db5856a566242ae32aff0544deb935736",
+    "file_count": 14
+  },
+  {
+    "filename": "policyproof-0.12.39-signed-question-bindings.zip",
+    "size_bytes": 77311,
+    "sha256": "d01542be3809137adf1f98e3320e2a49e8be9174eafd9cb8f9089274b3558ce6",
+    "file_count": 15
+  },
+  {
+    "filename": "policyproof-main.zip",
+    "size_bytes": 4097243,
+    "sha256": "3b7c64e92cf5940201ce3bd77616a4113e9ab0d05133aabe214c22d26b743e72",
+    "file_count": 510
+  }
+]

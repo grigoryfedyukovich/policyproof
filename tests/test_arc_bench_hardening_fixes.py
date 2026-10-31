@@ -37,6 +37,7 @@ cross-checked against live dev-2/dev-19 Gemini traces:
 """
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import importlib.util
 import sys
 from pathlib import Path
@@ -204,7 +205,7 @@ def test_main_entrypoint_catches_bench_config_error_cleanly(arc) -> None:
     main() has substantial side effects (argument parsing, network calls)
     out of scope here.
     """
-    src = Path(arc.__file__).read_text(encoding="utf-8")
+    src = arc_bench_source(Path(arc.__file__))
     tail = src[src.rindex('if __name__ == "__main__":'):]
     assert "except BenchConfigError" in tail
     assert "sys.exit(2)" in tail
@@ -272,7 +273,7 @@ def test_scenario_translate_uses_question_blind_structural_vocabulary(arc) -> No
     Source-level check since exercising the function itself needs a live LLM
     client / PolicyModule fixture.
     """
-    src = Path(arc.__file__).read_text(encoding="utf-8")
+    src = arc_bench_source(Path(arc.__file__))
     start = src.index("def _raw_translate_scenario(")
     body = src[start:start + 4000]
     assert "filtered_vocab = initial_scenario_vocabulary(module, full_vocab)" in body
@@ -286,7 +287,7 @@ def test_item_path_traversal_check_has_no_dead_regex_branch(arc) -> None:
     check (sanitization happened unconditionally afterward regardless) is
     gone -- just the direct traversal check remains.
     """
-    src = Path(arc.__file__).read_text(encoding="utf-8")
+    src = arc_bench_source(Path(arc.__file__))
     assert "re.fullmatch(r\"[A-Za-z0-9._-]+(?:[A-Za-z0-9._-]+)*\"" not in src
     assert 'if "/" in args.item or "\\\\" in args.item or ".." in args.item:' in src
 

@@ -1,0 +1,7 @@
+original units: 467   generated top-level defs: 468
+definitions compared: 464
+names missing from OWNERS manifest: none
+names added by refactor: ['RefinementRuntime', 'RefinementStopped', 'build_parser']
+top-level/bootstrap/ownership/signature contracts checked
+
+PASS: moved definitions AST-identical modulo documented rewrites; structural contracts pass

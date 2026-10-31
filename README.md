@@ -2,6 +2,10 @@
 
 **Version 0.12.33** (solver-first experimental conversion; provisional answers)
 
+This snapshot includes the behavior-preserving benchmark refactor. See the
+[refactor validation report](docs/REFACTOR_VALIDATION.md) for its exact stage,
+compatibility evidence, reproduction commands, and inherited missing utilities.
+
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
 
 Version 0.12.33 adds [solver-first conversion and calibration](docs/SOLVER_FIRST.md).

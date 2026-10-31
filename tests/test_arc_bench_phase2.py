@@ -27,6 +27,7 @@ once this lands somewhere with the full dependency set installed.
 """
 from __future__ import annotations
 
+from _arc_source import arc_bench_source, arc_bench_tree
 import importlib.util
 import sys
 from pathlib import Path
@@ -1004,7 +1005,7 @@ def test_premise_prompt_is_simple_and_distinguishes_irrelevant_from_unsupported(
 
 def test_question_prompt_still_requires_rule_backed_matches(arc) -> None:
     import inspect
-    source = inspect.getsource(arc)
+    source = arc_bench_source(arc.__file__)
     assert "typed_declared_vocabulary" in source
     assert "unsupported question fragment" in source
     assert "not obligated" in source and "permitted to refuse" in source
@@ -1012,7 +1013,7 @@ def test_question_prompt_still_requires_rule_backed_matches(arc) -> None:
 
 def test_question_prompt_drops_conservative_framing_and_uses_yes_answer_criterion(arc) -> None:
     import inspect
-    source = inspect.getsource(arc)
+    source = arc_bench_source(arc.__file__)
     assert "typed_declared_vocabulary" in source
     assert "unsupported question fragment" in source
     assert "not obligated" in source and "permitted to refuse" in source
@@ -1020,7 +1021,7 @@ def test_question_prompt_drops_conservative_framing_and_uses_yes_answer_criterio
 
 def test_question_prompt_treats_qualifying_phrases_as_scenario_conditions(arc) -> None:
     import inspect
-    source = inspect.getsource(arc)
+    source = arc_bench_source(arc.__file__)
     assert "typed_declared_vocabulary" in source
     assert "unsupported question fragment" in source
     assert "not obligated" in source and "permitted to refuse" in source
@@ -1028,7 +1029,7 @@ def test_question_prompt_treats_qualifying_phrases_as_scenario_conditions(arc) -
 
 def test_question_prompt_qualifying_phrase_examples_are_synthetic_not_leaked(arc) -> None:
     import inspect
-    source = inspect.getsource(arc)
+    source = arc_bench_source(arc.__file__)
     assert "typed_declared_vocabulary" in source
     assert "unsupported question fragment" in source
     assert "not obligated" in source and "permitted to refuse" in source
@@ -1369,7 +1370,7 @@ def test_formalization_uncertain_only_reflects_errors_not_warnings(arc) -> None:
     on why), so this pins the source-level shape of the fix directly
     rather than exercising it through the full pipeline.
     """
-    src = Path(arc.__file__).read_text(encoding="utf-8")
+    src = arc_bench_source(Path(arc.__file__))
     assert "formalization_uncertain = bool(errors)" in src
     assert "formalization_uncertain = bool(errors or warnings)" not in src
 
@@ -1384,7 +1385,7 @@ def test_formalization_uncertain_only_reflects_errors_not_warnings(arc) -> None:
 
 def test_semantic_link_audit_failure_no_longer_forces_a_negative_judgment(arc) -> None:
     import inspect
-    source = inspect.getsource(arc)
+    source = arc_bench_source(arc.__file__)
     assert "typed_declared_vocabulary" in source
     assert "unsupported question fragment" in source
     assert "not obligated" in source and "permitted to refuse" in source
@@ -1404,7 +1405,7 @@ def test_semantic_link_audit_still_hard_gates_a_genuine_negative_judgment(arc) -
     fully disabling it (compare the quantified 13-true-positive/6-false-
     reject evidence behind demoting conclusion_relevant_to_question to
     advisory elsewhere in this file)."""
-    src = Path(arc.__file__).read_text(encoding="utf-8")
+    src = arc_bench_source(Path(arc.__file__))
     start = src.index("def _require_semantic_link")
     end = src.index("\n    try:\n        content = _once()", start)
     body = src[start:end]
@@ -1423,7 +1424,7 @@ def test_semantic_link_audit_prompt_no_longer_auto_rejects_narrow_matches(arc) -
     different-claim, and the guard against inferring equivalence from
     lexical overlap alone, are both still present -- only the auto-reject-
     on-breadth clause is gone."""
-    src = Path(arc.__file__).read_text(encoding="utf-8")
+    src = arc_bench_source(Path(arc.__file__))
     start = src.index("def _require_semantic_link")
     end = src.index("\n    try:\n        content = _once()", start)
     body = src[start:end]
@@ -1458,7 +1459,7 @@ def test_negated_positive_modality_ref_detects_dev_85_valid_side_shape(arc) -> N
 
 def test_negated_positive_modality_guard_consulted_on_both_findings(arc) -> None:
     import inspect
-    source = inspect.getsource(arc)
+    source = arc_bench_source(arc.__file__)
     assert "typed_declared_vocabulary" in source
     assert "unsupported question fragment" in source
     assert "not obligated" in source and "permitted to refuse" in source
