@@ -6,6 +6,7 @@ Reversed rewrites:
   R2  ``bootstrap._BENCH_DIR`` / ``Path(__file__).resolve().parent`` -> ``_BENCH_DIR``
   R3  ``global <state names>`` declarations (state moved to state.py) -> removed
   R4  ``parser = cli_args.build_parser()``                          -> inlined build_parser() body
+  R5  Checked CLI phase helpers / RunContext bindings              -> inlined original main locals
 Anything else that differs is reported as a failure.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from analysis import analyze  # noqa: E402
 from verify_contract import check_contract, read_manifest  # noqa: E402
-from generate import PKG, is_file_parent  # noqa: E402
+from generate import PKG, build_chunks, header_for, is_file_parent  # noqa: E402
 
 # The index is data: parse literals so verification cannot silently execute it.
 _manifest_values = read_manifest(PKG)
@@ -124,7 +125,24 @@ def main() -> int:
     if dup:
         print("DUPLICATE definitions:", dup)
 
-    fails = [("<contract>", message) for message in check_contract(tree, units, owner, PKG)]
+    fails = []
+    inlined_main = None
+    phase_modules = ()
+    if (PKG / "cli_context.py").exists():
+        from split_cli import MODULE_DOCS, inline_verified_main
+        _, _, _, _, original_imports, original_owner, chunks = build_chunks()
+        cli_chunks = [chunk for chunk in chunks if chunk.module == "cli"]
+        assert len(cli_chunks) == 1
+        original_owner = {**original_owner, "build_parser": "cli_args"}
+        unsplit_cli = (header_for("cli", cli_chunks, original_imports, original_owner)
+                       + "\n\n" + "\n".join(cli_chunks[0].lines) + "\n")
+        try:
+            inlined_main = inline_verified_main(PKG, unsplit_cli)
+            phase_modules = tuple(MODULE_DOCS)
+        except (ValueError, AssertionError, OSError, SyntaxError) as exc:
+            fails.append(("<CLI phases>", str(exc)))
+    fails.extend(("<contract>", message) for message in check_contract(
+        tree, units, owner, PKG, extra_modules=phase_modules))
     if dup:
         fails.append(("<contract>", f"duplicate definitions: {dup}"))
     checked = 0
@@ -140,6 +158,8 @@ def main() -> int:
         mod, new_node = index[nm]
         if mod != u.module and not (nm == "build_parser"):
             fails.append((nm, f"in {mod}, plan says {u.module}"))
+        if nm == "main" and inlined_main is not None:
+            new_node = inlined_main
         o = NormOrig().visit(ast.parse(ast.unparse(u.node)).body[0])
         n = NormNew().visit(ast.parse(ast.unparse(new_node)).body[0])
         if nm == "main":

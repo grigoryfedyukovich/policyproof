@@ -1,0 +1,73 @@
+{
+  "stage": "stage2",
+  "changed_existing_test_files": 11,
+  "unchanged_assertions_in_changed_tests": 804,
+  "checks": [
+    {
+      "file": "tests/test_arc_bench_force_abstain.py",
+      "original_assertions": 0,
+      "current_assertions": 0,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_arc_bench_hardening_fixes.py",
+      "original_assertions": 34,
+      "current_assertions": 34,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_arc_bench_phase2.py",
+      "original_assertions": 182,
+      "current_assertions": 182,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_arc_bench_prompt_leakage.py",
+      "original_assertions": 3,
+      "current_assertions": 3,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_arc_bench_scoring_codes.py",
+      "original_assertions": 16,
+      "current_assertions": 16,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_arc_bench_vocab.py",
+      "original_assertions": 109,
+      "current_assertions": 109,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_b0plus.py",
+      "original_assertions": 102,
+      "current_assertions": 102,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_core_check.py",
+      "original_assertions": 74,
+      "current_assertions": 74,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_permission_encoding.py",
+      "original_assertions": 46,
+      "current_assertions": 46,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_refine_bundle.py",
+      "original_assertions": 196,
+      "current_assertions": 196,
+      "assertion_AST_identical": true
+    },
+    {
+      "file": "tests/test_sep30_batch_regressions.py",
+      "original_assertions": 42,
+      "current_assertions": 42,
+      "assertion_AST_identical": true
+    }
+  ]
+}

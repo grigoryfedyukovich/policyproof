@@ -44,6 +44,16 @@ Modules:
     translate                Scenario/question translation (``_raw_translate_*``, ``_raw_encode_*``).
     scoring                  Environment checks, wh-value hints and answer scoring.
     deferred                 Deferred-emit exit path and refinement-candidate validation.
+    cli_context              Explicit state shared by the sequential benchmark runner phases.
+    cli_setup                CLI configuration, item loading, and provider setup.
+    cli_policy               Source preparation, bundle dispatch, and policy formalization.
+    cli_translation          Scenario and question translation with their original acceptance gates.
+    cli_verification         Primary theory verification and confirmatory support checks.
+    cli_diagnostics          Optional frontier, action-identity, and scenario-grounding diagnostics.
+    cli_assessment           Translation assessment, semantic reviews, and answer gates.
+    cli_review_reports       Materiality, trust, target-fidelity, and core-check report writing.
+    cli_refinement           Refinement planning, isolated pack emission, and controller completion.
+    cli_report               Final verdict, scoring, token accounting, and experiment reporting.
     cli                      ``main()``: the end-to-end ConditionalQA runner.
     cli_args                 Command-line argument parser for ``arc_bench``.
     strict                   Strict (sealed-protocol) runner: ``strict_main`` and helpers.

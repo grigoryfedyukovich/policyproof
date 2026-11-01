@@ -1,8 +1,8 @@
-# PolicyProof refactor validation — stage1
+# PolicyProof refactor validation — stage2
 
 Date: 2026-11-01. Authoritative input: `policyproof-main.zip`. Package version remains **0.12.33**.
 
-This complete snapshot integrates the supplied package split and repairs its legacy-module compatibility gaps. CLI phase decomposition and the shared primitive extraction are reserved for the next cumulative snapshot.
+This complete cumulative snapshot includes the validated package split and compatibility fixes, then decomposes the runner into 17 named phases and extracts three shared benchmark primitives.
 
 ## Scope and lineage
 
@@ -28,18 +28,26 @@ The compatibility layer was repaired and tested for:
 - Private-module cleanup after unregistered loads, while retained function aliases remain callable.
 - The original CLI exception-to-exit-code mapping, including its existing `BenchmarkLeakError` catch order.
 
-The facade remains supported because existing scripts and callers use its module-level interface. Direct package imports are also available. Existing source-inspection assertions were retained; their accessor follows the current implementation instead of inspecting only the short facade. Assertion-AST checks confirm 608 unchanged assertions across the 10 adapted existing test files.
+The facade remains supported because existing scripts and callers use its module-level interface. Direct package imports are also available. Existing source-inspection assertions were retained; their accessor follows the current implementation instead of inspecting only the short facade. Assertion-AST checks confirm 804 unchanged assertions across the 11 adapted existing test files. Two tests that used inspect.getsource(main) now follow actual phase calls; deliberate live-source mutations still make those original tests fail.
+
+## CLI phases and shared primitives
+
+`bench/arcbench/cli.py` is a 37-line coordinator module. Its `main()` creates one `RunContext` and calls 17 phases in the original order: configuration, item loading, provider setup, source preparation, bundle dispatch, formalization, scenario encoding, question encoding, primary verification, frontier diagnostics, support checking, translation assessment, review loading, answer gates, review reports, refinement emission, and final reporting.
+
+The phase implementations occupy nine focused modules. The explicit context declares 121 bindings that cross phase boundaries; independently reused temporaries stay local. No existing conditional, loop, try block or with block is split across functions. Lazy imports execute at their original phase, and error classes/messages for unbound locals and free variables are preserved. The one `locals()` membership check remains in the same scope as its assignments. An independent bytecode audit checked all 400 original local names across 50 phase/nested code objects and found no accidental global-name fallbacks. A separate [resource-lifetime audit](refactor-validation/stage2-resource-lifetime-audit.md) checked five local provider/cache configurations and confirmed that the raw client, shared dump state and existing context-manager scope survive the phase boundaries.
+
+`bench/_common.py` contains the implementations of `canonical_sha`, `_safe_dest`, and `require_hash`. Original import locations and signatures remain as thin wrappers that pass their live dependencies, preserving existing aliases and monkeypatch behavior. The Step 3G orchestration function `run` and Step 3J's `EvidenceError` remain at their original owners because their existing behavior depends on that ownership.
 
 ## Fresh full-suite results
 
 | Tree | Passed | Failed | Collection errors | Skipped |
 | --- | ---: | ---: | ---: | ---: |
 | Uploaded main, untouched | 2,331 | 15 | 11 | 2 |
-| stage1 | 2,359 | 15 | 11 | 2 |
+| stage2 | 2,416 | 15 | 11 | 2 |
 
-The comparison matched all **2,359 original cases**, with no missing tests, changed outcomes, or changed normalized terminal failure/skip causes. All **28 additional cases passed**.
+The comparison matched all **2,359 original cases**, with no missing tests, changed outcomes, or changed normalized terminal failure/skip causes. All **85 additional cases passed**.
 
-These are fresh runs in the same environment, using `pytest tests --continue-on-collection-errors --junitxml=...`. The continuation flag makes all collectible tests run despite inherited collection failures; it does not suppress or xfail any failures. JUnit comparison checks every original test identity and outcome, rejects disappeared/duplicated cases, and requires added tests to pass unless an added skip is explicitly allowed. Full logs, XML, the comparison result, and supplemental contract checks are included under `docs/refactor-validation/`. 
+These are fresh runs in the same environment, using `pytest tests --continue-on-collection-errors --junitxml=...`. The continuation flag makes all collectible tests run despite inherited collection failures; it does not suppress or xfail any failures. JUnit comparison checks every original test identity and outcome, rejects disappeared/duplicated cases, and requires added tests to pass unless an added skip is explicitly allowed. Full logs, XML, the comparison result, and supplemental contract checks are included under `docs/refactor-validation/`. This stage retains its initial full-run evidence: two extra source-inspection failures led to the live-source accessor correction, followed by the final full rerun reported above.
 
 ### Inherited failures
 
@@ -57,7 +65,7 @@ The missing utilities were not reimplemented from partial test descriptions: tha
 
 ### Structural comparison
 
-The verifier compares all **464 original functions, classes and assignment units**, excluding the three explicitly checked path-bootstrap assignments. It reconstructs the original syntax by reversing the documented mechanical module/name/state/parser transformations. The original command guard and bootstrap path/stdio/import sequence are checked separately.
+The verifier compares all **464 original functions, classes and assignment units**, excluding the three explicitly checked path-bootstrap assignments. It reconstructs the original syntax by reversing the documented mechanical module/name/state/parser transformations and the checked phase/context extraction. The original command guard and bootstrap path/stdio/import sequence are checked separately.
 
 Ownership and import checks reject missing/wrong/extra manifest entries, duplicate definitions hidden by an index, deleted or rebound imports, unindexed modules, changed parser signatures, and unexpected import-time statements. Deliberate mutations of actual file copies test these failures. The exact original monolith is included only as a SHA-256-checked gzip validation reference, never as runtime code. The generator reproduces the delivered generated Python files byte for byte in a separate output directory.
 

@@ -333,6 +333,8 @@ def main():
     names = write_manifest(by_mod, owner)
     import support
     support.write_all(PKG, OUT_ROOT, read_source(), MODULE_DOCS, names)
+    import split_cli
+    split_cli.write_split(PKG)
     print(f"generated {len(by_mod) + 1} modules, {len(owner)} top-level names")
     return by_mod, owner
 

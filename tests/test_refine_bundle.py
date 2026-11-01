@@ -575,9 +575,9 @@ def test_rules_unchanged_uses_stored_phase_local_diagnostics(arc, tmp_path) -> N
 
 def test_main_no_longer_exits_on_dev0_matched_false_before_phase3(arc) -> None:
     """Static regression for the exact old dev-0 early-exit message."""
-    import inspect
+    from _arc_source import arc_bench_main_source
 
-    source = inspect.getsource(arc.main)
+    source = arc_bench_main_source(arc.__file__)
     assert "Question encoding produced no usable conclusion" not in source
     assert "resolve_target(" in source
     assert "if not target_resolution.verifier_eligible:" in source
@@ -911,9 +911,9 @@ def test_apply_refine_all_retires_action_identity_instead_of_rejecting_it(arc, t
 
 
 def test_apply_refine_all_main_no_longer_exits_early_on_empty_or_noop_batch(arc) -> None:
-    import inspect
+    from _arc_source import arc_bench_main_source
 
-    source = inspect.getsource(arc.main)
+    source = arc_bench_main_source(arc.__file__)
     marker = 'if apply_refine_all_arg is not None:'
     start = source.index(marker)
     tail = source[start:start + 1200]

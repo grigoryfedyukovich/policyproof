@@ -17,6 +17,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from bench import _common
 from bench.b0plus_step3e_audit import _sha256, last_field, verify_snapshot
 from bench.b0plus_step3f_rule_witness import audit as witness_audit, source_from_car_prompt
 
@@ -26,8 +27,8 @@ REVIEW_FIELDS = ("question_identity", "scenario_grounding", "core_rule_fidelity"
 
 
 def canonical_sha(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
-        ensure_ascii=False).encode("utf-8")).hexdigest()
+    # Pass the live legacy dependencies so existing monkeypatches still apply.
+    return _common.canonical_sha(value, json_module=json, hashlib_module=hashlib)
 
 
 def _proof_rules(log: str) -> tuple[str, ...]:
@@ -214,10 +215,7 @@ def assess_review(dossier: dict[str, Any], payload: Any, original_source: str) -
 
 
 def _safe_dest(root: Path, target: Path) -> Path:
-    dest = target.resolve()
-    if dest == root / "frozen" or (root / "frozen") in dest.parents or dest == root / "runs" or (root / "runs") in dest.parents:
-        raise ValueError("output must not modify frozen files or run results")
-    return dest
+    return _common._safe_dest(root, target)
 
 
 def run(root: Path, output: Path, items: list[str], modes: list[str], review_dir: Path | None = None) -> list[dict[str, Any]]:

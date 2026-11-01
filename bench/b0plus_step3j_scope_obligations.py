@@ -20,6 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from bench import _common
 from bench.b0plus_step3g_core_review import canonical_sha, _safe_dest
 from bench.b0plus_step3i_premise_support import run as run_step3i
 
@@ -40,11 +41,9 @@ class EvidenceError(ValueError):
 
 
 def require_hash(obj: dict[str, Any], label: str) -> None:
-    if not isinstance(obj, dict) or not isinstance(obj.get("evidence_sha256"), str):
-        raise EvidenceError(f"{label}: missing evidence digest")
-    rest = {k: v for k, v in obj.items() if k != "evidence_sha256"}
-    if canonical_sha(rest) != obj["evidence_sha256"]:
-        raise EvidenceError(f"{label}: altered or malformed evidence digest")
+    # These names historically resolve in this module, including when a caller
+    # holds a previously imported reference to require_hash.
+    _common.require_hash(obj, label, hash_value=canonical_sha, error_type=EvidenceError)
 
 
 def risk_kinds(fragment: dict[str, Any]) -> list[str]:

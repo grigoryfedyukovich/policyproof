@@ -1,5 +1,5 @@
 {
-  "stage": "stage1",
+  "stage": "stage2",
   "baseline_archive_sha256": "3b7c64e92cf5940201ce3bd77616a4113e9ab0d05133aabe214c22d26b743e72",
   "original_file_count": 510,
   "missing_original_files": [],
@@ -590,6 +590,12 @@
       "status": "unchanged"
     },
     {
+      "path": "bench/_common.py",
+      "sha256": "9fc2fe6261cc61bcc694f0bfcf746e6543989ee48e969e7502236686a9e634a8",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
       "path": "bench/arc_bench.py",
       "sha256": "e27073f2c2690ed4cb06b3f81eb6f14926fa7cc5b948cecd0d6a02b2741f740d",
       "baseline_sha256": "df90c13ebf054e70aa7b33953de0aca0220ebdd64c9e0ce24b05ccaf623d5d3a",
@@ -597,7 +603,7 @@
     },
     {
       "path": "bench/arcbench/__init__.py",
-      "sha256": "79b0ccf53782b9c0aef4b674716e07aa73bed876c1044c05417894b56b1ec08f",
+      "sha256": "1d2928d55627f471d2a428496ca31bc1c5a08ef85cddd1269ced2361b1dbfebb",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -609,7 +615,7 @@
     },
     {
       "path": "bench/arcbench/_manifest.py",
-      "sha256": "79f1d353fb19d7ffac22e9811aa1dce0271952b10f9c65e18c73286bfb3380a0",
+      "sha256": "771144515a5aae2c6d27bad73dfa445f4cfb7880837d8575554194b4ae9378e8",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -651,13 +657,73 @@
     },
     {
       "path": "bench/arcbench/cli.py",
-      "sha256": "c84f4dcd9a62edd3eb192db4a6b39ab6b32c0383d3ec0f6da4e41f52fe681bc0",
+      "sha256": "f9abb4b815b601a6aa3544c0cdce6a1ee3cd03df15ca716afd671ce7fdc73f84",
       "baseline_sha256": null,
       "status": "added"
     },
     {
       "path": "bench/arcbench/cli_args.py",
       "sha256": "8e47bc399d45962c730cfc4ee63ca38b5a5eeabe651b14bf530afb84ddd56242",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_assessment.py",
+      "sha256": "8c6b9c5240e66082b36959a84fcd0f959113bca2e3ab124f33ab05f7e0f76761",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_context.py",
+      "sha256": "cf180d094997f50a3811e994b01f1467131f404eb79b817bc237fd44e1f8f0eb",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_diagnostics.py",
+      "sha256": "fffb2c324ae3a169aade169c516f5991c2bed355bd3a5622f3ec081ba328dd0b",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_policy.py",
+      "sha256": "4e0dfc02734674b379f8b4cf8acd547a9280b036737621725a264305f622361c",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_refinement.py",
+      "sha256": "a13aceb9fe75900f179509f82641cdb9f2b60543e2b93d7ef0872630fa12da63",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_report.py",
+      "sha256": "84e9b315c36bc20a16cb195941cd738a59ee5867df4be9e253bc0dd90899e0e9",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_review_reports.py",
+      "sha256": "28b6e36c753d2895ef8bdb0ef52202ea9b1627c649949bf70b0eb20dd1fbdf24",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_setup.py",
+      "sha256": "c53d4273b1d91db00bc1fb81186f113da37a47285efa5a041eeccd632ade4cfc",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_translation.py",
+      "sha256": "5e9071c43991774ec525c0ee39d35db086b8f03eb4d8d125e2ca0998bcd6ecb1",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "bench/arcbench/cli_verification.py",
+      "sha256": "d87a88c4b78308d250f135e9bded89c7b0fcd9cbb15b4e2377c1b33cd6afd92d",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -891,9 +957,9 @@
     },
     {
       "path": "bench/b0plus_step3g_core_review.py",
-      "sha256": "e32a0243314bbf49d397cda54de0d19b1704fe4bf8aff18ec165214052029345",
+      "sha256": "d119899236c2f20f9b69cb89c48cc2a719ae1496f7961ea0ac1b7587a7f62d73",
       "baseline_sha256": "e32a0243314bbf49d397cda54de0d19b1704fe4bf8aff18ec165214052029345",
-      "status": "unchanged"
+      "status": "modified"
     },
     {
       "path": "bench/b0plus_step3h_replay_parity.py",
@@ -909,9 +975,9 @@
     },
     {
       "path": "bench/b0plus_step3j_scope_obligations.py",
-      "sha256": "d5f3ddebb4cf7140cb463d6fcad1ac7d0234193d87442d6878ae6f0e6a2b97a3",
+      "sha256": "c0d950f4e163fabeef4fa6d4102b88d438296209d217ad01bc7c461785373dfd",
       "baseline_sha256": "d5f3ddebb4cf7140cb463d6fcad1ac7d0234193d87442d6878ae6f0e6a2b97a3",
-      "status": "unchanged"
+      "status": "modified"
     },
     {
       "path": "bench/b0plus_step3k_domain_bridge.py",
@@ -1473,7 +1539,7 @@
     },
     {
       "path": "docs/REFACTOR_VALIDATION.md",
-      "sha256": "2ccd663132c2c0854c02fab61fe9efafd3568bfca13753ae732baa7f10d904f6",
+      "sha256": "d059a072cf42431c38fafdabf6ffc964363eab822b78e97f8959d839de9ac98b",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -1550,14 +1616,20 @@
       "status": "unchanged"
     },
     {
+      "path": "docs/arcbench_cli_phases.md",
+      "sha256": "e1618ea73c31d9d657c9ebc1a76c697d5cdef850521482e28a3c5f8c48652603",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
       "path": "docs/arcbench_split.md",
-      "sha256": "575472c74ad7b5fdc3a52d6b350bfd3f7f5744cd852afe73d6270e7d3f504f08",
+      "sha256": "57b9e409ac9d3e5af3f2bdcff3bd9542800485834e8b31361833e0aa91b13dee",
       "baseline_sha256": null,
       "status": "added"
     },
     {
       "path": "docs/arcbench_split_test_changes.diff",
-      "sha256": "a771ec605abda4a03ec7019fa4ad5d21312a2b6a495d72750b69cd708098b15d",
+      "sha256": "7bb7f2f718fcd287b1bea963b97316575c5e8039580f74cf551af7a877df0046",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -1778,6 +1850,30 @@
       "status": "added"
     },
     {
+      "path": "docs/refactor-validation/cli_stage_contract_tests.log",
+      "sha256": "66684f5b8f97aa3bcd53dac6b0e0a5039a760a5f1d4f9ee982d64b67755af99b",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/common-stage-ast.json",
+      "sha256": "6e9e832abf925c13b80d77d894f4d52205ca1098fce06cefddbab6c9f8a6feb0",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/common-stage-notes.md",
+      "sha256": "cb7f3a369b4c2983b16f43803dc623392eaffa28924b162000485f8efc7ea149",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/common-stage-tests.xml",
+      "sha256": "d148391a4baeea2e297feee707d8a2e9e1b9ecabd23ee5e2aa7ae98456842832",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
       "path": "docs/refactor-validation/facade-contract-comparison.json",
       "sha256": "7da3a910e8bca6a2d280410801da1bcd64aa2818868d690ae318f8a3c7591591",
       "baseline_sha256": null,
@@ -1816,6 +1912,12 @@
     {
       "path": "docs/refactor-validation/runtime.json",
       "sha256": "33d449c05d0c225222e8ef7579a5983f589109025e99704abf2db2926e30bd49",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage1-archive.json",
+      "sha256": "6f124ee6127c7ab59cdca0e2b5542913a7600e0a4aa753f3b9ac98a9d9dff323",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -1882,6 +1984,108 @@
     {
       "path": "docs/refactor-validation/stage1-test-assertion-preservation.json",
       "sha256": "1adb08fb9e99441ff5903ae81cb120a9a7641cc4a6a7d408a63764b44239bed0",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-caller-smoke.json",
+      "sha256": "deb86c72591c3b45bc85fa15ca91ce0369de7572d1cb552550d7482abe659a23",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-cli-comparison.log",
+      "sha256": "2004baad3eeb69430d38be9fd43d4d89c3ca2ac374f7a18244ef0e7b324d549b",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-generator-reproduction.json",
+      "sha256": "fa9ad27b05e6575d49ffa42140b8ace126f0d746b5a988ed6993dad84932d3af",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-initial-pytest.log",
+      "sha256": "8c17da371b4f742f228f00949e341491a559cce7228549385c00ba3ba752c785",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-initial-pytest.xml",
+      "sha256": "73a7662ef997b0e84e7fb8f74ad14f3e73e7b49be92eb0826ea8075aad687985",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-offline-comparison.json",
+      "sha256": "8593c306c2e7636c8ad6296fdd1e740774572bb61daa1a683153a16bc95db73f",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-offline-comparison.log",
+      "sha256": "6f32d524fa3ce06efdb93fcfe98e4cb3c6fd7083f7b3c4485fab1eacac74c0d6",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-pytest-comparison.json",
+      "sha256": "5edd8224a871e96e0d9de412f6b7f8a9309c42225207b53952cfc771e824d736",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-pytest.log",
+      "sha256": "b8ffb96d4c48ea7897fec60298655f25a4461c104894145c1d4d65f824dd2b68",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-pytest.xml",
+      "sha256": "13a22f849ea98e1ce46cf618714150ebe4bdf2f64567f30ab96a3fa7beb59682",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-resource-lifetime-audit.md",
+      "sha256": "90bacc10df1f7caf5191b767edc78bf09b835c442b292e65e6965b9245ef549e",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-ruff.json",
+      "sha256": "d19f99c1a2cc489be1cc8c65b101bde6dbe6cf25bb410794961c1921c74176a3",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-source-regression-tests.xml",
+      "sha256": "6e577dd9db3a5aeacb547d6ff160a9fef9cc6eae2c0aa89e3bd7842944963b44",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-suite-comparison.json",
+      "sha256": "0f966c72d950deb0e5c80ae2d9741d60132c1147df6aba61b46e9a6dd658208f",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-suite-comparison.log",
+      "sha256": "10febe81ef0c71fa9856ca58913780609228b9163aebaa1dae9533ee23c2ca2a",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-test-assertion-preservation.json",
+      "sha256": "2c47427063a3b2eaf23bdbe240429fee8aaf392ac67a68825af8386a557fa261",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
+      "path": "docs/refactor-validation/stage2-verify.log",
+      "sha256": "88ea4c05ec0d8aba818f523988d33f9166dbb7ea1aba3fc1ed2ac06647f48ae5",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -2559,7 +2763,7 @@
     },
     {
       "path": "msg.txt",
-      "sha256": "3cd19622c2a4b62014b300301a05cce3f012f2756630a47bc3b6deb8dad51071",
+      "sha256": "a7f4dcaf2ce27cdf8203a48147e16bd70f2cef4ecca066492b304be18fd31138",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -2841,7 +3045,7 @@
     },
     {
       "path": "tests/_arc_source.py",
-      "sha256": "bad490d2608cfcbbedb7159335ee339fb00961aee16449548ff6ef97448d7214",
+      "sha256": "e39e857a60d70b7e6217a62a8d7e48b14e7cafd47d86bf0194cb8d9e9247b3de",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -2934,6 +3138,12 @@
       "sha256": "4fc0453bf59c6a950c0a3614a77922f78956afa68ccfe0deae5247475133b3d4",
       "baseline_sha256": "e3315de9d6e4ec4a19d606b71ec949672dcfbe4892e31960bf6108653762b794",
       "status": "modified"
+    },
+    {
+      "path": "tests/test_arc_cli_phases.py",
+      "sha256": "ed1a13014723807af1a47c6a64e3cf67196ba30dbc8f5fdb597d505b3b9fa0c3",
+      "baseline_sha256": null,
+      "status": "added"
     },
     {
       "path": "tests/test_arcbench_verifier_contract.py",
@@ -3054,6 +3264,12 @@
       "sha256": "9b1f37c34a4c7ee45834c8a861e188d4d75e24872bc02b03f3a82f9a156dfc30",
       "baseline_sha256": "9b1f37c34a4c7ee45834c8a861e188d4d75e24872bc02b03f3a82f9a156dfc30",
       "status": "unchanged"
+    },
+    {
+      "path": "tests/test_bench_common_compat.py",
+      "sha256": "bdadd5289e62adbebe9e580025e61787262903fd5fe72b5d6108ce272d8e1b08",
+      "baseline_sha256": null,
+      "status": "added"
     },
     {
       "path": "tests/test_car_atom_coercion.py",
@@ -3351,9 +3567,9 @@
     },
     {
       "path": "tests/test_refine_bundle.py",
-      "sha256": "2941dbc9184ca10e4fcbca5f78d5a1bf2b0cec772e37c119829ca170f6f5cf53",
+      "sha256": "e67a49b623acc1b7c16275904e2fa12f8f21481c99ffbfebc9a23710040a7a0f",
       "baseline_sha256": "2941dbc9184ca10e4fcbca5f78d5a1bf2b0cec772e37c119829ca170f6f5cf53",
-      "status": "unchanged"
+      "status": "modified"
     },
     {
       "path": "tests/test_refinement.py",
@@ -3549,7 +3765,7 @@
     },
     {
       "path": "tools/arcbench_split/README.md",
-      "sha256": "070904dd2e804897732b9783e3cbf0ecff57b3e573c58dbf2f5c9570085cd9eb",
+      "sha256": "6856cacedcb0b4fa825b12e6ea4a7000742b6ff29ac3093ecfba94dcf8c072ac",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -3579,7 +3795,7 @@
     },
     {
       "path": "tools/arcbench_split/generate.py",
-      "sha256": "b92ae7e185f5c5c9896a47d35efb184acb0bb923df46704b6021fd2b10a878a6",
+      "sha256": "431c8038ede2d85cb38ef68549d4786bf78ccc500645b8eb57aa391ec68853a5",
       "baseline_sha256": null,
       "status": "added"
     },
@@ -3608,6 +3824,12 @@
       "status": "added"
     },
     {
+      "path": "tools/arcbench_split/split_cli.py",
+      "sha256": "a780e3ce43f70c283fccdaa9dcc75a8725eebe2b8b6ad8f2aed2a97ee935cb1b",
+      "baseline_sha256": null,
+      "status": "added"
+    },
+    {
       "path": "tools/arcbench_split/support.py",
       "sha256": "169c170010b7b6290d47d0579291cb56a5da8ef231f30dca03f9c8524f9ff8be",
       "baseline_sha256": null,
@@ -3615,7 +3837,7 @@
     },
     {
       "path": "tools/arcbench_split/verify.py",
-      "sha256": "59c78bc21444fc0fae08039352b1a86ed6081507225ca810d882a2bb23150506",
+      "sha256": "4ec1beab769d3ea0986306a29111e830b03d89cd28cf1135eb977ebf3fb8faa3",
       "baseline_sha256": null,
       "status": "added"
     },

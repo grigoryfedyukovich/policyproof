@@ -1,7 +1,7 @@
 # `bench/arc_bench.py` → `bench/arcbench/` package
 
 `bench/arc_bench.py` was one 19,352-line module (362 functions, 4 classes, ~100 constants, and a
-3,205-line `main()`). It is now a thin entry point backed by a package of 40 single-concern modules.
+3,205-line `main()`). It is now a thin entry point backed by concern-specific modules, including the completed CLI phases.
 The original bodies are checked after reversing explicitly documented mechanical rewrites; see the current [validation report](REFACTOR_VALIDATION.md) for exact scope and fresh evidence.
 
 ## Layout
@@ -17,7 +17,7 @@ The original bodies are checked after reversing explicitly documented mechanical
 | Diagnostics | `sat_diagnostics`, `frontier_diagnostics`, `action_identity`, `question_match`, `unmatched_question`, `outcomes` |
 | Entry points | `cli_args` (`build_parser()`), `cli` (`main()`), `strict`, `scoring`, `deferred` |
 
-Largest module after `cli` (≈2,900 lines, essentially `main()`): `refine_apply` (≈1,070).
+The CLI coordinator is now 37 lines; 17 phase functions live in nine focused modules, with a separate explicit run context. See [the phase layout](arcbench_cli_phases.md). The largest new phase module is 477 lines.
 
 ## Rules for working in the package
 
@@ -63,6 +63,8 @@ python tools/arcbench_split/offline_compare.py \
 
 Read [REFACTOR_VALIDATION.md](REFACTOR_VALIDATION.md) for fresh test counts, the exact inherited failures, module compatibility, scope limits, and replay instructions. The untouched original has 15 failed tests and 11 collection errors because three utilities are absent from every supplied archive. That limitation remains visible. The original `BenchmarkLeakError` catch order is also retained.
 
-## Stage 1 boundary
+## Completed phase and helper extraction
 
-This first complete snapshot finishes the package split, repairs compatibility regressions, and adds reusable validation. Its `cli.main()` still contains the original phase orchestration, with the parser extracted. The next cumulative snapshot decomposes that coordinator and extracts shared benchmark primitives while retaining this stage's compatibility and verification work.
+[CLI phase documentation](arcbench_cli_phases.md) describes the 17 phases, 121 cross-phase bindings, preserved unbound-variable behavior, and reversible AST check. Existing source-inspection assertions still inspect current source; the accessor normalizes moved names without changing literal strings or comments.
+
+`bench/_common.py` contains canonical hashing, destination protection, and sealed-record hash validation. Thin wrappers retain the old signatures, imported aliases, and live dependencies in Step 3G/3J. `run` remains the Step 3G workflow owner; `EvidenceError` retains its historical class identity and module.

@@ -45,6 +45,13 @@ formal proof of every Python execution or external provider response. Keep the
 runtime differential checks and unchanged project regression suite alongside
 this verifier.
 
+## CLI phase extraction
+
+`split_cli.py` mechanically extracts 17 sequential phase helpers and an explicit 121-field
+`RunContext`. The 18-statement orchestrator keeps the original ordering and control
+flow. `verify.py` validates the entire phase/context scaffolding and reverses it
+before comparing the original `main()` AST. See `docs/arcbench_cli_phases.md`.
+
 ## Differential integration and test evidence
 
 `offline_compare.py --original ORIGINAL_CHECKOUT --refactored NEW_CHECKOUT --output results.json` runs 41 paired invocations across six synthetic cases. It exercises real staged/replay readers, all three formalizers, solver findings, isolated bundles and refinement; compares output and all artifact hashes; blocks network use; fixes clocks/UUIDs; and isolates experiment persistence through the supported `_REPO_ROOT` override. Completed cases must have the exact expected primary Finding field and matching saved JSONL finding, rather than just a matching word in prompt text. `--case NAME` limits development runs to a selected case.

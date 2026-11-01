@@ -1,6 +1,5 @@
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_force_abstain.py b/tests/test_arc_bench_force_abstain.py
---- a/tests/test_arc_bench_force_abstain.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_arc_bench_force_abstain.py	2026-10-31 21:46:50.918184715 +0000
+--- a/tests/test_arc_bench_force_abstain.py
++++ b/tests/test_arc_bench_force_abstain.py
 @@ -9,6 +9,7 @@
  """
  from __future__ import annotations
@@ -27,9 +26,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
  
  
  _COMMIT = dict(
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_hardening_fixes.py b/tests/test_arc_bench_hardening_fixes.py
---- a/tests/test_arc_bench_hardening_fixes.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_arc_bench_hardening_fixes.py	2026-10-31 21:46:50.920809584 +0000
+--- a/tests/test_arc_bench_hardening_fixes.py
++++ b/tests/test_arc_bench_hardening_fixes.py
 @@ -37,6 +37,7 @@
  """
  from __future__ import annotations
@@ -65,9 +63,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
      assert "re.fullmatch(r\"[A-Za-z0-9._-]+(?:[A-Za-z0-9._-]+)*\"" not in src
      assert 'if "/" in args.item or "\\\\" in args.item or ".." in args.item:' in src
  
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_phase2.py b/tests/test_arc_bench_phase2.py
---- a/tests/test_arc_bench_phase2.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_arc_bench_phase2.py	2026-10-31 21:47:29.648484046 +0000
+--- a/tests/test_arc_bench_phase2.py
++++ b/tests/test_arc_bench_phase2.py
 @@ -27,6 +27,7 @@
  """
  from __future__ import annotations
@@ -157,9 +154,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
      assert "typed_declared_vocabulary" in source
      assert "unsupported question fragment" in source
      assert "not obligated" in source and "permitted to refuse" in source
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_prompt_leakage.py b/tests/test_arc_bench_prompt_leakage.py
---- a/tests/test_arc_bench_prompt_leakage.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_arc_bench_prompt_leakage.py	2026-10-31 21:50:12.469207137 +0000
+--- a/tests/test_arc_bench_prompt_leakage.py
++++ b/tests/test_arc_bench_prompt_leakage.py
 @@ -51,6 +51,7 @@
  
  from __future__ import annotations
@@ -179,9 +175,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
          for phrase in _KNOWN_CORPUS_PHRASES:
              if phrase.lower() in low:
                  offenders.append(f"{path.relative_to(_REPO_ROOT)}: {phrase!r}")
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_scoring_codes.py b/tests/test_arc_bench_scoring_codes.py
---- a/tests/test_arc_bench_scoring_codes.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_arc_bench_scoring_codes.py	2026-10-31 21:46:50.922817943 +0000
+--- a/tests/test_arc_bench_scoring_codes.py
++++ b/tests/test_arc_bench_scoring_codes.py
 @@ -1,5 +1,6 @@
  from __future__ import annotations
  
@@ -207,9 +202,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
      assert '"score_code": _evaluation_code(verdict_str, ground_truth)' in source
      assert '"confusion_matrix": _confusion_matrix_code(verdict_str, ground_truth)' in source
      assert '"score_code": _evaluation_code("DEFERRED", ground_truth)' in source
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_arc_bench_vocab.py b/tests/test_arc_bench_vocab.py
---- a/tests/test_arc_bench_vocab.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_arc_bench_vocab.py	2026-10-31 21:46:50.921935515 +0000
+--- a/tests/test_arc_bench_vocab.py
++++ b/tests/test_arc_bench_vocab.py
 @@ -1,5 +1,6 @@
  from __future__ import annotations
  
@@ -226,9 +220,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
      assert '"validation_error": first_exc.errors()' not in src
      assert '"validation_error": json.loads(first_exc.json())' not in src
      assert src.count('"validation_error": _safe_validation_error_details(first_exc)') == 5
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_b0plus.py b/tests/test_b0plus.py
---- a/tests/test_b0plus.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_b0plus.py	2026-10-31 21:46:50.924702352 +0000
+--- a/tests/test_b0plus.py
++++ b/tests/test_b0plus.py
 @@ -5,6 +5,7 @@
  """
  from __future__ import annotations
@@ -248,9 +241,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
      assert "--exception-default" in src
      assert 'choices=("classical", "normal-case")' in src
      assert 'default="classical"' in src
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_core_check.py b/tests/test_core_check.py
---- a/tests/test_core_check.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_core_check.py	2026-10-31 21:46:50.924139310 +0000
+--- a/tests/test_core_check.py
++++ b/tests/test_core_check.py
 @@ -8,6 +8,7 @@
  
  from __future__ import annotations
@@ -268,9 +260,8 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
      assert '"--no-core-check"' in src
  
  
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_permission_encoding.py b/tests/test_permission_encoding.py
---- a/tests/test_permission_encoding.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_permission_encoding.py	2026-10-31 21:47:29.649451256 +0000
+--- a/tests/test_permission_encoding.py
++++ b/tests/test_permission_encoding.py
 @@ -20,6 +20,7 @@
  """
  from __future__ import annotations
@@ -297,9 +288,36 @@ diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_sou
      assert "is NOT the same" in src and "Return supported=false for it." in src
  
  
-diff -ru -x __pycache__ -x '*.pyc' -x test_arc_bench_split_compat.py -x _arc_source.py a/tests/test_sep30_batch_regressions.py b/tests/test_sep30_batch_regressions.py
---- a/tests/test_sep30_batch_regressions.py	2026-10-30 11:09:02.000000000 +0000
-+++ b/tests/test_sep30_batch_regressions.py	2026-10-31 21:46:50.923649564 +0000
+--- a/tests/test_refine_bundle.py
++++ b/tests/test_refine_bundle.py
+@@ -575,9 +575,9 @@
+ 
+ def test_main_no_longer_exits_on_dev0_matched_false_before_phase3(arc) -> None:
+     """Static regression for the exact old dev-0 early-exit message."""
+-    import inspect
+-
+-    source = inspect.getsource(arc.main)
++    from _arc_source import arc_bench_main_source
++
++    source = arc_bench_main_source(arc.__file__)
+     assert "Question encoding produced no usable conclusion" not in source
+     assert "resolve_target(" in source
+     assert "if not target_resolution.verifier_eligible:" in source
+@@ -911,9 +911,9 @@
+ 
+ 
+ def test_apply_refine_all_main_no_longer_exits_early_on_empty_or_noop_batch(arc) -> None:
+-    import inspect
+-
+-    source = inspect.getsource(arc.main)
++    from _arc_source import arc_bench_main_source
++
++    source = arc_bench_main_source(arc.__file__)
+     marker = 'if apply_refine_all_arg is not None:'
+     start = source.index(marker)
+     tail = source[start:start + 1200]
+--- a/tests/test_sep30_batch_regressions.py
++++ b/tests/test_sep30_batch_regressions.py
 @@ -5,6 +5,7 @@
  """
  from __future__ import annotations

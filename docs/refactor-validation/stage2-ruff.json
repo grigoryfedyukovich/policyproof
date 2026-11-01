@@ -1,0 +1,756 @@
+[
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 56,
+      "row": 37
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/bootstrap.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from app.refinement.controller import RefinementStopped  # noqa: E402, F401\nfrom refinement_runtime import RefinementRuntime  # noqa: E402, F401\n",
+          "end_location": {
+            "column": 1,
+            "row": 38
+          },
+          "location": {
+            "column": 1,
+            "row": 36
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 1,
+      "row": 36
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 36,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 14,
+      "row": 271
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/cli_refinement.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "            from app.refinement.planner import (\n                EmissionState,\n                Fallback,\n                Owner,\n                PolicyRoute,\n                RoutingEvidence,\n                StopReason,\n                plan_refinement,\n            )\n",
+          "end_location": {
+            "column": 1,
+            "row": 272
+          },
+          "location": {
+            "column": 1,
+            "row": 268
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 13,
+      "row": 268
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 268,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 58,
+      "row": 91
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/cli_report.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "        from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415\n        from experiment_store import LocalExperimentStore  # type: ignore  # noqa: PLC0415\n        from report import generate_html_report  # type: ignore  # noqa: PLC0415\n",
+          "end_location": {
+            "column": 1,
+            "row": 92
+          },
+          "location": {
+            "column": 1,
+            "row": 89
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 9,
+      "row": 89
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 89,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 58,
+      "row": 99
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/cli_report.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "        from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415\n        from experiment_store import LocalExperimentStore  # noqa: PLC0415\n        from report import generate_html_report  # noqa: PLC0415\n",
+          "end_location": {
+            "column": 1,
+            "row": 100
+          },
+          "location": {
+            "column": 1,
+            "row": 97
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 9,
+      "row": 97
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 97,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "B905",
+    "end_location": {
+      "column": 67,
+      "row": 600
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/core_check.py",
+    "fix": {
+      "applicability": "unsafe",
+      "edits": [
+        {
+          "content": ", strict=False",
+          "end_location": {
+            "column": 66,
+            "row": 600
+          },
+          "location": {
+            "column": 66,
+            "row": 600
+          }
+        }
+      ],
+      "message": "Add explicit value for parameter `strict=`"
+    },
+    "location": {
+      "column": 45,
+      "row": 600
+    },
+    "message": "`zip()` without an explicit `strict=` parameter",
+    "name": "zip-without-explicit-strict",
+    "noqa_row": 600,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/zip-without-explicit-strict"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 14,
+      "row": 149
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/deferred.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "    import z3\n    from app.compiler.z3_compiler import compile_expr, compile_policy\n    from app.dsl.ast import Claim, Expr, GroupInstantiation\n    from app.dsl.typecheck import validate_claim\n    from app.llm.services import apply_initial_car_safeguards, retain_quantitative_coverage_gaps\n",
+          "end_location": {
+            "column": 1,
+            "row": 150
+          },
+          "location": {
+            "column": 1,
+            "row": 145
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 5,
+      "row": 145
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 145,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "B007",
+    "end_location": {
+      "column": 18,
+      "row": 81
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/formalize.py",
+    "fix": {
+      "applicability": "unsafe",
+      "edits": [
+        {
+          "content": "_symbol_id",
+          "end_location": {
+            "column": 18,
+            "row": 81
+          },
+          "location": {
+            "column": 9,
+            "row": 81
+          }
+        }
+      ],
+      "message": "Rename unused `symbol_id` to `_symbol_id`"
+    },
+    "location": {
+      "column": 9,
+      "row": 81
+    },
+    "message": "Loop control variable `symbol_id` not used within loop body",
+    "name": "unused-loop-control-variable",
+    "noqa_row": 81,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-loop-control-variable"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 58,
+      "row": 208
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/formalize.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "    from app.documents.normalization import normalize_text\n    from app.llm.schemas import AtomEnvelope, AtomListEnvelope, PolicyUnitEnvelope  # noqa: PLC0415\n    from app.llm.services import (  # noqa: PLC0415\n        CAR_LIST_PROMPT,\n        apply_initial_car_safeguards,\n        atom_to_answer_dict,\n        retain_quantitative_coverage_gaps,\n    )\n    from app.llm.source_alignment import align_car_source\n    from app.policy_builder.relation_rules import compose_envelope_from_atoms  # noqa: PLC0415\n    from pydantic import ValidationError  # noqa: PLC0415\n",
+          "end_location": {
+            "column": 1,
+            "row": 209
+          },
+          "location": {
+            "column": 1,
+            "row": 199
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 5,
+      "row": 199
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 199,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 6,
+      "row": 572
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/frontier_bundle.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "    from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415\n    from app.llm.services import (  # noqa: PLC0415\n        apply_initial_car_safeguards,\n        policy_vocabulary,\n        retain_quantitative_coverage_gaps,\n    )\n",
+          "end_location": {
+            "column": 1,
+            "row": 573
+          },
+          "location": {
+            "column": 1,
+            "row": 568
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 5,
+      "row": 568
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 568,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "B009",
+    "end_location": {
+      "column": 36,
+      "row": 101
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/outcomes.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "d.symbol_id",
+          "end_location": {
+            "column": 36,
+            "row": 101
+          },
+          "location": {
+            "column": 13,
+            "row": 101
+          }
+        }
+      ],
+      "message": "Replace `getattr` with attribute access"
+    },
+    "location": {
+      "column": 13,
+      "row": 101
+    },
+    "message": "Do not call `getattr` with a constant attribute value. It is not any safer than normal property access.",
+    "name": "get-attr-with-constant",
+    "noqa_row": 101,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/get-attr-with-constant"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 6,
+      "row": 37
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/refine_bundle.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "    from app.llm.services import (\n        _STRUCTURED_CAR_CONTRACT,\n        CONDITION_SCOPE_GUIDANCE,\n        render_car_atom_list_json_schema,\n    )\n",
+          "end_location": {
+            "column": 1,
+            "row": 38
+          },
+          "location": {
+            "column": 1,
+            "row": 34
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 5,
+      "row": 34
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 34,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 53,
+      "row": 318
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/refine_bundle.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "    from app.refinement.planner import (\n        Fallback,\n        Owner,\n        RoutingEvidence,\n        StopReason,\n        plan_refinement,\n    )\n    from app.translation.targets import TargetStatus\n",
+          "end_location": {
+            "column": 1,
+            "row": 319
+          },
+          "location": {
+            "column": 1,
+            "row": 315
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 5,
+      "row": 315
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 315,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 82,
+      "row": 93
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/strict.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "        from app.dsl.ast import Expr\n        from app.dsl.typecheck import validate_claim_expressions, validate_module\n",
+          "end_location": {
+            "column": 1,
+            "row": 94
+          },
+          "location": {
+            "column": 1,
+            "row": 92
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 9,
+      "row": 92
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 92,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 10,
+      "row": 110
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/strict.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "        from app.policy_builder.b0plus import (\n            actor_mismatch_reason,\n            unattached_exception_reason,\n            unresolved_action_scope_reason,\n        )\n",
+          "end_location": {
+            "column": 1,
+            "row": 111
+          },
+          "location": {
+            "column": 1,
+            "row": 107
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 9,
+      "row": 107
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 107,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 64,
+      "row": 464
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/translate.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "    from app.dsl.ast import Expr  # noqa: PLC0415\n    from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415\n    from app.llm.benchmark_schemas import _BenchPremiseEnvelope  # noqa: PLC0415\n    from app.llm.services import policy_vocabulary  # noqa: PLC0415\n    from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415\n",
+          "end_location": {
+            "column": 1,
+            "row": 465
+          },
+          "location": {
+            "column": 1,
+            "row": 459
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 5,
+      "row": 459
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 459,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 33,
+      "row": 459
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/translate.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 460
+          },
+          "location": {
+            "column": 1,
+            "row": 459
+          }
+        }
+      ],
+      "message": "Remove unused import: `app.dsl.ast.Expr`"
+    },
+    "location": {
+      "column": 29,
+      "row": 459
+    },
+    "message": "`app.dsl.ast.Expr` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 459,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 54,
+      "row": 462
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/translate.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from pydantic import BaseModel, ConfigDict, ValidationError",
+          "end_location": {
+            "column": 71,
+            "row": 462
+          },
+          "location": {
+            "column": 5,
+            "row": 462
+          }
+        }
+      ],
+      "message": "Remove unused import: `pydantic.Field`"
+    },
+    "location": {
+      "column": 49,
+      "row": 462
+    },
+    "message": "`pydantic.Field` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 462,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "I001",
+    "end_location": {
+      "column": 65,
+      "row": 845
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/translate.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "    from app.dsl.ast import Expr  # noqa: PLC0415\n    from app.dsl.hashes import module_semantic_hash  # noqa: PLC0415\n    from app.llm.benchmark_schemas import _BenchQuestionEnvelope  # noqa: PLC0415\n    from app.llm.services import policy_vocabulary  # noqa: PLC0415\n    from pydantic import BaseModel, ConfigDict, Field, ValidationError  # noqa: PLC0415\n",
+          "end_location": {
+            "column": 1,
+            "row": 846
+          },
+          "location": {
+            "column": 1,
+            "row": 840
+          }
+        }
+      ],
+      "message": "Organize imports"
+    },
+    "location": {
+      "column": 5,
+      "row": 840
+    },
+    "message": "Import block is un-sorted or un-formatted",
+    "name": "unsorted-imports",
+    "noqa_row": 840,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unsorted-imports"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 33,
+      "row": 840
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/translate.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "",
+          "end_location": {
+            "column": 1,
+            "row": 841
+          },
+          "location": {
+            "column": 1,
+            "row": 840
+          }
+        }
+      ],
+      "message": "Remove unused import: `app.dsl.ast.Expr`"
+    },
+    "location": {
+      "column": 29,
+      "row": 840
+    },
+    "message": "`app.dsl.ast.Expr` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 840,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 54,
+      "row": 843
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/translate.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from pydantic import BaseModel, ConfigDict, ValidationError",
+          "end_location": {
+            "column": 71,
+            "row": 843
+          },
+          "location": {
+            "column": 5,
+            "row": 843
+          }
+        }
+      ],
+      "message": "Remove unused import: `pydantic.Field`"
+    },
+    "location": {
+      "column": 49,
+      "row": 843
+    },
+    "message": "`pydantic.Field` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 843,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "F401",
+    "end_location": {
+      "column": 68,
+      "row": 114
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/vocab_ontology.py",
+    "fix": {
+      "applicability": "safe",
+      "edits": [
+        {
+          "content": "from app.dsl.deontic import apply_deontic_prefix, normalize_modality",
+          "end_location": {
+            "column": 88,
+            "row": 114
+          },
+          "location": {
+            "column": 5,
+            "row": 114
+          }
+        }
+      ],
+      "message": "Remove unused import: `app.dsl.deontic.deontic_split`"
+    },
+    "location": {
+      "column": 55,
+      "row": 114
+    },
+    "message": "`app.dsl.deontic.deontic_split` imported but unused",
+    "name": "unused-import",
+    "noqa_row": 114,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/unused-import"
+  },
+  {
+    "cell": null,
+    "code": "B904",
+    "end_location": {
+      "column": 10,
+      "row": 120
+    },
+    "filename": "/workspace/scratch/004b9d0678fc/final/policyproof-main/bench/arcbench/workfiles.py",
+    "fix": null,
+    "location": {
+      "column": 9,
+      "row": 117
+    },
+    "message": "Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling",
+    "name": "raise-without-from-inside-except",
+    "noqa_row": 117,
+    "severity": "error",
+    "url": "https://docs.astral.sh/ruff/rules/raise-without-from-inside-except"
+  }
+]
