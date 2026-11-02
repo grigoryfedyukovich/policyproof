@@ -1,0 +1,97 @@
+{
+  "format": "policyproof-source-inventory-v1",
+  "label": "0.12.34",
+  "archive_sha256": "371bfede007646d54ce61866656e8ca30769416b5819f8afac88ca81515bfe9e",
+  "files": [
+    {
+      "path": "CHANGELOG.md",
+      "source": "profiles/overlays/0.12.34/source/CHANGELOG.md",
+      "sha256": "e10e8861e75c5baa06aa0d73cc44504db3fe4b7ef65263f2c0c73533159b3304",
+      "size": 66643
+    },
+    {
+      "path": "PolicyProof_translation_repair_tracking.csv",
+      "source": "profiles/overlays/0.12.34/source/PolicyProof_translation_repair_tracking.csv",
+      "sha256": "3f9aa036e521c1d9a06e9ba8c899b7566eb5555eeb1e4f9e9c5aee7bdc64ba67",
+      "size": 3532
+    },
+    {
+      "path": "README.md",
+      "source": "profiles/overlays/0.12.34/source/README.md",
+      "sha256": "749236c2211b0227422a5d4ba84e1c5902fe3b7ffc4978cd707c1e6344bd917b",
+      "size": 23300
+    },
+    {
+      "path": "backend/app/__init__.py",
+      "source": "profiles/overlays/0.12.34/source/backend/app/__init__.py",
+      "sha256": "5ff6af66fcd7b01eb437fff5dc3e166dbefd7c122692f7ed04b3ec21870f7938",
+      "size": 69
+    },
+    {
+      "path": "backend/app/translation/formula_models.py",
+      "source": "profiles/overlays/0.12.34/source/backend/app/translation/formula_models.py",
+      "sha256": "6e84b8b3baa400063d9a853d9e66d268bda34839036cb4f8cd2239953c2ef154",
+      "size": 970
+    },
+    {
+      "path": "backend/app/translation/proof_refinement.py",
+      "source": "profiles/overlays/0.12.34/source/backend/app/translation/proof_refinement.py",
+      "sha256": "40f99424e098932ede818a0f9ae5080ebd60072a3d1f7bb458e76e7d9a5178b5",
+      "size": 10378
+    },
+    {
+      "path": "bench/proof_refinement_measurement.py",
+      "source": "profiles/overlays/0.12.34/source/bench/proof_refinement_measurement.py",
+      "sha256": "2789dec322deedcd399f215d8d7d2c0c6e6db5e062074938c7bde9a56adb291b",
+      "size": 21122
+    },
+    {
+      "path": "bench/solver_first_measurement.py",
+      "source": "profiles/overlays/0.12.34/source/bench/solver_first_measurement.py",
+      "sha256": "8ac68acd76405d36779504285db572121816ebee0f35ffd378a455a499e44dd9",
+      "size": 23826
+    },
+    {
+      "path": "bench/solver_first_progress.py",
+      "source": "profiles/overlays/0.12.34/source/bench/solver_first_progress.py",
+      "sha256": "c897d3c2fab3f155df939e97a853deb32a2c89da9f65a89d9008e2f45cc5e162",
+      "size": 8347
+    },
+    {
+      "path": "docs/GROUNDED_REFINEMENT.md",
+      "source": "profiles/overlays/0.12.34/source/docs/GROUNDED_REFINEMENT.md",
+      "sha256": "b97c14ae4902b7d5a471c80feb8ca2487004ba652c51ee088081b8222943dbfc",
+      "size": 6437
+    },
+    {
+      "path": "docs/index.md",
+      "source": "profiles/overlays/0.12.34/source/docs/index.md",
+      "sha256": "91c46b2dc79fc571b10d13732696f9013c04d73f097daf6737aafaa3319e7284",
+      "size": 7131
+    },
+    {
+      "path": "msg.txt",
+      "source": "profiles/overlays/0.12.34/source/msg.txt",
+      "sha256": "f10565258ddcf97f53ee40df4f470f94bed5398055019b4e51ed432942ef56bc",
+      "size": 59
+    },
+    {
+      "path": "pyproject.toml",
+      "source": "profiles/overlays/0.12.34/source/pyproject.toml",
+      "sha256": "453cce19a750902f514641195d6d8450f34fe2875b6e99bd70f00d2b975dbd1a",
+      "size": 1785
+    },
+    {
+      "path": "rem.txt",
+      "source": "profiles/overlays/0.12.34/source/rem.txt",
+      "sha256": "b7fdd508d52fe2fdae5530cb9c8b258ddda720b7cef433cc7a8de099c2e5afc3",
+      "size": 19
+    },
+    {
+      "path": "tests/test_proof_refinement.py",
+      "source": "profiles/overlays/0.12.34/source/tests/test_proof_refinement.py",
+      "sha256": "85017d00a62df160462bf5709a0c055a4046f032ca2c45500e7fbc31db1c8a7e",
+      "size": 9577
+    }
+  ]
+}

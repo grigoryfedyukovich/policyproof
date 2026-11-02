@@ -1,0 +1,605 @@
+# 0.12.39
+
+- Compile explicit question signs, source alias signs and typed comparison operands into existing formulas; retain actor/action/modality/stage/time/scope meanings for review.
+- Reuse immutable shared source programs with additive definitions, run usable targets before metadata warnings, and check SAT disagreement against inherited queries under the new context.
+- Record explicit abstention after SAT and keep execution fallback as a separate view that never overrides OPEN or deliberately withheld bindings.
+- Add protected offline packs with recoverable immutable first receipts, whole-archive preflight, atomic state commits and interruption-safe processed caches.
+- Register an explicit new method on exposed development data, preserving the closed parent 3/3 budget and all 912 prior first replies; permit a first binding check plus at most one refinement.
+- Preserve all old measurements and report every new-method check, transition and cumulative reply count without claiming new performance before filling.
+
+# 0.12.38
+
+- Construct one shared source program per exact policy with all question/scenario bindings in one reply; project every case into literal SAT immediately.
+- Ground observations from questions as well as scenarios, with distinct evidence source tags.
+- Compare explicit positive-route completion as a separate fallible hypothesis; never reverse necessary conditions into grants or close unmodeled goals to false.
+- Preserve raw first replies including malformed bodies, isolate case-level errors, resume interrupted processing and freeze the full cohort before scoring.
+- Verify the predecessor using its exact saved release and preserve actual stages, source/case identities, baseline and remaining budget. The new constructor's accuracy is unmeasured.
+
+# 0.12.37
+
+- Add a proof-focused refinement profile with actual SAT core rules, expanded symbol meanings and exact surrounding source context.
+- Record a separate question and per-rule meaning review after executable updates reach SAT; missing or invalid reviews cannot veto formulas.
+- Preserve retired and superseded candidates when preparing a successor; retain the same cohort, actual prior freezes and three-round cap.
+- Describe fresh first replies accurately in stage reports. The measured first semantic refinement has 25 correct / 12 wrong; this release's next round is unmeasured.
+
+# 0.12.36
+
+- Run bound executable replacements before evidence disposition and validate new unresolved inputs against the revised vocabulary.
+- Add a recorded semantic reconstruction profile for query binding and applicability guards after SAT.
+- Expose source-only SAT diagnostics without automatically vetoing valid unconditional facts.
+- Register refinement-pack msg.txt to preserve immutable transport metadata.
+- Preserve every fresh first response and keep historical candidates out of fresh refinements.
+
+# 0.12.35
+
+- Add public-only fresh initial formula generation without historical candidates or solver feedback.
+- Freeze every first reply before scoring; distinguish PENDING, ERROR and actual generated formulas.
+- Bind packaging metadata and allow a measured fresh check to start its own bounded refinement history.
+- Preserve the completed 0.12.34 trajectory and strict kernel unchanged.
+
+# 0.12.34 — Ground live predicates and preserve every refinement measurement
+
+- Add mechanical live-input cards, unused-observation and unconnected-query diagnostics. In the returned first calibration, 149/159 cases observed no input used by their query's policy rules; 21 queries never occur in source rules. Exact sentence quotations alone did not ground the formula vocabulary.
+- Add bounded append-only refinement rounds with explicit retain/revise/reject actions, input evidence for semantic retirement and exact scenario evidence for live input updates. Every attempted formula runs through SAT before a grounding/revision disposition. Preserve raw first replies and previous hypotheses on invalid updates.
+- Report every check/refinement on the same cohort, full category transition matrices, newly correct answers, errors withheld/corrected, lost correct answers, new errors, reply counts and gold-class rates. Keep conditional items separate and label recorded seed costs honestly.
+- Preserve the first refinement regression: 16 TP / 9 TN / 4 FP / 1 FN versus the recorded initial 23 / 5 / 3 / 1. Retention alone gives 32 correct / six wrong and is not promoted. The second grounding round remains unmeasured.
+- Share the unchanged FormulaReply schema between controllers. Existing kernel/SAT semantics remain unchanged. Deliver a scoped overlay for 0.12.33 without unchanged benchmark datasets.
+
+# 0.12.33 — Execute formula candidates before bounded SAT-guided calibration
+
+- Add an independent formula compiler/evaluator with global consistency, both query polarities, witness checks, rule cores and factual-completion support. Query-component slicing and criteria completion are explicit experimental hypotheses; missing facts have no default values.
+- Add a separate solver-first controller: recorded seeds execute immediately, identity/citation/source uncertainties are warnings, and one combined prompt can revise rules, primitive observations and the actual query. All outputs remain provisional; strict paths and kernel semantics are unchanged.
+- Preserve exact request/pack bindings, raw first replies, invalid attempts and whole-cohort freezes. A malformed calibration retains an executable seed with the error visible. Score provisional predictions separately from verified commitments.
+- Reproduce all 285 September recordings and 1,237 calls under both old and modern kernels. Independent diagnostics agree with all 164 actual primary kernel calls. Four old correct answers were lost to global inconsistencies, not an observed solver implementation mismatch.
+- Compare 14 frozen methods on the same 106 unconditional items. The query-local September-formula experiment yields 22 TP / 5 TN / 3 FP / 1 FN, versus 19 / 3 / 4 / 0 originally. These adaptive provisional results do not certify English fidelity or a fresh conversion improvement. Conditional and other tasks stay separate. Pause the 0.12.32 pre-solver chain with all 728 first replies intact.
+
+# 0.12.32 — Compile frozen claims and audit their governing source scope
+
+- Interpret and freeze typed claims before source compilation. Independently check every rejected question; missing vocabulary and missing scenario facts are not rejection kinds.
+- Compile compact claim modules from complete original sources, with evidence-backed exclusions and audits of all governing restrictions, alternatives, exceptions and headings. Audit findings bind asked target IDs. Unknown governing gaps remain blocking and every submitted rule stays in consistency checking.
+- Retain signed modalities, necessary/sufficient direction, typed identities, primitive observations, consistency, witnesses and conditional-totality checks. Separate one structural correction per author from one semantic repair per claim, with no review/scenario retries.
+- Register public-pack membership and nonresponse hashes, preserve first replies and exact-request lineage, separate author/reviewer roles, and verify a complete freeze before scoring. The paused 0.12.31 run remains intact. No improved model performance is claimed before measurement.
+
+# 0.12.28 — Share executable source meaning and bind question dependencies
+
+- Add a document-wide typed source program followed by a separate question binding. Derive source targets from catalog subjects and preserve all alternatives, explicit negatives, necessities, procedure/discretion force and nested exemptions through the existing checked compiler/kernel.
+- Close query dependencies and unsupported-target relevance with complete source/question provenance. Unknown relevance stays blocking. Retain every supported formal rule; slice observations with additional consistency inputs instead of dropping unrelated constraints.
+- Collect established structural diagnostics before one repair per source-program/question owner. Treat surplus primitive declarations as warnings while retaining missing-input errors. Preserve raw attempts and exact provider/model metadata; keep zero scenario retries.
+- Diagnose legacy procedure/fact executable-facet conflicts source-wide. Permit cited revisions only for those diagnosed clauses, preserving all source units and original attempts; validate the effective catalog with the existing force/facet/governance checks. Support procedural factual governors and contextual primitive-card subjects. Reject conflicting multi-instance mappings.
+- Reuse exact verified parent catalogs/program journals without overwriting frozen parents. Share the bounded executor, read-only public validator and freeze-before-scoring controller; preserve historical protocol defaults and proof semantics.
+- Add generic possible-world controls and a reproducible blind qualification gate with nine source-program tasks for 15 items. Keep expected outcomes private until all outcomes are frozen. No new corpus accuracy result is claimed.
+
+# 0.12.27 — Compile typed clause plans and validate public packs
+
+- Replace model-written route/guard/owner/unit binding tables with typed source-clause meanings and primitive predicates. Derive catalog force/polarity, stable identities, transitive governing bindings, evidence/heading accounting and fact cards through the existing checked kernel path.
+- Preserve necessary constraints, explicit negatives, discretion, source-exhaustive alternatives, global factual definitions and partial-observation conditional answers. Temporal antecedents require matching event/reference anchors; unsupported effects remain explicit gaps.
+- Add public read-only contextual pack validation and operator-bound validation. Preserve raw invalid attempts and validation reports, allow one structural plan repair, and retain zero scenario retries.
+- Align new diagnostic schemas with runtime owners. Keep query symbols out of primitive observations in the new protocol while preserving historical defaults. Separate errors from completed abstentions in the standalone summary.
+- Reuse the shared journal/intake/freezing controller across protocols. Copy matching verified source catalogs and original attempt journals from a frozen parent. New standalone runs default to plans; historical runs and contracts remain available explicitly.
+- Add independent possible-world and workflow controls. No dataset accuracy improvement is claimed before the new cohort is complete and frozen.
+
+# 0.12.20 — Score conditional answers and freeze first-pass measurement
+
+- Add ConditionalQA-compatible answer/condition metrics with polynomial assignment, exponential extra-answer discount and exact source-unit condition F1. Preserve strict answer/condition branch-set metrics separately. Validate against 256 synthetic controls produced by the original evaluator and retain its BSD license/provenance.
+- Project proved residual guards to original source units without reference annotations. Exclude known prerequisites, preserve signed formulas, merge same-answer alternatives as disjunctions and report unmapped projections explicitly.
+- Add a source-only frozen measurement runner for both original binary tracks. Fix conditional output mode for every item, disable semantic review, preserve model/settings provenance and never regenerate terminal items.
+- Freeze request/prompt/response/intake/result artifacts before reading labels for scoring. Keep pending, error, abstention and conditional outcomes distinct; preserve unconditional TP/TN/FP/FN alongside separately reported conditional metrics.
+- Add dependency-bound label-free offline task export/import and truthful not-run recording for disabled live providers. The 14 unanswerable and 128 other-answer items are explicitly outside the Boolean measurement cohort.
+
+# 0.12.19 — Compile source routes and prove conditional answers
+
+- Bind caller-selected answer form and exact actor/action/object/decision level in a question contract. Preserve raw HTML/Markdown heading parents and require explicit scope accounting.
+- Compile source-backed sufficient/discretionary routes, shared necessary requirements, exceptions and separately certified exhaustive alternatives. Join governing restrictions before granting a head, preventing normative rules from manufacturing missing factual prerequisites.
+- Check query support and route consistency before scenario grounding. Bound source support review to one attempt, detect semantic no-ops, and stop missing-information cases without another scenario rewrite.
+- Return proved residual Yes-if/No-if branches with factual conditions, units, source evidence and existing-kernel verification. Require consistency for every factual completion inside each released condition and retain explicit coverage/truncation status. Preserve stated numeric bounds.
+- Default the standalone CLI and new paired experiments to `source-routes-v1`. Keep paired first-pass measurement determinate and free of semantic repair; keep historical source protocols explicit and frozen checkpoints unchanged.
+- Add exhaustive independent Boolean controls and a complete synthetic offline demo. No new ConditionalQA/model accuracy gain is claimed; official conditional answer/condition scoring remains a separate next step.
+
+# 0.12.18 — Preserve evaluation semantics and audit proof support
+
+- Reject flattened, conditional, multiple-answer and unanswerable inputs in new paired binary runs; require the original answerability flag and [answer, conditions] schema before writing a run or generating replies.
+- Seal selected original annotations alongside labels. Add a lossless public/evaluator split and explicit unconditional-binary, conditional-binary, unanswerable and other-answer tracks.
+- Add a provider-free cohort audit for blocker ablations, consistency-guarded factual-completion support in both polarities, initial/current generation comparison, and normative-dependent factual prerequisites. Fourteen exhaustive Boolean controls check the quantified support calculation.
+- Correct README interpretation of historical first-label metrics. The 30-case repair is complete: four No and 26 abstentions under the frozen old projection; 13 items were conditional in the official annotations. No model-quality gain is claimed.
+- Document the next missing compiler stages: conditional outputs, typed query/route contracts, source-supported proof paths, and repair routing before dependent rebuilds. Verifier semantics and stored translations are unchanged.
+
+# 0.12.17 — Context-bound goals and bounded source-owned repair
+
+- Resolve question references using cited context within the existing goal phase. The policy extractor receives the resolved goal without binding quotations or upstream diagnostics; scenario grounding still receives only scenario/vocabulary inputs.
+- Replace new free-text issue lists with typed, phase-owned diagnostics. Missing facts remain logical unknowns. Historical string issues remain blocking and are never cleared by a heuristic migration.
+- Permit exclusion of a cited, fact-scoped policy gap only when scenario observations alone prove its scope false. Unknown scope, circular policy reasoning and inconsistent observations cannot dismiss it.
+- Report query symbols absent from policy rules without inventing synonym bridges or conclusions.
+- Reuse the existing finite controller for source-owned repairs, persistent owner budgets, normalized no-op/cycle stops, candidate consistency validation and generation history. Stage goal/policy dependency rebuilds before promoting one atomic session snapshot.
+- Add an isolated frontier CLI with whole-bundle preflight, bound receipts, immutable inputs/source/caps/budgets, independent duplicate-input tasks, and distinct provider errors. Initial legacy source replies can seed an explicitly adaptive repair run.
+- Close the separate frozen 0.12.16 offline cohort: legacy and source both abstained on 30/30, with no errors or committed answers. The five conclusive source findings were blocked; they are not reported as recovered accuracy. No 0.12.17 model-accuracy gain is claimed.
+
+# 0.12.16 — Fresh paired model comparison
+
+- Add fresh legacy/source-first generation with common provider settings, output budget, disabled response caching, bounded transport attempts and no semantic retries. Counterbalance arm order and preserve independent phase payloads.
+- Use a comparison-only JSON-object transport with local schema validation for both arms, including legacy diagnostic dictionaries; retain token caps and reject unsupported gateway parameters without an uncapped retry.
+- Support both configured APIs and isolated offline frontier export/import. Bind replies and result files to frozen inputs and source identity; refuse edited intake, stale dependencies and adoption of external replies as fresh API generations.
+- Report TP/TN/FP/FN/ABSTAIN/ERROR separately, with full-cohort coverage, actual reported model/settings agreement, token usage, generation latency and optional supplied-price estimates. Unavailable usage/cost remains unknown; pending work cannot be scored.
+- Share the existing legacy scenario/question wire schemas without changing their fields or answer semantics.
+- Freeze an additional 30-item development cohort excluding the earlier interactive pilot. No provider is configured in the implementation environment: zero new model calls and no new accuracy result are claimed.
+
+# 0.12.15 — Source-first typed decisions
+
+- Add an opt-in question-first translation service: define a typed goal directly from question and source, build its governing theory, then map scenario observations. Existing CAR output symbols do not restrict the goal.
+- Keep factual status, eligibility, permission and obligation distinct. Compile explicit sufficient, necessary and equivalent source relations, negative heads, Boolean conditions and unit-checked numeric comparisons into the existing verifier.
+- Provide live generation and dependency-bound offline packs through `bench/source_decision.py`, including a public-only ConditionalQA input projection. Compute unique exact quotation offsets deterministically and preserve model receipts.
+- Bound validation repair to one retry per phase. Missing facts, unresolved scope, inconsistent premises and exhausted validation do not become answers. Return the interpreted decision and proof-source citations with each result.
+- A fixed 30-policy interactive development replay improves from TP1/TN0/ABSTAIN29 to TP9/TN5/ABSTAIN16, with no observed FP/FN. Both translation generation and architecture changed; this is neither an independent live-model estimate nor a 285-item improvement claim.
+
+# 0.12.14 — Strict acceptance of returned CAR repairs
+
+- Validate the complete raw CAR repair before preview, batch promotion or candidate acceptance. Do not turn malformed supported atoms into unsupported records or silently salvage a partial theory.
+- Reject an invalid policy repair before changing preview state or emitting dependent scenario/question packs. Keep compatibility parsing for unchanged legacy first-pass inputs.
+- Mark candidate-construction failures terminal in the persistent controller. Rejected pending requests cannot be reissued or previewed again; already-issued work remains finishable at an exhausted budget.
+- Add generic regression checks for whole-reply validation, atomic rejection, stale previews, valid Boolean conditions and persistent stopping. No source semantics, extraction prompts or ordinary answer gates change.
+
+# 0.12.13 — Repair ownership before the no-target exit
+
+- Restore the existing policy-first unsupported-source repair route for unmatched Boolean questions. The early return previously allowed only a question retry.
+- Bind CAR review targets to the current policy and issue the existing isolated refine_car phase through the bounded controller. Keep lexical matches as review signals only.
+- Preserve question-only fallback for existing candidate evidence or explicit blocking ambiguity; preserve no-target abstention and verifier skipping.
+- Align the CAR repair prompt with the first-pass eligibility-force contract: tentative wording or necessary criteria alone do not establish a sufficient grant.
+- Include the shared Boolean CAR contract and live JSON schema in isolated repair prompts; bind scope offsets to the actual policy_text input field.
+- Add regression coverage for source binding, policy precedence, unsupported forms, question fallback, controller stopping and repair-prompt force consistency. Ordinary consume behavior, initial extraction prompts and verifier semantics are unchanged.
+
+# 0.12.12 — Source-bound policy-overlap classification
+
+- Separate lexical candidate collection from answer release; remove free-form CAR reason strings as release authority.
+- Recognize a narrowly defined, source-bound communication act whose payload mentions a different queried action. Keep uncertain wording, restrictions, prerequisites and unverified source quotations blocking.
+- Save the classification audit and route only unresolved candidates into unsupported-policy repair. No new rules, facts, model calls or extraction schema changes.
+- Add generic source-scope regression checks and document the bounded algorithm and its limitations.
+
+# 0.12.11 — Source-bound CAR safeguards
+
+- Use a valid verbatim CAR source quote for local force checks and downgrade evidence, before lexical fallback. This prevents an unrelated advisory sentence from suppressing a source-backed duty.
+- Retain existing safeguards and legacy fallback for missing or invalid quoted evidence. No action synonym merging or new logical rules are introduced.
+- Add six regression cases, including reversed source order, quoted advice, and legacy fallback.
+- Real-policy replay restores one current EPA notification duty; shared CAR interpretation defects still prevent accepting either prompt profile as a corpus improvement.
+
+## 0.12.10 — retain faithful acceptance diagnostics (2026-10-22)
+
+- Correct development scoring for scenarios with source-quoted, annotated
+  unrepresentable text. Required diagnostics must be retained, grounded and
+  explained; the scenario expression must still match independently of policy.
+- Accept a correctly unmatched question's grounded blocking ambiguity as its
+  explanation. Blocking ambiguity still fails a matched positive translation.
+- Keep these translation agreements separate from answerability. Production
+  CAR/scenario/question prompts, schemas and ordinary release gates are unchanged.
+- Preserve the 0.12.9 first-pass and post-repair measurements. Replaying the
+  same replies under corrected annotations is a grader correction, not a model
+  or prompt gain. No 285-item regeneration is qualified by this change.
+
+## 0.12.9 — governing-block filling and measured acceptance (2026-10-22)
+
+- Reconstruct complete governing blocks before emitting Boolean CAR records;
+  preserve all requested question components and existing semantic distinctions.
+- Preserve all sections in whole-policy CAR intake and expose a bound whole-policy
+  document API for live callers, with an explicit output budget.
+- Add isolated previous/current filling tasks and source-annotated semantic
+  comparison, counterexamples, partial-fact probes, phase checks and bound receipts.
+- Keep fixture controls and missing fills out of model-improvement qualification.
+  No fresh-model accuracy gain or ordinary release-gate change is claimed.
+
+## 0.12.8 — CAR source alignment (2026-10-22)
+
+- Emit CAR tasks in normalized source coordinates; project legacy citation
+  metadata only after checking its exact original source and offsets.
+- Preserve filled CAR/prompt bytes, semantic fields and existing dependent packs;
+  record each projection separately and retain strict citation rejection.
+- Recover strict advancement for all six stopped items in the supplied 285-item
+  cohort. No new answer-accuracy measurement is claimed.
+
+## Step 3N — Research-only scope gap diagnostics
+
+## 0.12.4 — generic controller workflow validation
+
+- Added actual CLI workflows across five unrelated policy actions, source and
+  contradiction rejection, actor reversal, unmatched placeholders and no-op/budget stops.
+- Added explicit exception-unknown controls and volatile-ID request idempotence.
+- Added a one-command full validation and the cumulative delivery report.
+
+
+## 0.12.3 — persistent bounded refinement
+
+- Added a benchmark-independent state machine and the canonical CLI adapter.
+- Enforced owner/total request budgets, no-op and cycle stops, bound applications
+  to issued prompts and public inputs, and added isolated candidate preflight.
+- Journaled exact candidates before live writes; retained ordinary answer semantics.
+- Made controller stop signals propagate through legacy emitter exception handlers.
+
+## 0.12.2 — typed refinement routing
+
+- Extracted policy/core/fallback/Phase-2 precedence into a pure typed planner.
+- Checked 1,024 routing combinations against the previous precedence.
+
+
+## 0.12.1 — generality audit and experiment-tooling cleanup (2026-10-21)
+
+- Added a repository-wide generality/architecture audit, a single rebuild runbook,
+  and an explicit distinction between current refinement routing and a proposed
+  bounded scheduling contract.
+- Restored missing split, refinement recovery, and log-summary utilities with
+  failure controls. Incomplete runs, abstentions, and release previews remain separate.
+- Replaced destructive/hard-coded ordinary replay with corpus-discovered replay
+  on copies. Existing result directories are preserved.
+- Bound new frozen experiments to the full implementation file set and runtime
+  versions. Only declared replay inputs are copied; supplied secondary audit and
+  repair responses are retained. Research previews are excluded.
+- Moved the historical B0 composer to `research/b0plus/historical_composer.py` and
+  the fixed-instance branch challenge to `research/b0plus/branch_challenge.py`.
+  Retained the branch import compatibility shim and pinned evidence.
+- Removed two superseded documentation copies and fixed the missing AtomCondition
+  annotation import. No verifier/compiler semantics, prompts, or release gates changed.
+
+
+- Corrected producer-only Step 3L actor-provenance check: a core rule may use a source-derived actor binding as a guarded antecedent, with separate structural and evidenced statuses.
+- Added bounded minimal missing-premise and joint counterfactual diagnostics against existing Step 3M reviewed evidence, without inserting scenario facts.
+- Flagged separately named positive exclusion predicates that do not logically negate a domain-membership proposition.
+- Retained strict source and release abstention, immutable frozen inputs, and full 285-item hold.
+
+## Unreleased
+
+- **B0+ October 7 follow-up:** fixed conjunctive separate-exception composition, prevented wrong-action attachment to a lone grant, repaired wh-question actor parsing, and disambiguated applicant action IDs with actor-looking stems (hash-aware). Restored backup-first refinement recovery, removed dead coercion helpers and runtime corpus IDs, aligned the live question prompt and modal-closure tests, and added frozen dual-mode local benchmark tooling plus per-item historical B0 transition reports. See `B0PLUS_FOLLOWUP_FIXES.md` and `docs/b0plus_local_run.md`.
+
+- **B0+ interface hardening follow-up.** Aligned CAR prompts/coercion for nested actor metadata and `other` roles, fail-closed on ambiguous top-level actors, expanded subject-position actor matching (plural/local-authority/generic `actor_label`), made actor matching semantics freshness-visible in module hashes while normalizing redundant symbol-id metadata, and made `source_quote` provenance exact-offset-only. Added solver-independent metadata/coercion regressions and updated B0+ docs with the audited Sep-15 decision drivers.
+
+- **B0+ structural protections** (composer + atom schema, solver unchanged). Typed `actor`/`exclusive` on conditions and actions (applicant ids stay byte-identical); multi-condition atoms compile to one `And`/`Or` rule instead of an OR-collapse; `relation=exception` attaches to `Rule.exceptions` (or taints the queried action as `unattached_exception`) instead of emitting `implies(¬C, A)`; `source_quote` resolves clause provenance; labels with swallowed restriction syntax are rejected at compose time. `--exception-default {classical,normal-case}` (default `classical`) is applied at premise construction and tagged on every committed answer. Mechanism fixtures in `tests/test_b0plus.py` / `bench/b0plus_fixtures.py`. See `docs/b0plus.md`.
+
+- Added flag-gated answer-layer gate diagnostics in `bench/arc_bench.py` (all defaults reproduce prior behavior exactly; none is an ordinary-benchmark setting, and runs using any of them record `gate_config` in the run manifest and print a DIAGNOSTIC warning). Every run now logs machine-readable `Gate reasons` (all gates that fired before ablation, plus hard gates `sink_load_bearing`/`audit`/`question_matched`), `Gate context` and `Legacy gates` lines, and the misleading "advisory only" question-leftover log line now states which `--question-unsupported-gate` mode decides the veto. New flags: `--ablate-gate GATE` (diagnostic; hard gates cannot be ablated); `--question-unsupported-gate {strict,relevant,invalid-ok}` (invalid-ok releases only a clean INVALID and never a bare Boolean-literal conclusion, so a vacuous INVALID cannot become a TN); `--ambiguity-gate {always,non-conclusive}`; `--policy-overlap-gate {lexical,defeater}` (defeater requires a defeater cue in the fragment or a +-200 char source window and fails closed when the fragment cannot be located; affects only the answer gate, not materiality review or refine routing); `--legacy-answer-gates` (precision probe for the tautology/polarity/narrow-permission vetoes). Added `bench/gate_ablation_table.py` (sole-blocker / release-set / legacy-probe analysis over one instrumented log set; diagnostic, not a benchmark result) and tests in `tests/test_arc_bench_force_abstain.py` and `tests/test_arc_bench_gate_controls.py`.
+
+- Hardened Step-24 operator helpers with canonical `dev-N` bundle discovery, CAR-preview lifecycle completion, automatic handling of current filled CAR reviews, and a non-adaptive final ordinary benchmark runner; added the 2026-10-06 externally auditable global-results/roadmap report.
+
+- Added Step-22 proof-trust / target-fidelity dry runs on top of Step-21 materiality: only items whose unsupported-policy overlap gate would be fully released emit isolated `refine_proof_trust` audits; the reviewer independently checks natural-language question -> formal target fidelity and every load-bearing policy rule against source, exact evidence is required, unsafe/uncertain reviews remain fail-closed, a combined materiality+trust preview reports whether a verdict could be exposed, and Boolean-tree CAR core rules now map back to their atoms correctly instead of being falsely reported as unmappable.
+- Added Step-21 query-local unsupported-policy materiality dry runs: conclusive answers hidden by the fail-closed overlap gate now emit isolated `refine_policy_materiality` reviews over the exact gating fragments; source-evidence-validated `unrelated` decisions are ignored only for that query in preview, while material/missing-rule/uncertain fragments remain blocked, generic CAR fallback is paused for the reviewed cohort, lifecycle handling is auxiliary/stale-safe, and the summarizer reports gate-release/preview-verdict yield.
+- Added controlled Step-20 scenario-grounding application: `--apply-scenario-grounding` revalidates exact scenario evidence, candidate/review fingerprints, and all three live base-phase hashes before committing reviewed explicit literals; `entailed` and `contradicted` rows are applied uniformly without verifier-effect filtering, conflicts/stale work fail before mutation, prior generations are history-backed and restorable, all query-guided refinement packs selected against the old premise are invalidated only when the premise changes, and the command finishes with a clean ordinary verifier pass.
+- Added a verifier-guided scenario/antecedent-grounding research stage: SAT/non-entailed direct-rule blockers with strong scenario overlap now emit isolated `refine_scenario_grounding` reviews, exact scenario evidence is required before a missing literal can be accepted, accepted/contradicted facts are previewed in-memory only, conflicts fail closed, auxiliary review generations are lifecycle-safe, and the log summarizer reports review/yield transitions.
+- Sanitized Pydantic validation diagnostics before every repair LLM call: repair payloads now retain only `loc`, `msg`, and `type`, dropping framework `url`, raw `input`, and `ctx` metadata. This fixes the `dev-224` Phase-2 failure where Pydantic's documentation URL was correctly rejected by the benchmark withheld-key firewall before the question-repair call could run.
+- Hardened split refinement lifecycle for bulk experiments: `--apply-refine-car` now validates and prints the persistent sibling `refine_scenario`/`refine_question` zips, `--apply-refine-all` archives auxiliary action-identity reviews instead of rejecting them, semantic no-op/empty batches continue as successful fresh verifier rounds rather than producing incomplete/error logs, and a recovery helper restores partially applied bundles from `refinement_history` with a backup-first workflow.
+- Split refinement application into `--apply-refine-car` and `--apply-refine-all`: CAR application is now a non-destructive preview that emits rebuilt `refine_scenario`/`refine_question` packs, while final application performs semantic no-op detection, archives the prior generation under nested `refinement_history/round-NNNN/`, promotes the filled batch atomically, retires consumed top-level `refine_*` artifacts, and immediately starts a fresh refinement round so any visible refinement files after exit are newly generated.
+- Hardened the structured-CAR prompt/schema boundary: frontier formalization packs now embed the exact JSON Schema generated from the live `AtomListEnvelope`; empty `and`/`or` condition expressions are rejected in favor of explicit Boolean constants; `implies` is explicitly restricted to implication internal to a condition; whole-policy output wording consistently requires one `{"atoms":[...]}` envelope; and the prompt includes a synthetic nested-condition/exception example.
+- Made unsupported retention observable and relevance-aware in answer validity: CAR extraction reports its unsupported-atom rate; unsupported policy fragments remain diagnostics unless they strongly overlap the resolved queried action, in which case an otherwise committed answer is downgraded to DEFERRED. The overlap gate is anchored to conclusion symbols and ignores one-word topical matches such as `child`, `court`, or `hearing`. Added an Appendix-A replacement schema note under `docs/appendix_a_car_schema.md` because the paper source is not stored in this repository.
+- Supported procedural CAR records are no longer discarded merely because `kind="procedure"`; a procedure with a faithful condition/action/relation compiles normally, while an explicit `unsupported` object remains diagnostic-only. Whole-policy prompts now emphasize inherited heading/list scope and require policy-relevant fees, dates, deadlines, durations, waiting periods, and response times to be encoded or retained as unsupported rather than silently omitted. A deterministic post-extraction coverage check also retains omitted currency amounts, explicit numeric durations/deadlines, and percentages as unsupported diagnostics instead of trusting prompt compliance alone.
+
+## Permission questions ask `may_X`
+
+Fixed: "can I X?" was compiled as `¬must_not_X`, and `apply_permission_ban_encoding`
+rewrote a bare `must_not_X` into it even when the model never wrote it. "No ban
+applies" is not "permitted": an unrelated duty `must_X` entails `¬must_not_X`, so the
+encoding could manufacture a "yes" that `may_X` would not give.
+
+- Modal closure: both composers now declare `may_X`, `must_X` and `must_not_X` for every
+  action (`relation_rules.close_action_modalities`; declarations only, conservative).
+  A ban-only policy therefore has a `may_X` to ask about; a fired ban answers NO via the
+  existing exclusion axiom, a silent policy abstains.
+- Removed `apply_permission_ban_encoding` / `_wrap_bare_must_not_ref` and the bare-ban
+  auto-flip in `_compile_conclusion_atoms`; all four prompts (live, file, atom, LLM
+  audit) now teach `ref(may_X)`.
+- A ban literal (bare or negated) on a permission- or refusal-framed question is rejected
+  by the compiler and the deterministic audit (fail closed to abstain). Detection is
+  broader ("Can we…", "Can a tenant…", "Am I entitled…", "Is X permitted?", a modal
+  anywhere in the question).
+- Expect fewer "yes" answers on questions the old encoding answered through a duty and
+  more abstains where the policy is silent; that is the intended paper-faithful behavior.
+  Prompts list three symbols per action, so vocabularies are larger.
+- Tests: `tests/test_permission_encoding.py` (new), end-to-end Z3 cases appended to
+  `tests/test_paper_conformance.py`; tests that used "symbol not declared" as a proxy for
+  "not asserted" now check the rules.
+- Follow-up hardening: tree composition now carries explicit `action_id`/`modality`
+  metadata end to end; punctuation-only label differences no longer split action identity,
+  while meaning-bearing flattened characters remain hash-distinguished. Explicit semantic
+  `action_id` metadata can link different symbol stems without fuzzy solver guesses.
+- Duplicate declaration display names from explicit/custom symbol ids are disambiguated
+  before validation. Cross-span rediscovery of the same closure-generated symbol merges
+  provenance instead of raising a false `DECLARATION_ID_CONFLICT`.
+
+## Paper-conformance corrections
+
+See `docs/paper_conformance_audit.md`. Structured CAR is now the default; relation
+and modality are explicit, Boolean conditions/guards/exceptions are supported,
+coherence and solver identities are hardened, and translation completeness is
+separate from the logical finding. Necessity/fragmentation checks are advisory.
+`validation_scope` clarifies evidence assurance. Existing bare CAR grants must
+supply an explicit true condition rather than omit their relation.
+
+# Changelog
+
+## 0.12.0 — Middle-path research kernel (2026-08-14)
+
+### Removed
+- Multi-tenant storage, Postgres migrations, RLS/tenant facades
+- OIDC/RBAC/security middleware
+- FastAPI application (`app.main`, `app.api`), review/annotate HTML
+- Evaluation governance, annotation product, skill-verification package
+- Product policy-builder orchestration (builds, workers, publication, review UI, retrieval, …)
+- Playwright e2e suite and enterprise deploy compose docs in-tree
+
+### Retained
+- Typed PolicyDSL, Z3 compiler, verifier (`verify_claim`), LLM structured providers
+- Discourse / relation_rules formalize helpers used by the bench
+- `bench/arc_bench.py` as the primary experiment entry point
+
+### Added
+- `bench/report.py` — offline single-file HTML reports
+- `bench/experiment_store.py` — content-addressed policy dumps + `experiments/runs.jsonl`
+
+### Note
+Historical entries below describe the pre-0.12 product-oriented tree and may reference modules that no longer exist.
+
+---
+
+## Unreleased
+
+- Sanitized Pydantic validation diagnostics before every repair LLM call: repair payloads now retain only `loc`, `msg`, and `type`, dropping framework `url`, raw `input`, and `ctx` metadata. This fixes the `dev-224` Phase-2 failure where Pydantic's documentation URL was correctly rejected by the benchmark withheld-key firewall before the question-repair call could run.
+- Hardened split refinement lifecycle for bulk experiments: `--apply-refine-car` now validates and prints the persistent sibling `refine_scenario`/`refine_question` zips, `--apply-refine-all` archives auxiliary action-identity reviews instead of rejecting them, semantic no-op/empty batches continue as successful fresh verifier rounds rather than producing incomplete/error logs, and a recovery helper restores partially applied bundles from `refinement_history` with a backup-first workflow.
+- **Necessity provenance:** relation identity is carried explicitly by `Rule.source_relation/source_condition/source_outcome`, including discourse-tree composition. Necessity-specific diagnostics no longer infer relation identity from assertion shape or a `rule_id` prefix, so negative-polarity necessities such as `X only if NOT a` remain identifiable even when they compile to `a → ¬X`, and renaming rule ids cannot change their treatment.
+
+- **Necessary-guard applicability:** discharge skips a necessity rule when the scenario proves it inapplicable (`Scenario ⊨ ¬guard` or `Scenario ⊨ exception`), avoiding unnecessary abstains from guarded/excepted rules. Unknown applicability stays conservative (still demands G). These checks remain advisory extraction diagnostics and do not override the verifier's four-way logical finding.
+
+- **Negative verdict path:** removed the residual smart-denial/dual-check state. `SATISFIABLE_BUT_NOT_ENTAILED` remains `DEFERRED`; a definite no comes from the primary `INVALID` finding (`Rules ∧ Premise ∧ Conclusion` UNSAT). Core-check/refine code now follows the same single verdict path.
+
+- **Deontic modality soundness (may/must/must_not):**
+  - `symbol_id` is always aligned to the action's modality (`align_action_symbol_id`); explicit/custom IDs can no longer invert a prohibition into a permission.
+  - `normalize_action_label_modality` always forces leading negation into `must_not` (including when stated modality is `may`), so `"not vote" + may` becomes `must_not_vote`, not `may_vote`.
+  - Leading inability phrases (`cannot` / `can not` / `can't` / `unable to`) are stripped into `must_not` the same way as `not` / `no` / `never`, so `"cannot vote" + may` becomes `must_not_vote` rather than a false-positive permission.
+  - `prohibits` is Model A: first-class `must_not_X` (`A → must_not_X`), never `¬may_X` / `¬must_X`.
+  - Composition refuses AUTO_MERGE and explicit MERGE across differing deontic modalities.
+  - Ontology label matching is modality-aware (`act_mod_index`); permission symbols are not reused for prohibitions.
+  - Core `compile_policy` attaches deontic exclusion axioms (`must_not_X → ¬may_X` / `¬must_X`) so the contract is shared, not bench-only. Sink-inference modules remain unaugmented.
+  - Shared helpers live in `app.dsl.deontic`; covered by `tests/test_deontic_encoding.py`.
+
+- Refine mode: added a core check. When the solver reaches a definite yes/no (`VALID` or `INVALID`), `--refine-bundle` takes the minimized unsat core, maps each core rule back to the CAR atom that produced it, and writes `core_check.prompt.txt` + `core_check.json` + an isolated zip asking a model to audit exactly those atoms against the policy text (relation, polarity, dropped conjuncts, modality, overriding exceptions) and fix any that are unfaithful. Scenario, question and the answer are not sent. `--apply-refine` consumes it: unchanged atoms confirm the core, changed atoms follow the existing rules-changed branch. `--no-core-check` opts out. `--apply-refine` now consumes the fill it applied and refuses a directory with both `refine_car.json` and `core_check.json` filled; `--refine-bundle` retires stale fills from an earlier round. See `docs/refine_mode.md` §2.4, §4.3 and `tests/test_core_check.py`.
+- Fixed a discourse-preprocessor regex that required `if` to be followed directly by whitespace (`\bif\b\s+`): a comma commonly follows `if` when a parenthetical/temporal clause is inserted before the antecedent's real content ("... will not be affected if, before 15 May 2019, you: ..."), which silently skipped the correct split point and matched a later, unrelated `if` instead, misassigning consequent and antecedent. Also fixed `_join_soft_linebreaks`'s soft-wrap heuristic merging genuine multi-line bulleted eligibility lists (no trailing punctuation per bullet, common in GOV.UK sources) into one unsplittable blob before the list-splitting logic ever saw a boundary; a list-item boundary now survives via a non-whitespace sentinel through the stages that otherwise collapse all whitespace. Both regressions covered in `tests/test_discourse_preprocessor.py`.
+- Added a best-effort, non-authoritative word-overlap hint for committed (PASS/FAIL/PASS_HEURISTIC) verdicts against non-boolean (WH_VALUE) gold answers, which `_score_against_ground_truth` cannot check either way — previously silently unaudited.
+- Added a question-compiler worked example accepting a semantically-equivalent match despite no lexical overlap with the question text, to counterbalance the existing reject-biased examples.
+
+- Hardened relation-rule composition so `must_not` actions are not double-negated by a `prohibits` relation; the same modality-aware logic is shared by tree and atom composition.
+- Hardened quantified/CAR composition against incomplete condition/action extraction and unsafe unconditional grants; suppressed content is retained for diagnostics rather than silently becoming a rule.
+- Added per-call LLM timing and early-`DEFERRED` run logging so terminal runs remain accounted for even when Phase 3 is never reached.
+- Added bounded, scenario-instantiated universal/existential quantification to the DSL: `GroupDecl` declares a named collection of boolean attributes with no fixed cardinality (e.g. "everyone with parental responsibility"); `ExprOp.FORALL`/`EXISTS` reference a group and attribute only, with no bound-variable name, so alpha-equivalence is a non-issue by construction. Actual membership is supplied per scenario via `GroupInstantiation` attached to a `Claim` — an unknown per-member attribute compiles to a free variable, matching the existing "silence means free, not false" semantics for ordinary symbols. `forall`/`exists` are **claim-only**: `validate_rule` rejects them inside any `Rule`, since `compile_policy` compiles a module once and reuses it across many claims, but a group's cardinality is only known per-claim — the correct pattern is a flat aggregate boolean in the rule, with the quantifier appearing only in a claim's premise. Decidable by construction: `forall`/`exists` always unrolls to a finite `And`/`Or` over the claim's instantiated members (vacuous `True`/`False` on an empty group); real Z3 `ForAll`/`Exists` is never invoked. Implemented across the full stack — `z3_compiler.py`, the independent (non-Z3) `evaluator.py` cross-check, `smtlib_compiler.py`'s cvc5 cross-check path, and `renderer.py` — plus three downstream files (`hashes.py`, `composition.py`, `diffing.py`) that exhaustively pattern-match over `Declaration` and needed a `GroupDecl` branch. Covered by `tests/test_dsl_groups_quantifiers.py`.
+- Added a local `ollama` LLM provider (`POLICYPROOF_LLM_PROVIDER=ollama`), reached through Ollama's OpenAI-compatible `/v1` surface with no real API key required, mirroring the `--ollama` mode of the reference LLM terminal module. Defaults to `OLLAMA_MODEL=llama3.1`, `OLLAMA_BASE_URL=http://localhost:11434/v1`, and `chat_completions` API mode (Ollama does not implement the Responses API); the existing timeout, retry, cache, and reasoning-effort settings are shared with `openai`. `create_structured_output_provider_from_env`, `GET /api/llm/status`, and `policyproof llm-status` all recognize it.
+- Added `bench/arc_bench.py`, the terminal-only ConditionalQA runner. The active documentation treats it as the sole system entry point; live runs use a local compatible LLM provider and replay mode is the no-network path.
+- `bench/arc_bench.py` traces every LLM call (on by default; `--no-trace` to disable, `--trace-dir` to relocate): the exact outgoing system prompt and user payload, and the exact raw response text, are printed and saved as JSON under `bench/traces/<timestamp>_<item>/` (gitignored) before any schema parsing happens. This is a client-level proxy around `chat.completions.create` injected via `create_ollama_provider(settings, client=...)` — it does not modify `app/llm` — because the transport otherwise discards the raw response text once it fails Pydantic validation, leaving only the `ValidationError` behind.
+- Redesigned `bench/arc_bench.py`'s evaluation methodology so the held-out dataset answer never enters the pipeline anywhere, and the system reaches its own verdict independently: Phase 1 formalizes conditions text blindly (no question, no answer, unchanged from before); the governed outcome symbol is then found by pure structural graph analysis over the typed rule AST — no LLM call — as the set of symbols used as a rule consequent but never as a guard/antecedent (a sink in the rule dependency graph); Phase 2 now translates the scenario text *only* (previously it also received the question and the answer, which was a real leakage bug) into a premise, with the conclusion supplied by the script from Phase 1's outcome symbol rather than authored by the model; Phase 3's `Finding` is mapped to a yes/no/abstain verdict and, when the item's answer is a plain yes/no, classified against it (true/false positive/negative), distinguishing an active wrong `INVALID` commitment from a safe `SATISFIABLE_BUT_NOT_ENTAILED` abstain. Updated `BENCH_SPEC.md` and `BENCH_TUTORIAL.md` to match, including two previously-missing real `Finding` values (`POLICY_MODEL_INVALID`, `INTERNAL_VALIDATION_ERROR`) that were absent from both docs' taxonomy tables.
+- Rewrote the active documentation set around the retained bench-only architecture. Retired product-specific documentation is not referenced by the active docs, and the middle-path transition audit remains an external working document rather than a repository doc.
+
+## 0.11.5
+
+- Added 220 deterministic Phase-4 tests covering policy corpus integrity, benchmark governance, annotation and adjudication models, live-certification drift, release attestations, all 20 Skill Verification rule kinds, execution-trace integrity, and SkillDSL translator binding.
+- Added a five-scenario semantic matrix for every initial Skill Verification rule kind: compliant, direct violation, missing evidence, ambiguous capture, and boundary behavior.
+- Sandboxed manifest-declared corpus, benchmark, and Skill Verification file paths against absolute paths, traversal, and symlink escapes.
+- Added per-file JSONL record-count verification for benchmark and Skill Verification manifests.
+- Strengthened Skill Verification corpus referential integrity across packages, traces, translator outputs, deterministic vectors, translator identity, and target rules.
+- Corrected stale runtime-version assertions in legacy API checkpoint tests.
+- Expanded collection from 689 to 909 tests.
+- Reconciled the LLM provider subsystem with a branch that had independently re-implemented checkpoint 0.11.1: adopted request-ID tracing, per-call latency metadata, client-level request timeouts, disabled SDK-level auto-retry (retry is application-level only), a generic `CachingStructuredOutputProvider` decorator, and `LLMSettings` validation (header-name format, `base_url` scheme, required key when enabled). Retained this branch's more robust immutable API-route (re-)installation in `create_app`.
+
+## 0.11.4
+
+- Added 162 deterministic Phase-3 formal-kernel tests covering expression typing, complexity limits, publishability, independent evaluation, assignment validation, SMT-LIB query construction, verification verdict control flow, witness checking, unsat-core rechecks, and cvc5 adapter behavior.
+- Added complete operation matrices for all DSL expression operators across Bool, Int, Real, and Enum sorts, including invalid-sort, static-division, alias, bounds, provenance, review, and identified-author failures.
+- Added solver-independent control-flow tests for every primary verification query stage, secondary-solver policy outcome, missing-model condition, and independent-witness failure path.
+- Hardened SMT-LIB export to reject unsupported query kinds instead of silently treating them as premise-only queries.
+- Hardened cvc5 logic insertion so a comment containing `(set-logic` does not suppress the required explicit logic command.
+- Expanded collection from 527 to 689 tests.
+
+## 0.11.3
+
+- Added 142 Phase-2 storage tests covering SQLite documents, versions, review decisions, test suites, resumable builds, evidence bundles, refinements, translation runs, tenant ownership, annotation lifecycle, PostgreSQL SQL translation, migration splitting, transaction scopes, and generated-resource binding.
+- Added four secret-free live PostgreSQL integration tests for migration idempotence, forced-RLS tenant isolation, transaction rollback, and concurrent `FOR UPDATE SKIP LOCKED` leasing.
+- Added a dedicated PostgreSQL 16 CI job with an explicitly disposable test database and destructive-reset guard.
+- Fixed PostgreSQL migration execution so semicolons inside strings, comments, dollar-quoted functions, and `DO` blocks are not split into invalid statements.
+- Fixed qmark placeholder translation so literal and commented question marks are preserved.
+- Fixed PostgreSQL initialization to commit its session-level maintenance setting instead of leaving the connection idle in a transaction.
+- Added request-scope pre-binding of generated resource ownership before forced-RLS inserts.
+- Corrected RLS policy targets for benchmark annotations and adjudications.
+- Hardened SQLite and tenant-scoped storage with pagination validation, nonblank membership roles, verification/refinement binding checks, immutable bundle binding, terminal build failure after exhausted leases, and tenant-level audit visibility.
+- Expanded collection from 385 to 527 tests.
+
+## 0.11.2
+
+- Added 164 deterministic Phase-1 tests covering all 29 CLI command dispatch paths, every protected API operation's authentication boundary, middleware, permission dependencies, repository selection, telemetry, and request contracts.
+- Refactored CLI parser construction and dispatch into testable `build_parser`, `dispatch_cli`, and explicit-argv `main` functions.
+- Restricted client-supplied request IDs to printable ASCII and preserved request IDs on sanitized internal-error responses.
+- Corrected the documented API inventory from 77 to 81 operations and added exact route/inventory/OpenAPI security contracts.
+- Added branch-coverage configuration and CI upload of `coverage.xml` without introducing an unmeasured fail-under threshold.
+- The repository now collects 385 tests. The 164 new tests and 51 affected existing tests were rerun in the constrained environment; the complete solver suite was not rerun because `z3-solver` was unavailable.
+
+## 0.11.1
+
+- Added an optional OpenAI-compatible API-key structured-output provider adapted from the supplied ScheduleProof LLM terminal transport.
+- Added explicit live-provider opt-in, environment-only secret handling, Responses and Chat Completions modes, compatible-gateway settings, bounded retries, and sanitized failure categories.
+- Added exact prompt/payload/schema/model TTL/LRU caching with schema revalidation on cache hits.
+- Added live claim translation, redundant ensemble verification, and source-bound policy-unit formalization through API routes.
+- Added `llm-status`, `llm-translate`, and `llm-verify` CLI commands.
+- Added Docker/environment configuration, integration documentation, MIT attribution, and 11 deterministic fake-client/fixture-provider tests.
+- No external API key or live model call was used for checkpoint validation.
+
+## 0.11.0
+
+- Added the pre-empirical Skill Verification domain model with 20 initial procedural rule kinds.
+- Added integrity-protected finite execution traces and deterministic conservative rule evaluation.
+- Added strict simulated SkillDSL translator envelopes, intake validation, and semantic fingerprints.
+- Added 50 example skill packages, 5,000 synthetic traces, 15,000 simulated translator outputs, and 1,200 deterministic verification vectors.
+- Added sharded JSONL assets, JSON Schemas, SHA-256 manifests, replay, tamper detection, regression CLI commands, and tests.
+- Added the Skill Verification specification, explicit implementation plan, and checkpoint report.
+
+## 0.10.3
+
+- Added the repository-local `checkpointed-neurosymbolic-engineering` skill under `.agents/skills`.
+- Added reusable task guides and release/report templates for checkpoint delivery, code-review remediation, and repository-history reconstruction.
+- Added tests that verify skill discovery layout, frontmatter, manifest completeness, and internal artifact integrity.
+
+## 0.10.2
+
+- Sandboxed every filesystem-backed evaluation API operation below `POLICYPROOF_EVAL_ROOT` and sanitized path failures.
+- Corrected deterministic OIDC clock handling, restricted algorithms to signature schemes, and cached parsed JWKS keys.
+- Converted duplicate annotation and adjudication writes into explicit conflicts and closed assignment-release audit races.
+- Recomputed PDF page ranges over normalized page text.
+- Added corpus-manifest change detection and a content-hash-keyed corpus cache.
+- Replaced annotation progress table scans with one aggregate query and streamed JSONL exports.
+- Added incremental audit-chain verification, corrected PostgreSQL annotation RLS/migration details, and unified partial alignment semantics.
+- Added a compact external specification and expanded the automated suite from 180 to 195 tests.
+
+## 0.10.1
+
+- Added a centralized documentation map, system reference, completion assessment, security and trust model, traceability matrix, test strategy, release checklist, and roadmap to 1.0.
+- Added five architecture decision records covering the LLM trust boundary, normative AST, conservative verdicts, immutable policy versions, and evidence segregation.
+- Added documentation-link, version-consistency, API inventory, and route-authorization contract tests.
+- Added OIDC/HMAC security boundary matrices, embedding/OCR provider boundary matrices, and logic metamorphic tests.
+- Expanded the automated suite from 107 to 180 tests.
+- Added CI and contributor guidance for formal-kernel, security, and evidence-governance changes.
+
+## 0.10.0
+
+- Added asymmetric OIDC JWT verification with static or cached HTTPS JWKS providers, exact issuer/audience validation, nested claims, and role-prefix mapping.
+- Added repository request scopes and transaction-local PostgreSQL tenant settings.
+- Added migration 0003 with forced row-level security for tenant resources, dependent records, annotation data, and audit events.
+- Added visual PDF text fragments and injected OCR fallback with confidence gates and blocking extraction gaps.
+- Added a strict OpenAI-compatible learned-embedding adapter with batching, response validation, normalization, and environment selection.
+- Added content-addressed retrieval certification with top-1, recall@k, MRR, thresholds, and case-level rankings.
+- Expanded the automated suite from 97 to 107 tests and mypy coverage from 72 to 75 source files.
+
+## 0.9.0
+
+- Added persisted tenant-scoped blind annotation projects with balanced independent assignment, lifecycle controls, consensus, disagreement queues, and adjudication.
+- Added content-addressed human-evaluation exports, baseline/candidate certification drift analysis, and new false-positive `VALID` blocking.
+- Added HMAC-signed release attestations bound to benchmark, certification, provider, model, prompt, operator, and claims.
+- Added PostgreSQL annotation migrations, `/annotate` workspace, and annotation/release-governance CLI and API workflows.
+- Expanded the automated suite from 91 to 97 tests and mypy coverage from 71 to 72 source files.
+
+## 0.8.0
+
+- Added content-addressed benchmark-governance packages with explicit development, validation, and test splits.
+- Added double-annotation consensus, disagreement detection, adjudication records, reviewer confidence, evidence notes, source/license metadata, and fixture-vs-human provenance.
+- Added source-corpus manifest binding, exact query-hash binding, deterministic duplicate-group split assignment, cross-split leakage analysis, and tamper detection.
+- Added a 1,200-case / 2,400-annotation local adjudication fixture for regression of the governance workflow.
+- Added a repeated three-translator provider-certification protocol with raw response capture, provider/model/request IDs, latency, usage, semantic fingerprints, alignment/finding checks, stability analysis, false-positive gates, and content-addressed run artifacts.
+- Added CLI and API operations for benchmark generation, validation, and local certification replay.
+- Expanded the automated suite from 87 to 91 tests and mypy coverage from 69 to 71 source files.
+
+## 0.7.0
+
+- Fixed the checkpoint-0.6 audit-isolation, process-descriptor, PostgreSQL upsert, generated-test compilation, RBAC, unary-reference, build-state, worker-error, version-reporting, savepoint, and metrics-access findings.
+- Replaced path-derived authorization with explicit route-level permission dependencies.
+- Added persistent JTI token revocation, canonical token validation, and a self-revocation API.
+- Split authentication/tenant binding from request-ID and telemetry middleware.
+- Reused compiled policies and cached immutable lint results across policy tests, readiness, evaluation, corpus replay, and alignment.
+- Added exact per-finding evaluation metrics, confusion matrices, and a distinct `DEGRADED` alignment state.
+- Added a content-addressed 600-case PolicyLogicBench pilot manifest, CLI/API runner, replayable report, and conservative release gate.
+- Expanded the automated suite from 79 to 87 tests.
+
+## 0.6.0
+
+- Added a full-contract PostgreSQL adapter, packaged schema migration, transaction-safe audit appends, serialized policy-version allocation, and `FOR UPDATE SKIP LOCKED` build-job leasing.
+- Added signed bearer tokens, persisted tenants/users/memberships, RBAC, authenticated audit attribution, and immutable tenant resource bindings.
+- Added tenant-scoped repository enforcement with not-found semantics for cross-tenant access.
+- Added spawned child-process solver and structured-provider execution with wall-clock, CPU, writable-heap, termination, and telemetry controls.
+- Added provider-neutral embedding retrieval, deterministic offline vectors, persisted symbol indexes, hybrid search, and merge-impact previews.
+- Added request IDs, structured operation logs, bounded-label metrics, Prometheus exposition, and hardened Docker/PostgreSQL deployment assets.
+- Added tenant bootstrap and token issuance CLI workflows, bearer-token support in the reviewer UI, and operational documentation.
+- Expanded the automated suite from 72 to 79 tests while preserving the 6,000-query / 18,000-output corpus regression.
+
+## 0.5.0
+
+- Added structured Markdown, plain-text, and text-native PDF ingestion with stable section, table-cell, cross-reference, page-range, and extraction-gap artifacts.
+- Added persisted structured-document retrieval and document listing.
+- Added atomic policy-build job leases, heartbeats, retry scheduling, maximum-attempt dead letters, and a provider-driven worker coordinator.
+- Added persisted target-level review decisions with accountable reviewer identity and rationale.
+- Added persisted policy-test suites and runs, mandatory-suite enforcement, and strict publication readiness reports.
+- Added repeated-run semantic translation certification and replay API/CLI support.
+- Expanded the browser reviewer workflow through strict readiness and publication.
+- Expanded the automated suite from 62 to 72 tests while retaining the 6,000-query / 18,000-output corpus.
+
+## 0.4.0
+
+- Added optional cvc5 replay for accepted `VALID` findings in high-assurance mode.
+- Added typed secondary-solver evidence and disagreement/unknown failure policy.
+- Added a bounded solver-grounded answer-refinement loop with complete retranslation and reverification.
+- Added closed answer-revision structured outputs, unsupported-fact rejection, no-progress detection, and deterministic replay mocks.
+- Added persisted refinement histories and audit events.
+- Added first-class `AliasDecl` vocabulary declarations.
+- Added deterministic source-coverage accounting and policy semantic diffs with regression-claim transitions.
+- Added Wilson 95% confidence intervals and conservative evaluation release gates.
+- Expanded the API, CLI, specification, documentation, and test suite from 50 to 62 tests.
+
+## 0.3.1
+
+- Extended the specification with a normative synthetic query/output corpus contract.
+- Added deterministic generation for 6,000 queries and 18,000 stored translator outputs.
+- Added six synthetic policies, JSONL sharding, SHA-256 manifests, and exported JSON Schemas.
+- Added `CorpusStore`, `CorpusReplayProvider`, output-expectation validation, and a stratified corpus regression runner.
+- Added CLI commands to generate, verify, and execute the corpus locally.
+- Expanded the test suite from 39 to 50 tests.
+
+## 0.3.0
+
+- Fixed all checkpoint-2 review defects and hardening findings.
+- Added persisted, resumable document-wide policy builds with span-level repair states.
+- Added deterministic symbol candidate retrieval, reversible merge decisions, composition diagnostics, canonical rewriting, and semantic rule deduplication.
+- Added source-backed policy review and child-version rule editing.
+- Added manual and solver-generated policy tests with non-vacuity and rule-necessity witnesses.
+- Added `TOO_COMPLEX`, expanded linting, and SMT-LIB query export.
+- Added persisted verification records and immutable, hash-checked evidence bundles.
+- Added a guardrail evaluation harness with reliability and latency metrics.
+- Expanded the review workspace and API.
+
+## 0.2.1
+
+- Fixed all seven correctness bugs identified in the checkpoint-1 review.
+- Made module semantic hashes stable under declaration and rule reordering.
+- Corrected Int/Int division, integer bounds, and mixed Real multiplication in Z3.
+- Preserved implication associativity and rendered author-facing symbol names.
+- Surfaced agreement solver timeouts as `SOLVER_UNKNOWN` instead of ambiguity.
+- Compiled policies once per agreement run and reused validated type environments.
+- Emitted `INTERNAL_VALIDATION_ERROR` when independent evidence checks fail.
+- Added deep immutability, AST node-count and arithmetic-degree limits, enum usage linting, typed route responses, and a sanitised global exception handler.
+- Added Ruff and mypy configuration plus regression tests for review findings.
+
+## 0.2.0
+
+- Added deterministic source-document normalization and stable source spans.
+- Added source-bound policy-unit structured-output intake and repair diagnostics.
+- Added multi-claim semantic alignment across redundant translators.
+- Added SQLite document, policy-version, translation-run, and audit persistence.
+- Added publication gates and one-active-published-version lifecycle.
+- Added provider-neutral structured-output adapters and bounded translation services.
+- Added the `/review` source-to-rule inspection workspace.
+- Expanded the API, examples, CLI, and automated test suite.
+
+## 0.1.0
+
+- Initial typed PolicyDSL and solver-backed verification kernel.
+
+- Add Step-23 deterministic verifier-rule-to-CAR provenance checks and target-only fidelity review; fix long compiler rule names being falsely marked unmappable.
+
+## Step 24 — source-native trust consolidation
+
+- Added compiler-native CAR rule lineage (`source_atom_index`, exact `source_quote`, exact source span, `source_transform`) without changing logical semantic hashes.
+- Hardened CAR safeguards against restrictions swallowed into action labels (`apart from`, `other than`, and punctuation-delimited scope clauses).
+- Restored `core_check` source-semantic faithfulness as a required component of policy-materiality release previews.
+- Retired new Step-22 proof-trust / Step-23 target-fidelity prompt emission; current trust preview uses exact lineage, deterministic target structure, and the existing core audit.
+- Added a held-out evaluation protocol; no persistent policy-overlap release command is enabled.
+
+### B0+ Step 3M
+- Add evidence-bound independent source/scenario role annotation packs with SHA-256 linkage, cross-mode consistency checks, and reuse of Step 3L typed inference.
+- Retain the Step 3L macOS Bash empty-array wrapper fix. No release decisions, model prompts, frozen inputs, or solver logic changed.
+
+### B0+ Step 3R
+- Add a research-only, source-hash-bound and mode-consolidated triage of Step 3Q reviewer judgments; release certification remains disabled.
+- Supply six reviewer packs separately from the production repository to preserve original evidence and explicit human-review provenance.
+
+- **Step 3S research audit:** bundled SHA-256-pinned `dev-136` frozen evidence
+  and a self-contained conditional-branch counterfactual runner. It flags
+  potential dormant-period guard and trading-symbol alias issues without
+  modifying source translations or verifier release gates.
+
+## 0.12.5
+
+- Add report/strict CAR citation preflight before dependent Phase-2 pack emission.
+- Clarify passive duties, source scope and Boolean question matching; include source quotations in candidate rule context.
+- Add a read-only front-end audit with label-independent, distinct-policy pilot selection and isolated fresh CAR task emission.
+- Add unrelated-policy CLI fixtures and a reproducible pilot runbook. Solver semantics and answer-release checks remain unchanged.

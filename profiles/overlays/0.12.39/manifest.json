@@ -1,0 +1,97 @@
+{
+  "format": "policyproof-source-inventory-v1",
+  "label": "0.12.39",
+  "archive_sha256": "d01542be3809137adf1f98e3320e2a49e8be9174eafd9cb8f9089274b3558ce6",
+  "files": [
+    {
+      "path": "CHANGELOG.md",
+      "source": "profiles/overlays/0.12.39/source/CHANGELOG.md",
+      "sha256": "3f98c45f8b96aa7230b8f60f629f3e4979305645cb49a4217ec7d828d75e30b7",
+      "size": 69932
+    },
+    {
+      "path": "PolicyProof_translation_repair_tracking.csv",
+      "source": "profiles/overlays/0.12.39/source/PolicyProof_translation_repair_tracking.csv",
+      "sha256": "ff341eac6f9df8d8a3c8b2e6682c50b1a7616e63fd8e231a7f33ea3c11b550d9",
+      "size": 4138
+    },
+    {
+      "path": "README.md",
+      "source": "profiles/overlays/0.12.39/source/README.md",
+      "sha256": "c1722364e027b601a7a85bbfff442e6fa59c3bb1227cba1f142f778deb5980c8",
+      "size": 25085
+    },
+    {
+      "path": "backend/app/__init__.py",
+      "source": "profiles/overlays/0.12.39/source/backend/app/__init__.py",
+      "sha256": "f0c1d46073af0ca82d4f3d13d1a45f18e8c774f30ea111dd9d20c9ff675d06d8",
+      "size": 69
+    },
+    {
+      "path": "backend/app/translation/question_binding.py",
+      "source": "profiles/overlays/0.12.39/source/backend/app/translation/question_binding.py",
+      "sha256": "99d3a55a34e97359da87be5aabe34f69fb43226f064a8b650d43eb870510f448",
+      "size": 26564
+    },
+    {
+      "path": "bench/question_binding_measurement.py",
+      "source": "profiles/overlays/0.12.39/source/bench/question_binding_measurement.py",
+      "sha256": "115b8b73f6c311a81fa39c7e961f5dae38495aeec0ba2ae72c54427d01d6b519",
+      "size": 29989
+    },
+    {
+      "path": "bench/question_binding_score.py",
+      "source": "profiles/overlays/0.12.39/source/bench/question_binding_score.py",
+      "sha256": "160dcd67e112f3f8dfca5ac1e3193c5524a3d058886daecc982a89bc104c3979",
+      "size": 7935
+    },
+    {
+      "path": "bench/recorded_pack.py",
+      "source": "profiles/overlays/0.12.39/source/bench/recorded_pack.py",
+      "sha256": "b817814755abb26a00ce5c33c2ec90eca85e9f58ffd3157bb21e94ee44ac7287",
+      "size": 9713
+    },
+    {
+      "path": "docs/SIGNED_QUESTION_BINDINGS.md",
+      "source": "profiles/overlays/0.12.39/source/docs/SIGNED_QUESTION_BINDINGS.md",
+      "sha256": "3c439daf072e217097d33ed9e659daf9e7c10eef8c47fe6d39391d05d9f50fb8",
+      "size": 10148
+    },
+    {
+      "path": "docs/index.md",
+      "source": "profiles/overlays/0.12.39/source/docs/index.md",
+      "sha256": "ec6c429ad5523614ea338f22f0474ae2b04191fc67f4e42f12d98bd6995baebb",
+      "size": 8664
+    },
+    {
+      "path": "msg.txt",
+      "source": "profiles/overlays/0.12.39/source/msg.txt",
+      "sha256": "03772a41ee55c762384ac07d29e2cd7295dda440031418a3e9c25c90d8c9684b",
+      "size": 75
+    },
+    {
+      "path": "pyproject.toml",
+      "source": "profiles/overlays/0.12.39/source/pyproject.toml",
+      "sha256": "039d0de5b50eded3533b60b17d272b982ee2e88e005fc52b3ea494d46e1f3a5e",
+      "size": 1785
+    },
+    {
+      "path": "rem.txt",
+      "source": "profiles/overlays/0.12.39/source/rem.txt",
+      "sha256": "b7fdd508d52fe2fdae5530cb9c8b258ddda720b7cef433cc7a8de099c2e5afc3",
+      "size": 19
+    },
+    {
+      "path": "tests/test_question_binding.py",
+      "source": "profiles/overlays/0.12.39/source/tests/test_question_binding.py",
+      "sha256": "c050b2a674efeca47dba9b23e8b981ca82c8ac1c817c84fb98915b8482b0f96b",
+      "size": 16218
+    },
+    {
+      "path": "tests/test_question_binding_measurement.py",
+      "source": "profiles/overlays/0.12.39/source/tests/test_question_binding_measurement.py",
+      "sha256": "e0abba35e6dfb052c0fcac69894e7bd0c037634e149684f130cf165bf09995c2",
+      "size": 15727
+    }
+  ]
+}

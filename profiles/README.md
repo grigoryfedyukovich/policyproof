@@ -1,0 +1,17 @@
+# Selectable historical source profiles
+
+See [Historical workflows](../docs/HISTORICAL_PROFILES.md) for the profile catalog,
+parameters, reproduction commands and validation boundaries.
+
+`base-stage2-manifest.json` binds the complete earlier refactor. Each versioned
+overlay has a separate manifest and byte-exact source payload. The registry
+selects an ordered composition; the dispatcher verifies these inputs before
+building or running an isolated source directory.
+
+The live backend and original command entry points are preserved. Nothing in
+this directory changes a frozen experiment's saved source hash, first replies
+or evaluator labels. The 0.12.38/0.12.39 compositions do not claim recovery of
+the missing intervening release sources.
+
+The prior stage's `msg.txt` is retained under `base-stage2/` because the root
+`msg.txt` describes this new cumulative delivery.

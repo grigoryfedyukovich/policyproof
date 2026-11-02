@@ -1,0 +1,283 @@
+"""Behavioral and provenance boundaries of additive historical profile selection."""
+
+import hashlib
+import json
+import os
+import py_compile
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "bench"))
+import policyproof_profiles as profiles  # noqa: E402
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def mini_repo(tmp_path, *, destination="bench/probe.py", source="bench/probe.py"):
+    """A real subprocess with distinct stdout/stderr and nonzero exit semantics."""
+    root = tmp_path / "source"
+    root.mkdir()
+    data = (
+        b"import json, os, sys\n"
+        b"print(json.dumps({'argv': sys.argv[1:], 'cwd': os.getcwd()}))\n"
+        b"print('native stderr', file=sys.stderr)\n"
+        b"raise SystemExit(7)\n"
+    )
+    script = root / "bench/probe.py"
+    script.parent.mkdir()
+    script.write_bytes(data)
+    manifest = {
+        "format": profiles.INVENTORY_FORMAT,
+        "label": "fixture",
+        "archive_sha256": "a" * 64,
+        "files": [{"path": destination, "source": source, "sha256": digest(data), "size": len(data)}],
+    }
+    manifest_path = root / "profiles/base.json"
+    write_json(manifest_path, manifest)
+    definition = {
+        "description": "Subprocess boundary fixture",
+        "lineage": "test-fixture",
+        "overlays": [],
+        "default_command": "controller",
+        "commands": {"controller": destination},
+    }
+    registry = {
+        "format": profiles.REGISTRY_FORMAT,
+        "base_manifest": "base",
+        "source_manifests": {
+            "base": {
+                "path": "profiles/base.json",
+                "sha256": digest(manifest_path.read_bytes()),
+                "archive_sha256": "a" * 64,
+            }
+        },
+        "profiles": {"fixture": definition, "different": definition},
+    }
+    write_json(root / "profiles/registry.json", registry)
+    return root
+
+
+@pytest.mark.parametrize(
+    "profile_id",
+    [
+        "legacy-arc-033",
+        "solver-first-033",
+        "grounded-034",
+        "shared-program-composite-038",
+        "signed-target-composite-039",
+    ],
+)
+def test_real_profiles_keep_every_base_path_and_refactored_arc(tmp_path, profile_id):
+    runtime = tmp_path / "runtime"
+    created = profiles.materialize(profile_id, runtime, repo_root=REPO)
+    verified = profiles.verify_runtime(profile_id, runtime, repo_root=REPO)
+    base = json.loads((REPO / "profiles/base-stage2-manifest.json").read_bytes())
+    expected_paths = {entry["path"] for entry in base["files"]}
+    assert len(expected_paths) == 641
+    assert all((runtime / path).is_file() for path in expected_paths)
+    assert verified["inventory_sha256"] == created["inventory_sha256"]
+    for entry in base["files"]:
+        if entry["path"] == "bench/arc_bench.py" or entry["path"].startswith("bench/arcbench/"):
+            assert digest((runtime / entry["path"]).read_bytes()) == entry["sha256"]
+    if "composite" in profile_id:
+        assert verified["lineage"] == "composition-not-complete-historical-release"
+
+
+@pytest.mark.parametrize("bad", ["../escape.py", "/tmp/escape.py", "a/../escape.py", "a\\b.py", "."])
+@pytest.mark.parametrize("field", ["source", "destination"])
+def test_inventory_path_traversal_is_rejected_before_materializing(tmp_path, bad, field):
+    root = mini_repo(tmp_path, **{field: bad})
+    runtime = tmp_path / "runtime"
+    with pytest.raises(profiles.ProfileError, match="Unsafe registered relative path"):
+        profiles.materialize("fixture", runtime, repo_root=root)
+    assert not runtime.exists()
+
+
+def test_source_symlink_and_destination_parent_symlink_are_rejected(tmp_path):
+    root = mini_repo(tmp_path)
+    source = root / "bench/probe.py"
+    saved = tmp_path / "original.py"
+    saved.write_bytes(source.read_bytes())
+    source.unlink()
+    source.symlink_to(saved)
+    with pytest.raises(profiles.ProfileError, match="Symlink"):
+        profiles.materialize("fixture", tmp_path / "first-runtime", repo_root=root)
+    source.unlink()
+    source.write_bytes(saved.read_bytes())
+    target_parent = tmp_path / "target"
+    target_parent.mkdir()
+    link = tmp_path / "alias"
+    link.symlink_to(target_parent, target_is_directory=True)
+    with pytest.raises(profiles.ProfileError, match="Symlink"):
+        profiles.materialize("fixture", link / "runtime", repo_root=root)
+    assert not (target_parent / "runtime").exists()
+
+
+def test_source_or_manifest_changes_are_rejected_before_destination_creation(tmp_path):
+    root = mini_repo(tmp_path)
+    script = root / "bench/probe.py"
+    original = script.read_bytes()
+    script.write_bytes(original + b"# changed\n")
+    with pytest.raises(profiles.ProfileError, match="Registered source bytes changed"):
+        profiles.materialize("fixture", tmp_path / "first", repo_root=root)
+    assert not (tmp_path / "first").exists()
+    script.write_bytes(original)
+    manifest = root / "profiles/base.json"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    with pytest.raises(profiles.ProfileError, match="Source manifest hash changed"):
+        profiles.materialize("fixture", tmp_path / "second", repo_root=root)
+    assert not (tmp_path / "second").exists()
+
+
+def test_runtime_changes_cannot_be_hidden_by_editing_its_manifest(tmp_path):
+    root = mini_repo(tmp_path)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    script = runtime / "bench/probe.py"
+    script.write_bytes(script.read_bytes() + b"# changed\n")
+    with pytest.raises(profiles.ProfileError, match="Registered runtime bytes changed"):
+        profiles.verify_runtime("fixture", runtime, repo_root=root)
+    manifest_path = runtime / profiles.RUNTIME_MANIFEST
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["files"][0]["sha256"] = digest(script.read_bytes())
+    manifest["files"][0]["size"] = script.stat().st_size
+    write_json(manifest_path, manifest)
+    with pytest.raises(profiles.ProfileError, match="Runtime profile or registered source inventory differs"):
+        profiles.verify_runtime("fixture", runtime, repo_root=root)
+
+
+def test_profile_mixing_and_existing_destinations_are_rejected(tmp_path):
+    root = mini_repo(tmp_path)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    with pytest.raises(profiles.ProfileError, match="Runtime profile"):
+        profiles.verify_runtime("different", runtime, repo_root=root)
+    before = (runtime / profiles.RUNTIME_MANIFEST).read_bytes()
+    with pytest.raises(profiles.ProfileError, match="already exists"):
+        profiles.materialize("different", runtime, repo_root=root)
+    assert (runtime / profiles.RUNTIME_MANIFEST).read_bytes() == before
+
+
+@pytest.mark.parametrize("relative", ["backend/app/injected.py", "backend/z3.py", "bench/injected.py", "json.py"])
+def test_unregistered_runtime_python_is_rejected_but_normal_outputs_are_allowed(tmp_path, relative):
+    root = mini_repo(tmp_path)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    write_json(runtime / "results/case/result.json", {"answer": "abstain"})
+    assert profiles.verify_runtime("fixture", runtime, repo_root=root)["verified"]
+    added = runtime / relative
+    added.parent.mkdir(parents=True, exist_ok=True)
+    added.write_text("# unexpected executable code\n")
+    with pytest.raises(profiles.ProfileError, match="Unregistered Python source"):
+        profiles.verify_runtime("fixture", runtime, repo_root=root)
+
+
+def test_native_arguments_streams_exit_code_and_execution_receipt(tmp_path, capfd):
+    root = mini_repo(tmp_path)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    receipt = tmp_path / "receipt.json"
+    arguments = ["--example", "value with spaces", "--", "literal;$(not-a-shell)"]
+    code = profiles.run_profile("fixture", runtime, arguments, receipt=receipt, repo_root=root)
+    captured = capfd.readouterr()
+    assert code == 7
+    assert json.loads(captured.out) == {"argv": arguments, "cwd": str(runtime)}
+    assert captured.err == "native stderr\n"
+    saved = json.loads(receipt.read_bytes())
+    assert saved["returncode"] == 7
+    assert saved["argv"][:3] == [sys.executable, "-B", "-X"]
+    assert saved["argv"][3].startswith("pycache_prefix=")
+    assert saved["argv"][4:] == [str(runtime / "bench/probe.py"), *arguments]
+    assert saved["profile_id"] == "fixture" and saved["verified"] is True
+    before = receipt.read_bytes()
+    with pytest.raises(FileExistsError):
+        profiles.run_profile("fixture", runtime, [], receipt=receipt, repo_root=root)
+    assert receipt.read_bytes() == before
+    assert capfd.readouterr() == ("", "")
+
+
+def fingerprints(root):
+    script = (
+        "import json,sys; from pathlib import Path; r=Path(sys.argv[1]); "
+        "sys.path[:0]=[str(r/'backend'),str(r/'bench')]; "
+        "import direct_measurement as d, solver_first_measurement as s; "
+        "print(json.dumps({'direct':d.code_fingerprint(),'solver':s.code_fingerprint()}))"
+    )
+    completed = subprocess.run([sys.executable, "-c", script, str(root)], capture_output=True, check=True)
+    return json.loads(completed.stdout)
+
+
+@pytest.mark.parametrize("destination", ["source", "runtime"])
+def test_receipt_cannot_inject_files_into_a_verified_source_tree(tmp_path, destination, capfd):
+    root = mini_repo(tmp_path)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    parent = root if destination == "source" else runtime
+    receipt = parent / "backend/app/unregistered.py"
+    with pytest.raises(profiles.ProfileError, match="outside the source checkout and runtime"):
+        profiles.run_profile("fixture", runtime, [], receipt=receipt, repo_root=root)
+    assert not receipt.exists()
+    assert capfd.readouterr() == ("", "")
+    assert profiles.verify_runtime("fixture", runtime, repo_root=root)["verified"]
+
+
+def test_legacy_fingerprints_and_native_cli_behavior_are_preserved(tmp_path):
+    runtime = tmp_path / "legacy"
+    profiles.materialize("legacy-arc-033", runtime, repo_root=REPO)
+    assert fingerprints(runtime) == fingerprints(REPO)
+    dispatcher = REPO / "bench/policyproof_profiles.py"
+    for native_args in (["--help"], ["--unknown-native-option"]):
+        direct = subprocess.run(
+            [sys.executable, str(runtime / "bench/arc_bench.py"), *native_args],
+            cwd=runtime,
+            capture_output=True,
+        )
+        wrapped = subprocess.run(
+            [sys.executable, str(dispatcher), "run", "legacy-arc-033", "--runtime", str(runtime), "--", *native_args],
+            cwd=tmp_path,
+            capture_output=True,
+        )
+        assert (wrapped.returncode, wrapped.stdout, wrapped.stderr) == (
+            direct.returncode,
+            direct.stdout,
+            direct.stderr,
+        )
+
+
+def test_execution_ignores_tampered_but_timestamp_valid_bytecode(tmp_path):
+    runtime = tmp_path / "legacy"
+    profiles.materialize("legacy-arc-033", runtime, repo_root=REPO)
+    source = runtime / "backend/app/__init__.py"
+    old_stat = source.stat()
+    bad = tmp_path / "bad.py"
+    code = b"raise RuntimeError('unverified bytecode was used')\n"
+    assert len(code) <= old_stat.st_size
+    bad.write_bytes(code + b" " * (old_stat.st_size - len(code)))
+    os.utime(bad, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+    cache = source.parent / "__pycache__" / ("__init__." + sys.implementation.cache_tag + ".pyc")
+    cache.parent.mkdir()
+    py_compile.compile(str(bad), cfile=str(cache), dfile=str(source), doraise=True)
+    unprotected = subprocess.run(
+        [sys.executable, str(runtime / "bench/arc_bench.py"), "--help"],
+        cwd=runtime,
+        capture_output=True,
+    )
+    assert unprotected.returncode != 0 and b"unverified bytecode was used" in unprotected.stderr
+    protected = subprocess.run(
+        [sys.executable, str(REPO / "bench/policyproof_profiles.py"), "run", "legacy-arc-033", "--runtime", str(runtime), "--", "--help"],
+        cwd=tmp_path,
+        capture_output=True,
+    )
+    assert protected.returncode == 0, protected.stderr.decode()
+    assert b"Run one ConditionalQA item" in protected.stdout

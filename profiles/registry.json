@@ -1,0 +1,134 @@
+{
+  "base_manifest": "stage2",
+  "format": "policyproof-profile-registry-v1",
+  "profiles": {
+    "grounded-034": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/proof_refinement_measurement.py",
+        "progress": "bench/solver_first_progress.py",
+        "score": "bench/solver_first_progress.py",
+        "solver-first": "bench/solver_first_measurement.py",
+        "solver-first-score": "bench/solver_first_score.py"
+      },
+      "default_command": "controller",
+      "description": "Exact available 0.12.34 grounded-refinement overlay applied to the preserved refactored base.",
+      "lineage": "exact-available-overlay",
+      "overlays": [
+        "0.12.34"
+      ],
+      "parameters": {
+        "initial_history": "prepare imports the real first check (stage 0) and first calibration (stage 1), then starts at round 1. With max-rounds 3, export issues rounds 2 and 3.",
+        "max_rounds": {
+          "applies_to": "prepare only",
+          "default": 3,
+          "maximum": 5,
+          "minimum": 2,
+          "native_option": "--max-rounds"
+        }
+      }
+    },
+    "legacy-arc-033": {
+      "commands": {
+        "arc": "bench/arc_bench.py"
+      },
+      "default_command": "arc",
+      "description": "Unchanged refactored 0.12.33 ARC runner and its native parameters.",
+      "lineage": "exact-refactored-base",
+      "overlays": [],
+      "parameters": {
+        "native_cli": "All existing ARC flags are forwarded unchanged. No new answer defaults or gate changes."
+      }
+    },
+    "shared-program-composite-038": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/shared_program_measurement.py",
+        "grounded-controller": "bench/proof_refinement_measurement.py",
+        "progress": "bench/solver_first_progress.py",
+        "score": "bench/shared_program_score.py",
+        "solver-first": "bench/solver_first_measurement.py",
+        "solver-first-score": "bench/solver_first_score.py"
+      },
+      "default_command": "controller",
+      "description": "Available 0.12.34 + 0.12.38 overlays composed with the refactored base.",
+      "lineage": "composition-not-complete-historical-release",
+      "overlays": [
+        "0.12.34",
+        "0.12.38"
+      ],
+      "parameters": {
+        "qualification": "The 0.12.35-0.12.37 source chain is not supplied. This composition is selectable code, not provenance for an exact historical 0.12.38 checkpoint. Native source and parent fingerprint checks remain active."
+      }
+    },
+    "signed-target-composite-039": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/question_binding_measurement.py",
+        "grounded-controller": "bench/proof_refinement_measurement.py",
+        "progress": "bench/solver_first_progress.py",
+        "score": "bench/question_binding_score.py",
+        "shared-controller": "bench/shared_program_measurement.py",
+        "shared-score": "bench/shared_program_score.py",
+        "solver-first": "bench/solver_first_measurement.py",
+        "solver-first-score": "bench/solver_first_score.py"
+      },
+      "default_command": "controller",
+      "description": "Available 0.12.34 + 0.12.38 + 0.12.39 overlays composed with the refactored base.",
+      "lineage": "composition-not-complete-historical-release",
+      "overlays": [
+        "0.12.34",
+        "0.12.38",
+        "0.12.39"
+      ],
+      "parameters": {
+        "qualification": "The 0.12.35-0.12.37 source chain is not supplied. This is a composition, not an exact historical 0.12.39 source restoration. Native source and parent fingerprint checks remain active.",
+        "refinements": "The native signed-target method permits one method refinement after a separately closed parent."
+      }
+    },
+    "solver-first-033": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/solver_first_measurement.py",
+        "score": "bench/solver_first_score.py"
+      },
+      "default_command": "controller",
+      "description": "Original 0.12.33 solver-first recorded-candidate calibration and scoring.",
+      "lineage": "exact-refactored-base",
+      "overlays": [],
+      "parameters": {
+        "refinements": "One recorded calibration slot per selected item; use the native lifecycle.",
+        "scope": {
+          "choices": [
+            "executable",
+            "all"
+          ],
+          "default": "executable",
+          "native_option": "--scope"
+        }
+      }
+    }
+  },
+  "source_manifests": {
+    "0.12.34": {
+      "archive_sha256": "371bfede007646d54ce61866656e8ca30769416b5819f8afac88ca81515bfe9e",
+      "path": "profiles/overlays/0.12.34/manifest.json",
+      "sha256": "b527d1e857323a501e1997fd586457b27ba39a3140f75288d632b0182636466d"
+    },
+    "0.12.38": {
+      "archive_sha256": "1d65c8c49c558498543183f18c14767db5856a566242ae32aff0544deb935736",
+      "path": "profiles/overlays/0.12.38/manifest.json",
+      "sha256": "201d63760fb30519c5830d03cb4a4e792e2e50ac1e132568c13d7662b7a02401"
+    },
+    "0.12.39": {
+      "archive_sha256": "d01542be3809137adf1f98e3320e2a49e8be9174eafd9cb8f9089274b3558ce6",
+      "path": "profiles/overlays/0.12.39/manifest.json",
+      "sha256": "06c3b0ac6371cd2f99a345c3878f5fcaf33ba4d442c98906608575ebfb59a2ab"
+    },
+    "stage2": {
+      "archive_sha256": "c640439ccab462bcb281c8e4dcc29a49b7284b0d8503dd63e549852bd3c4f929",
+      "path": "profiles/base-stage2-manifest.json",
+      "sha256": "e36ad1c0936b04aaac2f6d5ca2cdfc3c485256fb5e4b907d07240df7bab30197"
+    }
+  }
+}
