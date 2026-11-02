@@ -1,0 +1,25 @@
+{
+  "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",
+  "files": [
+    {
+      "path": "bench/make_heldout_split.py",
+      "sha256": "cc26ea6e00bcd514170272fee63eb4f5b64f17b0572bb951820caa488a04eb80",
+      "size": 6210,
+      "source": "bench/make_heldout_split.py"
+    },
+    {
+      "path": "bench/restore_refinement_round.py",
+      "sha256": "517de4360113b3694ef29fc7b9f8b6c12ef7eceb359cf4870084dba50b19bf73",
+      "size": 14733,
+      "source": "bench/restore_refinement_round.py"
+    },
+    {
+      "path": "bench/summarize_bench_logs.py",
+      "sha256": "ee0f4b1918736871c3753f46879969104989e7674da11db5ffa6986912ac2466",
+      "size": 20557,
+      "source": "bench/summarize_bench_logs.py"
+    }
+  ],
+  "format": "policyproof-source-inventory-v1",
+  "label": "restored-bench-tools-v1-new-compatible-implementations"
+}

@@ -28,6 +28,39 @@
         }
       }
     },
+    "grounded-034-with-tools": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/proof_refinement_measurement.py",
+        "heldout-split": "bench/make_heldout_split.py",
+        "ordinary": "bench/run_ordinary_benchmark.py",
+        "paired": "bench/paired_decision.py",
+        "progress": "bench/solver_first_progress.py",
+        "restore-round": "bench/restore_refinement_round.py",
+        "score": "bench/solver_first_progress.py",
+        "solver-first": "bench/solver_first_measurement.py",
+        "solver-first-score": "bench/solver_first_score.py",
+        "summarize": "bench/summarize_bench_logs.py"
+      },
+      "default_command": "controller",
+      "description": "Exact available 0.12.34 grounded-refinement overlay applied to the preserved refactored base. Plus newly restored benchmark utilities; historical source profile remains separately available.",
+      "lineage": "historical-profile-plus-new-compatible-utilities",
+      "overlays": [
+        "0.12.34",
+        "restored-bench-tools-v1"
+      ],
+      "parameters": {
+        "initial_history": "prepare imports the real first check (stage 0) and first calibration (stage 1), then starts at round 1. With max-rounds 3, export issues rounds 2 and 3.",
+        "max_rounds": {
+          "applies_to": "prepare only",
+          "default": 3,
+          "maximum": 5,
+          "minimum": 2,
+          "native_option": "--max-rounds"
+        },
+        "restored_utilities": "New compatible restorations from tests and docs, not recovered historical bytes. Preserve old heldout manifests. Recovery requires explicit native --apply."
+      }
+    },
     "legacy-arc-033": {
       "commands": {
         "arc": "bench/arc_bench.py"
@@ -38,6 +71,26 @@
       "overlays": [],
       "parameters": {
         "native_cli": "All existing ARC flags are forwarded unchanged. No new answer defaults or gate changes."
+      }
+    },
+    "legacy-arc-033-with-tools": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "heldout-split": "bench/make_heldout_split.py",
+        "ordinary": "bench/run_ordinary_benchmark.py",
+        "paired": "bench/paired_decision.py",
+        "restore-round": "bench/restore_refinement_round.py",
+        "summarize": "bench/summarize_bench_logs.py"
+      },
+      "default_command": "arc",
+      "description": "Unchanged refactored 0.12.33 ARC runner and its native parameters. Plus newly restored benchmark utilities; historical source profile remains separately available.",
+      "lineage": "historical-profile-plus-new-compatible-utilities",
+      "overlays": [
+        "restored-bench-tools-v1"
+      ],
+      "parameters": {
+        "native_cli": "All existing ARC flags are forwarded unchanged. No new answer defaults or gate changes.",
+        "restored_utilities": "New compatible restorations from tests and docs, not recovered historical bytes. Preserve old heldout manifests. Recovery requires explicit native --apply."
       }
     },
     "shared-program-composite-038": {
@@ -59,6 +112,34 @@
       ],
       "parameters": {
         "qualification": "The 0.12.35-0.12.37 source chain is not supplied. This composition is selectable code, not provenance for an exact historical 0.12.38 checkpoint. Native source and parent fingerprint checks remain active."
+      }
+    },
+    "shared-program-composite-038-with-tools": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/shared_program_measurement.py",
+        "grounded-controller": "bench/proof_refinement_measurement.py",
+        "heldout-split": "bench/make_heldout_split.py",
+        "ordinary": "bench/run_ordinary_benchmark.py",
+        "paired": "bench/paired_decision.py",
+        "progress": "bench/solver_first_progress.py",
+        "restore-round": "bench/restore_refinement_round.py",
+        "score": "bench/shared_program_score.py",
+        "solver-first": "bench/solver_first_measurement.py",
+        "solver-first-score": "bench/solver_first_score.py",
+        "summarize": "bench/summarize_bench_logs.py"
+      },
+      "default_command": "controller",
+      "description": "Available 0.12.34 + 0.12.38 overlays composed with the refactored base. Plus newly restored benchmark utilities; historical source profile remains separately available.",
+      "lineage": "historical-profile-plus-new-compatible-utilities",
+      "overlays": [
+        "0.12.34",
+        "0.12.38",
+        "restored-bench-tools-v1"
+      ],
+      "parameters": {
+        "qualification": "The 0.12.35-0.12.37 source chain is not supplied. This composition is selectable code, not provenance for an exact historical 0.12.38 checkpoint. Native source and parent fingerprint checks remain active.",
+        "restored_utilities": "New compatible restorations from tests and docs, not recovered historical bytes. Preserve old heldout manifests. Recovery requires explicit native --apply."
       }
     },
     "signed-target-composite-039": {
@@ -86,6 +167,38 @@
         "refinements": "The native signed-target method permits one method refinement after a separately closed parent."
       }
     },
+    "signed-target-composite-039-with-tools": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/question_binding_measurement.py",
+        "grounded-controller": "bench/proof_refinement_measurement.py",
+        "heldout-split": "bench/make_heldout_split.py",
+        "ordinary": "bench/run_ordinary_benchmark.py",
+        "paired": "bench/paired_decision.py",
+        "progress": "bench/solver_first_progress.py",
+        "restore-round": "bench/restore_refinement_round.py",
+        "score": "bench/question_binding_score.py",
+        "shared-controller": "bench/shared_program_measurement.py",
+        "shared-score": "bench/shared_program_score.py",
+        "solver-first": "bench/solver_first_measurement.py",
+        "solver-first-score": "bench/solver_first_score.py",
+        "summarize": "bench/summarize_bench_logs.py"
+      },
+      "default_command": "controller",
+      "description": "Available 0.12.34 + 0.12.38 + 0.12.39 overlays composed with the refactored base. Plus newly restored benchmark utilities; historical source profile remains separately available.",
+      "lineage": "historical-profile-plus-new-compatible-utilities",
+      "overlays": [
+        "0.12.34",
+        "0.12.38",
+        "0.12.39",
+        "restored-bench-tools-v1"
+      ],
+      "parameters": {
+        "qualification": "The 0.12.35-0.12.37 source chain is not supplied. This is a composition, not an exact historical 0.12.39 source restoration. Native source and parent fingerprint checks remain active.",
+        "refinements": "The native signed-target method permits one method refinement after a separately closed parent.",
+        "restored_utilities": "New compatible restorations from tests and docs, not recovered historical bytes. Preserve old heldout manifests. Recovery requires explicit native --apply."
+      }
+    },
     "solver-first-033": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -98,6 +211,36 @@
       "overlays": [],
       "parameters": {
         "refinements": "One recorded calibration slot per selected item; use the native lifecycle.",
+        "scope": {
+          "choices": [
+            "executable",
+            "all"
+          ],
+          "default": "executable",
+          "native_option": "--scope"
+        }
+      }
+    },
+    "solver-first-033-with-tools": {
+      "commands": {
+        "arc": "bench/arc_bench.py",
+        "controller": "bench/solver_first_measurement.py",
+        "heldout-split": "bench/make_heldout_split.py",
+        "ordinary": "bench/run_ordinary_benchmark.py",
+        "paired": "bench/paired_decision.py",
+        "restore-round": "bench/restore_refinement_round.py",
+        "score": "bench/solver_first_score.py",
+        "summarize": "bench/summarize_bench_logs.py"
+      },
+      "default_command": "controller",
+      "description": "Original 0.12.33 solver-first recorded-candidate calibration and scoring. Plus newly restored benchmark utilities; historical source profile remains separately available.",
+      "lineage": "historical-profile-plus-new-compatible-utilities",
+      "overlays": [
+        "restored-bench-tools-v1"
+      ],
+      "parameters": {
+        "refinements": "One recorded calibration slot per selected item; use the native lifecycle.",
+        "restored_utilities": "New compatible restorations from tests and docs, not recovered historical bytes. Preserve old heldout manifests. Recovery requires explicit native --apply.",
         "scope": {
           "choices": [
             "executable",
@@ -124,6 +267,11 @@
       "archive_sha256": "d01542be3809137adf1f98e3320e2a49e8be9174eafd9cb8f9089274b3558ce6",
       "path": "profiles/overlays/0.12.39/manifest.json",
       "sha256": "06c3b0ac6371cd2f99a345c3878f5fcaf33ba4d442c98906608575ebfb59a2ab"
+    },
+    "restored-bench-tools-v1": {
+      "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",
+      "path": "profiles/additions/restored-bench-tools-v1-manifest.json",
+      "sha256": "a9f699592d6bfda7cd630afae8c3f4d4969c195571c2beca31600a36e94cb194"
     },
     "stage2": {
       "archive_sha256": "c640439ccab462bcb281c8e4dcc29a49b7284b0d8503dd63e549852bd3c4f929",
