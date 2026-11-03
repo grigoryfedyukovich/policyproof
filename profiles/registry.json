@@ -25,6 +25,30 @@
         }
       }
     },
+    "commitment-repair-034-v2": {
+      "commands": {
+        "repair": "bench/commitment_repair_v2.py"
+      },
+      "default_command": "repair",
+      "description": "New repair successor with operator receipts, explicit fact withdrawals, factual branches and source-only adjudication.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "qualification": "One case per immutable job. No automatic old-checkpoint migration, evaluator access, model dispatch, or measured accuracy gain.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        }
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -295,6 +319,11 @@
       "archive_sha256": "36cdeff7950501848fa7945ca256e8922e5fbbc3c4dcec11692d0cfc75a8ff4a",
       "path": "profiles/additions/commitment-repair-v1-manifest.json",
       "sha256": "4b72dab861e52e772edc899eb500a202af12aecd56ffc762e1d833ca2a7ab70f"
+    },
+    "commitment-repair-v2": {
+      "archive_sha256": "b23f55a182f3b40a0fc982eb5cb6877bc87cdd685fef292c862a08163777be57",
+      "path": "profiles/additions/commitment-repair-v2-manifest.json",
+      "sha256": "c03b0ba341db79ea21099aaf53fb17e72e181e94c51c6c7b050d4f0039bd7d13"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",

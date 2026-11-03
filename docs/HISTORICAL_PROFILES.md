@@ -13,8 +13,9 @@ not a newly reproduced score in this release.
 
 ## Selectable workflows
 
-The separately added `commitment-repair-034-v1` is a new development repair
-component, not a historical workflow. See [its contract](COMMITMENT_REPAIR.md).
+The separately added `commitment-repair-034-v1` and `commitment-repair-034-v2`
+are new development repair components, not historical workflows. See
+[their contracts](COMMITMENT_REPAIR.md).
 All historical definitions below remain unchanged.
 
 | Profile | Available behavior | Provenance |

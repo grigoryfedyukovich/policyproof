@@ -31,7 +31,96 @@ adjudication. Parent artifacts must survive rejection; fallback answers must
 not be counted as newly validated commitments. Detailed case results remain in
 local `evidence/commitment-repair-2026-11-03/FOCUSED_REVIEWS.md`.
 
+## Successor v2
+
+`bench/commitment_repair_v2.py` and profile `commitment-repair-034-v2` implement
+the successor. V1 code, profile, first replies and results remain unchanged.
+V2 changes the response contract; old replies are not silently reinterpreted.
+
+- The operator computes exact structural receipts. Authors supply cited
+  `rationales` covering changed kinds (`symbol`, `rule`, `query`); additional
+  relevant kinds remain in a provenance journal. They do not guess component IDs.
+- Every lost or meaning-changed prior fact still requires an explicit
+  `withdrawals` entry containing the prior assertion, reason and exact citations.
+  The operator hashes it. Missing, duplicate and unrelated withdrawals fail.
+  Supported additions belong in the complete observation ledger.
+- Target alternatives vary queries under the same premises and must cite the
+  actual question. `factual_readings` vary premises under the same rules/query;
+  each has its own complete observation ledger, source evidence and withdrawals
+  relative to the main candidate. Material unresolved factual readings yield
+  `NEEDS_FACT_REVIEW`; target uncertainty remains separately visible.
+- Rejection yields `REJECTED_PARENT_PRESERVED` and abstention. The preserved
+  parent's answer remains diagnostic, never a newly validated commitment.
+  `applied` validates an encoded candidate; `newly_validated` additionally
+  requires a decisive answer. Neither certifies English-source correctness.
+
+All v1 rule, observation, whole-premise equivalence, fact-retention, global SAT,
+exact-citation and first-response transport checks remain in force. The actual
+request explains the constraints, including question citations for alternatives.
+
+### Source-only adjudication before repair
+
+`prepare-target` emits **only public input**, a source-only prompt and an
+adjudication schema. An independent reviewer binds meaning, mode, actor and
+scope, cites the question, records alternatives, and declares that parent and
+reference were unseen. That declaration cannot be mechanically proven. Someone
+already exposed to the old answers must not certify independence.
+
+```bash
+python -B bench/policyproof_profiles.py materialize commitment-repair-034-v2 \
+  --runtime /absolute/new/v2-runtime
+python -B /absolute/new/v2-runtime/bench/commitment_repair_v2.py prepare-target \
+  --public /absolute/public.json --out /absolute/new/target-job
+# Save the first five-field response envelope, then seal it:
+python -B /absolute/new/v2-runtime/bench/commitment_repair_v2.py collect \
+  --out /absolute/new/target-job
+python -B /absolute/new/v2-runtime/bench/commitment_repair_v2.py prepare \
+  --public /absolute/public.json --parent /absolute/parent.json \
+  --adjudication-job /absolute/new/target-job --out /absolute/new/repair-job
+```
+
+Only a completed, sealed adjudication for the exact public input can be bound.
+The repair request freezes its record and seal hash. The repair must copy the
+selected target fields; an independently ambiguous target cannot become exact
+by assertion. This records target meaning, not a replacement reference label.
+Official annotations remain unchanged. `--adjudication-job` is optional for
+development and comparisons that withhold adjudications from both arms.
+
+### Frozen evaluation design
+
+Treat the seven known cases as development regressions only. Do not count
+adapted old replies as fresh responses or a benchmark gain. Before a new-policy
+comparison, freeze the source profile inventories, public/parent bytes, model
+identifier/settings, order, token cap and all requests before dispatch.
+
+Use policy-disjoint new material: reject policies already in the original
+campaign or development pilot, including near duplicates identified by manual
+review. Freeze source-only target adjudications and independent answer labels
+before exposing parent answers. Keep disagreements as disputed rather than
+forcing an existing reference. Score only the prespecified adjudicated cohort;
+publish exclusions and disputed counts alongside it.
+
+The primary comparison is frozen v1 versus v2, each with the same initial
+parent, public information, one model response, token cap, model/settings and
+2000 ms per solver check. Keep independent adjudications evaluator-only for
+both arms; supplying them only to v2 would change the information budget.
+Count all model calls, tokens, probes and elapsed time: equal response budgets
+do not imply equal solver work. A separately bound-adjudication arm must report
+its extra review cost and information explicitly. No retries or score-selected
+parent/child merges. Freeze all first replies before any scoring.
+
+Report correct answers retained, correct answers lost, errors corrected, new
+errors, abstentions, transport/proposal failures, coverage and selective
+accuracy on the same denominator. Count rejected-parent fallback separately;
+v2's abstention policy must not masquerade as a correction. Advance only if
+correct commitments increase without increasing wrong commitments on the
+prespecified cohort; report uncertainty and cost even when that gate passes.
+New-policy input and independent adjudication are still required before this
+comparison can establish a gain. The paused original round 3 is not this test.
+
 ## Repair contract
+
+The sections below describe frozen **v1**. V2 differences are listed above.
 
 The public input has exactly `id`, `policy_text`, `question` and `scenario`.
 The parent is an explicit `FormulaReply`, not a verdict or an evaluator-selected

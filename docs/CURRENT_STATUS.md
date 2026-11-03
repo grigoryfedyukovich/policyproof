@@ -91,8 +91,21 @@ reported answers reproduce the initial parents, including rejected-parent
 fallbacks. There is no new accuracy gain to report.
 
 The pilot exposes avoidable citation/delta-bookkeeping friction and unresolved
-target/reference disputes. Fix the author-facing contract and derive structural
-receipts in operator code before scaling up; separate target ambiguity from
-competing factual readings and independently adjudicate disputed references.
+target/reference disputes. The separately registered `commitment-repair-034-v2`
+now computes structural receipts, requires explicit cited fact withdrawals,
+separates factual premises from target alternatives, and withholds answers on
+rejection while preserving parent artifacts. Source-only target jobs can be
+sealed before repair and bound into its request. This is an implementation
+improvement, not a measured coverage or precision gain.
+
+The [successor evaluation design](COMMITMENT_REPAIR.md#frozen-evaluation-design)
+requires policy-disjoint new material, independent target/reference adjudication
+and equal response budgets. Known cases remain development regressions;
+source-only review inputs are prepared locally, with no new model dispatches.
+A provisional 12-policy pool has also been selected from the local ConditionalQA
+training split without using answer metadata. Its policy URLs and normalized
+texts do not overlap the 59 campaign policies; it still needs prior-exposure,
+near-duplicate and independent adjudication checks. It is development material,
+not a newly held-out public benchmark.
 All first replies and strict results remain local and unchanged. The old
 campaign, its scores and Python permissions are preserved; round 3 stays paused.
