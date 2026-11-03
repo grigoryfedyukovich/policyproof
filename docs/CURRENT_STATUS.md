@@ -76,11 +76,11 @@ import-order tolerance. All three reproduce on untouched `9bcad47`; repairing
 that verifier discrepancy is separate work. The historical reports retain their
 original dated results.
 
-Next: diagnose lost correct commitments and persistent errors; test fact/parent
-preservation and explicit correction; then register matched variants combining
-signed targets/units with connected grounding and blocking citations. Test the
-candidate pool separately, report every variant, and validate a frozen successor
-on genuinely new policies.
+Next: make metadata and citation coordinates operator-owned, compute mechanical
+transition classifications, and establish a nonempty independently adjudicated
+cohort before more live comparisons. Keep signed-target/unit and grounding
+combinations as separately registered variants; report every variant and test
+the candidate pool separately.
 
 The [commitment-repair component](COMMITMENT_REPAIR.md) implements explicit
 fact/rule/query deltas, question/scenario grounding, parent preservation and
@@ -100,12 +100,24 @@ improvement, not a measured coverage or precision gain.
 
 The [successor evaluation design](COMMITMENT_REPAIR.md#frozen-evaluation-design)
 requires policy-disjoint new material, independent target/reference adjudication
-and equal response budgets. Known cases remain development regressions;
-source-only review inputs are prepared locally, with no new model dispatches.
-A provisional 12-policy pool has also been selected from the local ConditionalQA
-training split without using answer metadata. Its policy URLs and normalized
-texts do not overlap the 59 campaign policies; it still needs prior-exposure,
-near-duplicate and independent adjudication checks. It is development material,
-not a newly held-out public benchmark.
+and equal response budgets. A 12-policy training-split pilot completed 48 fresh
+responder jobs: 12 source-only adjudications, 12 common initial parents and 12
+repairs per arm. The requested identifier was `gpt-5.6-sol`; backend routing and
+token usage were not exposed. Its policy URLs and normalized texts do not overlap
+the 59 campaign policies. This is development material, not a held-out benchmark.
+
+V1 accepted 1/12 repair proposals; v2 accepted 5/12. Both accepted only one
+decisive retention and zero corrective proposals; v2's four extra acceptances
+remained abstentions. V1 returned two additional unvalidated parent fallbacks;
+v2 withheld those verdicts after citation failures. This is improved validation
+yield, not demonstrated coverage or precision improvement.
+
+All 12 original adjudications failed an inadequately specified metadata type
+contract. An explicitly approved metadata-only adapter recovered seven without
+changing first replies or retrying models; five still failed exact citations.
+No case met the frozen primary accuracy criterion, so accuracy and the advance
+gate are **not evaluable**, not zero. Fourteen adjudication and 26 repair citation
+offset mismatches quoted text appearing uniquely in the source. Keep these
+failures unchanged; improve the authoring interface before a larger experiment.
 All first replies and strict results remain local and unchanged. The old
 campaign, its scores and Python permissions are preserved; round 3 stays paused.
