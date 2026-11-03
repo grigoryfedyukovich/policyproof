@@ -49,6 +49,31 @@
         }
       }
     },
+    "commitment-repair-034-v3": {
+      "commands": {
+        "repair": "bench/commitment_repair_v3.py"
+      },
+      "default_command": "repair",
+      "description": "Quote-authored repair with operator metadata and transition receipts, source-only consensus and prospective nonempty-cohort gating.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "qualification": "One case per immutable job. No automatic old-checkpoint migration, evaluator access, model dispatch, or measured accuracy gain.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        }
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -324,6 +349,11 @@
       "archive_sha256": "b23f55a182f3b40a0fc982eb5cb6877bc87cdd685fef292c862a08163777be57",
       "path": "profiles/additions/commitment-repair-v2-manifest.json",
       "sha256": "c03b0ba341db79ea21099aaf53fb17e72e181e94c51c6c7b050d4f0039bd7d13"
+    },
+    "commitment-repair-v3": {
+      "archive_sha256": "8fa0a5a5d6a8b522be98abd4ae786157bf0562ee01f72dd5e2de9c84d1d2a603",
+      "path": "profiles/additions/commitment-repair-v3-manifest.json",
+      "sha256": "5d7c18144c2c7c27c7231bf0a9ba0c336b2bcd2abd3f4d6585fb08c54bfb3e20"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",

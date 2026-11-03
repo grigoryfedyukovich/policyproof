@@ -1,5 +1,9 @@
 # Source-cited commitment repair
 
+The [quote-authored v3 successor](COMMITMENT_REPAIR_V3.md) moves provenance,
+citation coordinates and transition classification into the operator and adds
+prospective nonempty-cohort admission. The v1/v2 contracts below remain frozen.
+
 `bench/commitment_repair.py` implements a **new**, offline repair protocol. It
 addresses unacknowledged premise loss, silent target changes and unresolved
 competing readings. It does not change historical methods, frozen responses,

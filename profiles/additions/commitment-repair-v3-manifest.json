@@ -1,0 +1,13 @@
+{
+  "archive_sha256": "8fa0a5a5d6a8b522be98abd4ae786157bf0562ee01f72dd5e2de9c84d1d2a603",
+  "files": [
+    {
+      "path": "bench/commitment_repair_v3.py",
+      "sha256": "104dcf242c1969e61865fda9043520bfca7e9f4cccc4ac613b580d2f6993013e",
+      "size": 34992,
+      "source": "bench/commitment_repair_v3.py"
+    }
+  ],
+  "format": "policyproof-source-inventory-v1",
+  "label": "new-quote-authored-commitment-repair-v3"
+}

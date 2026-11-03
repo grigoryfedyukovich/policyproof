@@ -76,11 +76,10 @@ import-order tolerance. All three reproduce on untouched `9bcad47`; repairing
 that verifier discrepancy is separate work. The historical reports retain their
 original dated results.
 
-Next: make metadata and citation coordinates operator-owned, compute mechanical
-transition classifications, and establish a nonempty independently adjudicated
-cohort before more live comparisons. Keep signed-target/unit and grounding
-combinations as separately registered variants; report every variant and test
-the candidate pool separately.
+Next: use the frozen source-consensus case for an end-to-end smoke test and
+broaden independently reviewed references before any coverage/precision study.
+Keep signed-target/unit and grounding combinations as separately registered
+variants; report every variant and test the candidate pool separately.
 
 The [commitment-repair component](COMMITMENT_REPAIR.md) implements explicit
 fact/rule/query deltas, question/scenario grounding, parent preservation and
@@ -119,5 +118,21 @@ No case met the frozen primary accuracy criterion, so accuracy and the advance
 gate are **not evaluable**, not zero. Fourteen adjudication and 26 repair citation
 offset mismatches quoted text appearing uniquely in the source. Keep these
 failures unchanged; improve the authoring interface before a larger experiment.
+
+The separate [v3 interface](COMMITMENT_REPAIR_V3.md) now takes semantic JSON and
+unique exact quotes only. Operator code supplies provenance, resolves citation
+coordinates and computes transition classifications; explicit semantic
+uncertainty, fact withdrawals and the v2 validation checks remain enforced.
+Generation requires sealed nonempty cohort admission; development bypasses are
+explicitly recorded. All 40 historical coordinate failures pass the new locator
+as offline regressions, without repairing or rescoring old replies.
+
+Twelve new source-only jobs reviewed six new policies twice each: ten records
+passed; two failed absent-quote checks. One case (PAYE Online notices) has a
+resolved unconditional answer/mode agreement and is frozen; five exclusions
+remain unchanged. These are independently contextualized AI judgments, not
+human-certified labels or official-annotation agreement. No dataset labels were
+used or rewritten. One positive case supports smoke testing only; no parent or
+repair jobs ran, and no new accuracy gain is claimed.
 All first replies and strict results remain local and unchanged. The old
 campaign, its scores and Python permissions are preserved; round 3 stays paused.
