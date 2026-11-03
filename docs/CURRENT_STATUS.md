@@ -81,3 +81,12 @@ preservation and explicit correction; then register matched variants combining
 signed targets/units with connected grounding and blocking citations. Test the
 candidate pool separately, report every variant, and validate a frozen successor
 on genuinely new policies.
+
+The [commitment-repair component](COMMITMENT_REPAIR.md) now implements explicit
+fact/rule/query deltas, question/scenario grounding, parent preservation and
+target/solver review in a separate development profile. The lost round-2
+`retain` update is detected as removing premises. Persistent benchmark errors
+also expose disputed target readings and a possible annotation inconsistency;
+they require source adjudication rather than forced label matching. Public-only
+review jobs are prepared locally; no new model calls or benchmark gains are
+claimed, and round 3 remains paused.

@@ -6,6 +6,10 @@ The versioned experiment descriptions below retain their historical context.
 Use [selectable profiles](HISTORICAL_PROFILES.md) and the
 [fresh campaign runbook](FRESH_GROUNDED_CAMPAIGN.md) for the refactored entry points.
 
+[Source-cited commitment repair](COMMITMENT_REPAIR.md) is a separate development
+protocol for explicit fact/target changes and accountable corrections. It does
+not modify the recorded experiment or resume round 3.
+
 ## Current experiment and frozen baselines
 
 [Solver-first conversion and calibration](SOLVER_FIRST.md) describes the explicit

@@ -13,6 +13,10 @@ not a newly reproduced score in this release.
 
 ## Selectable workflows
 
+The separately added `commitment-repair-034-v1` is a new development repair
+component, not a historical workflow. See [its contract](COMMITMENT_REPAIR.md).
+All historical definitions below remain unchanged.
+
 | Profile | Available behavior | Provenance |
 | --- | --- | --- |
 | `legacy-arc-033` | Refactored ARC runner, all original formalizers, gates, exception modes and bundle/refinement options | Exact completed stage-2 source inventory |

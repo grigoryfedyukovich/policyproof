@@ -2,6 +2,29 @@
   "base_manifest": "stage2",
   "format": "policyproof-profile-registry-v1",
   "profiles": {
+    "commitment-repair-034-v1": {
+      "commands": {
+        "repair": "bench/commitment_repair.py"
+      },
+      "default_command": "repair",
+      "description": "New source-cited commitment repair with explicit factual/target deltas; separate from historical grounded collection.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "qualification": "One case per immutable job. No automatic old-checkpoint migration, evaluator access, model dispatch, or measured accuracy gain.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        }
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -267,6 +290,11 @@
       "archive_sha256": "d01542be3809137adf1f98e3320e2a49e8be9174eafd9cb8f9089274b3558ce6",
       "path": "profiles/overlays/0.12.39/manifest.json",
       "sha256": "06c3b0ac6371cd2f99a345c3878f5fcaf33ba4d442c98906608575ebfb59a2ab"
+    },
+    "commitment-repair-v1": {
+      "archive_sha256": "36cdeff7950501848fa7945ca256e8922e5fbbc3c4dcec11692d0cfc75a8ff4a",
+      "path": "profiles/additions/commitment-repair-v1-manifest.json",
+      "sha256": "4b72dab861e52e772edc899eb500a202af12aecd56ffc762e1d833ca2a7ab70f"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",
