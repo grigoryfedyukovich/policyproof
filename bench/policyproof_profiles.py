@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -24,6 +25,39 @@ RUNTIME_MANIFEST = "policyproof-runtime.json"
 REGISTRY_FORMAT = "policyproof-profile-registry-v1"
 INVENTORY_FORMAT = "policyproof-source-inventory-v1"
 RUNTIME_FORMAT = "policyproof-runtime-v1"
+RETIRED_BASE_ARCHIVE = "profiles/base-stage2/retired-artifacts.zip"
+
+
+def _retired_base_sources(root: Path, entries: list[dict]) -> dict[str, bytes]:
+    """Read retired diagnostics against the unchanged historical source inventory."""
+    archive = _under(root, RETIRED_BASE_ARCHIVE)
+    if not archive.exists():
+        return {}
+    allowed = {
+        entry["source"]: entry
+        for entry in entries
+        if entry["source"].startswith("docs/")
+        or entry["source"] == "tools/arcbench_split/README.md"
+    }
+    result = {}
+    try:
+        with zipfile.ZipFile(archive) as saved:
+            for member in saved.infolist():
+                name = _relative(member.filename)
+                if name in result or name not in allowed:
+                    raise ProfileError(f"Unexpected or duplicate retired artifact: {name}")
+                entry = allowed[name]
+                if member.external_attr >> 16 & 0o170000 == 0o120000:
+                    raise ProfileError(f"Symlink in retired artifacts: {name}")
+                if member.file_size != entry["size"]:
+                    raise ProfileError(f"Retired artifact size changed: {name}")
+                data = saved.read(member)
+                if _digest(data) != entry["sha256"]:
+                    raise ProfileError(f"Retired artifact bytes changed: {name}")
+                result[name] = data
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise ProfileError(f"Cannot read retired artifacts: {archive}") from exc
+    return result
 
 
 class ProfileError(ValueError):
@@ -176,6 +210,7 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
         ):
             raise ProfileError(f"Invalid source inventory: {name}")
         _hash_string(manifest["archive_sha256"], f"{name} archive")
+        retired = _retired_base_sources(repo_root, manifest["files"]) if index == 0 else {}
         seen = set()
         for entry in manifest["files"]:
             if not isinstance(entry, dict) or set(entry) != {"path", "source", "sha256", "size"}:
@@ -185,13 +220,13 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
                 raise ProfileError(f"Duplicate or reserved inventory path: {destination}")
             seen.add(destination)
             source = _under(repo_root, entry["source"])
-            if not source.is_file():
+            if not source.is_file() and entry["source"] not in retired:
                 raise ProfileError(f"Registered source file is missing: {entry['source']}")
             expected_size = entry["size"]
             if isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size < 0:
                 raise ProfileError(f"Invalid source size: {destination}")
             expected_sha = _hash_string(entry["sha256"], destination)
-            data = source.read_bytes()
+            data = retired[entry["source"]] if entry["source"] in retired else source.read_bytes()
             if len(data) != expected_size or _digest(data) != expected_sha:
                 raise ProfileError(f"Registered source bytes changed: {entry['source']}")
             if index == 0:

@@ -1,5 +1,11 @@
 # PolicyProof documentation map
 
+[Current results and status — 3 November 2026](CURRENT_STATUS.md) summarizes the
+verified fresh run through round 2, the round-3 pause and the next investment.
+The versioned experiment descriptions below retain their historical context.
+Use [selectable profiles](HISTORICAL_PROFILES.md) and the
+[fresh campaign runbook](FRESH_GROUNDED_CAMPAIGN.md) for the refactored entry points.
+
 ## Current experiment and frozen baselines
 
 [Solver-first conversion and calibration](SOLVER_FIRST.md) describes the explicit
@@ -75,7 +81,7 @@ The current runbook supersedes next-step instructions embedded in older experime
 
 ## History and design
 
-- [Experiment history](experiment_history.md), [October 6 checkpoint](policyproof_global_results_roadmap_audit_2026-10-06.md), and [raw evidence](audit_evidence/2026-10-06/README.md).
+- [Experiment history](experiment_history.md), [October 6 checkpoint](policyproof_global_results_roadmap_audit_2026-10-06.md), and [archived evidence](audit_evidence/README.md).
 - [B0+ design](b0plus_design.md), [implementation](b0plus.md), [historical decision drivers](b0plus_sep15_decision_drivers.md), [older local runbook](b0plus_local_run.md).
 - [Grounding](scenario_grounding_direction_results_and_next_steps.md), [identity](action_identity_refinement_and_sat_models.md), [materiality](query_local_policy_materiality.md), [proof trust](proof_trust_target_fidelity.md), [Step 23](proof_provenance_target_fidelity_step23.md), [Step 24](step24_consolidation_and_heldout_protocol.md).
 - [ARc comparison](policyproof_vs_arc_analysis.md).

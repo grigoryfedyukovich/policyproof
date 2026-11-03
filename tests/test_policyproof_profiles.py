@@ -6,6 +6,7 @@ import os
 import py_compile
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -138,6 +139,64 @@ def test_source_or_manifest_changes_are_rejected_before_destination_creation(tmp
     with pytest.raises(profiles.ProfileError, match="Source manifest hash changed"):
         profiles.materialize("fixture", tmp_path / "second", repo_root=root)
     assert not (tmp_path / "second").exists()
+
+
+def retired_fixture(tmp_path, *, archived=b"original log\n", member=None):
+    root = mini_repo(tmp_path)
+    name = "docs/refactor-validation/old.log"
+    manifest_path = root / "profiles/base.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    original = b"original log\n"
+    manifest["files"].append(
+        {"path": name, "source": name, "sha256": digest(original), "size": len(original)}
+    )
+    write_json(manifest_path, manifest)
+    registry_path = root / "profiles/registry.json"
+    registry = json.loads(registry_path.read_bytes())
+    registry["source_manifests"]["base"]["sha256"] = digest(manifest_path.read_bytes())
+    write_json(registry_path, registry)
+    archive = root / profiles.RETIRED_BASE_ARCHIVE
+    archive.parent.mkdir(parents=True)
+    with zipfile.ZipFile(archive, "w") as saved:
+        saved.writestr(member or name, archived)
+    return root, name
+
+
+def test_retired_diagnostics_restore_exact_bytes_without_live_logs(tmp_path):
+    root, name = retired_fixture(tmp_path)
+    before = profiles.profile_info("fixture", repo_root=root)["inventory_sha256"]
+    live = root / name
+    live.parent.mkdir(parents=True)
+    live.write_text("Current documentation does not change historical source.\n")
+    runtime = tmp_path / "runtime"
+    made = profiles.materialize("fixture", runtime, repo_root=root)
+    assert made["inventory_sha256"] == before
+    assert (runtime / name).read_bytes() == b"original log\n"
+    assert profiles.verify_runtime("fixture", runtime, repo_root=root)["verified"]
+
+
+def test_corrupt_retired_diagnostic_fails_before_writing_runtime(tmp_path):
+    root, _ = retired_fixture(tmp_path, archived=b"modified log\n")
+    with pytest.raises(profiles.ProfileError, match="Retired artifact bytes changed"):
+        profiles.materialize("fixture", tmp_path / "runtime", repo_root=root)
+    assert not (tmp_path / "runtime").exists()
+
+
+@pytest.mark.parametrize("member", ["../escape.log", "backend/app/override.py"])
+def test_retired_archive_cannot_add_paths_or_override_executable_source(tmp_path, member):
+    root, _ = retired_fixture(tmp_path, member=member)
+    with pytest.raises(profiles.ProfileError):
+        profiles.materialize("fixture", tmp_path / "runtime", repo_root=root)
+    assert not (tmp_path / "runtime").exists()
+
+
+def test_retired_archive_rejects_symlink_members(tmp_path):
+    member = zipfile.ZipInfo("docs/refactor-validation/old.log")
+    member.external_attr = 0o120777 << 16
+    root, _ = retired_fixture(tmp_path, member=member)
+    with pytest.raises(profiles.ProfileError, match="Symlink"):
+        profiles.materialize("fixture", tmp_path / "runtime", repo_root=root)
+    assert not (tmp_path / "runtime").exists()
 
 
 def test_runtime_changes_cannot_be_hidden_by_editing_its_manifest(tmp_path):

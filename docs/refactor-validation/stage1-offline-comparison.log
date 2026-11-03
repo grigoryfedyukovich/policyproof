@@ -1,6 +1,0 @@
-SAME car_monolithic-valid: 10 staged invocations
-SAME car_monolithic-invalid: 5 staged invocations
-SAME car_monolithic-open: 10 staged invocations
-SAME car_monolithic-impossible: 5 staged invocations
-SAME monolithic-valid: 5 staged invocations
-SAME preprocess-valid: 6 staged invocations

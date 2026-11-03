@@ -110,7 +110,7 @@ wait for the fresh Step-4 B0+ run.
 Use [b0plus_local_run.md](b0plus_local_run.md) for solver-backed preflight, fresh
 isolated Phase-1/Phase-2 fills, frozen paired replay, assumption tracking, and
 the 143-item B0 transition report. See also the repository root
-`B0PLUS_FOLLOWUP_FIXES.md` for confirmed October 7 review fixes.
+the historical October 7 review notes (retained in local archive storage) for the original follow-up discussion.
 
 ## Next steps (ordered)
 

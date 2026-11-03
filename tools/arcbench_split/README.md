@@ -58,4 +58,4 @@ before comparing the original `main()` AST. See `docs/arcbench_cli_phases.md`.
 
 `compare_suites.py BASELINE.xml CURRENT.xml --original-root ORIGINAL_CHECKOUT --new-root NEW_CHECKOUT --output comparison.json` compares every original JUnit case identity, status and normalized failure/skip cause. New passing cases are allowed. Missing/duplicated tests, changed failures, or new failed/error cases fail the comparison. Additional skipped cases need explicit `--allow-new-skips`.
 
-The bundled logs and XML are under `docs/refactor-validation/`; the current stage and limitations are documented in `docs/REFACTOR_VALIDATION.md`. For reruns elsewhere, produce both XML files in the same Python environment and supply their checkout roots.
+The bundled logs and XML retain their original paths inside `profiles/base-stage2/retired-artifacts.zip` (see `docs/refactor-validation/README.md`); the current stage and limitations are documented in `docs/REFACTOR_VALIDATION.md`. For reruns elsewhere, produce both XML files in the same Python environment and supply their checkout roots.

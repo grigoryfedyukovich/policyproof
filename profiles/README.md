@@ -13,5 +13,10 @@ this directory changes a frozen experiment's saved source hash, first replies
 or evaluator labels. The 0.12.38/0.12.39 compositions do not claim recovery of
 the missing intervening release sources.
 
-The prior stage's `msg.txt` is retained under `base-stage2/` because the root
-`msg.txt` describes this new cumulative delivery.
+Prior delivery messages are retained under `base-stage2/` and `history/`.
+They describe their original deliveries, not current operator instructions.
+
+Retired diagnostics and superseded documentation bytes are preserved in
+[`base-stage2/retired-artifacts.zip`](base-stage2/README.md). The dispatcher checks
+them against the original base inventory; historical runtime identities remain
+unchanged while live documentation can describe the current state.

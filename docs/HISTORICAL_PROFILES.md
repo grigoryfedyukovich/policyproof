@@ -196,6 +196,13 @@ guarantee the same 44/4 score.
 
 ## Validation and delivery
 
+The subsequent repository cleanup packs retired documentation/validation
+artifacts into `profiles/base-stage2/retired-artifacts.zip`. The dispatcher
+validates those members against the unchanged base manifest and restores their
+original paths in historical runtimes. Current documentation can therefore be
+updated without rewriting old source identities. See
+[the archive description](../profiles/base-stage2/README.md).
+
 The cumulative stage-3 ZIP retains every previous repository path. Its root
 `msg.txt` describes this stage; the prior message remains available in the
 source-profile inventory. No removal or rename is required.
