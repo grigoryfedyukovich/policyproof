@@ -10,6 +10,27 @@ the preserved formula representation with the new repair controller; it is not
 a reproduction of a historical release or the complete proposed .39/.34 merge.
 The ten existing profile definitions and effective inventories stay unchanged.
 
+## First focused pilot — 3 November 2026
+
+Seven fresh isolated reviews produced two accepted retentions, one target-review
+disposition and four rejected proposals; **zero corrective changes passed
+validation**. All seven reported answers match their initial parents, including
+the rejected-parent fallbacks. This is not a benchmark improvement.
+
+The pilot exposed an authoring gap: question-citation requirements for reading
+alternatives and exact delta ownership were not fully described in the filling
+request/schema. New-fact declarations, changed existing symbol descriptions and
+transitive rule-meaning explanations collided with the strict computed delta
+set. Those rejections do not establish that the interpretations are wrong;
+removing the bookkeeping errors would not establish that they are right.
+
+Keep v1 and its first results intact. Before more model work, register a
+successor with operator-computed change receipts, a complete author-facing
+contract, separate factual/target reading branches and independent target
+adjudication. Parent artifacts must survive rejection; fallback answers must
+not be counted as newly validated commitments. Detailed case results remain in
+local `evidence/commitment-repair-2026-11-03/FOCUSED_REVIEWS.md`.
+
 ## Repair contract
 
 The public input has exactly `id`, `policy_text`, `question` and `scenario`.

@@ -82,11 +82,17 @@ signed targets/units with connected grounding and blocking citations. Test the
 candidate pool separately, report every variant, and validate a frozen successor
 on genuinely new policies.
 
-The [commitment-repair component](COMMITMENT_REPAIR.md) now implements explicit
+The [commitment-repair component](COMMITMENT_REPAIR.md) implements explicit
 fact/rule/query deltas, question/scenario grounding, parent preservation and
-target/solver review in a separate development profile. The lost round-2
-`retain` update is detected as removing premises. Persistent benchmark errors
-also expose disputed target readings and a possible annotation inconsistency;
-they require source adjudication rather than forced label matching. Public-only
-review jobs are prepared locally; no new model calls or benchmark gains are
-claimed, and round 3 remains paused.
+target/solver review in a separate development profile. Seven authorized fresh
+isolated reviews completed: two accepted retentions, one target-review result
+and four rejected proposals. No corrective change passed validation; all seven
+reported answers reproduce the initial parents, including rejected-parent
+fallbacks. There is no new accuracy gain to report.
+
+The pilot exposes avoidable citation/delta-bookkeeping friction and unresolved
+target/reference disputes. Fix the author-facing contract and derive structural
+receipts in operator code before scaling up; separate target ambiguity from
+competing factual readings and independently adjudicate disputed references.
+All first replies and strict results remain local and unchanged. The old
+campaign, its scores and Python permissions are preserved; round 3 stays paused.
