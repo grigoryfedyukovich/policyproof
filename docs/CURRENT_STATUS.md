@@ -76,8 +76,10 @@ import-order tolerance. All three reproduce on untouched `9bcad47`; repairing
 that verifier discrepancy is separate work. The historical reports retain their
 original dated results.
 
-Next: use the frozen source-consensus case for an end-to-end smoke test and
-broaden independently reviewed references before any coverage/precision study.
+Next: narrow evidence-source constraints in the schema, derive redundant legacy
+evidence slots in code, and settle the details-versus-notices reference scope
+before more live calls. Broaden independently reviewed references before any
+coverage/precision study.
 Keep signed-target/unit and grounding combinations as separately registered
 variants; report every variant and test the candidate pool separately.
 
@@ -134,5 +136,16 @@ remain unchanged. These are independently contextualized AI judgments, not
 human-certified labels or official-annotation agreement. No dataset labels were
 used or rewritten. One positive case supports smoke testing only; no parent or
 repair jobs ran, and no new accuracy gain is claimed.
+
+A subsequent three-job smoke used the one admitted case: one common initial
+formula and one repair per arm. The parent remained OPEN; both repairs were
+rejected and reported abstention. V2 had scenario quotes absent from the input;
+v3 put a genuine scenario quote in a question-only formula-evidence slot. Neither
+applied a correction. Both authors also challenged the notice-only interpretation
+of "student loan details". The original provisional reference remains frozen,
+with this later scope dispute recorded separately. This is a failed positive
+repair-path smoke test, not evidence of improved accuracy. No model retries,
+label rewrites or case replacement occurred; the v2 native envelope was supplied
+by the operator around unchanged first semantic bytes.
 All first replies and strict results remain local and unchanged. The old
 campaign, its scores and Python permissions are preserved; round 3 stays paused.
