@@ -139,6 +139,19 @@ def _result(result):
     result["protocol"] = PROTOCOL
     if result.get("certificate"):
         result["certificate"] = _wrap_certificate(result["certificate"])
+        if result["certificate"]["sha256"] == result.get("revoked_certificate_sha256"):
+            # A flattened no-op correction can reproduce the initial recipe.
+            # Its certificate remains revoked even if the formula still decides.
+            result.pop("certificate")
+            result.update(
+                answer="abstain",
+                answer_origin="withheld",
+                applied=False,
+                newly_validated=False,
+                disposition="SUSPENDED_REVOKED_RELEASE",
+                validation_stage="revoked_release",
+                errors=[*result.get("errors", []), "successor certificate is explicitly revoked"],
+            )
     return result
 
 

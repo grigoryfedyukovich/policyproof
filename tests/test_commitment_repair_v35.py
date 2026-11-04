@@ -539,6 +539,26 @@ def test_rehashed_stale_wrapped_certificate_cannot_authorize_fallback(tmp_path):
     assert result["answer"] == "abstain" and not result.get("certificate")
 
 
+def test_corrective_replay_cannot_republish_its_own_revoked_release_certificate(tmp_path):
+    _, payload, first = prepared_repair(tmp_path)
+    certificate = first["certificate"]
+    raw = copy.deepcopy(certificate["body"]["engine_certificate"]["body"]["recipe"])
+    raw.update(
+        intent="correct",
+        defect_kind="source_scope",
+        evidence=[dict(source="policy_text", quote=booking.PUBLIC["policy_text"])],
+    )
+    before = copy.deepcopy((raw, certificate))
+
+    result = assess(payload, raw, certificate=certificate)
+
+    assert result["answer"] == "abstain", result
+    assert not result.get("certificate"), result
+    assert result["revoked_certificate_sha256"] == certificate["sha256"]
+    assert result["disposition"] == "SUSPENDED_REVOKED_RELEASE"
+    assert (raw, certificate) == before
+
+
 def test_rehashed_snapshot_still_requires_a_matching_initial_replay(tmp_path):
     _, payload, _ = prepared_repair(tmp_path, initial(open_parent=True))
     view = payload["authoring_view"]

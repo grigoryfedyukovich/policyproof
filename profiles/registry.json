@@ -528,9 +528,9 @@
       "sha256": "ca49d8a6b8ab23de9ca10b05d31de13db8e39674c5cd4061793df5b51f0877d1"
     },
     "commitment-repair-v35": {
-      "archive_sha256": "b8cd95f500dd25751456a9877c3296d41a320eaa5079edd24d852c2afd1e7512",
+      "archive_sha256": "728242f96478689cf1a86ef628f9f5498e0ba08b11f3de4a6ce52d9cfa078ca8",
       "path": "profiles/additions/commitment-repair-v35-manifest.json",
-      "sha256": "72ab061dd63c0423b990e5e77dee713f4f9ef6fc580c6239158985741c4f36b8"
+      "sha256": "c3cd1fdd34858c5ddf3d4c73e9190e3ed2d6d729b5bcbdfa291e1bf202bd3aae"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",

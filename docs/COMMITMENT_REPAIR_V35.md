@@ -68,7 +68,9 @@ A v3.5 release certificate wraps the unchanged v3.4 engine certificate and binds
 the v3.5 operator identity. Exact retention requires that certificate for the
 same input, target and candidate. Certified-parent protection and suspension
 after a cited semantic objection remain enforced. Certificates record validation
-checks; they do not establish that an English interpretation is true.
+checks; they do not establish that an English interpretation is true. If a
+corrective reply reproduces the exact certificate it also revoked, publication
+is suspended and no successor certificate is issued.
 
 ## Native lifecycle
 
