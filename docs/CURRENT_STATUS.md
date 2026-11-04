@@ -1,10 +1,24 @@
 # Current status — 3 November 2026
 
 The fresh grounded experiment is recovered through round 2. Round 3 is paused
-at the user's request; its partial replies are preserved. No further model
-calls are running.
+at the user's request; its partial replies are preserved. The separately registered
+60-policy comparison is complete. No experimental responders remain active.
 
-## Recent results
+## Latest comparison: closed, not promoted
+
+The [v3.1 source-schema fix](COMMITMENT_REPAIR_V31.md) is registered, and the
+separately frozen paired comparison is complete. The candidate fails its advance
+gate and remains unpromoted. Next work is offline diagnosis of answer-relevant
+uncertainty, commitment preservation and query-change/withdrawal bookkeeping,
+with independent adjudication of flagged reference/target disputes.
+
+Detailed results and the next-step plan remain local in
+`evidence/proper-comparison-60-2026-11-03/RESULTS.md` and `NEXT_STEPS.md`.
+Raw replies, labels, review/audit reports, logs and generated benchmark evidence
+remain outside Git. Python's restoration guard and prior-evidence checks passed;
+old round 3 remains paused.
+
+## Recovered 106-case campaign
 
 All rows use the same 106 unconditional Boolean development cases (63 YES,
 43 NO). Accuracy means accuracy among answered cases.
@@ -76,10 +90,10 @@ import-order tolerance. All three reproduce on untouched `9bcad47`; repairing
 that verifier discrepancy is separate work. The historical reports retain their
 original dated results.
 
-Next: narrow evidence-source constraints in the schema, derive redundant legacy
-evidence slots in code, and settle the details-versus-notices reference scope
-before more live calls. Broaden independently reviewed references before any
-coverage/precision study.
+The earlier smoke motivated narrowing evidence-source constraints in the schema
+and deriving redundant legacy evidence slots in code. The details-versus-notices
+reference scope remains disputed. Broaden independently reviewed references before
+claims about source fidelity or performance on new policies.
 Keep signed-target/unit and grounding combinations as separately registered
 variants; report every variant and test the candidate pool separately.
 
