@@ -139,6 +139,63 @@
         }
       }
     },
+    "commitment-repair-034-v33": {
+      "commands": {
+        "repair": "bench/commitment_repair_v33.py"
+      },
+      "default_command": "repair",
+      "description": "Development ledger-authored initial/repair contract, frozen multipart targets, typed uncertainty and replayable release retention.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3",
+        "commitment-repair-v31",
+        "commitment-repair-v32",
+        "commitment-repair-v33"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "qualification": "Development-only implementation; requires explicit development mode, frozen public target and prospective contract pilot. Receipts certify validation checks, not English-policy truth or measured accuracy gains.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        }
+      }
+    },
+    "commitment-repair-034-v34": {
+      "commands": {
+        "repair": "bench/commitment_repair_v34.py"
+      },
+      "default_command": "repair",
+      "description": "Bound reference/release measurement, verified collection completion, explicit outcome targets and role-guided ledger repair.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3",
+        "commitment-repair-v31",
+        "commitment-repair-v32",
+        "commitment-repair-v33",
+        "commitment-repair-v34"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "qualification": "Development-only successor with explicit target/source bindings; synthetic contract checks do not establish real-policy performance.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        }
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -429,6 +486,16 @@
       "archive_sha256": "3f8f24363cacbfec82958df7dc294cd911def8dfbf100a8027694cabc6666611",
       "path": "profiles/additions/commitment-repair-v32-manifest.json",
       "sha256": "b2f7f30e75f8a1755a9320918e8814daf793f466e7ecbd6921d6157f011e51d0"
+    },
+    "commitment-repair-v33": {
+      "archive_sha256": "456e02b96bdc652d4a9386474b6c29207cb36ea783149d625ce6f08c5031cefa",
+      "path": "profiles/additions/commitment-repair-v33-manifest.json",
+      "sha256": "96cb974943db9bb20b88b5eb3bcd149367e7a1cd26335b82cf9f262f1d4d5df5"
+    },
+    "commitment-repair-v34": {
+      "archive_sha256": "b8f9c7bec0584a46b64866c2c4c14996aaf70fefd09b26c91b00de11c04b1ec3",
+      "path": "profiles/additions/commitment-repair-v34-manifest.json",
+      "sha256": "ca49d8a6b8ab23de9ca10b05d31de13db8e39674c5cd4061793df5b51f0877d1"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",

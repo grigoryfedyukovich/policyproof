@@ -10,8 +10,10 @@ Use [selectable profiles](HISTORICAL_PROFILES.md) and the
 protocol for explicit fact/target changes and accountable corrections. It does
 not modify the recorded experiment or resume round 3. Its additive successors
 are the [quote-authored v3 interface](COMMITMENT_REPAIR_V3.md), the
-[v3.1 source-owned evidence schema](COMMITMENT_REPAIR_V31.md), and the
-[v3.2 parent-bound/robustness contract](COMMITMENT_REPAIR_V32.md).
+[v3.1 source-owned evidence schema](COMMITMENT_REPAIR_V31.md), the
+[v3.2 parent-bound/robustness contract](COMMITMENT_REPAIR_V32.md), the
+[v3.3 ledger and release-retention contract](COMMITMENT_REPAIR_V33.md), and the
+[v3.4 bound measurement contract](COMMITMENT_REPAIR_V34.md).
 
 ## Current experiment and frozen baselines
 

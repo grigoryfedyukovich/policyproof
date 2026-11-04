@@ -14,8 +14,27 @@ now represented by the separately versioned
 parent-scoped fact IDs, quantified primitive-fact robustness receipts and an
 exact bounded transport adapter. This is implementation readiness on synthetic
 and exposed development material, not a promoted method or measured gain.
-Independent adjudication, budget/sample registration and a fresh matched live
-comparison remain deferred P5 work.
+The subsequent bounded v3.2 live comparison is closed and unpromoted. Its
+diagnosis and revised implementation plan remain local under
+`evidence/commitment-repair-v32-live-2026-11-04/`.
+
+The additive [v3.3 development component](COMMITMENT_REPAIR_V33.md) implements
+ledger-authored initial/repair candidates, frozen multipart targets, typed
+uncertainty, replayable release retention, source-review measurement and sealed
+dispatch checks. Its completed contract pilot preserved validated parents but
+did not demonstrate released coverage gains; it remains unpromoted.
+The additive [v3.4 successor](COMMITMENT_REPAIR_V34.md) binds measurement to exact
+inputs and targets, verifies native collection before completion, and exposes
+fact-role and outcome-target guidance. Its synthetic contract pilot passed with
+four released OPEN-to-answer repairs, two source corrections under unchanged
+targets, three exact retentions and three safe uncertainty controls. These
+engineering results establish contract behavior. The subsequent real-policy
+feasibility study is complete: repairs preserved every released answer and added
+none. Repair-authoring failures remain the next implementation priority; a
+larger comparison is not yet justified. Detailed results remain local under
+`evidence/v34-real-policy-feasibility-2026-11-04/generation-repair-stage/`.
+Current solver diagnostics alone do not authorize parent fallback, and no
+measured coverage or precision gain is claimed for either development component.
 
 Detailed results, the validated action plan and implementation-validation record
 remain local under `evidence/proper-comparison-60-2026-11-03/` and

@@ -14,12 +14,15 @@ not a newly reproduced score in this release.
 ## Selectable workflows
 
 The separately added `commitment-repair-034-v1`, `commitment-repair-034-v2`,
-`commitment-repair-034-v3`, `commitment-repair-034-v31` and
-`commitment-repair-034-v32` are new development repair components, not
-historical workflows. See the [base contract](COMMITMENT_REPAIR.md),
+`commitment-repair-034-v3`, `commitment-repair-034-v31`,
+`commitment-repair-034-v32`, `commitment-repair-034-v33` and
+`commitment-repair-034-v34` are development repair
+components. See the [base contract](COMMITMENT_REPAIR.md),
 [quote-authored contract](COMMITMENT_REPAIR_V3.md),
-[source-owned schema contract](COMMITMENT_REPAIR_V31.md) and
-[parent-bound v3.2 contract](COMMITMENT_REPAIR_V32.md).
+[source-owned schema contract](COMMITMENT_REPAIR_V31.md),
+[parent-bound v3.2 contract](COMMITMENT_REPAIR_V32.md),
+[ledger-authored v3.3 contract](COMMITMENT_REPAIR_V33.md), and
+[bound measurement v3.4 contract](COMMITMENT_REPAIR_V34.md).
 All historical definitions below remain unchanged.
 
 | Profile | Available behavior | Provenance |
