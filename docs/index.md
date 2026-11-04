@@ -8,7 +8,10 @@ Use [selectable profiles](HISTORICAL_PROFILES.md) and the
 
 [Source-cited commitment repair](COMMITMENT_REPAIR.md) is a separate development
 protocol for explicit fact/target changes and accountable corrections. It does
-not modify the recorded experiment or resume round 3.
+not modify the recorded experiment or resume round 3. Its additive successors
+are the [quote-authored v3 interface](COMMITMENT_REPAIR_V3.md), the
+[v3.1 source-owned evidence schema](COMMITMENT_REPAIR_V31.md), and the
+[v3.2 parent-bound/robustness contract](COMMITMENT_REPAIR_V32.md).
 
 ## Current experiment and frozen baselines
 

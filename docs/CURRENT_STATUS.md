@@ -1,4 +1,4 @@
-# Current status — 3 November 2026
+# Current status — 4 November 2026
 
 The fresh grounded experiment is recovered through round 2. Round 3 is paused
 at the user's request; its partial replies are preserved. The separately registered
@@ -8,12 +8,18 @@ at the user's request; its partial replies are preserved. The separately registe
 
 The [v3.1 source-schema fix](COMMITMENT_REPAIR_V31.md) is registered, and the
 separately frozen paired comparison is complete. The candidate fails its advance
-gate and remains unpromoted. Next work is offline diagnosis of answer-relevant
-uncertainty, commitment preservation and query-change/withdrawal bookkeeping,
-with independent adjudication of flagged reference/target disputes.
+gate and remains unpromoted. The resulting offline P1–P4 implementation work is
+now represented by the separately versioned
+[v3.2 candidate](COMMITMENT_REPAIR_V32.md): parent-bound declaration operations,
+parent-scoped fact IDs, quantified primitive-fact robustness receipts and an
+exact bounded transport adapter. This is implementation readiness on synthetic
+and exposed development material, not a promoted method or measured gain.
+Independent adjudication, budget/sample registration and a fresh matched live
+comparison remain deferred P5 work.
 
-Detailed results and the next-step plan remain local in
-`evidence/proper-comparison-60-2026-11-03/RESULTS.md` and `NEXT_STEPS.md`.
+Detailed results, the validated action plan and implementation-validation record
+remain local under `evidence/proper-comparison-60-2026-11-03/` and
+`evidence/proper-comparison-60-followup-plan/`.
 Raw replies, labels, review/audit reports, logs and generated benchmark evidence
 remain outside Git. Python's restoration guard and prior-evidence checks passed;
 old round 3 remains paused.
@@ -163,3 +169,11 @@ label rewrites or case replacement occurred; the v2 native envelope was supplied
 by the operator around unchanged first semantic bytes.
 All first replies and strict results remain local and unchanged. The old
 campaign, its scores and Python permissions are preserved; round 3 stays paused.
+
+The additive v3.2 profile does not alter any of those completed results. It
+prevents routine declaration re-authoring, keeps real semantic edits reviewable,
+requires complete structured factual-reading bindings, and releases only when
+the complete encoded fact domain has no consistency holes and preserves query
+polarity. Source-rule, source-scope and target-meaning uncertainty still blocks.
+Its profile adds one code file beyond v3.1; historical v1–v3.1 inventories remain
+unchanged. No model calls or live adjudication were run for this implementation.

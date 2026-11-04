@@ -100,6 +100,45 @@
         }
       }
     },
+    "commitment-repair-034-v32": {
+      "commands": {
+        "repair": "bench/commitment_repair_v32.py"
+      },
+      "default_command": "repair",
+      "description": "Parent-bound repair with declaration operations, scoped fact IDs, structured uncertainty robustness and exact bounded transport recovery.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3",
+        "commitment-repair-v31",
+        "commitment-repair-v32"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "qualification": "Implementation-ready development successor; no measured accuracy gain, old response repair, evaluator access, model dispatch or automatic experiment continuation.",
+        "robustness_check_budget": {
+          "default": 64,
+          "maximum": 256,
+          "minimum": 1,
+          "native_option": "--robustness-check-budget"
+        },
+        "robustness_timeout_ms": {
+          "default": "formula timeout",
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--robustness-timeout-ms"
+        },
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        }
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -385,6 +424,11 @@
       "archive_sha256": "b71291af9edf713204e5d8d2d8c9b02d76c2e104d9d0193a1915bfef8e9e9235",
       "path": "profiles/additions/commitment-repair-v31-manifest.json",
       "sha256": "087a042774d2eca36a7ca442a8cda793dd65e348cdc18ea13f6d2f8560e65c60"
+    },
+    "commitment-repair-v32": {
+      "archive_sha256": "3f8f24363cacbfec82958df7dc294cd911def8dfbf100a8027694cabc6666611",
+      "path": "profiles/additions/commitment-repair-v32-manifest.json",
+      "sha256": "b2f7f30e75f8a1755a9320918e8814daf793f466e7ecbd6921d6157f011e51d0"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",
