@@ -1,6 +1,6 @@
 # PolicyProof documentation map
 
-[Current results and status — 3 November 2026](CURRENT_STATUS.md) summarizes the
+[Current results and status — 4 November 2026](CURRENT_STATUS.md) summarizes the
 verified fresh run through round 2, the round-3 pause and the next investment.
 The versioned experiment descriptions below retain their historical context.
 Use [selectable profiles](HISTORICAL_PROFILES.md) and the
@@ -12,8 +12,9 @@ not modify the recorded experiment or resume round 3. Its additive successors
 are the [quote-authored v3 interface](COMMITMENT_REPAIR_V3.md), the
 [v3.1 source-owned evidence schema](COMMITMENT_REPAIR_V31.md), the
 [v3.2 parent-bound/robustness contract](COMMITMENT_REPAIR_V32.md), the
-[v3.3 ledger and release-retention contract](COMMITMENT_REPAIR_V33.md), and the
-[v3.4 bound measurement contract](COMMITMENT_REPAIR_V34.md).
+[v3.3 ledger and release-retention contract](COMMITMENT_REPAIR_V33.md), the
+[v3.4 bound measurement contract](COMMITMENT_REPAIR_V34.md), and the
+[v3.5 saved-evidence authoring contract](COMMITMENT_REPAIR_V35.md).
 
 ## Current experiment and frozen baselines
 

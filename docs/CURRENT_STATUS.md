@@ -30,11 +30,17 @@ four released OPEN-to-answer repairs, two source corrections under unchanged
 targets, three exact retentions and three safe uncertainty controls. These
 engineering results establish contract behavior. The subsequent real-policy
 feasibility study is complete: repairs preserved every released answer and added
-none. Repair-authoring failures remain the next implementation priority; a
-larger comparison is not yet justified. Detailed results remain local under
+none. The run exposed repair-authoring failures; a larger comparison awaits
+interface validation and an evaluable recovery cohort. Detailed results remain local under
 `evidence/v34-real-policy-feasibility-2026-11-04/generation-repair-stage/`.
+The additive [v3.5 authoring interface](COMMITMENT_REPAIR_V35.md) carries the
+verified saved initial ledger, rules and uncertainty context into repair
+requests, with operator-derived edit receipts. Complete child validation remains
+required; an OPEN parent gains no release authority. This is an offline
+implementation change. The next efficacy comparison needs source-adjudicated
+initial misses and an equal-call rewrite baseline before larger runs are justified.
 Current solver diagnostics alone do not authorize parent fallback, and no
-measured coverage or precision gain is claimed for either development component.
+measured coverage or precision gain is claimed for these development components.
 
 Detailed results, the validated action plan and implementation-validation record
 remain local under `evidence/proper-comparison-60-2026-11-03/` and
