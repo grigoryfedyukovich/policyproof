@@ -1,0 +1,19 @@
+{
+  "archive_sha256": "2144fd35d9fb6a8d7d11768bc41c59bc9e1438469e133d6cd79c47482a55fe24",
+  "files": [
+    {
+      "path": "bench/commitment_repair_v36_semantics.py",
+      "sha256": "d0edd425ae1df6d5c7b8f3b248ec85510b7be305808004a4b630735d0c81c219",
+      "size": 24572,
+      "source": "bench/commitment_repair_v36_semantics.py"
+    },
+    {
+      "path": "bench/commitment_repair_v36.py",
+      "sha256": "ca0f8bfa6f854eec1b65a0cb43e11fd4b2dcc088071ed40518bd26daa98b02ad",
+      "size": 35255,
+      "source": "bench/commitment_repair_v36.py"
+    }
+  ],
+  "format": "policyproof-source-inventory-v1",
+  "label": "ledger-authored-commitment-repair-v3.6-numeric-policy"
+}

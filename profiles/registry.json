@@ -226,6 +226,38 @@
         }
       }
     },
+    "commitment-repair-034-v36": {
+      "commands": {
+        "repair": "bench/commitment_repair_v36.py"
+      },
+      "default_command": "repair",
+      "description": "Versioned v3.6 semantic successor admitting full declared numeric sorts only for disconnected primitive uncertainties, while preserving v3.5 authoring lifecycle and full robustness replay.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3",
+        "commitment-repair-v31",
+        "commitment-repair-v32",
+        "commitment-repair-v33",
+        "commitment-repair-v34",
+        "commitment-repair-v35",
+        "commitment-repair-v36"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "qualification": "Development-only semantic successor. The full-sort policy is certificate-bound and retains source/target uncertainty gates; no coverage gain is claimed until the frozen 24-response replay is available and passes.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        },
+        "validation_policy": "unused-primitive-numeric-full-declared-sort-v1"
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -531,6 +563,11 @@
       "archive_sha256": "728242f96478689cf1a86ef628f9f5498e0ba08b11f3de4a6ce52d9cfa078ca8",
       "path": "profiles/additions/commitment-repair-v35-manifest.json",
       "sha256": "c3cd1fdd34858c5ddf3d4c73e9190e3ed2d6d729b5bcbdfa291e1bf202bd3aae"
+    },
+    "commitment-repair-v36": {
+      "archive_sha256": "2144fd35d9fb6a8d7d11768bc41c59bc9e1438469e133d6cd79c47482a55fe24",
+      "path": "profiles/additions/commitment-repair-v36-manifest.json",
+      "sha256": "d58ec3ec3929f0ba94dbc0d1c6ab054cdda09650b46809fb3f440ad9a3591c9b"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",
