@@ -13,8 +13,9 @@ are the [quote-authored v3 interface](COMMITMENT_REPAIR_V3.md), the
 [v3.1 source-owned evidence schema](COMMITMENT_REPAIR_V31.md), the
 [v3.2 parent-bound/robustness contract](COMMITMENT_REPAIR_V32.md), the
 [v3.3 ledger and release-retention contract](COMMITMENT_REPAIR_V33.md), the
-[v3.4 bound measurement contract](COMMITMENT_REPAIR_V34.md), and the
-[v3.5 saved-evidence authoring contract](COMMITMENT_REPAIR_V35.md).
+[v3.4 bound measurement contract](COMMITMENT_REPAIR_V34.md), the
+[v3.5 saved-evidence authoring contract](COMMITMENT_REPAIR_V35.md), and the
+[v3.6 numeric proof policy and v3.7 initial authoring](COMMITMENT_REPAIR_V36_V37.md).
 
 ## Current experiment and frozen baselines
 

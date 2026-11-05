@@ -331,7 +331,9 @@ def _validate_patch(public, parent, patch, target, certificate, timeout_ms):
             dict(
                 operation=o.operation,
                 symbol_id=sid,
-                declaration=None if isinstance(o, Remove) else o.declaration.model_dump(mode="json"),
+                declaration=None
+                if isinstance(o, Remove)
+                else o.declaration.model_dump(mode="json"),
                 reason=o.reason,
                 evidence=[q.model_dump(mode="json") for q in o.evidence],
                 acknowledgements=[]
@@ -524,6 +526,27 @@ def assess(
             return _preserve_release(result, certificate)
         cert = _certificate(public, parent, reply, sealed_target, result, timeout_ms)
         if cert:
+            if cert["sha256"] in revoked or cert["sha256"] == result.get(
+                "revoked_certificate_sha256"
+            ):
+                result.pop("certificate", None)
+                result.update(
+                    answer="abstain",
+                    answer_origin="withheld",
+                    applied=False,
+                    newly_validated=False,
+                    disposition="SUSPENDED_REVOKED_RELEASE",
+                    validation_stage="revoked_release",
+                    revoked_certificate_sha256=(
+                        result.get("revoked_certificate_sha256") or cert["sha256"]
+                    ),
+                    withheld_certificate_sha256=cert["sha256"],
+                    errors=[
+                        *result.get("errors", []),
+                        "successor certificate is explicitly revoked",
+                    ],
+                )
+                return result
             verify_certificate(public, result["candidate"], sealed_target, cert)
             result["certificate"] = cert
         return result
@@ -582,7 +605,9 @@ def assess_initial(public_raw, raw, *, sealed_target, timeout_ms=2000):
             interpretation=initial.interpretation,
             uncertainties=[u.model_dump(mode="json") for u in initial.uncertainties],
         )
-        result = assess(public, candidate, patch, sealed_target=sealed_target, timeout_ms=timeout_ms)
+        result = assess(
+            public, candidate, patch, sealed_target=sealed_target, timeout_ms=timeout_ms
+        )
         result.update(kind="initial", parent_preserved=False)
         return result
     except (KeyError, TypeError, ValueError, v1.z3.Z3Exception) as error:

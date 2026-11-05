@@ -1,0 +1,13 @@
+{
+  "archive_sha256": "2b0e7d1ebbc340d285d809ee3e3f10818c1d54e966741d5636de30fab9071245",
+  "files": [
+    {
+      "path": "bench/commitment_repair_v37.py",
+      "sha256": "d393311689d59a3ac07bcfeee1adc6b86cd5169d5e6e0889e850e62fdd30ac3b",
+      "size": 37978,
+      "source": "bench/commitment_repair_v37.py"
+    }
+  ],
+  "format": "policyproof-source-inventory-v1",
+  "label": "ledger-authored-commitment-repair-v3.7-initial-authoring"
+}

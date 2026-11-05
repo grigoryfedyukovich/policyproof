@@ -258,6 +258,40 @@
         "validation_policy": "unused-primitive-numeric-full-declared-sort-v1"
       }
     },
+    "commitment-repair-034-v37": {
+      "commands": {
+        "repair": "bench/commitment_repair_v37.py"
+      },
+      "default_command": "repair",
+      "description": "Initial-authoring successor over the unchanged v3.6 numeric validator: concise initial-only instructions and no empty repair-only payload fields; repair guidance remains unchanged.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3",
+        "commitment-repair-v31",
+        "commitment-repair-v32",
+        "commitment-repair-v33",
+        "commitment-repair-v34",
+        "commitment-repair-v35",
+        "commitment-repair-v36",
+        "commitment-repair-v37"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "initial_authoring_policy": "initial-source-fidelity-v1",
+        "qualification": "Development-only authoring successor. This stage changes request authoring only; it does not claim additional answer coverage or repair effectiveness without a separate live prospective study.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        },
+        "validation_policy": "unused-primitive-numeric-full-declared-sort-v1"
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -565,9 +599,14 @@
       "sha256": "c3cd1fdd34858c5ddf3d4c73e9190e3ed2d6d729b5bcbdfa291e1bf202bd3aae"
     },
     "commitment-repair-v36": {
-      "archive_sha256": "2144fd35d9fb6a8d7d11768bc41c59bc9e1438469e133d6cd79c47482a55fe24",
+      "archive_sha256": "dcf600643206d002bf444e374d69a85ff96cf111b4dd653b29315efb90964853",
       "path": "profiles/additions/commitment-repair-v36-manifest.json",
-      "sha256": "d58ec3ec3929f0ba94dbc0d1c6ab054cdda09650b46809fb3f440ad9a3591c9b"
+      "sha256": "e6f93e367ccede2a0f27501c2c3f9b9470472f6f72689098580876a9760dee95"
+    },
+    "commitment-repair-v37": {
+      "archive_sha256": "2b0e7d1ebbc340d285d809ee3e3f10818c1d54e966741d5636de30fab9071245",
+      "path": "profiles/additions/commitment-repair-v37-manifest.json",
+      "sha256": "f6e7e8798d2f284c1ea3401cc9e78b0dd5e010a32c907af0f3b7a51024d516c8"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",

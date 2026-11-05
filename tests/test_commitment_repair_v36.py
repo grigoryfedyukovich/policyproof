@@ -199,9 +199,8 @@ def test_source_supplied_numeric_domain_still_detects_interior_hole():
                 missingness="not_supplied",
                 domain=dict(
                     expression=uncertainty["domain"],
-                    policy_evidence=[
-                        dict(source="policy_text", quote=public["policy_text"])
-                    ],
+                    policy_evidence=[dict(source="policy_text", quote=public["policy_text"])],
+                    justification="The source supplies the complete score interval.",
                 ),
             )
         ],

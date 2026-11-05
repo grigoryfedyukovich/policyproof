@@ -135,15 +135,22 @@ def verify_certificate(public, parent, sealed_target, certificate, *, revoked=()
     return core.verify_certificate(public, parent, sealed_target, body["engine_certificate"])
 
 
-def _result(result):
+def _result(result, *, revoked=()):
     result = _copy(result)
     result["protocol"] = PROTOCOL
     if result.get("certificate"):
         result["certificate"] = _wrap_certificate(result["certificate"])
-        if result["certificate"]["sha256"] == result.get("revoked_certificate_sha256"):
+        certificate_sha = result["certificate"]["sha256"]
+        if certificate_sha in revoked or certificate_sha == result.get(
+            "revoked_certificate_sha256"
+        ):
             # A flattened no-op correction can reproduce the initial recipe.
             # Its certificate remains revoked even if the formula still decides.
             result.pop("certificate")
+            result["revoked_certificate_sha256"] = (
+                result.get("revoked_certificate_sha256") or certificate_sha
+            )
+            result["withheld_certificate_sha256"] = certificate_sha
             result.update(
                 answer="abstain",
                 answer_origin="withheld",
@@ -239,6 +246,7 @@ def _load_initial(directory, public, parent, target):
         or request["payload"]["parent"] is not None
         or request["payload"]["certificate"] is not None
         or request["payload"]["authoring_view"] is not None
+        or request["payload"].get("revoked")
     ):
         raise ValueError("initial request context/binding changed")
     binding = dict(
@@ -569,7 +577,7 @@ def assess(
             result["revoked_certificate_sha256"] = certificate["sha256"]
     if result.get("revoked_certificate_sha256") and certificate:
         result["revoked_certificate_sha256"] = certificate["sha256"]
-    return _result(result)
+    return _result(result, revoked=revoked)
 
 
 def quote_options(public):
@@ -639,6 +647,8 @@ def prepare(
     evaluation.verify_target(public, target)
     if (parent is None) != (initial_job is None):
         raise ValueError("repair requires --initial-job; initial generation cannot inherit a job")
+    if parent is None and revoked:
+        raise ValueError("initial generation cannot inherit revocation state; use a repair job")
     view = _load_initial(initial_job, public, parent, target) if parent else None
     certificate = v1._decode(Path(certificate_path).read_bytes()) if certificate_path else None
     if certificate:
@@ -717,6 +727,8 @@ def _collect(out):
         {k: v for k, v in request.items() if k != "request_sha256"}
     ):
         raise ValueError("request self binding changed")
+    if request["kind"] == "initial" and request["payload"].get("revoked"):
+        raise ValueError("initial generation cannot inherit revocation state; use a repair job")
     raw = (out / "response.json").read_bytes()
     binding = dict(
         request_sha256=request["request_sha256"],

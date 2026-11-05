@@ -24,6 +24,9 @@ components. See the [base contract](COMMITMENT_REPAIR.md),
 [ledger-authored v3.3 contract](COMMITMENT_REPAIR_V33.md),
 [bound measurement v3.4 contract](COMMITMENT_REPAIR_V34.md), and
 [saved-evidence authoring v3.5 contract](COMMITMENT_REPAIR_V35.md).
+The development profiles `commitment-repair-034-v36` and
+`commitment-repair-034-v37` add the
+[numeric proof policy and initial-authoring guidance](COMMITMENT_REPAIR_V36_V37.md).
 All historical definitions below remain unchanged.
 
 | Profile | Available behavior | Provenance |
