@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -197,6 +198,86 @@ def _summary(result):
     }
 
 
+def _agenda_witnesses(result):
+    diagnostic = result.get("after", result.get("before", {}))
+    if all(diagnostic.get(side, {}).get("status") == "sat" for side in ("yes", "no")):
+        return {side: _copy(diagnostic[side]["model"]) for side in ("yes", "no")}
+    return None
+
+
+def _verify_agenda(parent, view, replay):
+    """Check stable agenda fields and the saved witnesses, not new model choices.
+
+    Opposite-polarity witnesses are advice about the encoded formula, never
+    observed case facts. Their exact assignments need not match a fresh solver's
+    arbitrary choices, but every saved assignment must independently satisfy the
+    unchanged parent and its claimed query polarity.
+    """
+    stored = view["repair_agenda"]
+    current = core.repair_agenda(replay)
+    hint = "witness_differing_input_ids"
+    if {k: v for k, v in stored.items() if k != hint} != {
+        k: v for k, v in current.items() if k != hint
+    }:
+        raise ValueError("authoring view stable repair agenda changed")
+    witnesses = view["agenda_witnesses"]
+    if witnesses is None:
+        if stored[hint] or _agenda_witnesses(replay) is not None:
+            raise ValueError("authoring agenda lacks its opposite-polarity witnesses")
+        return
+    if not isinstance(witnesses, dict) or set(witnesses) != {"yes", "no"}:
+        raise ValueError("authoring agenda needs exactly two opposite-polarity witnesses")
+    logic = v1.Logic(parent, view["timeout_ms"])
+    normalized = {}
+    for side in ("yes", "no"):
+        model = witnesses[side]
+        if not isinstance(model, dict) or set(model) != set(logic.symbols):
+            raise ValueError("authoring agenda witness symbols changed")
+        fixed, normalized[side] = [], {}
+        for sid, symbol in logic.symbols.items():
+            value, sort = model[sid], logic.sorts[sid]
+            if sort == "Bool":
+                if type(value) is not bool:
+                    raise ValueError("authoring agenda witness Boolean value is invalid")
+            elif sort in {"Int", "Enum"}:
+                if type(value) is not int:
+                    raise ValueError("authoring agenda witness integer value is invalid")
+            elif sort == "Real":
+                if type(value) not in {str, int}:
+                    raise ValueError("authoring agenda witness rational value is invalid")
+                try:
+                    rational = Fraction(value)
+                except (ValueError, ZeroDivisionError) as error:
+                    raise ValueError(
+                        "authoring agenda witness rational value is invalid"
+                    ) from error
+                value = v1.z3.Q(rational.numerator, rational.denominator)
+                normalized[side][sid] = rational
+            if sort != "Real":
+                normalized[side][sid] = value
+            fixed.append(symbol == value)
+        checked = logic.check(
+            *fixed,
+            logic.observed,
+            logic.query if side == "yes" else v1.z3.Not(logic.query),
+            witness=True,
+        )
+        if (
+            checked["status"] != "sat"
+            or checked.get("observation_value") is not True
+            or checked.get("query_value") is not (side == "yes")
+            or checked.get("independent_rules_witness_check") is not True
+        ):
+            raise ValueError("authoring agenda witness does not satisfy the parent and polarity")
+    differing = [
+        sid
+        for sid in stored["unobserved_live_input_ids"]
+        if normalized["yes"][sid] != normalized["no"][sid]
+    ]
+    if stored[hint] != differing:
+        raise ValueError("authoring agenda witness difference hint changed")
+
+
 def verify_authoring_view(public, parent, target, view):
     if not isinstance(view, dict):
         raise ValueError("authoring view must be a bound object")
@@ -217,8 +298,9 @@ def verify_authoring_view(public, parent, target, view):
         dict(entry_id=_entry_id(public, parent, target, o), observation=o)
         for o in view["initial"]["observations"]
     ]
-    if view["observations"] != expected or view["repair_agenda"] != core.repair_agenda(replay):
-        raise ValueError("authoring view inventory/agenda changed")
+    if view["observations"] != expected:
+        raise ValueError("authoring view observation inventory changed")
+    _verify_agenda(parent, view, replay)
     return initial
 
 
@@ -315,6 +397,7 @@ def _load_initial(directory, public, parent, target):
             for o in initial["observations"]
         ],
         repair_agenda=core.repair_agenda(replay),
+        agenda_witnesses=_agenda_witnesses(replay),
         initial_bundle_hashes={n: hashlib.sha256(b).hexdigest() for n, b in raw.items()},
         qualification="Prior authored content, fully revalidated on every edit; not English truth or answer release authority.",
     )

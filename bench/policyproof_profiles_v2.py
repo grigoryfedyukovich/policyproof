@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Additive profile selection with one pinned historical metadata recovery.
+"""Additive profile selection with pinned historical source recovery.
 
-The original loader and registry remain unchanged. Only CHANGELOG.md can be
-supplied through the new recovery archive; executable sources retain the exact
-historical working-tree and runtime checks. All parent profile identities are
-preserved. Native arguments follow -- unchanged; no model is invoked here.
+The original loader and registry remain unchanged. Historical base metadata and
+overlay files can come from their exact pinned archives when live bytes differ.
+All registered inventories and runtime identities are preserved. Native arguments
+follow -- unchanged; no model is invoked here.
 """
 
 from __future__ import annotations
@@ -133,6 +133,51 @@ def _base_metadata_sources(root: Path, entries: list[dict], descriptor: dict) ->
     return result
 
 
+def _overlay_sources(root: Path, manifest_path: Path, manifest: dict) -> dict[str, bytes]:
+    """Recover only registered overlay bytes from the already pinned archive."""
+    suffix = "-manifest.json"
+    if not manifest_path.name.endswith(suffix):
+        raise ProfileError("Overlay recovery requires a registered sibling archive")
+    archive = _under(
+        root,
+        str(manifest_path.relative_to(root).with_name(manifest_path.name[: -len(suffix)] + ".zip")),
+    )
+    try:
+        raw = archive.read_bytes()
+        if _digest(raw) != manifest["archive_sha256"]:
+            raise ProfileError("Overlay recovery archive hash changed")
+        allowed = {}
+        for entry in manifest["files"]:
+            if not isinstance(entry, dict) or set(entry) != {"path", "source", "sha256", "size"}:
+                raise ProfileError("Invalid overlay inventory entry")
+            name = _relative(entry["path"])
+            if name in allowed or type(entry["size"]) is not int or entry["size"] < 0:
+                raise ProfileError("Duplicate overlay path or invalid source size")
+            _hash_string(entry["sha256"], name)
+            allowed[name] = entry
+        recovered = {}
+        with zipfile.ZipFile(io.BytesIO(raw)) as saved:
+            for member in saved.infolist():
+                name = _relative(member.filename)
+                mode = (member.external_attr >> 16) & 0o170000
+                if name in recovered or name not in allowed:
+                    raise ProfileError("Unexpected or duplicate overlay archive member")
+                if member.is_dir() or mode not in {0, stat.S_IFREG} or member.flag_bits & 1:
+                    raise ProfileError("Overlay member must be a regular unencrypted file")
+                entry = allowed[name]
+                if member.file_size != entry["size"]:
+                    raise ProfileError("Overlay archive member size changed")
+                data = saved.read(member)
+                if len(data) != entry["size"] or _digest(data) != entry["sha256"]:
+                    raise ProfileError("Overlay archive member bytes changed")
+                recovered[name] = data
+        if set(recovered) != set(allowed):
+            raise ProfileError("Overlay archive is missing registered members")
+        return recovered
+    except (OSError, RuntimeError, zipfile.BadZipFile, NotImplementedError) as exc:
+        raise ProfileError(f"Cannot read overlay recovery archive: {archive}") from exc
+
+
 def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]:
     repo_root = Path(repo_root).absolute()
     _no_symlinks(repo_root)
@@ -184,6 +229,7 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
             if index == 0
             else {}
         )
+        recovered_overlay = None
         seen = set()
         for entry in manifest["files"]:
             if not isinstance(entry, dict) or set(entry) != {"path", "source", "sha256", "size"}:
@@ -193,7 +239,7 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
                 raise ProfileError(f"Duplicate or reserved inventory path: {destination}")
             seen.add(destination)
             source = _under(repo_root, entry["source"])
-            if not source.is_file() and entry["source"] not in retired:
+            if index == 0 and not source.is_file() and entry["source"] not in retired:
                 raise ProfileError(f"Registered source file is missing: {entry['source']}")
             expected_size = entry["size"]
             if (
@@ -203,7 +249,19 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
             ):
                 raise ProfileError(f"Invalid source size: {destination}")
             expected_sha = _hash_string(entry["sha256"], destination)
-            data = retired[entry["source"]] if entry["source"] in retired else source.read_bytes()
+            data = (
+                retired[entry["source"]]
+                if entry["source"] in retired
+                else source.read_bytes()
+                if source.is_file()
+                else None
+            )
+            if index > 0 and (
+                data is None or len(data) != expected_size or _digest(data) != expected_sha
+            ):
+                if recovered_overlay is None:
+                    recovered_overlay = _overlay_sources(repo_root, path, manifest)
+                data = recovered_overlay[destination]
             if len(data) != expected_size or _digest(data) != expected_sha:
                 raise ProfileError(f"Registered source bytes changed: {entry['source']}")
             if index == 0:

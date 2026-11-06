@@ -66,6 +66,18 @@ The source inventories bind file content; the dispatcher also rejects unsafe
 paths, profile mismatches and changed required source files. A runtime is a
 reproducible execution view. Keep private run data and reports outside it.
 
+The successor `bench/policyproof_profiles_v2.py` can recover a non-base overlay
+from its existing registered ZIP when the working-tree source has changed or
+been removed. It verifies the pinned archive hash and each member's original
+path, size and content hash. It materializes the original bytes, preserving the
+profile inventory and runtime identity; it never substitutes the updated live
+implementation. Base executable sources retain their existing strict checks.
+
+In particular, `commitment-repair-034-v39` remains the frozen numeric-uncertainty
+profile. The current checkout's authoring-replay fix and
+[counterexample recovery workflow](COUNTEREXAMPLE_RECOVERY.md) are separately
+identified by their current source hashes and do not upgrade historical jobs.
+
 ## List, inspect and materialize
 
 Run from this repository using the project's Python environment:
