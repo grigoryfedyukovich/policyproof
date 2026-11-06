@@ -26,6 +26,7 @@ Its [v3 scope and citation contract](SOURCE_FIDELITY_REVIEW_V3.md) distinguishes
 scenario derivations from included-rule fidelity and uses catalog-bound short
 citation handles.
 [Branch-aware source judgments](BRANCH_AWARE_SOURCE_JUDGMENTS.md) add a source-only successor that separates unknown threshold facts from unresolved policy meaning without changing v3 program review.
+[Candidate care-condition boundary](CARE_CONDITION_BOUNDARY_CANDIDATE.md) records the official regulation-4 ordinary/temporary exception split and a balanced pilot design; it is not registered or run.
 [Controlled care scope cases](CARE_SCOPE_CONTROLS.md) define a synthetic matrix
 for isolating claim scope, approximate hours and encoding consistency.
 The [explicit claim-status successor](CARE_SCOPE_CONTROLS_V2.md) adds a cited

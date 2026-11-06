@@ -3,6 +3,7 @@
 - Add a separately versioned source-only branch judgment schema for threshold-uncertain cases. Keep factual branch uncertainty distinct from unresolved policy meaning and preserve the v3 program-review contract.
 - Require exact branch coverage, bound citations and request/catalog hashes. Derive determined, fact-undetermined and source-unresolved outcomes without forcing common routes across branches.
 - Add offline controls for same-answer/different-route branches, mixed answers, unresolved policy scope, missing/duplicate/foreign branches, exact measurements and unchanged exact-hash rejection. No historical care-condition response is repaired or relabeled.
+- Record, without registering or running, an official regulation-4 candidate boundary and balanced four-case pilot covering preservation, temporary-guard error detection and measurement hardening. The complete web source still requires an explicit frozen snapshot/hash before registration.
 
 # 0.12.33 — Execute formula candidates before bounded SAT-guided calibration
 

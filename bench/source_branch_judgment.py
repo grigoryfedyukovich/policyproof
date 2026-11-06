@@ -115,9 +115,8 @@ def _normalize_branches(admitted_branches) -> tuple[Branch, ...]:
 def source_request(public, sealed_target, admitted_branches):
     """Build a branch request from v3's validated public/target and citation catalog.
 
-    The v3 import is intentionally lazy so this source-only validator and its
-    authored offline fixtures remain runnable in environments that do not have the
-    solver dependency needed by the historical program-review stack.
+    Import the v3 stack only when constructing or validating a request. Its public
+    and target checks and deterministic citation catalog remain authoritative.
     """
     from bench import source_fidelity_review_v3 as previous
 
@@ -141,7 +140,10 @@ def _verify_source(request):
         raise ValueError("source branch request binding changed")
     if request.get("protocol") != PROTOCOL or request.get("stage") != "source_branch_judgment":
         raise ValueError("unexpected source branch protocol or stage")
-    if request.get("prompt") != SOURCE_PROMPT or request.get("schema") != SourceJudgment.model_json_schema():
+    if (
+        request.get("prompt") != SOURCE_PROMPT
+        or request.get("schema") != SourceJudgment.model_json_schema()
+    ):
         raise ValueError("source branch prompt or schema changed")
     normalized = list(_normalize_branches(request.get("admitted_branches", ())))
     if request.get("admitted_branches") != normalized:
@@ -150,6 +152,15 @@ def _verify_source(request):
         request.get("public"), request.get("citation_catalog")
     ):
         raise ValueError("citation catalog binding changed")
+    # A recomputed hash binds bytes but does not prove that those bytes contain a
+    # valid public input, a sealed target or genuine source spans. Reconstruct the
+    # complete canonical request through v3's provenance checks before admission.
+    try:
+        expected = source_request(request["public"], request["sealed_target"], normalized)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("invalid source branch public input or sealed target") from error
+    if request != expected:
+        raise ValueError("source branch request differs from its canonical source or catalog")
 
 
 def assess_judgment(request, raw):

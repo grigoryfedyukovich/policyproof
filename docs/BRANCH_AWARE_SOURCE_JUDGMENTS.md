@@ -31,6 +31,11 @@ citation-catalog hashes remain exact 64-character bindings, and every evidence I
 must belong to the request's catalog without duplication. The implementation uses
 v3's public/target validation and citation catalog but has a separately versioned
 protocol and response schema. It never constructs or authorizes a program.
+Validation reconstructs the complete canonical request through v3, including
+public-field restrictions, the sealed target and exact source citation spans.
+Recomputing request/catalog hashes cannot admit fabricated spans, an invalid
+target or extra public/operator fields. Construction and validation therefore use
+the project's existing solver-backed review dependencies.
 
 The offline controls in `tests/test_source_branch_judgment.py` cover the intended
 boundary cases: two NO branches with different routes remain NO; mixed YES/NO

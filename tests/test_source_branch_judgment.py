@@ -3,9 +3,11 @@
 import copy
 
 import pytest
+import test_commitment_repair_v34_controls as controls
 from pydantic import ValidationError
 
 from bench import source_branch_judgment as branch_review
+from bench import source_fidelity_review_v3 as v3
 
 PUBLIC = dict(
     id="branch-aware-source-control",
@@ -20,30 +22,12 @@ PUBLIC = dict(
 
 def request(*branches):
     admitted = list(branch_review._normalize_branches(branches))
-    quote = PUBLIC["policy_text"]
-    catalog = [
-        dict(
-            citation_id="c001",
-            span_sha256="1" * 64,
-            source="policy_text",
-            start=0,
-            end=len(quote),
-            quote=quote,
-            context=quote,
-        )
-    ]
-    body = dict(
-        protocol=branch_review.PROTOCOL,
-        stage="source_branch_judgment",
-        prompt=branch_review.SOURCE_PROMPT,
-        public=copy.deepcopy(PUBLIC),
-        sealed_target={"fixture": "authored-offline-only"},
-        citation_catalog=catalog,
-        citation_catalog_sha256=branch_review.catalog_identity(PUBLIC, catalog),
-        admitted_branches=admitted,
-        schema=branch_review.SourceJudgment.model_json_schema(),
-    )
-    return branch_review._seal(body)
+    public = copy.deepcopy(PUBLIC)
+    if admitted == ["below35"]:
+        public["scenario"] = "The weekly care total is exactly 30 hours."
+    elif admitted == ["atleast35"]:
+        public["scenario"] = "The weekly care total is exactly 40 hours."
+    return branch_review.source_request(public, controls.target(public, mode="fact"), admitted)
 
 
 def citation(req):
@@ -200,10 +184,13 @@ def test_request_tampering_and_noncanonical_branch_order_fail():
     with pytest.raises(ValueError, match="binding changed"):
         branch_review.assess_judgment(
             tampered,
-            reply(req, [
-                branch(req, "below35", "no", "temporary_continuation"),
-                branch(req, "atleast35", "no", "ordinary_minimum"),
-            ]),
+            reply(
+                req,
+                [
+                    branch(req, "below35", "no", "temporary_continuation"),
+                    branch(req, "atleast35", "no", "ordinary_minimum"),
+                ],
+            ),
         )
     reordered = copy.deepcopy(req)
     reordered["admitted_branches"] = ["atleast35", "below35"]
@@ -211,10 +198,13 @@ def test_request_tampering_and_noncanonical_branch_order_fail():
     with pytest.raises(ValueError, match="not canonical"):
         branch_review.assess_judgment(
             reordered,
-            reply(reordered, [
-                branch(reordered, "below35", "no", "temporary_continuation"),
-                branch(reordered, "atleast35", "no", "ordinary_minimum"),
-            ]),
+            reply(
+                reordered,
+                [
+                    branch(reordered, "below35", "no", "temporary_continuation"),
+                    branch(reordered, "atleast35", "no", "ordinary_minimum"),
+                ],
+            ),
         )
 
 
@@ -227,11 +217,32 @@ def test_foreign_or_duplicate_citations_fail():
             branch_review.assess_judgment(req, raw)
 
 
-def test_v3_integration_is_additive_when_solver_dependency_is_available():
-    pytest.importorskip("z3")
-    import test_commitment_repair_v34_controls as controls
-    from bench import source_fidelity_review_v3 as v3
+@pytest.mark.parametrize("tamper", ["target", "quote", "span", "span_hash", "public", "outer"])
+def test_resealed_requests_cannot_bypass_source_target_or_catalog_provenance(tamper):
+    changed = copy.deepcopy(request("below35"))
+    if tamper == "target":
+        changed["sealed_target"] = {"invalid": "not a sealed target"}
+    elif tamper == "quote":
+        changed["citation_catalog"][0]["quote"] = "This sentence is absent from the source."
+    elif tamper == "span":
+        changed["citation_catalog"][0]["start"] += 1
+    elif tamper == "span_hash":
+        changed["citation_catalog"][0]["span_sha256"] = "0" * 64
+    elif tamper == "public":
+        changed["public"]["expected_answer"] = "no"
+    else:
+        changed["expected_answer"] = "no"
+    changed["citation_catalog_sha256"] = branch_review.catalog_identity(
+        changed["public"], changed["citation_catalog"]
+    )
+    changed.pop("request_sha256")
+    changed = branch_review._seal(changed)
+    raw = reply(changed, [branch(changed, "below35", "no", "temporary_continuation")])
+    with pytest.raises(ValueError):
+        branch_review.assess_judgment(changed, raw)
 
+
+def test_v3_integration_is_additive():
     before = v3.source_request(PUBLIC, controls.target(PUBLIC, mode="fact"))
     newer = branch_review.source_request(
         PUBLIC, controls.target(PUBLIC, mode="fact"), ("below35", "atleast35")
@@ -243,3 +254,23 @@ def test_v3_integration_is_additive_when_solver_dependency_is_available():
     assert newer["citation_catalog"] == before["citation_catalog"]
     assert newer["citation_catalog_sha256"] == before["citation_catalog_sha256"]
     assert newer["schema"] != before["schema"]
+
+
+def test_v3_short_request_hash_still_fails_without_repair():
+    source = v3.source_request(PUBLIC, controls.target(PUBLIC, mode="fact"))
+    raw = dict(
+        source_request_sha256=source["request_sha256"],
+        citation_catalog_sha256=source["citation_catalog_sha256"],
+        clauses=[
+            dict(
+                clause_id="ordinary_hours",
+                role="prerequisite",
+                interpretation="The authored ordinary rule supplies the hours threshold.",
+                evidence_ids=[source["citation_catalog"][0]["citation_id"]],
+            )
+        ],
+    )
+    v3.validate_inventory(source, raw)
+    raw["source_request_sha256"] = raw["source_request_sha256"][:-2]
+    with pytest.raises(ValidationError, match="source_request_sha256"):
+        v3.validate_inventory(source, raw)

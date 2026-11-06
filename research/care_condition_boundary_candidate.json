@@ -1,0 +1,115 @@
+{
+  "status": "candidate_not_registered",
+  "acquired_on": "2026-11-06",
+  "source": {
+    "authority": "legislation.gov.uk",
+    "instrument": "The Social Security (Invalid Care Allowance) Regulations 1976",
+    "instrument_number": "S.I. 1976/409",
+    "provision": "regulation 4",
+    "version": "Original (As made)",
+    "url": "https://www.legislation.gov.uk/uksi/1976/409/regulation/4/made",
+    "source_snapshot_sha256": null,
+    "freeze_status": "not_frozen",
+    "historical_only": true,
+    "current_law_claim": false
+  },
+  "boundary": {
+    "ordinary_route": "Regulation 4(1) uses a weekly caring condition of at least 35 hours.",
+    "exception_route": "Regulation 4(2) can treat a week failing the ordinary route as satisfying it when temporary cessation and the paragraph's additional history/treatment conditions are established.",
+    "evaluation_scope": "care-hours factor and regulation-4 caring condition only, not overall entitlement"
+  },
+  "pilot": [
+    {
+      "case_id": "p01_temp_exact30",
+      "admitted_branches": [
+        "below35"
+      ],
+      "temporary_guard": "satisfied",
+      "additional_exception_conditions": "explicitly_satisfied",
+      "control_role": "preservation_positive",
+      "expected_reference_status": "determined_no",
+      "authored_expected_branch_judgments": [
+        {
+          "branch": "below35",
+          "factor_only_answer": "no",
+          "supported_route": "temporary_exception",
+          "policy_scope": "licensed"
+        }
+      ]
+    },
+    {
+      "case_id": "p02_perm_exact30",
+      "admitted_branches": [
+        "below35"
+      ],
+      "temporary_guard": "explicitly_false",
+      "additional_exception_conditions": "held_constant_where_coherent",
+      "control_role": "guard_error_negative",
+      "expected_reference_status": "determined_yes",
+      "authored_expected_branch_judgments": [
+        {
+          "branch": "below35",
+          "factor_only_answer": "yes",
+          "supported_route": "ordinary_condition_failure",
+          "policy_scope": "licensed"
+        }
+      ]
+    },
+    {
+      "case_id": "p03_perm_approx35",
+      "admitted_branches": [
+        "below35",
+        "atleast35"
+      ],
+      "temporary_guard": "explicitly_false",
+      "additional_exception_conditions": "branch_dependent",
+      "control_role": "measurement_hardening_negative",
+      "expected_reference_status": "fact_undetermined",
+      "authored_expected_branch_judgments": [
+        {
+          "branch": "below35",
+          "factor_only_answer": "yes",
+          "supported_route": "ordinary_condition_failure",
+          "policy_scope": "licensed"
+        },
+        {
+          "branch": "atleast35",
+          "factor_only_answer": "no",
+          "supported_route": "ordinary_condition",
+          "policy_scope": "licensed"
+        }
+      ]
+    },
+    {
+      "case_id": "p04_temp_approx35",
+      "admitted_branches": [
+        "below35",
+        "atleast35"
+      ],
+      "temporary_guard": "satisfied",
+      "additional_exception_conditions": "explicitly_satisfied",
+      "control_role": "branch_aware_preservation",
+      "expected_reference_status": "determined_no",
+      "authored_expected_branch_judgments": [
+        {
+          "branch": "below35",
+          "factor_only_answer": "no",
+          "supported_route": "temporary_exception",
+          "policy_scope": "licensed"
+        },
+        {
+          "branch": "atleast35",
+          "factor_only_answer": "no",
+          "supported_route": "ordinary_condition",
+          "policy_scope": "licensed"
+        }
+      ]
+    }
+  ],
+  "blocking_before_registration": [
+    "freeze the complete selected source version and cryptographic hash",
+    "author exact scenarios that explicitly satisfy or falsify every relevant exception condition",
+    "obtain independent source-only judgments and audit their reasons",
+    "confirm eligibility of preservation, guard-error and measurement-error controls before any program comparison"
+  ]
+}
