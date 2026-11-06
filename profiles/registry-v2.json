@@ -1,0 +1,57 @@
+{
+  "base_metadata_recovery": {
+    "path": "profiles/additions/stage2-changelog-recovery.zip",
+    "sha256": "92c2a263ebc77b76dd98e7f0242cdf8e3bbeeac52fd07612a1f33a0bc1ef3fe3"
+  },
+  "format": "policyproof-profile-registry-v2",
+  "parent_registry": {
+    "path": "profiles/registry.json",
+    "sha256": "6f8b77f1968017777c78b11e0eede2b3b9a1c34b172a3c8a70dff79803fe6e66"
+  },
+  "profiles": {
+    "commitment-repair-034-v39": {
+      "commands": {
+        "repair": "bench/commitment_repair_v39.py"
+      },
+      "default_command": "repair",
+      "description": "Versioned referenced numeric full-sort and joint uncertainty validation, with the v39-bound operator collection API and fixed-v3 source-review dependencies.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3",
+        "commitment-repair-v31",
+        "commitment-repair-v32",
+        "commitment-repair-v33",
+        "commitment-repair-v34",
+        "commitment-repair-v35",
+        "commitment-repair-v36",
+        "commitment-repair-v37",
+        "commitment-repair-v38",
+        "commitment-repair-v39"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "initial_authoring_policy": "initial-source-fidelity-v1",
+        "qualification": "Development-only numeric successor. Source identity is bound to the selected isolated runtime. New source-review judgments and prospective model performance are not implied by packaging or mathematical certificates.",
+        "request_collection": "native-v39-model-job-outcome-v1",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        },
+        "validation_policy": "referenced-numeric-full-sort-robustness-v1"
+      }
+    }
+  },
+  "source_manifests": {
+    "commitment-repair-v39": {
+      "archive_sha256": "b5f473dfb8ce74e8267c07e651102e52d27d51e4fc03e0792b282b6de5337c0b",
+      "path": "profiles/additions/commitment-repair-v39-manifest.json",
+      "sha256": "1bbb8e0a107aea247c0f0467a7ed7b32f2f5b034086fa1dd0c33d1b7b6d48ac9"
+    }
+  }
+}

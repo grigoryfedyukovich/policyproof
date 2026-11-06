@@ -1,0 +1,43 @@
+{
+  "archive_sha256": "b5f473dfb8ce74e8267c07e651102e52d27d51e4fc03e0792b282b6de5337c0b",
+  "files": [
+    {
+      "path": "bench/commitment_repair_v39_semantics.py",
+      "sha256": "1decfc63ff3a3371f31de02561141859922ee356e2c7f4fe3d2b2ae2d97b7582",
+      "size": 31996,
+      "source": "bench/commitment_repair_v39_semantics.py"
+    },
+    {
+      "path": "bench/commitment_repair_v39.py",
+      "sha256": "05f761c60818bb464dd86a5b76814ac03cba2007dad1ed4100e41313a53cb6bd",
+      "size": 38115,
+      "source": "bench/commitment_repair_v39.py"
+    },
+    {
+      "path": "bench/model_job_requests_v2.py",
+      "sha256": "5e22feef79c3b892427350ffc61fa1d40181c206556a4879197c942fe27fa423",
+      "size": 18044,
+      "source": "bench/model_job_requests_v2.py"
+    },
+    {
+      "path": "bench/source_fidelity_review.py",
+      "sha256": "5d35fa49b5a269a42be96e063e919afe05cf0ef959ebbb8ca7af212ea45ba4f8",
+      "size": 7305,
+      "source": "bench/source_fidelity_review.py"
+    },
+    {
+      "path": "bench/source_fidelity_review_v2.py",
+      "sha256": "314b29a81567ca13a4e1866ef30f0ef1d4e6be309960f2673971fd0dbb6b546a",
+      "size": 17374,
+      "source": "bench/source_fidelity_review_v2.py"
+    },
+    {
+      "path": "bench/source_fidelity_review_v3.py",
+      "sha256": "581a0125e274049efdda745730b511870fbb788bbc248428ac0e01dda4827e76",
+      "size": 11805,
+      "source": "bench/source_fidelity_review_v3.py"
+    }
+  ],
+  "format": "policyproof-source-inventory-v1",
+  "label": "ledger-authored-commitment-repair-v3.9-full-sort-and-collection"
+}
