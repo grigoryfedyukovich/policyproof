@@ -15,7 +15,16 @@ are the [quote-authored v3 interface](COMMITMENT_REPAIR_V3.md), the
 [v3.3 ledger and release-retention contract](COMMITMENT_REPAIR_V33.md), the
 [v3.4 bound measurement contract](COMMITMENT_REPAIR_V34.md), the
 [v3.5 saved-evidence authoring contract](COMMITMENT_REPAIR_V35.md), and the
-[v3.6 numeric proof policy and v3.7 initial authoring](COMMITMENT_REPAIR_V36_V37.md).
+[v3.6 numeric proof policy and v3.7 initial authoring](COMMITMENT_REPAIR_V36_V37.md). The
+[v3.8 conjunctive observation policy](COMMITMENT_REPAIR_V38.md) versions the
+retained/new atom check while preserving those prompts.
+
+[Retrospective source review v2](SOURCE_FIDELITY_REVIEW_V2.md) defines selectable
+citations and candidate-specific findings for direct and inventory-assisted
+development reviews. Recommendations grant no release authority.
+Its [v3 scope and citation contract](SOURCE_FIDELITY_REVIEW_V3.md) distinguishes
+scenario derivations from included-rule fidelity and uses catalog-bound short
+citation handles.
 
 ## Current experiment and frozen baselines
 

@@ -292,6 +292,41 @@
         "validation_policy": "unused-primitive-numeric-full-declared-sort-v1"
       }
     },
+    "commitment-repair-034-v38": {
+      "commands": {
+        "repair": "bench/commitment_repair_v38.py"
+      },
+      "default_command": "repair",
+      "description": "Versioned conjunction-invariant retained/new observation atom validation, preserving v3.7 authoring prompts and v3.6 numeric proof checks.",
+      "lineage": "new-development-repair-method",
+      "overlays": [
+        "0.12.34",
+        "commitment-repair-v1",
+        "commitment-repair-v2",
+        "commitment-repair-v3",
+        "commitment-repair-v31",
+        "commitment-repair-v32",
+        "commitment-repair-v33",
+        "commitment-repair-v34",
+        "commitment-repair-v35",
+        "commitment-repair-v36",
+        "commitment-repair-v37",
+        "commitment-repair-v38"
+      ],
+      "parameters": {
+        "attempt_budget": 1,
+        "initial_authoring_policy": "initial-source-fidelity-v1",
+        "qualification": "Development-only semantic successor. Original observation provenance and prior profiles remain intact. Reassessment of saved replies is exposed development evidence; English interpretation and prospective performance are not certified.",
+        "timeout_ms": {
+          "applies_to": "prepare only",
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1,
+          "native_option": "--timeout-ms"
+        },
+        "validation_policy": "conjunctive-observation-atom-linkage-v1"
+      }
+    },
     "grounded-034": {
       "commands": {
         "arc": "bench/arc_bench.py",
@@ -607,6 +642,11 @@
       "archive_sha256": "2b0e7d1ebbc340d285d809ee3e3f10818c1d54e966741d5636de30fab9071245",
       "path": "profiles/additions/commitment-repair-v37-manifest.json",
       "sha256": "f6e7e8798d2f284c1ea3401cc9e78b0dd5e010a32c907af0f3b7a51024d516c8"
+    },
+    "commitment-repair-v38": {
+      "archive_sha256": "d14b86fdbe25a5ecab0c0f57e14ef21420258061805f087c5c7b0b17fc935bda",
+      "path": "profiles/additions/commitment-repair-v38-manifest.json",
+      "sha256": "6da00e4f8b35226ce908a3cb134cc468d568a6e9cf8f256a4ad823af98f71261"
     },
     "restored-bench-tools-v1": {
       "archive_sha256": "4a57673825c45dc7afe249ed010eda9abbfa5bd804f117c030d0a22178823416",

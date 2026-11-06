@@ -1,0 +1,19 @@
+{
+  "archive_sha256": "d14b86fdbe25a5ecab0c0f57e14ef21420258061805f087c5c7b0b17fc935bda",
+  "files": [
+    {
+      "path": "bench/commitment_repair_v38_semantics.py",
+      "sha256": "1b0c4001f388eb8d387216ba3224a0fa633c8f4d5e9605dab5a51b42b92082a6",
+      "size": 28109,
+      "source": "bench/commitment_repair_v38_semantics.py"
+    },
+    {
+      "path": "bench/commitment_repair_v38.py",
+      "sha256": "666ab5d979ad11689efb00f152cf220eca1eb1f76d54c9e3b040b0689dae271e",
+      "size": 37962,
+      "source": "bench/commitment_repair_v38.py"
+    }
+  ],
+  "format": "policyproof-source-inventory-v1",
+  "label": "ledger-authored-commitment-repair-v3.8-observation-grouping"
+}

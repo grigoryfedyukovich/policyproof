@@ -27,6 +27,9 @@ components. See the [base contract](COMMITMENT_REPAIR.md),
 The development profiles `commitment-repair-034-v36` and
 `commitment-repair-034-v37` add the
 [numeric proof policy and initial-authoring guidance](COMMITMENT_REPAIR_V36_V37.md).
+The successor `commitment-repair-034-v38` adds the
+[conjunctive observation validation policy](COMMITMENT_REPAIR_V38.md), preserving
+all prior profile inventories and the v3.7 prompts.
 All historical definitions below remain unchanged.
 
 | Profile | Available behavior | Provenance |
