@@ -25,6 +25,10 @@ development reviews. Recommendations grant no release authority.
 Its [v3 scope and citation contract](SOURCE_FIDELITY_REVIEW_V3.md) distinguishes
 scenario derivations from included-rule fidelity and uses catalog-bound short
 citation handles.
+[Controlled care scope cases](CARE_SCOPE_CONTROLS.md) define a synthetic matrix
+for isolating claim scope, approximate hours and encoding consistency.
+The [explicit claim-status successor](CARE_SCOPE_CONTROLS_V2.md) adds a cited
+applicability fact and guarded versus unguarded ordinary-rule contrasts.
 
 ## Current experiment and frozen baselines
 
