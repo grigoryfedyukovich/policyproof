@@ -1,3 +1,10 @@
+# Unreleased — Typed V4 authoring and source-observation qualification
+
+- Bind every new V4.1 repair request to the established `counterexample_recovery` typed reply family, version and exact JSON schema. Retaining edits keep `defect_kind=none` and cannot rewrite the uncertainty ledger; correcting/withdrawing edits require an existing non-`none` defect kind and evidence. Materialize existing scope guards before native assessment while preserving raw first-response bytes. Historical V4.0 jobs remain pinned to commit `8e697d6` and their original schema.
+- Add a separately sealed source-observation contract for scenario-owned facts. Check observation-ledger consistency, explicit entailed facts, two-sided possibility for genuinely unknown predicates, and required primitive uncertainty independently of source-rule counterfactuals.
+- Add care regressions that block hardening “approximately 30 hours” to a definite below-threshold observation, preserve the successful continuation rule shape, keep claim/award/temporary-reduction/future-continuation status unknown unless supplied, and distinguish current benefit receipt from future continuation.
+- Extend the immutable offline regression runner to report typed-authoring, source-condition and source-observation results separately. No new model calls or exposed-cohort rerun are performed.
+
 # Unreleased — Frozen source-condition release qualification
 
 - Add a source-first contract sealed before repair dispatch, bound to the exact public input, frozen target part/mode, pre-repair parent, source quote IDs, predicate role/sort bindings, necessary conditions, admitted/refuted exception worlds and explicit unresolved interpretations. Nonempty applicability/world checks prevent vacuous guards. The contract remains a fallible cited hypothesis, not certified English truth.

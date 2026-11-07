@@ -1,4 +1,4 @@
-"""Release-shape tests for the V4.0 source-condition boundary.
+"""Release-shape tests for the V4.1 source-condition/observation boundary.
 
 Solver/certificate replay is monkeypatched here because executable source controls
 live in test_source_condition_contract.py. These tests focus on preserving the
@@ -45,12 +45,20 @@ def test_replay_valid_math_is_retained_but_public_release_is_withheld_when_sourc
             sha256="0" * 64,
         ),
     )
+    monkeypatch.setattr(
+        repair,
+        "_observation_qualify",
+        lambda *a, **k: dict(status="qualified", blocking_reasons=[], sha256="4" * 64),
+    )
     blocked = repair._apply_release_boundary(
         result,
         public={"id": "x"},
         sealed_target={"sha256": "1" * 64},
         contract_parent=candidate,
         source_contract={"sha256": "2" * 64},
+        observation_contract={"sha256": "3" * 64},
+        observations=[],
+        uncertainties=[],
     )
     assert blocked["mathematical_answer"] == "yes"
     assert blocked["mathematical_certificate"] == result["certificate"]
@@ -66,6 +74,8 @@ def test_binary_release_certificate_exists_only_when_both_gates_pass(monkeypatch
     monkeypatch.setattr(repair.historical, "verify_certificate", lambda *a, **k: {"answer": "no"})
     qualification = dict(status="qualified", blocking_reasons=[], sha256="3" * 64)
     monkeypatch.setattr(repair, "_source_qualify", lambda *a, **k: qualification)
+    observation = dict(status="qualified", blocking_reasons=[], sha256="4" * 64)
+    monkeypatch.setattr(repair, "_observation_qualify", lambda *a, **k: observation)
     monkeypatch.setattr(repair, "verify_certificate", lambda *a, **k: {"answer": "no"})
     monkeypatch.setattr(repair, "source_identity", lambda: {"files": {}})
     released = repair._apply_release_boundary(
@@ -74,13 +84,18 @@ def test_binary_release_certificate_exists_only_when_both_gates_pass(monkeypatch
         sealed_target={"sha256": "1" * 64},
         contract_parent=candidate,
         source_contract={"sha256": "2" * 64},
+        observation_contract={"sha256": "5" * 64},
+        observations=[],
+        uncertainties=[],
     )
     assert released["answer"] == "no"
     assert released["mathematical_answer"] == "no"
     assert released["semantic_contract_qualified"]
-    assert released["release_qualification"] == "mathematical_and_source_condition"
+    assert released["scenario_observation_qualified"]
+    assert released["release_qualification"] == "mathematical_source_condition_and_observation"
     assert released["certificate"]["body"]["mathematical_certificate"] == result["certificate"]
     assert released["certificate"]["body"]["semantic_qualification"] == qualification
+    assert released["certificate"]["body"]["observation_qualification"] == observation
 
 
 def test_transport_preservation_keeps_parent_release_without_applying_rejected_child(monkeypatch):
@@ -90,7 +105,9 @@ def test_transport_preservation_keeps_parent_release_without_applying_rejected_c
         body=dict(
             mathematical_certificate=math,
             semantic_qualification={"status": "qualified", "sha256": "3" * 64},
+            observation_qualification={"status": "qualified", "sha256": "5" * 64},
             source_condition_contract={"sha256": "2" * 64},
+            source_observation_contract={"sha256": "6" * 64},
         ),
         sha256="4" * 64,
     )
@@ -111,3 +128,41 @@ def test_transport_preservation_keeps_parent_release_without_applying_rejected_c
     assert result["applied"] is False
     assert result["disposition"] == "REJECTED_CHILD_VALIDATED_PARENT"
     assert result["certificate"] == v40
+    assert result["scenario_observation_qualified"] is True
+
+
+def test_replay_valid_math_is_withheld_when_only_observation_gate_fails(monkeypatch):
+    candidate = {"declarations": [], "rules": [], "premise": {}, "query": {}}
+    result = base_result(candidate)
+    monkeypatch.setattr(repair.historical, "verify_certificate", lambda *a, **k: {"answer": "yes"})
+    monkeypatch.setattr(
+        repair,
+        "_source_qualify",
+        lambda *a, **k: dict(status="qualified", blocking_reasons=[], sha256="6" * 64),
+    )
+    monkeypatch.setattr(
+        repair,
+        "_observation_qualify",
+        lambda *a, **k: dict(
+            status="blocked",
+            blocking_reasons=["observation:approximate_hours_threshold:positive_possible"],
+            sha256="7" * 64,
+        ),
+    )
+    blocked = repair._apply_release_boundary(
+        result,
+        public={"id": "x"},
+        sealed_target={"sha256": "1" * 64},
+        contract_parent=candidate,
+        source_contract={"sha256": "2" * 64},
+        observation_contract={"sha256": "3" * 64},
+        observations=[],
+        uncertainties=[],
+    )
+    assert blocked["mathematical_answer"] == "yes"
+    assert blocked["semantic_contract_qualified"] is True
+    assert blocked["scenario_observation_qualified"] is False
+    assert blocked["source_fidelity_qualified"] is False
+    assert blocked["answer"] == "abstain"
+    assert blocked["disposition"] == "SOURCE_OBSERVATION_BLOCKED"
+    assert "certificate" not in blocked

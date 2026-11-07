@@ -87,3 +87,61 @@ def test_regression_runner_refuses_a_changed_frozen_fixture(tmp_path, monkeypatc
                 cases=[case],
             ),
         )
+
+
+def test_regression_runner_records_typed_schema_and_observation_boundaries_separately(
+    tmp_path, monkeypatch
+):
+    case, paths = _case(tmp_path)
+    extra = {
+        "source_observation_contract": _write(
+            tmp_path / "observation-contract.json", {"sha256": "o" * 64}
+        ),
+        "observations": _write(tmp_path / "observations.json", []),
+        "uncertainties": _write(tmp_path / "uncertainties.json", []),
+        "raw_reply": _write(
+            tmp_path / "raw-reply.json",
+            {
+                "action": "edit",
+                "intent": "correct",
+                "defect_kind": "none",
+                "reason": "This is the rejected appeal-style authoring combination.",
+            },
+        ),
+    }
+    paths.update(extra)
+    case.update(
+        source_observation_contract="observation-contract.json",
+        observations="observations.json",
+        uncertainties="uncertainties.json",
+        raw_reply="raw-reply.json",
+        expected_observation_status="qualified",
+        expected_typed_authoring_status="rejected",
+        immutable_sha256={path.name: _sha(path) for path in paths.values()},
+    )
+    monkeypatch.setattr(
+        regression.contracts,
+        "qualify",
+        lambda *a, **k: {"status": "qualified", "sha256": "q" * 64},
+    )
+    monkeypatch.setattr(
+        regression.observations,
+        "qualify",
+        lambda *a, **k: {"status": "qualified", "sha256": "u" * 64},
+    )
+
+    result = regression.run(
+        tmp_path,
+        dict(
+            format="source-condition-regression-manifest-v1",
+            evidence_kind="reconstructed",
+            evidence_note="Synthetic integration fixture, not a replacement for a live reply.",
+            cases=[case],
+        ),
+    )
+    row = result["cases"][0]
+    assert result["passed"] is True
+    assert row["typed_authoring_status"] == "rejected"
+    assert row["observation_status"] == "qualified"
+    assert row["source_status"] == "qualified"
+    assert all(_sha(path) == case["immutable_sha256"][path.name] for path in paths.values())

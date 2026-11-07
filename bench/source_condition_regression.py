@@ -21,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 
 from bench import commitment_repair_v39 as repair  # noqa: E402
+from bench import commitment_repair_v40 as v40  # noqa: E402
 from bench import source_condition_contract as contracts  # noqa: E402
+from bench import source_observation_contract as observations  # noqa: E402
 from bench import source_fidelity_review_v3 as review  # noqa: E402
 
 v1 = repair.v1
@@ -37,7 +39,13 @@ class Case(Record):
     source_contract: str = Field(min_length=1)
     candidate: str = Field(min_length=1)
     mathematical_certificate: str | None = None
+    raw_reply: str | None = None
+    source_observation_contract: str | None = None
+    observations: str | None = None
+    uncertainties: str | None = None
     expected_source_status: Literal["qualified", "blocked"]
+    expected_observation_status: Literal["qualified", "blocked"] | None = None
+    expected_typed_authoring_status: Literal["accepted", "rejected"] | None = None
     expected_mathematical_answer: Literal["yes", "no"] | None = None
     immutable_sha256: dict[str, str] = Field(min_length=5)
 
@@ -77,6 +85,27 @@ def run(root, manifest_raw, *, timeout_ms=2000):
         }
         if case.mathematical_certificate:
             paths["mathematical_certificate"] = _safe(root, case.mathematical_certificate)
+        optional_paths = {
+            "raw_reply": case.raw_reply,
+            "source_observation_contract": case.source_observation_contract,
+            "observations": case.observations,
+            "uncertainties": case.uncertainties,
+        }
+        for name, relative in optional_paths.items():
+            if relative:
+                paths[name] = _safe(root, relative)
+        observation_fields = (
+            case.source_observation_contract,
+            case.observations,
+            case.uncertainties,
+            case.expected_observation_status,
+        )
+        if any(value is not None for value in observation_fields) and not all(
+            value is not None for value in observation_fields
+        ):
+            raise ValueError("observation regression fields must be supplied together")
+        if (case.raw_reply is None) != (case.expected_typed_authoring_status is None):
+            raise ValueError("raw_reply and expected_typed_authoring_status must be paired")
         relative_paths = {str(path.relative_to(root)): path for path in paths.values()}
         if set(case.immutable_sha256) != set(relative_paths):
             raise ValueError("immutable file inventory differs for " + case.case_id)
@@ -93,6 +122,31 @@ def run(root, manifest_raw, *, timeout_ms=2000):
         qualification = contracts.qualify(
             public, target, parent, source, sealed, candidate, timeout_ms=timeout_ms
         )
+        observation_qualification = None
+        if case.source_observation_contract:
+            observation_contract = v1._decode(paths["source_observation_contract"].read_bytes())
+            frozen_observations = v1._decode(paths["observations"].read_bytes())
+            frozen_uncertainties = v1._decode(paths["uncertainties"].read_bytes())
+            observation_qualification = observations.qualify(
+                public,
+                target,
+                parent,
+                source,
+                observation_contract,
+                candidate,
+                frozen_observations,
+                frozen_uncertainties,
+                timeout_ms=timeout_ms,
+            )
+        typed_authoring_status = None
+        if case.raw_reply:
+            try:
+                body, _, _, _ = repair.old._decode_authored(paths["raw_reply"].read_bytes())
+                v40.validate_typed_reply(body)
+            except (KeyError, TypeError, UnicodeError, ValueError):
+                typed_authoring_status = "rejected"
+            else:
+                typed_authoring_status = "accepted"
         math = None
         if case.mathematical_certificate:
             certificate = v1._decode(paths["mathematical_certificate"].read_bytes())
@@ -101,6 +155,12 @@ def run(root, manifest_raw, *, timeout_ms=2000):
         after = {name: _sha(path) for name, path in relative_paths.items()}
         immutable = before == after == case.immutable_sha256
         passed = qualification["status"] == case.expected_source_status and immutable
+        if case.expected_observation_status is not None:
+            passed = passed and observation_qualification is not None and (
+                observation_qualification["status"] == case.expected_observation_status
+            )
+        if case.expected_typed_authoring_status is not None:
+            passed = passed and typed_authoring_status == case.expected_typed_authoring_status
         if case.expected_mathematical_answer is not None:
             passed = passed and math == case.expected_mathematical_answer
         all_ok = all_ok and passed
@@ -109,11 +169,20 @@ def run(root, manifest_raw, *, timeout_ms=2000):
                 case_id=case.case_id,
                 source_status=qualification["status"],
                 expected_source_status=case.expected_source_status,
+                observation_status=None
+                if observation_qualification is None
+                else observation_qualification["status"],
+                expected_observation_status=case.expected_observation_status,
+                typed_authoring_status=typed_authoring_status,
+                expected_typed_authoring_status=case.expected_typed_authoring_status,
                 mathematical_answer=math,
                 expected_mathematical_answer=case.expected_mathematical_answer,
                 immutable_inputs=immutable,
                 passed=passed,
                 qualification_sha256=qualification["sha256"],
+                observation_qualification_sha256=None
+                if observation_qualification is None
+                else observation_qualification["sha256"],
             )
         )
     body = dict(

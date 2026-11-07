@@ -1,4 +1,4 @@
-# Frozen source-condition qualification — development successor to V3.9
+# Frozen source-condition qualification — V4.1 development successor to V3.9
 
 ## Why this boundary exists
 
@@ -9,7 +9,7 @@ This development layer keeps the two questions separate:
 1. **Mathematical qualification** — does the V3.9 program/certificate replay?
 2. **Source-condition qualification** — does that same child program satisfy a source contract frozen before repair authoring?
 
-A V4.0 binary workflow release requires both. A replay-valid V3.9 certificate remains available as `mathematical_certificate` even when the source gate blocks release. The source contract is itself a fallible, cited interpretation; no hash or solver check proves English meaning.
+A V4.1 binary workflow release requires mathematical replay, this rule-scope gate, and the separately frozen source-observation gate described in `SOURCE_OBSERVATION_QUALIFICATION.md`. A replay-valid V3.9 certificate remains available as `mathematical_certificate` even when the source gate blocks release. The source contract is itself a fallible, cited interpretation; no hash or solver check proves English meaning.
 
 Historical V3.9 code, certificates and results are not migrated or rewritten.
 
@@ -46,20 +46,22 @@ For every world test it separately checks:
 
 Unknown solver results, inconsistent theories, missing/renamed predicate mappings, role/sort drift, a changed frozen query, nonvacuous-scope failure, or an explicitly unresolved contract interpretation block semantic qualification.
 
-## V4.0 repair release
+## V4.1 repair release
 
-`bench/commitment_repair_v40.py` is a repair-only successor around the V3.9 authoring path. `prepare` requires a sealed source contract and includes its exact bytes/hash in the immutable request before the first response is collected. The author may repair the program but cannot revise the bound contract in the response. A disputed contract requires a separately reviewed/versioned contract.
+`bench/commitment_repair_v40.py` now exposes a V4.1 successor around the V3.9 mathematical path. New requests reuse the stricter `counterexample_recovery.RetainingEdit`/`CorrectingEdit` authoring contract and bind its family/version/schema before dispatch. Historical V4.0 jobs stay pinned to commit `8e697d6` and their original schema. `prepare` requires both a sealed rule-scope contract and a sealed source-observation contract and includes their exact bytes/hashes in the immutable request before the first response is collected. The author may repair the program but cannot revise the bound contract in the response. A disputed contract requires a separately reviewed/versioned contract.
 
-After V3.9 assessment, V4.0 records:
+After typed authoring and V3.9 assessment, V4.1 records:
 
 - `mathematical_answer`, `mathematical_disposition`, `mathematical_applied`;
 - the replayable V3.9 object under `mathematical_certificate` when one exists;
 - `source_condition_qualification` and `semantic_contract_qualified`;
-- a public V4.0 `certificate` only when both gates pass.
+- `source_observation_qualification` and `scenario_observation_qualified`;
+- `source_fidelity_qualified` only when both source boundaries pass;
+- a public V4.1 `certificate` only when mathematics and both source gates pass.
 
-If mathematics releases YES/NO but the source contract fails, the workflow result becomes `SOURCE_CONDITION_BLOCKED` and public answer `abstain`, while the mathematical certificate is preserved separately for audit.
+If mathematics releases YES/NO but rule scope or source-owned observations fail, the public answer is withheld as `SOURCE_CONDITION_BLOCKED`, `SOURCE_OBSERVATION_BLOCKED`, or `SOURCE_FIDELITY_BLOCKED`, while the mathematical certificate remains separate for audit.
 
-Transport failure may preserve only an already replayable V4.0 parent release; a V3.9 certificate by itself is no longer enough on this path.
+Transport failure may preserve only an already replayable V4.1 parent release; a V3.9 certificate by itself is no longer enough on this path.
 
 ## Review accountability
 
@@ -69,7 +71,7 @@ A demonstrated commitment defect must affect `included_commitment_fidelity`. An 
 
 ## Reconstructed mechanism controls
 
-The uploaded repository does not contain the frozen pilot raw replies/native bundles for train-1694, train-158, train-1572, train-1448 or train-395. The new tests therefore **do not claim to replay those exact cases**.
+The uploaded repository does not contain the frozen current five-call raw replies/native bundles for train-1694, train-158, train-1572, train-1448 or train-1054; the earlier train-395 evidence is likewise absent. The tests therefore **do not claim to replay those exact cases**.
 
 Instead, provider-free synthetic controls reproduce the relevant mechanisms:
 
@@ -88,6 +90,7 @@ The petition control is a synthetic representation test only. It does not change
 - refuses changed/missing fixture inventories;
 - verifies the source contract and candidate qualification;
 - optionally replays a V3.9 mathematical certificate;
+- optionally checks a frozen source-observation contract and typed raw-reply acceptance/rejection separately;
 - re-hashes every input after the run and requires byte-for-byte immutability;
 - performs zero live model calls and zero input mutations.
 
@@ -119,13 +122,15 @@ python bench/source_condition_contract.py qualify \
   --out qualification.json
 ```
 
-Prepare a V4.0 repair job only after the source contract is sealed:
+Prepare a new V4.1 repair job only after both source contracts are sealed:
 
 ```bash
 python bench/commitment_repair_v40.py prepare \
   --public public.json --parent parent.json --target target.json \
-  --source-contract source-contract.json --initial-job /frozen/v39-initial \
-  --out /new/v40-job --development --requested-model unassigned
+  --source-contract source-contract.json \
+  --source-observation-contract source-observation-contract.json \
+  --initial-job /frozen/v39-initial --out /new/v41-job \
+  --development --requested-model unassigned
 ```
 
-No live five-case mechanism pilot is started by this implementation. A future pilot requires separately authorized fresh responses and contracts frozen before dispatch.
+The completed five-call pilot remains historical evidence only. This implementation makes no new model calls. Any fresh pilot still requires separate bounded authorization and both contracts frozen before dispatch.

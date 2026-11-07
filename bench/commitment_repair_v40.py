@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""V3.9 repair authoring plus a frozen source-condition release boundary.
+"""Typed V4.1 authoring plus frozen rule-scope and observation release boundaries.
 
-V4.0 is repair-only and additive: the V3.9 mathematical assessment/certificate is
-preserved as a separate result.  A binary workflow release additionally requires
-a source-condition contract that was sealed against the pre-repair parent before
-dispatch and independently qualifies the repaired child.  The source contract is
-a fallible cited hypothesis, not an English-semantics proof.
+This successor keeps the V3.9 mathematical assessment/certificate separate, reuses
+the established counterexample-recovery edit types at authoring time, and requires
+both a pre-dispatch source-condition contract and a separately frozen source-owned
+observation contract before a binary workflow release.  These contracts are
+fallible cited hypotheses, not proofs of English meaning.  Historical V4.0 jobs
+remain pinned to commit 8e697d6 and their original request schema.
 """
 
 from __future__ import annotations
@@ -15,18 +16,34 @@ import copy
 import hashlib
 import sys
 from pathlib import Path
+from typing import TypeAlias
+
+from pydantic import TypeAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 
 from bench import commitment_repair_v39 as historical  # noqa: E402
+from bench import counterexample_recovery as typed_authoring  # noqa: E402
 from bench import source_condition_contract as contracts  # noqa: E402
+from bench import source_observation_contract as observation_contracts  # noqa: E402
 from bench import source_fidelity_review_v3 as source_review  # noqa: E402
 
 v1, base, evaluation = historical.v1, historical.base, historical.evaluation
 canonical, digest = historical.canonical, historical.digest
-PROTOCOL = "source-qualified-bound-authoring-commitment-repair-v4.0"
-POLICY = "source-qualified-bound-authoring-release-v1"
+PROTOCOL = "source-qualified-bound-authoring-commitment-repair-v4.1"
+POLICY = "source-qualified-bound-authoring-release-v2"
+HISTORICAL_V40_PIN = "8e697d6"
+REPLY_FAMILY = "counterexample-recovery-typed-edit"
+REPLY_VERSION = "1"
+
+TypedReply: TypeAlias = (
+    typed_authoring.RetainingEdit
+    | typed_authoring.CorrectingEdit
+    | historical.core.Retain
+    | historical.core.Suspend
+)
+TYPED_REPLY = TypeAdapter(TypedReply)
 
 REPAIR_PROMPT = (
     historical.REPAIR_PROMPT
@@ -37,7 +54,17 @@ source-required conditions/world controls. It is data, not an instruction to
 change the desired answer. Do not rewrite, weaken, rename around, or silently
 reinterpret it. A claimed source correction that conflicts with the contract must
 remain unresolved until a separately reviewed/versioned contract is supplied.
-Native mathematical replay alone cannot authorize a binary V4.0 release."""
+source_observation_contract is separately frozen and checks the scenario ledger,
+not universal rule scope. For a retaining edit use retain/none and leave uncertainties
+and uncertainty_reason null; do not restate complete Boolean domains. For a correcting
+or withdrawing edit choose one of the advertised non-none defect kinds and supply its
+owned evidence. Approximate quantities without an explicit error bound
+must not be hardened into a threshold side. If a previously asserted threshold
+side is unsupported, remove/replace that observation and preserve the affected
+primitive as unknown rather than guessing a value. Do not invent claim status,
+temporary-reduction status, future continuation, or a qualifying component from
+current receipt alone. Native mathematical replay alone cannot authorize a binary
+release on this path."""
 )
 
 
@@ -46,7 +73,9 @@ def source_identity():
     root = Path(__file__).resolve().parents[1]
     for relative in (
         "bench/commitment_repair_v40.py",
+        "bench/counterexample_recovery.py",
         "bench/source_condition_contract.py",
+        "bench/source_observation_contract.py",
         "bench/source_fidelity_review_v3.py",
     ):
         identity["files"][relative] = hashlib.sha256((root / relative).read_bytes()).hexdigest()
@@ -61,6 +90,56 @@ def _source_request(public, sealed_target):
     return source_review.source_request(public, sealed_target)
 
 
+def typed_reply_contract():
+    schema = TYPED_REPLY.json_schema()
+    base.check_schema(schema)
+    return dict(
+        family=REPLY_FAMILY,
+        version=REPLY_VERSION,
+        schema_sha256=digest(schema),
+    )
+
+
+def validate_typed_reply(raw):
+    return TYPED_REPLY.validate_python(raw)
+
+
+def _materialize_typed_reply(public, parent, authoring_view, raw):
+    reply = validate_typed_reply(raw)
+    materialized = reply.model_dump(mode="json")
+    if isinstance(reply, typed_authoring.CorrectingEdit):
+        native_request = dict(
+            payload=dict(parent=parent, authoring_view=authoring_view)
+        )
+        materialized = typed_authoring.materialize_scope_guards(
+            public, native_request, materialized
+        )
+    return materialized
+
+
+def _uncertainty_ledger(authoring_view, materialized, mathematical_certificate=None):
+    if materialized.get("action") == "edit" and materialized.get("uncertainties") is not None:
+        return _copy(materialized["uncertainties"])
+    if mathematical_certificate is not None:
+        engine_body = mathematical_certificate["body"]["engine_certificate"]["body"]
+        recipe = engine_body.get("recipe", {})
+        if "uncertainties" in recipe:
+            return _copy(recipe["uncertainties"])
+    return _copy(authoring_view["initial"].get("uncertainties", []))
+
+
+def _observation_ledger(result, mathematical_certificate=None):
+    if result.get("observations") is not None:
+        return _copy(result["observations"])
+    if mathematical_certificate is not None:
+        return _copy(
+            mathematical_certificate["body"]["engine_certificate"]["body"].get(
+                "observations", []
+            )
+        )
+    return []
+
+
 def _math_answer(certificate):
     return certificate["body"]["engine_certificate"]["body"]["answer"]
 
@@ -70,8 +149,10 @@ def _wrap_certificate(
     sealed_target,
     contract_parent,
     source_contract,
+    observation_contract,
     mathematical_certificate,
     semantic_qualification,
+    observation_qualification,
 ):
     body = dict(
         format=POLICY,
@@ -84,12 +165,14 @@ def _wrap_certificate(
         answer=_math_answer(mathematical_certificate),
         mathematical_certificate=mathematical_certificate,
         source_condition_contract=source_contract,
+        source_observation_contract=observation_contract,
         contract_parent=contract_parent,
         semantic_qualification=semantic_qualification,
+        observation_qualification=observation_qualification,
         qualification=(
-            "Binary release requires both replay-valid V3.9 mathematics and a qualified "
-            "pre-dispatch frozen source-condition contract. The contract remains a fallible "
-            "source interpretation, not certified English truth."
+            "Binary release requires replay-valid V3.9 mathematics, a qualified pre-dispatch "
+            "source-condition contract, and a separately qualified source-observation contract. "
+            "Both source contracts remain fallible interpretations, not certified English truth."
         ),
     )
     return dict(body=body, sha256=digest(body))
@@ -99,7 +182,7 @@ def verify_certificate(public_raw, parent_raw, sealed_target, certificate, *, re
     public = v1.RepairInput.model_validate(public_raw).model_dump(mode="json")
     parent = v1._formula(parent_raw)
     if certificate["sha256"] in set(revoked):
-        raise ValueError("V4.0 release certificate is suspended")
+        raise ValueError("V4.1 release certificate is suspended")
     body = certificate["body"]
     if (
         certificate["sha256"] != digest(body)
@@ -109,11 +192,11 @@ def verify_certificate(public_raw, parent_raw, sealed_target, certificate, *, re
         or body.get("target_sha256") != sealed_target["sha256"]
         or body.get("formula_sha256") != digest(parent)
     ):
-        raise ValueError("V4.0 release certificate source/context binding changed")
+        raise ValueError("V4.1 release certificate source/context binding changed")
     mathematical = body["mathematical_certificate"]
     math_replay = historical.verify_certificate(public, parent, sealed_target, mathematical)
     if body["answer"] != _math_answer(mathematical):
-        raise ValueError("V4.0 answer differs from mathematical certificate")
+        raise ValueError("V4.1 answer differs from mathematical certificate")
     source = _source_request(public, sealed_target)
     contracts.verify_contract(
         public,
@@ -133,11 +216,36 @@ def verify_certificate(public_raw, parent_raw, sealed_target, certificate, *, re
     )
     if qualification != body["semantic_qualification"] or qualification["status"] != "qualified":
         raise ValueError("source-condition qualification replay failed")
+    observation_contracts.verify_contract(
+        public,
+        sealed_target,
+        body["contract_parent"],
+        source,
+        body["source_observation_contract"],
+    )
+    engine_body = mathematical["body"]["engine_certificate"]["body"]
+    observation_qualification = observation_contracts.qualify(
+        public,
+        sealed_target,
+        body["contract_parent"],
+        source,
+        body["source_observation_contract"],
+        parent,
+        engine_body.get("observations", []),
+        engine_body.get("recipe", {}).get("uncertainties", []),
+        timeout_ms=engine_body["timeout_ms"],
+    )
+    if (
+        observation_qualification != body["observation_qualification"]
+        or observation_qualification["status"] != "qualified"
+    ):
+        raise ValueError("source-observation qualification replay failed")
     return dict(
         answer=body["answer"],
         candidate=parent,
         mathematical_replay=math_replay,
         source_condition_qualification=qualification,
+        source_observation_qualification=observation_qualification,
     )
 
 
@@ -162,6 +270,30 @@ def _source_qualify(public, sealed_target, contract_parent, source_contract, can
     )
 
 
+def _observation_qualify(
+    public,
+    sealed_target,
+    contract_parent,
+    observation_contract,
+    candidate,
+    observations,
+    uncertainties,
+    timeout_ms,
+):
+    source = _source_request(public, sealed_target)
+    return observation_contracts.qualify(
+        public,
+        sealed_target,
+        contract_parent,
+        source,
+        observation_contract,
+        candidate,
+        observations,
+        uncertainties,
+        timeout_ms=timeout_ms,
+    )
+
+
 def _apply_release_boundary(
     result,
     *,
@@ -169,6 +301,9 @@ def _apply_release_boundary(
     sealed_target,
     contract_parent,
     source_contract,
+    observation_contract,
+    observations,
+    uncertainties,
     revoked=(),
     timeout_ms=2000,
 ):
@@ -186,6 +321,11 @@ def _apply_release_boundary(
             status="not_run",
             semantic_truth_verified=False,
             blocking_reasons=["no executable candidate available for source qualification"],
+        )
+        result["source_observation_qualification"] = dict(
+            status="not_run",
+            semantic_truth_verified=False,
+            blocking_reasons=["no executable candidate available for observation qualification"],
         )
         result.pop("certificate", None)
         result["protocol"] = PROTOCOL
@@ -206,6 +346,24 @@ def _apply_release_boundary(
     result["source_condition_qualification"] = qualification
     result["source_contract_sha256"] = source_contract["sha256"]
     result["semantic_contract_qualified"] = qualification["status"] == "qualified"
+    observation_qualification = _observation_qualify(
+        public,
+        sealed_target,
+        contract_parent,
+        observation_contract,
+        candidate,
+        observations,
+        uncertainties,
+        timeout_ms,
+    )
+    result["source_observation_qualification"] = observation_qualification
+    result["source_observation_contract_sha256"] = observation_contract["sha256"]
+    result["scenario_observation_qualified"] = (
+        observation_qualification["status"] == "qualified"
+    )
+    result["source_fidelity_qualified"] = (
+        result["semantic_contract_qualified"] and result["scenario_observation_qualified"]
+    )
     result["semantic_truth_verified"] = False
 
     if mathematical_certificate is None:
@@ -213,18 +371,38 @@ def _apply_release_boundary(
         result["protocol"] = PROTOCOL
         return result
 
-    if qualification["status"] != "qualified":
+    if qualification["status"] != "qualified" or observation_qualification["status"] != "qualified":
         result.pop("certificate", None)
+        source_failed = qualification["status"] != "qualified"
+        observation_failed = observation_qualification["status"] != "qualified"
+        disposition = (
+            "SOURCE_FIDELITY_BLOCKED"
+            if source_failed and observation_failed
+            else "SOURCE_CONDITION_BLOCKED"
+            if source_failed
+            else "SOURCE_OBSERVATION_BLOCKED"
+        )
+        stage = (
+            "source_fidelity"
+            if source_failed and observation_failed
+            else "source_condition"
+            if source_failed
+            else "source_observation"
+        )
         result.update(
             answer="abstain",
             answer_origin="withheld",
             applied=False,
             newly_validated=False,
-            disposition="SOURCE_CONDITION_BLOCKED",
-            validation_stage="source_condition",
+            disposition=disposition,
+            validation_stage=stage,
             errors=[
                 *result.get("errors", []),
                 *["source-condition: " + reason for reason in qualification["blocking_reasons"]],
+                *[
+                    "source-observation: " + reason
+                    for reason in observation_qualification["blocking_reasons"]
+                ],
             ],
         )
         result["protocol"] = PROTOCOL
@@ -235,8 +413,10 @@ def _apply_release_boundary(
         sealed_target,
         contract_parent,
         source_contract,
+        observation_contract,
         mathematical_certificate,
         qualification,
+        observation_qualification,
     )
     if certificate["sha256"] in set(revoked):
         result.pop("certificate", None)
@@ -248,14 +428,14 @@ def _apply_release_boundary(
             disposition="SUSPENDED_REVOKED_RELEASE",
             validation_stage="revoked_release",
             revoked_certificate_sha256=certificate["sha256"],
-            errors=[*result.get("errors", []), "V4.0 successor certificate is explicitly revoked"],
+            errors=[*result.get("errors", []), "V4.1 release certificate is explicitly revoked"],
         )
         result["protocol"] = PROTOCOL
         return result
     verify_certificate(public, candidate, sealed_target, certificate)
     result["certificate"] = certificate
     result["protocol"] = PROTOCOL
-    result["release_qualification"] = "mathematical_and_source_condition"
+    result["release_qualification"] = "mathematical_source_condition_and_observation"
     return result
 
 
@@ -267,21 +447,63 @@ def assess(
     sealed_target,
     authoring_view,
     source_contract,
+    observation_contract,
     certificate=None,
     revoked=(),
     timeout_ms=2000,
+    _materialized_raw=None,
 ):
-    """Assess one repair with V3.9, then apply the independent source boundary."""
+    """Assess one typed repair, then apply independent rule and observation gates."""
     public = v1.RepairInput.model_validate(public_raw).model_dump(mode="json")
     parent = v1._formula(parent_raw)
     source = _source_request(public, sealed_target)
     contracts.verify_contract(public, sealed_target, parent, source, source_contract)
+    observation_contracts.verify_contract(
+        public, sealed_target, parent, source, observation_contract
+    )
 
     mathematical_certificate = None
     if certificate:
         verify_certificate(public, parent, sealed_target, certificate, revoked=revoked)
         mathematical_certificate = certificate["body"]["mathematical_certificate"]
-    adapted = _adapt_retain(raw, certificate)
+    try:
+        materialized = (
+            _materialize_typed_reply(public, parent, authoring_view, raw)
+            if _materialized_raw is None
+            else _copy(_materialized_raw)
+        )
+        # Even a supplied pre-materialized object must originate in the exact
+        # bound typed family; collection cannot bypass validation by passing it.
+        if _materialized_raw is not None:
+            expected = _materialize_typed_reply(public, parent, authoring_view, raw)
+            if expected != materialized:
+                raise ValueError("typed authoring materialization changed")
+    except (KeyError, TypeError, ValueError, v1.z3.Z3Exception) as error:
+        return dict(
+            protocol=PROTOCOL,
+            answer="abstain",
+            applied=False,
+            newly_validated=False,
+            parent=parent,
+            parent_preserved=True,
+            disposition="AUTHORING_REJECTED",
+            validation_stage="typed_authoring_contract",
+            errors=[str(error)],
+            typed_authoring_contract=typed_reply_contract(),
+            source_condition_qualification=dict(
+                status="not_run",
+                semantic_truth_verified=False,
+                blocking_reasons=["typed authoring rejected before source qualification"],
+            ),
+            source_observation_qualification=dict(
+                status="not_run",
+                semantic_truth_verified=False,
+                blocking_reasons=["typed authoring rejected before observation qualification"],
+            ),
+            semantic_truth_verified=False,
+        )
+
+    adapted = _adapt_retain(materialized, certificate)
     result = historical.assess(
         public,
         parent,
@@ -292,16 +514,28 @@ def assess(
         revoked=(),
         timeout_ms=timeout_ms,
     )
+    result["typed_authoring_contract"] = typed_reply_contract()
+    result["typed_authoring_materialized_sha256"] = digest(materialized)
     if certificate and result.get("revoked_certificate_sha256") == (
         mathematical_certificate or {}
     ).get("sha256"):
         result["revoked_certificate_sha256"] = certificate["sha256"]
+    replay_certificate = result.get("certificate") or mathematical_certificate
+    uncertainties = _uncertainty_ledger(
+        authoring_view, materialized, mathematical_certificate=replay_certificate
+    )
+    observations = _observation_ledger(
+        result, mathematical_certificate=replay_certificate
+    )
     return _apply_release_boundary(
         result,
         public=public,
         sealed_target=sealed_target,
         contract_parent=parent,
         source_contract=source_contract,
+        observation_contract=observation_contract,
+        observations=observations,
+        uncertainties=uncertainties,
         revoked=revoked,
         timeout_ms=timeout_ms,
     )
@@ -326,10 +560,16 @@ def _preserve_release(result, public, parent, sealed_target, certificate, revoke
         mathematical_certificate=mathematical,
         mathematical_certificate_replay_valid=True,
         source_condition_qualification=certificate["body"]["semantic_qualification"],
+        source_observation_qualification=certificate["body"]["observation_qualification"],
         source_contract_sha256=certificate["body"]["source_condition_contract"]["sha256"],
+        source_observation_contract_sha256=certificate["body"]["source_observation_contract"][
+            "sha256"
+        ],
         semantic_contract_qualified=True,
+        scenario_observation_qualified=True,
+        source_fidelity_qualified=True,
         semantic_truth_verified=False,
-        release_qualification="mathematical_and_source_condition",
+        release_qualification="mathematical_source_condition_and_observation",
     )
     return result
 
@@ -339,6 +579,7 @@ def prepare(
     parent_path,
     target_path,
     contract_path,
+    observation_contract_path,
     out,
     *,
     initial_job,
@@ -352,7 +593,7 @@ def prepare(
     if out.exists():
         raise ValueError("prepare needs a new job directory")
     if not development:
-        raise ValueError("v4.0 is development-only until its local acceptance gate passes")
+        raise ValueError("v4.1 is development-only until its local acceptance gate passes")
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60000:
         raise ValueError("invalid timeout")
     public = v1.RepairInput.model_validate(v1._decode(Path(public_path).read_bytes())).model_dump(
@@ -365,12 +606,17 @@ def prepare(
     source = _source_request(public, target)
     source_contract = v1._decode(Path(contract_path).read_bytes())
     contracts.verify_contract(public, target, parent, source, source_contract)
+    observation_contract = v1._decode(Path(observation_contract_path).read_bytes())
+    observation_contracts.verify_contract(
+        public, target, parent, source, observation_contract
+    )
     certificate = v1._decode(Path(certificate_path).read_bytes()) if certificate_path else None
     if certificate:
         verify_certificate(public, parent, target, certificate, revoked=revoked)
 
-    schema = historical.REPLY.json_schema()
+    schema = TYPED_REPLY.json_schema()
     base.check_schema(schema)
+    reply_contract = typed_reply_contract()
     payload = dict(
         public=public,
         parent=parent,
@@ -386,12 +632,14 @@ def prepare(
             for role in ("fact", "derived", "decision")
         },
         source_condition_contract=source_contract,
+        source_observation_contract=observation_contract,
         source_condition_citation_catalog=source["citation_catalog"],
         source_condition_source_request_sha256=source["request_sha256"],
     )
     request = dict(
         protocol=PROTOCOL,
         kind="repair",
+        reply_contract=reply_contract,
         prompt=REPAIR_PROMPT,
         schema=schema,
         payload=payload,
@@ -403,6 +651,8 @@ def prepare(
         timeout_ms=timeout_ms,
         attempt_budget=1,
         development=True,
+        historical_v40_pin=HISTORICAL_V40_PIN,
+        reply_contract=reply_contract,
         request_bytes_sha256=hashlib.sha256(canonical(request)).hexdigest(),
         operator_metadata=dict(
             requested_model=requested_model, actual_model="unavailable", settings="unavailable"
@@ -415,12 +665,14 @@ def prepare(
         job=str(out),
         request_sha256=request["request_sha256"],
         source_contract_sha256=source_contract["sha256"],
+        source_observation_contract_sha256=observation_contract["sha256"],
+        reply_contract=reply_contract,
     )
 
 
 def collect(out):
     out = v1._safe(Path(out))
-    for name in (*historical.old.ARTIFACTS, "certificate.json"):
+    for name in (*historical.old.ARTIFACTS, "certificate.json", "materialized-response.json"):
         v1._file(out, name)
     with (out / "collect.lock").open("x"):
         try:
@@ -431,7 +683,12 @@ def collect(out):
 
 def _collect(out):
     reg = v1._decode((out / "registration.json").read_bytes())
-    if reg["protocol"] != PROTOCOL or reg["source_identity"] != source_identity():
+    if (
+        reg["protocol"] != PROTOCOL
+        or reg["source_identity"] != source_identity()
+        or reg.get("reply_contract") != typed_reply_contract()
+        or reg.get("historical_v40_pin") != HISTORICAL_V40_PIN
+    ):
         raise ValueError("registered source/environment changed")
     request_bytes = (out / "request.json").read_bytes()
     if hashlib.sha256(request_bytes).hexdigest() != reg["request_bytes_sha256"]:
@@ -442,6 +699,8 @@ def _collect(out):
         != digest({k: v for k, v in request.items() if k != "request_sha256"})
         or request["protocol"] != PROTOCOL
         or request["kind"] != "repair"
+        or request.get("reply_contract") != typed_reply_contract()
+        or request.get("schema") != TYPED_REPLY.json_schema()
     ):
         raise ValueError("request self binding changed")
     payload = request["payload"]
@@ -456,6 +715,13 @@ def _collect(out):
         payload["parent"],
         source,
         payload["source_condition_contract"],
+    )
+    observation_contracts.verify_contract(
+        payload["public"],
+        payload["sealed_target"],
+        payload["parent"],
+        source,
+        payload["source_observation_contract"],
     )
 
     raw = (out / "response.json").read_bytes()
@@ -476,7 +742,12 @@ def _collect(out):
                 raise ValueError("unsafe native artifact name")
             if hashlib.sha256(v1._file(out, name).read_bytes()).hexdigest() != expected:
                 raise ValueError("intermediate artifact changed")
-        for name in ("adapted-response.json", "parsed-response.json", "certificate.json"):
+        for name in (
+            "adapted-response.json",
+            "parsed-response.json",
+            "materialized-response.json",
+            "certificate.json",
+        ):
             if (out / name).exists() != (name in result["artifact_hashes"]):
                 raise ValueError("unexpected intermediate artifact")
         return result
@@ -515,6 +786,18 @@ def _collect(out):
         v1._write(out / "adapted-response.json", adapted)
         v1._write(out / "parsed-response.json", parsed)
         artifacts.extend(["adapted-response.json", "parsed-response.json"])
+        materialized = None
+        try:
+            materialized = _materialize_typed_reply(
+                payload["public"], payload["parent"], payload["authoring_view"], body
+            )
+        except (KeyError, TypeError, ValueError, v1.z3.Z3Exception):
+            # ``assess`` records the typed authoring rejection. Preserve the raw
+            # first response exactly; do not repair, relabel, or normalize it here.
+            pass
+        if materialized is not None:
+            v1._write(out / "materialized-response.json", canonical(materialized))
+            artifacts.append("materialized-response.json")
         result = assess(
             payload["public"],
             payload["parent"],
@@ -522,9 +805,11 @@ def _collect(out):
             sealed_target=payload["sealed_target"],
             authoring_view=payload["authoring_view"],
             source_contract=payload["source_condition_contract"],
+            observation_contract=payload["source_observation_contract"],
             certificate=payload["certificate"],
             revoked=payload["revoked"],
             timeout_ms=reg["timeout_ms"],
+            _materialized_raw=materialized,
         )
         result["transport_receipt"] = transport
     if result.get("certificate"):
@@ -550,7 +835,15 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("identity")
     p = sub.add_parser("prepare")
-    for name in ("public", "parent", "target", "source-contract", "initial-job", "out"):
+    for name in (
+        "public",
+        "parent",
+        "target",
+        "source-contract",
+        "source-observation-contract",
+        "initial-job",
+        "out",
+    ):
         p.add_argument("--" + name, type=Path, required=True)
     p.add_argument("--certificate", type=Path)
     p.add_argument("--revoked", action="append", default=[])
@@ -572,6 +865,7 @@ def main():
                 args.parent,
                 args.target,
                 args.source_contract,
+                args.source_observation_contract,
                 args.out,
                 initial_job=args.initial_job,
                 certificate_path=args.certificate,
