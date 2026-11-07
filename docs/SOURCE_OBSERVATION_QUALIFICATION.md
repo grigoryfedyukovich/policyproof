@@ -33,6 +33,13 @@ positive and negative expression must remain SAT.  Required primitive uncertaint
 are checked structurally against their frozen symbol bindings and optional missingness
 kind.
 
+The checker accepts authored external facts and the native V3.9 `Observation`
+projection, which omits the authoring-only `origin` tag. It validates that exact
+projection shape and restores the tag only in its derived ledger. Assertions,
+citations, interpretations and raw response bytes are preserved. An explicitly
+supplied origin is validated as supplied; beliefs and conclusions cannot become
+external facts through this projection adapter.
+
 This separation is deliberate:
 
 - source-condition counterfactuals answer whether the included policy theory has the

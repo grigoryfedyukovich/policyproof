@@ -2,6 +2,7 @@
 
 import copy
 
+import pytest
 import test_commitment_repair_v34_controls as fixture
 
 from bench import source_condition_contract as conditions
@@ -322,6 +323,35 @@ def test_corrected_care_observations_keep_hours_and_statuses_unknown_but_current
     assert rule_result["status"] == "qualified"
     assert observation_result["status"] == "qualified", observation_result
     assert observation_result["all_solver_checks_nonvacuous"]
+
+
+def test_native_observation_projection_matches_authored_fact_without_mutation():
+    public, target, source, parent, _, sealed = care_case()
+    authored = current_receipt(public)
+    projected = {key: value for key, value in authored.items() if key != "origin"}
+    before = copy.deepcopy(projected)
+    ledger = [hours_unknown(public)]
+    expected = observations.qualify(
+        public, target, parent, source, sealed, parent, [authored], ledger
+    )
+    actual = observations.qualify(
+        public, target, parent, source, sealed, parent, [projected], ledger
+    )
+    assert actual["status"] == "qualified", actual
+    assert actual == expected
+    assert projected == before
+
+
+@pytest.mark.parametrize("origin", ["reported_belief", "policy_conclusion", None])
+def test_explicit_non_fact_origin_cannot_be_read_as_native_projection(origin):
+    public, target, source, parent, _, sealed = care_case()
+    fact = current_receipt(public)
+    fact["origin"] = origin
+    result = observations.qualify(
+        public, target, parent, source, sealed, parent, [fact], [hours_unknown(public)]
+    )
+    assert result["status"] == "blocked"
+    assert any("input validation failed" in reason for reason in result["blocking_reasons"])
 
 
 def test_invented_claim_or_temporary_reduction_status_is_blocked_independently():

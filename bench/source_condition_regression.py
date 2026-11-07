@@ -23,8 +23,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 from bench import commitment_repair_v39 as repair  # noqa: E402
 from bench import commitment_repair_v40 as v40  # noqa: E402
 from bench import source_condition_contract as contracts  # noqa: E402
-from bench import source_observation_contract as observations  # noqa: E402
 from bench import source_fidelity_review_v3 as review  # noqa: E402
+from bench import source_observation_contract as observations  # noqa: E402
 
 v1 = repair.v1
 Record, digest = v1.Record, repair.digest

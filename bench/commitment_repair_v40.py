@@ -16,7 +16,6 @@ import copy
 import hashlib
 import sys
 from pathlib import Path
-from typing import TypeAlias
 
 from pydantic import TypeAdapter
 
@@ -26,8 +25,8 @@ sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
 from bench import commitment_repair_v39 as historical  # noqa: E402
 from bench import counterexample_recovery as typed_authoring  # noqa: E402
 from bench import source_condition_contract as contracts  # noqa: E402
-from bench import source_observation_contract as observation_contracts  # noqa: E402
 from bench import source_fidelity_review_v3 as source_review  # noqa: E402
+from bench import source_observation_contract as observation_contracts  # noqa: E402
 
 v1, base, evaluation = historical.v1, historical.base, historical.evaluation
 canonical, digest = historical.canonical, historical.digest
@@ -37,7 +36,7 @@ HISTORICAL_V40_PIN = "8e697d6"
 REPLY_FAMILY = "counterexample-recovery-typed-edit"
 REPLY_VERSION = "1"
 
-TypedReply: TypeAlias = (
+TypedReply = (
     typed_authoring.RetainingEdit
     | typed_authoring.CorrectingEdit
     | historical.core.Retain

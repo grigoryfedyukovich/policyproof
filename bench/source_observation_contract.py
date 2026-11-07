@@ -202,6 +202,26 @@ def _probe_formula(candidate):
     return probe
 
 
+def normalize_observations(observations):
+    """Read authored facts or the exact native projection of external facts.
+
+    V3.9 omits the authoring-only origin tag from its validated Observation
+    records. Restore that tag in the derived ledger, preserving assertions,
+    evidence and interpretation. An explicit origin is always validated as-is.
+    """
+    normalized = []
+    for item in observations:
+        if "origin" in item:
+            fact = repair.core.Fact.model_validate(item)
+        else:
+            projected = repair.v31.Observation.model_validate(item)
+            fact = repair.core.Fact.model_validate(
+                dict(origin="external_fact", **projected.model_dump(mode="json"))
+            )
+        normalized.append(fact.model_dump(mode="json"))
+    return normalized
+
+
 def qualify(
     public,
     sealed_target,
@@ -222,9 +242,7 @@ def qualify(
     errors = conditions._validate_predicate_bindings(candidate, draft)
 
     try:
-        normalized_observations = [
-            repair.core.Fact.model_validate(item).model_dump(mode="json") for item in observations
-        ]
+        normalized_observations = normalize_observations(observations)
         repair.base.resolve_quotes(public, normalized_observations)
         normalized_uncertainties = [
             Uncertainty.validate_python(item).model_dump(mode="json") for item in uncertainties
