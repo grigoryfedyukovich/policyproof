@@ -3,7 +3,6 @@
 import hashlib
 
 import pytest
-
 import test_commitment_repair_v34_controls as fixture
 
 from bench import source_condition_regression as regression

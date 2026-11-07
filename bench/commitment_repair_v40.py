@@ -13,11 +13,15 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import sys
 from pathlib import Path
 
-from bench import commitment_repair_v39 as historical
-from bench import source_condition_contract as contracts
-from bench import source_fidelity_review_v3 as source_review
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "backend")]
+
+from bench import commitment_repair_v39 as historical  # noqa: E402
+from bench import source_condition_contract as contracts  # noqa: E402
+from bench import source_fidelity_review_v3 as source_review  # noqa: E402
 
 v1, base, evaluation = historical.v1, historical.base, historical.evaluation
 canonical, digest = historical.canonical, historical.digest
