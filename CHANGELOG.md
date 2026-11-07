@@ -1,3 +1,11 @@
+# Unreleased — Frozen source-condition release qualification
+
+- Add a source-first contract sealed before repair dispatch, bound to the exact public input, frozen target part/mode, pre-repair parent, source quote IDs, predicate role/sort bindings, necessary conditions, admitted/refuted exception worlds and explicit unresolved interpretations. Nonempty applicability/world checks prevent vacuous guards. The contract remains a fallible cited hypothesis, not certified English truth.
+- Add repair protocol V4.0 as an additive wrapper over V3.9. Preserve replay-valid native results under `mathematical_certificate`; issue a workflow release certificate only when the same child also qualifies against the frozen source contract. A mathematically valid YES/NO can therefore be withheld as `SOURCE_CONDITION_BLOCKED` without rewriting the old certificate.
+- Add source-fidelity review V4 accountability: findings bind the fixed target part/mode, affected included commitment, and an executable source-condition/world-test ID or an explicitly unresolved source interpretation. Current-scenario uncertainty cannot excuse a defective universal included rule.
+- Add provider-free reconstructed controls for litigation-friend target drift, the care ordinary/temporary-continuation exception boundary, disabled/inapplicable guards, source predicates introduced by repair, and petition chronology with an unknown result-return anchor. These are mechanism reconstructions, not replays of unavailable frozen pilot artifacts.
+- Add a read-only exact-regression runner whose manifest distinguishes `exact_frozen` from `reconstructed`, hashes every fixture before/after, optionally replays the old mathematical certificate and performs zero live model calls. No new live mechanism pilot or exposed-cohort rerun is performed.
+
 # Unreleased — Branch-aware source judgments
 
 - Add a separately versioned source-only branch judgment schema for threshold-uncertain cases. Keep factual branch uncertainty distinct from unresolved policy meaning and preserve the v3 program-review contract.
