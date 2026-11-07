@@ -44,12 +44,22 @@ class Challenge(native.v1.Record):
 class RetainingEdit(native.Edit):
     intent: Literal["retain"]
     defect_kind: Literal["none"]
+    uncertainties: None = None
+    uncertainty_reason: None = None
+
+
+class ScopeGuard(native.v1.Record):
+    rule_id: str = Field(min_length=1)
+    condition: native.v1.Expr
+    reason: str = Field(min_length=1)
+    evidence: tuple[native.v31.PolicyQuote, ...] = Field(min_length=1)
 
 
 class CorrectingEdit(native.Edit):
     intent: Literal["correct", "withdraw"]
     defect_kind: Literal["query_meaning", "source_semantics", "source_scope", "observation_support"]
     evidence: tuple[native.base.Quote, ...] = Field(min_length=1)
+    scope_guards: tuple[ScopeGuard, ...] = ()
 
 
 EDIT = TypeAdapter(RetainingEdit | CorrectingEdit)
@@ -249,7 +259,14 @@ def prepare_repair(out):
                 "only this outer Repair schema is accepted. For a structural declaration addition "
                 "that preserves meaning use intent retain and defect_kind none. A semantic "
                 "correction/withdrawal requires a non-none defect and cited evidence. Code "
-                "derives edit receipts. Neither the challenge nor your resolution grants "
+                "preserves the uncertainty ledger for retain edits; do not clear or restate it. "
+                "Declare an already named unknown without asserting its value when only its "
+                "declaration is missing. For an overbroad rule use scope_guards with a cited "
+                "applicability condition; code preserves the original assertion inside that "
+                "condition. This is a source_scope correction. A withdrawn observation alone "
+                "does not repair a missing policy exception. Keep eligibility distinct from "
+                "hypothetical possibility; a query correction must still match the frozen target. "
+                "Code derives edit receipts. Neither the challenge nor your resolution grants "
                 "source truth or release authority; the complete child is validated."
             ),
             schema=Repair.model_json_schema(),
@@ -277,6 +294,63 @@ def prepare_repair(out):
     return dict(directory=str(out), repair_request=str(directory / "request.json"))
 
 
+def materialize_scope_guards(public, native_request, proposal):
+    """Wrap explicitly selected rules in owned scope conditions, without new facts."""
+    proposal = native._copy(proposal)
+    guards = proposal.pop("scope_guards", [])
+    if not guards:
+        return proposal
+    if proposal["intent"] != "correct" or proposal["defect_kind"] != "source_scope":
+        raise ValueError("scope guards require an explicit source_scope correction")
+    native.base.resolve_quotes(public, guards)
+    initial = native_request["payload"]["authoring_view"]["initial"]
+    declarations = {d["symbol_id"]: d for d in native_request["payload"]["parent"]["declarations"]}
+    for operation in proposal["declaration_operations"]:
+        if operation["operation"] == "remove":
+            declarations.pop(operation["symbol_id"], None)
+        else:
+            declaration = operation["declaration"]
+            declarations[declaration["symbol_id"]] = declaration
+    rules = {rule["rule_id"]: rule for rule in initial["rules"]}
+    touched = {
+        op.get("rule_id", op.get("rule", {}).get("rule_id")) for op in proposal["rule_operations"]
+    }
+    for guard in guards:
+        rid = guard["rule_id"]
+        if rid not in rules or rid in touched:
+            raise ValueError("scope guard names a missing or already edited rule")
+        refs = native.v1.refs(guard["condition"])
+        forbidden = set(native_request["payload"]["parent"]["outputs"])
+        forbidden |= native.v1.refs(native_request["payload"]["parent"]["query"])
+        if not refs or refs & forbidden:
+            raise ValueError("scope guard needs a circumstance, not a constant or target output")
+        # Check possibility over declared domains, without scenario observations
+        # or old policy rules: an applicable guard can be false in this case.
+        scope = native._copy(native_request["payload"]["parent"])
+        scope.update(
+            declarations=list(declarations.values()),
+            rules=[],
+            premise=dict(op="bool", bool_value=True),
+            query=guard["condition"],
+        )
+        logic = native.v1.Logic(scope, native_request["payload"]["authoring_view"]["timeout_ms"])
+        if any(
+            logic.check(polarity)["status"] != "sat"
+            for polarity in (logic.query, native.v1.z3.Not(logic.query))
+        ):
+            raise ValueError("scope guard must admit both polarities within declared domains")
+        touched.add(rid)
+        rule = native._copy(rules[rid])
+        rule["assertion"] = dict(
+            op="implies", antecedent=guard["condition"], consequent=rule["assertion"]
+        )
+        rule["evidence"] = [*rule["evidence"], *guard["evidence"]]
+        proposal["rule_operations"].append(
+            dict(operation="replace", rule=rule, reason=guard["reason"])
+        )
+    return proposal
+
+
 def collect(out):
     """Freeze and validate outer first bytes; derive the native proposal explicitly."""
     out = native.v1._safe(Path(out))
@@ -293,7 +367,11 @@ def collect(out):
     resolutions = {r.finding_id: r for r in response.resolutions}
     if len(resolutions) != len(response.resolutions) or set(resolutions) != set(findings):
         raise ValueError("every challenge finding requires exactly one resolution")
-    proposal = response.proposal.model_dump(mode="json")
+    proposal = materialize_scope_guards(
+        read(out / "public.json"),
+        read(out / "native" / "request.json"),
+        response.proposal.model_dump(mode="json"),
+    )
     unresolved = any(r.disposition == "unresolved" for r in resolutions.values())
     corrected = any(r.disposition == "corrected" for r in resolutions.values())
     if corrected and proposal["action"] != "edit":
