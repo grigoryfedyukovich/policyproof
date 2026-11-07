@@ -12,7 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize(
     "script",
-    ["commitment_repair_v40.py", "source_condition_contract.py", "source_condition_regression.py"],
+    [
+        "commitment_repair_v40.py",
+        "commitment_repair_v41.py",
+        "source_condition_contract.py",
+        "source_condition_contract_v2.py",
+        "source_condition_regression.py",
+        "source_condition_regression_v2.py",
+    ],
 )
 def test_documented_script_can_start_outside_repository(script, tmp_path):
     environment = dict(os.environ)

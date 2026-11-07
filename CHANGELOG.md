@@ -1,3 +1,10 @@
+# Unreleased — Proof-backed source-issue relevance
+
+- Add `frozen-source-condition-contract-v2` as an additive successor to V1. Missing-source issues are first-class and blocking by default; unknown effects and possible overrides cannot be cleared by a textual `irrelevant` label.
+- Permit nonblocking treatment only through an exhaustive executable alternative set with answer invariance, or a source-audited additional-necessary-condition restriction whose preserved condition is solver-proved decisive for a categorical negative. V1 unresolved interpretations remain blocking.
+- Add the V4.2 development release path in `commitment_repair_v41.py`; its certificate retains the original source issues and every derived relevance proof alongside the existing mathematical and source-observation qualifications.
+- Add provider-free controls for the categorical-exclusion recovery mechanism and genuine source gaps. The stopped run's exact c01-c08 bytes are not present in this repository, so no exact historical replay or new live comparison is claimed.
+
 # Unreleased — Typed V4 authoring and source-observation qualification
 
 - Bind every new V4.1 repair request to the established `counterexample_recovery` typed reply family, version and exact JSON schema. Retaining edits keep `defect_kind=none` and cannot rewrite the uncertainty ledger; correcting/withdrawing edits require an existing non-`none` defect kind and evidence. Materialize existing scope guards before native assessment while preserving raw first-response bytes. Historical V4.0 jobs remain pinned to commit `8e697d6` and their original schema.
