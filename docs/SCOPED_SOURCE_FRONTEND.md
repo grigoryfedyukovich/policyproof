@@ -148,11 +148,14 @@ validated separately and remain bound by the V3 inventory hash.
 V3 deliberately does not clear a policy issue because it was labelled irrelevant,
 assigned a different stage or accompanied by a fact request. The existing V2
 source-condition mechanism can prove restricted issue relevance in an eventual
-case, but no automatic bridge from this inventory to a release certificate is
-implemented here. Such a bridge must bind the frozen issue, cited restriction,
-actual target, native source contract, primitive observations and proof replay.
-Until that bridge is qualified, readiness with open policy gaps cannot dispatch
-through this controller. Old answers and scores must remain unchanged.
+case. A separate opt-in [review-driven correction and structured-case proof
+path](SOURCE_REVIEW_CORRECTION_AND_CASE_PROOFS.md) binds the frozen issue, cited
+effect restriction, actual target, native source assertions, primitive
+observations and proof replay. It requires a fresh independent source/effect
+review and native observation qualification before a conditional structured-case
+decision. It does not grant global admission or candidate dispatch through this
+controller. Readiness with open policy gaps remains insufficient for this
+controller's dispatch gate. Old answers and scores remain unchanged.
 
 ## Local qualification
 

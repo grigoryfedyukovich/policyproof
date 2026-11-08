@@ -43,6 +43,17 @@ separates observation requests from policy issues, binds program/stage ownership
 and keeps vocabulary readiness distinct from dispatch and release authority.
 These documents do not relabel the preserved failed experiments.
 
+The prospective [V3.4 authoring bridge](SOURCE_FRONTEND_V34_DERIVED_INVENTORY.md)
+derives executable reference metadata from the authored AST and replays its exact
+raw-response lineage before independent review. Native V3.3 validation remains
+authoritative; semantic ownership, gaps and review completeness remain authored.
+
+[Review-driven correction and case proofs](SOURCE_REVIEW_CORRECTION_AND_CASE_PROOFS.md)
+preserve failed source lineages, require fresh source/effect review, and compose
+native source proofs with observation qualification for explicit structured
+cases. Retained gaps and conditional decisions do not establish global admission
+or natural-language grounding.
+
 [Solver-first conversion and calibration](SOLVER_FIRST.md) describes the explicit
 0.12.33 experiment: execute formulas first, retain semantic warnings, inspect
 global/query-local SAT evidence and perform one combined refinement. Its
