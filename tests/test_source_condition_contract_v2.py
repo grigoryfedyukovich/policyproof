@@ -78,9 +78,7 @@ def media_case(*, premise=None, source_issue=None, unresolved=()):
         [
             (
                 "video_game_exclusion",
-                fixture.implies(
-                    fixture.ref("eligible"), fixture.neg(fixture.ref("video_game"))
-                ),
+                fixture.implies(fixture.ref("eligible"), fixture.neg(fixture.ref("video_game"))),
             )
         ],
         premise,
@@ -276,3 +274,62 @@ def test_unknown_issue_cannot_smuggle_a_nonblocking_restriction():
     issue["effect_class"] = "unknown"
     with pytest.raises(ValueError, match="cannot carry a clearing restriction"):
         media_case(source_issue=issue)
+
+
+def test_candidate_rule_cannot_invent_a_decisive_observed_fact():
+    public, target, source, parent, sealed, _ = media_case(
+        premise=truth(), source_issue=additional_issue()
+    )
+    candidate = copy.deepcopy(parent)
+    candidate["rules"].append(
+        dict(rule_id="invented_video_game_fact", assertion=fixture.ref("video_game"), evidence=[])
+    )
+    result = contract.qualify(public, target, parent, source, sealed, candidate)
+    assert result["status"] == "blocked"
+    proof = result["issue_relevance"][0]
+    assert proof["target_status"] == "categorical_negative"
+    assert proof["status"] == "blocking"
+    assert not proof["decisive_condition_ids"]
+
+
+def test_enumeration_cannot_use_candidate_grant_as_source_sufficiency():
+    issue = additional_issue()
+    issue["restriction"] = dict(
+        kind="enumerated_alternatives",
+        exhaustive=True,
+        completeness_basis="Both advertising states are represented.",
+        alternatives=[
+            dict(
+                alternative_id="advertising_" + name,
+                assumption=expr,
+                predicate_ids=["advertising"],
+                interpretation=name,
+            )
+            for name, expr in [
+                ("present", fixture.ref("advertising")),
+                ("absent", fixture.neg(fixture.ref("advertising"))),
+            ]
+        ],
+    )
+    public, target, source, parent, sealed, _ = media_case(
+        premise=fixture.neg(fixture.ref("video_game")), source_issue=issue
+    )
+    candidate = copy.deepcopy(parent)
+    candidate["rules"].append(
+        dict(
+            rule_id="unsupported_eligibility_grant", assertion=fixture.ref("eligible"), evidence=[]
+        )
+    )
+    result = contract.qualify(public, target, parent, source, sealed, candidate)
+    assert result["status"] == "blocked"
+    assert result["issue_relevance"][0]["target_status"] == "categorical_positive"
+    assert result["issue_relevance"][0]["status"] == "blocking"
+
+
+def test_inconsistent_observed_context_cannot_clear_an_issue_vacuously():
+    public, target, source, parent, sealed, _ = media_case(source_issue=additional_issue())
+    candidate = copy.deepcopy(parent)
+    candidate["premise"] = both(fixture.ref("video_game"), fixture.neg(fixture.ref("video_game")))
+    result = contract.qualify(public, target, parent, source, sealed, candidate)
+    assert result["status"] == "blocked"
+    assert any("context is not nonempty" in x for x in result["blocking_reasons"])

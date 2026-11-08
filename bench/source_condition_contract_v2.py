@@ -128,7 +128,8 @@ def _check_expression_inventory(label, declared_ids, value, predicates):
     unknown_symbols = used_symbols - set(symbol_to_predicate)
     if unknown_symbols:
         raise ValueError(
-            label + " uses unbound executable source predicate symbols: "
+            label
+            + " uses unbound executable source predicate symbols: "
             + ", ".join(sorted(unknown_symbols))
         )
     if set(declared_ids) != used_ids:
@@ -139,9 +140,7 @@ def _validate_issues(source_request, draft: DraftContract):
     catalog = _catalog(source_request)
     parts = {part.part_id for part in draft.target_parts}
     condition_map = {c.condition_id: c for c in draft.necessary_conditions}
-    commitments = {
-        x.commitment_id for x in (*draft.necessary_conditions, *draft.world_tests)
-    }
+    commitments = {x.commitment_id for x in (*draft.necessary_conditions, *draft.world_tests)}
     for issue in draft.source_issues:
         if issue.part_id not in parts:
             raise ValueError("source issue refers to an unknown frozen target part")
@@ -167,7 +166,9 @@ def _validate_issues(source_request, draft: DraftContract):
                 if condition.part_id != issue.part_id:
                     raise ValueError("decisive condition belongs to a different target part")
                 if condition.commitment_id not in set(issue.commitment_ids):
-                    raise ValueError("decisive condition is outside the issue's affected commitments")
+                    raise ValueError(
+                        "decisive condition is outside the issue's affected commitments"
+                    )
         else:
             alt_ids = [alt.alternative_id for alt in restriction.alternatives]
             if len(alt_ids) != len(set(alt_ids)):
@@ -186,9 +187,7 @@ def seal_contract(public, sealed_target, parent, source_request, draft_raw):
     """Freeze a V2 source contract before candidate authoring."""
     draft = DraftContract.model_validate(draft_raw)
     # Reuse the complete V1 structural and executable binding validation.
-    v1_contract._validate_draft(
-        public, sealed_target, source_request, parent, _base_raw(draft)
-    )
+    v1_contract._validate_draft(public, sealed_target, source_request, parent, _base_raw(draft))
     _validate_issues(source_request, draft)
     body = dict(
         format=PROTOCOL,
@@ -249,7 +248,50 @@ def _target_status(logic, positive):
     return status, positive_check, negative_check
 
 
-def _additional_relevance(logic, issue, restriction, part_map, condition_map):
+def _source_proof_logic(candidate, draft, timeout_ms):
+    """Use cited necessities and observed facts, never candidate-authored rules.
+
+    The current restriction language provides necessities and factual alternatives,
+    not alternative policy programs or sufficient grants. A positive candidate
+    cannot establish source completeness through its own grant/denial rules.
+    """
+    roles = {p.symbol_id: p.role for p in draft.predicates}
+
+    def factual(value):
+        if any(roles.get(symbol) != "fact" for symbol in refs(expression(value))):
+            raise ValueError("source relevance context must use primitive facts only")
+
+    factual(candidate["premise"])
+    parts = {p.part_id: p for p in draft.target_parts}
+    rules = []
+    for part in parts.values():
+        used = refs(expression(part.positive_expression.model_dump(mode="json")))
+        if not used or any(roles.get(symbol) != "decision" for symbol in used):
+            raise ValueError("source relevance target must use decision predicates only")
+    for index, condition in enumerate(draft.necessary_conditions):
+        app = expression(condition.applicability.model_dump(mode="json"))
+        needed = expression(condition.condition.model_dump(mode="json"))
+        factual(app)
+        factual(needed)
+        positive = expression(parts[condition.part_id].positive_expression.model_dump(mode="json"))
+        rules.append(
+            dict(
+                rule_id="source_necessity_" + str(index),
+                assertion=dict(
+                    op="implies", antecedent=dict(op="and", args=[app, positive]), consequent=needed
+                ),
+                evidence=[],
+            )
+        )
+    for issue in draft.source_issues:
+        if isinstance(issue.restriction, EnumeratedAlternativesRestriction):
+            for alternative in issue.restriction.alternatives:
+                factual(alternative.assumption.model_dump(mode="json"))
+    formula = {**candidate, "rules": rules}
+    return v1.Logic(formula, timeout_ms), digest(formula)
+
+
+def _additional_relevance(logic, proof_logic, issue, restriction, part_map, condition_map):
     checks = []
     positive = logic.term(
         expression(part_map[issue.part_id].positive_expression.model_dump(mode="json"))
@@ -259,15 +301,15 @@ def _additional_relevance(logic, issue, restriction, part_map, condition_map):
         checks,
         "issue:" + issue.issue_id + ":categorical_negative",
         "unsat",
-        positive_check,
+        proof_logic.check(proof_logic.observed, positive),
     )
     decisive = []
     for condition_id in restriction.decisive_condition_ids:
         condition = condition_map[condition_id]
         app = logic.term(expression(condition.applicability.model_dump(mode="json")))
         needed = logic.term(expression(condition.condition.model_dump(mode="json")))
-        app_result = logic.check(logic.observed, v1.z3.Not(app))
-        condition_result = logic.check(logic.observed, needed)
+        app_result = proof_logic.check(proof_logic.observed, v1.z3.Not(app), rules=False)
+        condition_result = proof_logic.check(proof_logic.observed, needed, rules=False)
         app_passed = _solver_check(
             checks,
             "issue:" + issue.issue_id + ":" + condition_id + ":applicability_entailed",
@@ -282,7 +324,7 @@ def _additional_relevance(logic, issue, restriction, part_map, condition_map):
         )
         if app_passed and condition_passed:
             decisive.append(condition_id)
-    nonblocking = target_status == "categorical_negative" and bool(decisive)
+    nonblocking = target_status == "categorical_negative" and bool(decisive) and checks[0]["passed"]
     return dict(
         issue_id=issue.issue_id,
         status="nonblocking" if nonblocking else "blocking",
@@ -301,7 +343,7 @@ def _additional_relevance(logic, issue, restriction, part_map, condition_map):
     )
 
 
-def _enumerated_relevance(logic, issue, restriction, part_map):
+def _enumerated_relevance(logic, proof_logic, issue, restriction, part_map):
     checks = []
     positive = logic.term(
         expression(part_map[issue.part_id].positive_expression.model_dump(mode="json"))
@@ -319,26 +361,30 @@ def _enumerated_relevance(logic, issue, restriction, part_map):
         checks,
         "issue:" + issue.issue_id + ":alternatives_exhaust_candidate_theory",
         "unsat",
-        logic.check(logic.observed, v1.z3.Not(covered)),
+        proof_logic.check(proof_logic.observed, v1.z3.Not(covered), rules=False),
     )
-    for alt, term in zip(restriction.alternatives, alternatives):
+    for alt, term in zip(restriction.alternatives, alternatives, strict=True):
         prefix = "issue:" + issue.issue_id + ":alternative:" + alt.alternative_id
         _solver_check(
-            checks, prefix + ":nonempty", "sat", logic.check(logic.observed, term), nonvacuity=True
+            checks,
+            prefix + ":nonempty",
+            "sat",
+            proof_logic.check(proof_logic.observed, term, rules=False),
+            nonvacuity=True,
         )
         if target_status == "categorical_negative":
             _solver_check(
                 checks,
                 prefix + ":keeps_negative",
                 "unsat",
-                logic.check(logic.observed, term, positive),
+                proof_logic.check(proof_logic.observed, term, positive),
             )
         elif target_status == "categorical_positive":
             _solver_check(
                 checks,
                 prefix + ":keeps_positive",
                 "unsat",
-                logic.check(logic.observed, term, v1.z3.Not(positive)),
+                proof_logic.check(proof_logic.observed, term, v1.z3.Not(positive)),
             )
         else:
             checks.append(
@@ -351,8 +397,10 @@ def _enumerated_relevance(logic, issue, restriction, part_map):
                     rule_core=[],
                 )
             )
-    nonblocking = target_status != "undetermined" and bool(checks) and all(
-        check["passed"] for check in checks
+    nonblocking = (
+        target_status != "undetermined"
+        and bool(checks)
+        and all(check["passed"] for check in checks)
     )
     return dict(
         issue_id=issue.issue_id,
@@ -389,6 +437,12 @@ def qualify(public, sealed_target, parent, source_request, sealed, candidate, *,
         logic = v1.Logic(candidate, timeout_ms)
         part_map = {p.part_id: p for p in draft.target_parts}
         condition_map = {c.condition_id: c for c in draft.necessary_conditions}
+        proof_logic = None
+        proof_sha256 = None
+        if any(issue.effect_class == "restricted" for issue in draft.source_issues):
+            proof_logic, proof_sha256 = _source_proof_logic(candidate, draft, timeout_ms)
+            if proof_logic.check(proof_logic.observed).get("status") != "sat":
+                raise ValueError("source relevance observation context is not nonempty")
         for issue in draft.source_issues:
             if issue.effect_class == "unknown":
                 record = dict(
@@ -412,10 +466,12 @@ def qualify(public, sealed_target, parent, source_request, sealed, candidate, *,
                 )
             elif isinstance(issue.restriction, AdditionalNecessaryConditionRestriction):
                 record = _additional_relevance(
-                    logic, issue, issue.restriction, part_map, condition_map
+                    logic, proof_logic, issue, issue.restriction, part_map, condition_map
                 )
             elif isinstance(issue.restriction, EnumeratedAlternativesRestriction):
-                record = _enumerated_relevance(logic, issue, issue.restriction, part_map)
+                record = _enumerated_relevance(
+                    logic, proof_logic, issue, issue.restriction, part_map
+                )
             else:  # Defensive: model validation should make this unreachable.
                 record = dict(
                     issue_id=issue.issue_id,
@@ -426,6 +482,9 @@ def qualify(public, sealed_target, parent, source_request, sealed, candidate, *,
                     solver_checks=[],
                     semantic_truth_verified=False,
                 )
+            if issue.effect_class == "restricted":
+                record["proof_context"] = "cited_necessary_conditions_and_frozen_fact_premise"
+                record["proof_formula_sha256"] = proof_sha256
             relevance.append(record)
             if record["status"] != "nonblocking":
                 issue_blocking.append("source_issue:" + issue.issue_id)

@@ -30,7 +30,7 @@ A `restricted` issue must use exactly one executable restriction.
 
 `additional_necessary_conditions_only` is available for the narrow monotone case where source-audited material says that the omitted fragment may only add requirements and cannot waive or override named existing necessary conditions.
 
-Qualification then requires a categorical negative and proves, under the candidate's current premise/theory, that at least one named preserved condition is decisive:
+Qualification then requires a categorical negative and proves, from its frozen factual premise and the cited source necessities, with candidate-authored rules excluded, that at least one named preserved condition is decisive:
 
 1. the positive target is UNSAT;
 2. the preserved condition's applicability is entailed; and
@@ -42,11 +42,13 @@ Only then is the missing-source issue nonblocking. This restriction can never cl
 
 `enumerated_alternatives` provides source-audited executable assumptions for every allowed interpretation. Qualification checks that:
 
-1. the alternatives cover the candidate theory;
+1. the alternatives cover the observation context without candidate rules;
 2. every alternative is nonempty; and
-3. every alternative preserves the same categorical positive or categorical negative target status.
+3. every alternative entails the categorical target result using only cited source necessities and the frozen factual premise. Candidate-authored grants and fact assertions cannot establish relevance.
 
 If the target is undetermined, an alternative is empty, coverage is incomplete, or any alternative can change the categorical result, the issue blocks.
+
+The current source-issue proof language supplies necessary conditions, not sufficient grants or alternative policy programs. It therefore cannot justify an affirmative release from a candidate-only grant. Alternative assumptions and the frozen premise must use primitive facts, and the source proof context must be nonempty. Proof records bind the derived source-only formula by hash.
 
 The solver proves invariance under the supplied restrictions. It does not prove that the English-source audit is correct or complete.
 
