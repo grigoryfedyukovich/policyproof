@@ -47,9 +47,7 @@ def test_reviewed_context_replays_exact_author_and_review_bytes():
         cases.verify_reviewed_context(
             replace(context, raw_author_response=context.raw_author_response + b"\n")
         )
-    changed_review = replace(
-        context, raw_review_response=context.raw_review_response + b"\n"
-    )
+    changed_review = replace(context, raw_review_response=context.raw_review_response + b"\n")
     cases.verify_reviewed_context(changed_review)
     assert cases.reviewed_context_sha256(changed_review) != cases.reviewed_context_sha256(context)
 
@@ -82,7 +80,9 @@ def test_reviewed_gap_requires_exact_effect_coverage_and_keeps_unknown_blocking(
 
 
 def test_reviewed_case_without_gaps_needs_no_second_review(monkeypatch):
-    context = context_for()
+    from test_reviewed_case_fragment import fragment_context
+
+    context = fragment_context("complete")
     envelope = cases.make_reviewed_envelope(context)
     captured = {}
 
@@ -101,3 +101,41 @@ def test_reviewed_case_without_gaps_needs_no_second_review(monkeypatch):
     assert proof["protocol"] == "source-case-proof-v2"
     assert proof["raw_effect_review_sha256"] is None
     assert proof["source_hypothesis_qualified"]
+
+
+def test_effect_review_is_self_contained_and_cannot_swap_its_source_evidence():
+    context = context_for(gaps=(gap(),))
+    effect = cases.GapEffect(
+        gap_id="shoulder_dates",
+        effect_class="unknown",
+        source_quote_ids=("policy",),
+        basis="Synthetic control with unresolved source scope.",
+    )
+    envelope = cases.make_reviewed_envelope(context, (effect,))
+    request = cases.make_reviewed_effect_review_request(context, envelope)
+    assert request.native_source_review_request == context.review_request
+    assert (
+        request.native_source_review_request.source_request.policy_text
+        == context.source.policy_text
+    )
+    assert (
+        request.native_source_review_request.source_inventory
+        == context.inventory_freeze.native_inventory
+    )
+    changed = request.model_dump(mode="json")
+    changed["native_source_review_request"] = context_for().review_request.model_dump(mode="json")
+    changed["request_sha256"] = native.digest(
+        {k: v for k, v in changed.items() if k != "request_sha256"}
+    )
+    swapped = cases.ReviewedEffectReviewRequest.model_validate(changed)
+    review = cases.ReviewedEffectReview(
+        request_sha256=swapped.request_sha256,
+        effect_review=cases.EffectReview(
+            envelope_sha256=envelope.envelope_sha256,
+            reviewed_gap_ids=("shoulder_dates",),
+            approved=True,
+            interpretation="Synthetic approval of substituted source.",
+        ),
+    )
+    with pytest.raises(native.Error, match="case_review_binding"):
+        cases.reviewed_effect_blockers(context, envelope, swapped, native.canonical_bytes(review))

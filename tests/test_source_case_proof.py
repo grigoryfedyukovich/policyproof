@@ -51,9 +51,7 @@ def reviewed_setup(effect="value_only", *, calendar=False):
     inventory = corrected.child_inventory
     authoring_request = p.authoring.make_authoring_request(source)
     raw_author = p.native.canonical_bytes(authoring_dict(inventory))
-    freeze = p.authoring.materialize_authoring_reply(
-        source, authoring_request, raw_author
-    )
+    freeze = p.authoring.materialize_authoring_reply(source, authoring_request, raw_author)
     source_review_request = p.authoring.make_review_request(
         source,
         freeze,
@@ -148,7 +146,7 @@ def test_case_inputs_cannot_select_policy_meaning_or_invent_action_results(facts
         p.prove_case(evidence, child, envelope, facts)
 
 
-@pytest.mark.parametrize("change", ["answer", "witness", "formula", "extra"])
+@pytest.mark.parametrize("change", ["answer", "witness", "formula", "extra", "protocol"])
 def test_rehashed_case_proofs_are_checked_by_native_replay_and_evaluation(change):
     evidence, child, envelope, review = setup()
     proof = p.prove_case(
@@ -165,6 +163,8 @@ def test_rehashed_case_proofs_are_checked_by_native_replay_and_evaluation(change
         forged["formula"]["rules"] = []
     if change == "extra":
         forged["release_override"] = True
+    if change == "protocol":
+        forged["protocol"] = "unbound-protocol"
     if change == "witness":
         forged["solver_checks"][0]["witness"]["available"] = False
     forged["sha256"] = p.native.digest({k: v for k, v in forged.items() if k != "sha256"})
@@ -240,9 +240,7 @@ def test_normally_reviewed_inventory_uses_same_case_proof_without_correction_lin
     facts, expected
 ):
     context, envelope, review = reviewed_setup()
-    proof = p.prove_reviewed_case(
-        context, envelope, facts, raw_effect_review=review
-    )
+    proof = p.prove_reviewed_case(context, envelope, facts, raw_effect_review=review)
     assert proof["protocol"] == "source-case-proof-v2"
     assert "correction_sha256" not in proof
     assert proof["mathematical_answer"] == expected
@@ -254,9 +252,7 @@ def test_normally_reviewed_inventory_uses_same_case_proof_without_correction_lin
 @pytest.mark.parametrize("effect", ["unknown", "possible_override"])
 def test_normally_reviewed_inventory_keeps_unbounded_effects_blocking(effect):
     context, envelope, review = reviewed_setup(effect)
-    proof = p.prove_reviewed_case(
-        context, envelope, {"available": False}, raw_effect_review=review
-    )
+    proof = p.prove_reviewed_case(context, envelope, {"available": False}, raw_effect_review=review)
     assert proof["mathematical_answer"] == "no"
     assert not proof["source_hypothesis_qualified"]
     assert "unbounded_source_effect" in proof["blocking_reasons"]
@@ -264,9 +260,7 @@ def test_normally_reviewed_inventory_keeps_unbounded_effects_blocking(effect):
 
 def test_reviewed_case_replay_rejects_rehashed_changes():
     context, envelope, review = reviewed_setup()
-    proof = p.prove_reviewed_case(
-        context, envelope, {"available": False}, raw_effect_review=review
-    )
+    proof = p.prove_reviewed_case(context, envelope, {"available": False}, raw_effect_review=review)
     forged = copy.deepcopy(proof)
     forged["source_context_sha256"] = "0" * 64
     forged["sha256"] = p.native.digest({k: v for k, v in forged.items() if k != "sha256"})

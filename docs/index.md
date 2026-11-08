@@ -51,8 +51,9 @@ authoritative; semantic ownership, gaps and review completeness remain authored.
 [Review-driven correction and case proofs](SOURCE_REVIEW_CORRECTION_AND_CASE_PROOFS.md)
 preserve failed source lineages, require fresh source/effect review, and compose
 native source proofs with observation qualification for explicit structured
-cases. Retained gaps and conditional decisions do not establish global admission
-or natural-language grounding.
+cases. Normally reviewed V3.4 inventories can use the same path directly without
+a correction artifact. Retained gaps and conditional decisions do not establish
+global admission or natural-language grounding.
 
 [Solver-first conversion and calibration](SOLVER_FIRST.md) describes the explicit
 0.12.33 experiment: execute formulas first, retain semantic warnings, inspect

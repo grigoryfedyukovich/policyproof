@@ -102,7 +102,7 @@ class ReviewedEffectEnvelope(native.Record):
     envelope_sha256: str = Field(pattern=native.HASH)
 
     @model_validator(mode="after")
-    def binding(self) -> "ReviewedEffectEnvelope":
+    def binding(self) -> ReviewedEffectEnvelope:
         native.unique([e.gap_id for e in self.effects], "gap effect")
         native.check_hash(self, "envelope_sha256")
         return self
@@ -116,6 +116,7 @@ class ReviewedEffectReview(native.Record):
 class ReviewedEffectReviewRequest(native.Record):
     protocol: Literal["source-case-effect-review-v1"] = "source-case-effect-review-v1"
     source_context_sha256: str = Field(pattern=native.HASH)
+    native_source_review_request: native.ReviewRequest
     effect_envelope: ReviewedEffectEnvelope
     review_schema: dict[str, Any]
     review_contract: Literal[
@@ -124,7 +125,7 @@ class ReviewedEffectReviewRequest(native.Record):
     request_sha256: str = Field(pattern=native.HASH)
 
     @model_validator(mode="after")
-    def binding(self) -> "ReviewedEffectReviewRequest":
+    def binding(self) -> ReviewedEffectReviewRequest:
         if self.review_schema != ReviewedEffectReview.model_json_schema():
             raise ValueError("effect review schema changed")
         native.check_hash(self, "request_sha256")
@@ -266,6 +267,7 @@ def make_reviewed_effect_review_request(
         dict(
             protocol="source-case-effect-review-v1",
             source_context_sha256=reviewed_context_sha256(context),
+            native_source_review_request=context.review_request.model_dump(mode="json"),
             effect_envelope=envelope.model_dump(mode="json"),
             review_schema=ReviewedEffectReview.model_json_schema(),
             review_contract="Review every effect restriction independently. Value-only means all possible values of named policy variables with all other cited source clauses retained; it never follows from a stage label. Unknown effects and possible overrides remain blocking.",
@@ -445,6 +447,70 @@ def compile_case_formula(
     )
 
 
+def _validate_reviewed_case_fragment(source: native.Discovery, inventory: native.Inventory) -> None:
+    """Reject criteria/global-fact and incomplete action-plan interpretations.
+
+    Native vocabulary review admits more source shapes than this case compiler
+    supports. In particular, a prerequisite is not an observed true proposition,
+    and action projection is sound only for complete relation conditions.
+    """
+    scope = native.project_scope(source.target, inventory)
+    requirements = [
+        r for r in inventory.requirements if r.requirement_id in scope.operative_requirement_ids
+    ]
+    actions = {p.symbol_id for p in inventory.predicates if p.semantic_kind == "action"}
+    results = {p.symbol_id for p in inventory.predicates if p.semantic_kind == "result"}
+    derived = {
+        p.symbol_id
+        for p in inventory.predicates
+        if p.semantic_kind == "derived" and p.sort == "Bool"
+    }
+
+    def result_postcondition(assertion: Expr) -> bool:
+        return (
+            assertion.op == ExprOp.IMPLIES
+            and assertion.antecedent is not None
+            and assertion.antecedent.op == ExprOp.REF
+            and assertion.antecedent.symbol_id in results
+            and assertion.consequent is not None
+            and not (native.v2.refs(assertion.consequent) & results)
+        )
+
+    for requirement in requirements:
+        assertion = requirement.assertion
+        symbols = native.v2.refs(assertion)
+        if symbols & (actions | results) and not result_postcondition(assertion):
+            raise native.Error(
+                "case_fragment",
+                "action constraints must be included in complete acquisition relation conditions; only realized-result postconditions may remain separate",
+            )
+        if assertion.op == ExprOp.EQ:
+            heads = (assertion.left, assertion.right)
+            if requirement.kind != "definition" or not any(
+                head is not None and head.op == ExprOp.REF and head.symbol_id in derived
+                for head in heads
+            ):
+                raise native.Error(
+                    "case_fragment",
+                    "equality must define derived policy state, not assert a criterion as fact",
+                )
+        if requirement.kind == "prerequisite":
+            antecedent = assertion.antecedent if assertion.op == ExprOp.IMPLIES else None
+            terms = (
+                antecedent.args
+                if antecedent is not None and antecedent.op == ExprOp.AND
+                else (antecedent,)
+            )
+            if not any(
+                term is not None and term.op == ExprOp.REF and term.symbol_id in (derived | results)
+                for term in terms
+            ):
+                raise native.Error(
+                    "case_fragment",
+                    "prerequisites need an explicit derived/result antecedent; bare or unconditional criteria are not facts",
+                )
+
+
 def _solve_case(
     source: native.Discovery,
     inventory: native.Inventory,
@@ -614,6 +680,7 @@ def prove_reviewed_case(
     else:
         blockers = reviewed_effect_blockers(context, envelope, request, raw_effect_review)
     inventory = context.inventory_freeze.native_inventory
+    _validate_reviewed_case_fragment(context.source, inventory)
     result = _solve_case(
         context.source, inventory, envelope.effects, observations, blockers, timeout_ms
     )
@@ -717,6 +784,7 @@ def verify_case(
     if set(proof) != set(replay):
         raise native.Error("case_replay", "case proof fields changed")
     fields = (
+        "protocol",
         "timeout_ms",
         "correction_sha256",
         "envelope_sha256",

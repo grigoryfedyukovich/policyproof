@@ -5,6 +5,28 @@ rewriting a captured author reply or changing a closed experiment. It separates
 source vocabulary readiness from a proof for one explicitly observed case.
 Historical admission, observation and release protocols retain their behavior.
 
+## Normally reviewed source inventories
+
+`ReviewedSourceContext` also accepts an ordinary V3.4 authoring freeze and its
+approved native source review directly. It replays exact author/request bytes,
+materialization and complete review coverage. Its context hash additionally
+binds the raw independent review bytes. No failed review or correction artifact
+is manufactured for this path.
+
+A `ReviewedEffectEnvelope` must cover every existing policy gap. A gap-free
+inventory needs no second effect review. If gaps exist, the separate effect
+review request includes the complete native source review packet: policy text,
+citation catalog, target, inventory and source scopes. The request binds that
+evidence and the proposed effect envelope; hashes alone are not review evidence.
+Unknown effects and possible overrides remain blocking even if a reviewer
+approves them. Cited value-only effects require a fresh bound approval.
+
+The ordinary path emits `source-case-proof-v2` and
+`structured-source-case-decision-v2`. The corrected-source V1 path retains its
+original lineage fields and valid replay behavior. The ordinary path uses the
+same native solver, witness checking and structured-observation qualification;
+its source-context lineage replaces the correction-artifact dependency.
+
 ## Correction lineage
 
 `app.translation.source_review_correction` replays the original source request,
@@ -55,6 +77,13 @@ NO answers. No candidate-authored rule can enter this proof path.
 
 Only complete implication/equality source assertions are supported. Bare
 criteria and exception modification require a separately qualified compiler.
+The ordinary reviewed path additionally rejects equality criteria masquerading
+as global facts: equality must define derived Boolean policy state. Prerequisites
+must have an explicit positive derived/result antecedent. Separate action
+constraints are unsupported because Boolean action projection operates on each
+complete acquisition relation condition. Only guarded realized-result
+postconditions may remain separate; other action/result constraints must block
+the case path until represented in a qualified complete-plan fragment.
 The native solver activates every compiled rule, checks nonempty context and
 both query polarities, and probes both values of each unresolved policy
 variable. A categorical answer requires the opposite polarity to be
@@ -96,3 +125,7 @@ Run `tests/test_source_review_correction.py`,
 native source/observation regressions. Their synthetic review approvals are
 test fixtures, not live independent-review results. Keep executed reports, raw
 replies, runtime snapshots and benchmark evidence local and out of commits.
+
+Ordinary-context and unsupported-fragment controls also live in
+`tests/test_source_case_reviewed_context.py` and
+`tests/test_reviewed_case_fragment.py`.
