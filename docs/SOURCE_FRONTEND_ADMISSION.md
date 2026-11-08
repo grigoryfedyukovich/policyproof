@@ -15,7 +15,8 @@ guard from silently becoming part of candidate generation.
 ## Pipeline
 
 1. **Seal the target/output binding.** The operator supplies a target description
-   and one output symbol. The query is fixed in code to that output symbol.
+   and one output symbol. The query must be exactly a reference to that output
+   symbol; an equation, negation or tautology over the same output is rejected.
 2. **Build a source-discovery request.** Policy text, its exact hash, the target,
    the exact citation catalog, and the exact `SourceInventoryDraft` JSON schema
    are bound into one request. The source author cannot supply a candidate query.
@@ -23,7 +24,9 @@ guard from silently becoming part of candidate generation.
    `derived`. Every prerequisite, alternative, exception, definition, and
    constraint binds executable predicate references and source quote IDs.
    Unconditional applicability has an explicit variant; conditional applicability
-   may reference factual predicates only.
+   may reference factual predicates only. Native solver-free type checking also
+   requires Boolean assertions/guards, validates nested operand sorts and rejects
+   undeclared enum/group references.
 4. **Build an independent review request in code.** The reviewer receives the
    exact source request and inventory plus the exact review response schema.
    Admission requires review coverage of every predicate and requirement.
@@ -65,3 +68,15 @@ independent reviewer is semantically correct. A complete source inventory remain
 an auditable source-side hypothesis. The purpose of admission is to expose and
 stop incomplete or malformed hypotheses before candidate generation, not to turn
 source interpretation into a theorem.
+
+The controller freezes each request before invoking its callback, rejects request
+mutation, and preserves attempted-call accounting when a provider or local
+preflight fails. `INITIAL_DISPATCH_FAILED` means an initial call was attempted;
+it is distinct from a source failure with zero initial calls. There is no retry.
+An initial response is returned as provider data, not an admitted executable
+candidate or released answer; downstream native assessment remains necessary.
+
+The prospective lightweight formula schema is checked for parity with the
+historical solver-first schema. The historical entrypoint remains byte-pinned;
+extracting new shared models must not remove its public exports or alter its
+registered source bytes.

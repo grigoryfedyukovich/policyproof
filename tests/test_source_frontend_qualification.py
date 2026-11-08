@@ -1,15 +1,11 @@
-import json
-
 import pytest
-
-from app.dsl.ast import Expr, ExprOp
+from app.dsl.ast import Expr
 from app.translation.source_frontend import (
     FrontendPreflightError,
     SourceInventoryDraft,
     SourceInventoryReview,
     TargetOutputBinding,
     admit_source,
-    bytes_digest,
     compile_guard,
     digest,
     make_initial_request,
@@ -84,7 +80,11 @@ def test_whole_party_guest_limit_is_representable_without_narrowing_target():
     source, inv, rr, review, admission = admit(
         t,
         "The whole party may enter only when the guest limit is satisfied.",
-        [predicate("party_within_guest_limit", "Whether the whole party satisfies the guest limit.")],
+        [
+            predicate(
+                "party_within_guest_limit", "Whether the whole party satisfies the guest limit."
+            )
+        ],
         [
             requirement(
                 "whole_party_guest_limit",
@@ -121,7 +121,9 @@ def test_seasonal_id_alternatives_remain_one_explicit_source_alternative():
             )
         ],
     )
-    assert set(admission.vocabulary.model_dump(mode="json")["symbols"][i]["symbol_id"] for i in range(2)) == {
+    assert set(
+        admission.vocabulary.model_dump(mode="json")["symbols"][i]["symbol_id"] for i in range(2)
+    ) == {
         "has_member_id",
         "has_season_pass",
     }
@@ -161,7 +163,9 @@ def test_derived_source_predicate_is_not_allowed_as_applicability_fact():
         "source_request_sha256": source.request_sha256,
         "target_sha256": source.target_sha256,
         "citation_catalog_sha256": source.citation_catalog_sha256,
-        "predicates": [predicate("derived_category", "A source-derived classification.", role="derived")],
+        "predicates": [
+            predicate("derived_category", "A source-derived classification.", role="derived")
+        ],
         "requirements": [
             requirement(
                 "derived_guard",
@@ -215,7 +219,9 @@ def test_known_alternative_does_not_delete_other_unknown_alternative_from_invent
         "Entry is allowed with either a pass or an authorization letter.",
         [
             predicate("has_pass", "Whether the visitor has a pass."),
-            predicate("has_authorization_letter", "Whether the visitor has an authorization letter."),
+            predicate(
+                "has_authorization_letter", "Whether the visitor has an authorization letter."
+            ),
         ],
         [
             requirement(

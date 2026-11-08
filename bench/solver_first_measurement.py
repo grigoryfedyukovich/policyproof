@@ -15,19 +15,44 @@ import sys
 import zipfile
 from collections import Counter
 from pathlib import Path
+from typing import Literal
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "bench")]
 
 import direct_measurement as journal  # noqa: E402
 from app.dsl.ast import Expr  # noqa: E402
-from app.translation.formula_models import FormulaReply  # noqa: E402
-from app.translation.decision import Citation, PublicInput, fingerprint  # noqa: E402
+from app.translation.decision import Citation, PublicInput, Record, fingerprint  # noqa: E402
 from app.translation.sat_diagnostics import local_slice, probe, refs  # noqa: E402
+from pydantic import Field  # noqa: E402
 
 PROTOCOL = "solver-first-v1"
 read, write, immutable = journal.read, journal.write, journal.immutable
 
+
+class FormulaSymbol(Record):
+    symbol_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    sort: Literal["Bool", "Int", "Real"] = "Bool"
+    description: str = Field(min_length=1)
+    role: Literal["fact", "derived", "decision"] = "fact"
+
+
+class FormulaRule(Record):
+    rule_id: str = Field(min_length=1)
+    assertion: Expr
+    evidence: tuple[Citation, ...] = ()
+
+
+class FormulaReply(Record):
+    declarations: tuple[FormulaSymbol, ...] = Field(min_length=1)
+    rules: tuple[FormulaRule, ...] = ()
+    premise: Expr
+    query: Expr
+    outputs: tuple[str, ...] = ()
+    premise_evidence: tuple[Citation, ...] = ()
+    question_evidence: tuple[Citation, ...] = ()
+    interpretation: str = Field(min_length=1)
+    uncertainties: tuple[str, ...] = ()
 
 
 PROMPT = """Produce an executable best candidate T, S, Q for the actual policy,

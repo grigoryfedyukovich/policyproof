@@ -24,6 +24,11 @@ class Citation(Record):
     end: int = Field(gt=0)
     quote: str = Field(min_length=1)
 
+    def check(self, text: str) -> None:
+        """Retain the native citation API used by historical repair collectors."""
+        if not 0 <= self.start < self.end <= len(text) or text[self.start : self.end] != self.quote:
+            raise ValueError("citation does not match its bound input")
+
 
 class FormulaSymbol(Record):
     symbol_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")

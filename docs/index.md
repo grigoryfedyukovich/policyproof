@@ -37,9 +37,11 @@ applicability fact and guarded versus unguarded ordinary-rule contrasts.
 [Source admission frontend](SOURCE_FRONTEND_ADMISSION.md) documents the prospective
 source-driven vocabulary, code-derived query, factual-guard, independent-review,
 and byte-bound preflight path added after the 8-case source-admission failure.
-[Source frontend qualification](SOURCE_FRONTEND_QUALIFICATION.md) records the
-provider-free controls and their environment boundary. Neither document relabels
-the preserved failed experiment or claims a fresh model result.
+[Source frontend qualification](SOURCE_FRONTEND_QUALIFICATION.md) describes the
+provider-free validation procedure. The prospective [scoped V3.3 successor](SCOPED_SOURCE_FRONTEND.md)
+separates observation requests from policy issues, binds program/stage ownership
+and keeps vocabulary readiness distinct from dispatch and release authority.
+These documents do not relabel the preserved failed experiments.
 
 [Solver-first conversion and calibration](SOLVER_FIRST.md) describes the explicit
 0.12.33 experiment: execute formulas first, retain semantic warnings, inspect

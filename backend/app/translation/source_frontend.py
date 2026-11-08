@@ -19,18 +19,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
-from typing import Annotated, Any, Literal, TypeVar
+from collections.abc import Callable, Iterable, Mapping
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.dsl.ast import Expr, ExprOp
+from app.dsl.ast import BOOL, Expr, ExprOp, Sort, SortKind, SymbolDecl
+from app.dsl.typecheck import TypeEnvironment, infer_sort, validate_expression_complexity
 from app.translation.formula_models import FormulaReply, FormulaSymbol
 
-PROTOCOL = "source-formula-frontend-v2"
+PROTOCOL: Literal["source-formula-frontend-v2"] = "source-formula-frontend-v2"
 _HEX64 = r"^[0-9a-f]{64}$"
 _ID = r"^[a-z][a-z0-9_]*$"
-T = TypeVar("T")
 
 
 class Record(BaseModel):
@@ -83,6 +83,34 @@ def refs(expr: Expr) -> set[str]:
     return result
 
 
+def _require_boolean(
+    expression: Expr,
+    symbols: Iterable[FormulaSymbol | SourcePredicateBinding],
+    label: str,
+) -> None:
+    """Use the native solver-free type checker, including all nested operands."""
+    environment = TypeEnvironment(
+        symbols={
+            s.symbol_id: SymbolDecl(
+                symbol_id=s.symbol_id,
+                name=s.symbol_id,
+                sort=Sort(kind=SortKind(s.sort)),
+                description=s.description,
+            )
+            for s in symbols
+        },
+        enums={},
+        aliases={},
+        groups={},
+    )
+    try:
+        validate_expression_complexity(expression, environment)
+        if infer_sort(expression, environment) != BOOL:
+            raise ValueError("Boolean expression required")
+    except ValueError as error:
+        raise ValueError(f"{label}: {error}") from error
+
+
 class TargetOutputBinding(Record):
     """Reviewed target identity from which the candidate query is compiled."""
 
@@ -92,10 +120,9 @@ class TargetOutputBinding(Record):
     query: Expr
 
     @model_validator(mode="after")
-    def query_is_bound(self) -> "TargetOutputBinding":
-        used = refs(self.query)
-        if used != {self.output_symbol_id}:
-            raise ValueError("target query must reference exactly the bound output symbol")
+    def query_is_bound(self) -> TargetOutputBinding:
+        if self.query != Expr.ref(self.output_symbol_id):
+            raise ValueError("target query must be exactly the bound output reference")
         return self
 
 
@@ -107,7 +134,7 @@ class SourceCitation(Record):
 
 
 class SourceDiscoveryRequest(Record):
-    protocol: Literal[PROTOCOL] = PROTOCOL
+    protocol: Literal["source-formula-frontend-v2"] = PROTOCOL
     phase: Literal["source_discovery"] = "source_discovery"
     target_sha256: str = Field(pattern=_HEX64)
     target_description: str = Field(min_length=1)
@@ -119,7 +146,7 @@ class SourceDiscoveryRequest(Record):
     request_sha256: str = Field(pattern=_HEX64)
 
     @model_validator(mode="after")
-    def validate_bindings(self) -> "SourceDiscoveryRequest":
+    def validate_bindings(self) -> SourceDiscoveryRequest:
         if self.source_sha256 != text_digest(self.policy_text):
             raise ValueError("source discovery policy-text hash changed")
         ids = [entry.citation_id for entry in self.citation_catalog]
@@ -198,7 +225,7 @@ class SourceInventoryDraft(Record):
     source_interpretation: str = Field(min_length=1)
 
     @model_validator(mode="after")
-    def validate_inventory(self) -> "SourceInventoryDraft":
+    def validate_inventory(self) -> SourceInventoryDraft:
         def unique(values: list[str], label: str) -> None:
             if len(values) != len(set(values)):
                 raise ValueError("duplicate " + label)
@@ -231,6 +258,11 @@ class SourceInventoryDraft(Record):
                     "source requirement predicate_ids differ from executable references: "
                     + requirement.requirement_id
                 )
+            _require_boolean(
+                requirement.assertion,
+                self.predicates,
+                "source requirement " + requirement.requirement_id,
+            )
             guard = requirement.applies_when
             if isinstance(guard, ConditionalFactualGuard):
                 unique(list(guard.predicate_ids), "guard predicate identity")
@@ -246,14 +278,13 @@ class SourceInventoryDraft(Record):
                 guard_ids = {symbol_to_predicate[s] for s in guard_used}
                 if guard_ids != set(guard.predicate_ids):
                     raise ValueError("guard predicate_ids differ from executable references")
-                nonfactual = sorted(
-                    pid for pid in guard_ids if predicates[pid].role != "fact"
-                )
+                nonfactual = sorted(pid for pid in guard_ids if predicates[pid].role != "fact")
                 if nonfactual:
                     raise ValueError(
                         "conditional guard may reference factual predicates only: "
                         + ", ".join(nonfactual)
                     )
+                _require_boolean(guard.expression, self.predicates, "conditional guard")
         return self
 
 
@@ -285,7 +316,7 @@ class SourceInventoryReview(Record):
     interpretation: str = Field(min_length=1)
 
     @model_validator(mode="after")
-    def identities(self) -> "SourceInventoryReview":
+    def identities(self) -> SourceInventoryReview:
         for values, label in (
             (self.reviewed_predicate_ids, "reviewed predicate identity"),
             (self.reviewed_requirement_ids, "reviewed requirement identity"),
@@ -297,7 +328,7 @@ class SourceInventoryReview(Record):
 
 
 class SourceReviewRequest(Record):
-    protocol: Literal[PROTOCOL] = PROTOCOL
+    protocol: Literal["source-formula-frontend-v2"] = PROTOCOL
     phase: Literal["source_review"] = "source_review"
     target_sha256: str = Field(pattern=_HEX64)
     source_request_sha256: str = Field(pattern=_HEX64)
@@ -308,7 +339,7 @@ class SourceReviewRequest(Record):
     request_sha256: str = Field(pattern=_HEX64)
 
     @model_validator(mode="after")
-    def validate_bindings(self) -> "SourceReviewRequest":
+    def validate_bindings(self) -> SourceReviewRequest:
         if self.source_request.target_sha256 != self.target_sha256:
             raise ValueError("source review request target changed")
         if self.source_request.request_sha256 != self.source_request_sha256:
@@ -331,7 +362,7 @@ class NeutralVocabulary(Record):
     symbols: tuple[FormulaSymbol, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
-    def unique_symbols(self) -> "NeutralVocabulary":
+    def unique_symbols(self) -> NeutralVocabulary:
         ids = [symbol.symbol_id for symbol in self.symbols]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate vocabulary symbol")
@@ -341,7 +372,7 @@ class NeutralVocabulary(Record):
 
 
 class SourceAdmission(Record):
-    protocol: Literal[PROTOCOL] = PROTOCOL
+    protocol: Literal["source-formula-frontend-v2"] = PROTOCOL
     status: Literal["admitted"] = "admitted"
     target_sha256: str = Field(pattern=_HEX64)
     source_request_sha256: str = Field(pattern=_HEX64)
@@ -353,7 +384,7 @@ class SourceAdmission(Record):
     admission_sha256: str = Field(pattern=_HEX64)
 
     @model_validator(mode="after")
-    def self_hash(self) -> "SourceAdmission":
+    def self_hash(self) -> SourceAdmission:
         if self.vocabulary.target_sha256 != self.target_sha256:
             raise ValueError("admitted vocabulary target changed")
         if self.vocabulary.source_inventory_sha256 != self.source_inventory_sha256:
@@ -371,7 +402,7 @@ class InitialPublicPayload(Record):
 
 
 class InitialGenerationRequest(Record):
-    protocol: Literal[PROTOCOL] = PROTOCOL
+    protocol: Literal["source-formula-frontend-v2"] = PROTOCOL
     phase: Literal["initial_generation"] = "initial_generation"
     target_sha256: str = Field(pattern=_HEX64)
     source_request_sha256: str = Field(pattern=_HEX64)
@@ -384,7 +415,7 @@ class InitialGenerationRequest(Record):
     request_sha256: str = Field(pattern=_HEX64)
 
     @model_validator(mode="after")
-    def self_hash(self) -> "InitialGenerationRequest":
+    def self_hash(self) -> InitialGenerationRequest:
         if self.formula_schema != FormulaReply.model_json_schema():
             raise ValueError("initial FormulaReply schema changed")
         body = self.model_dump(mode="json", exclude={"request_sha256"})
@@ -394,7 +425,7 @@ class InitialGenerationRequest(Record):
 
 
 class InitialRegistration(Record):
-    protocol: Literal[PROTOCOL] = PROTOCOL
+    protocol: Literal["source-formula-frontend-v2"] = PROTOCOL
     phase: Literal["initial_generation"] = "initial_generation"
     target_sha256: str = Field(pattern=_HEX64)
     source_request_sha256: str = Field(pattern=_HEX64)
@@ -406,7 +437,7 @@ class InitialRegistration(Record):
     registration_sha256: str = Field(pattern=_HEX64)
 
     @model_validator(mode="after")
-    def self_hash(self) -> "InitialRegistration":
+    def self_hash(self) -> InitialRegistration:
         body = self.model_dump(mode="json", exclude={"registration_sha256"})
         if self.registration_sha256 != digest(body):
             raise ValueError("initial registration self hash changed")
@@ -414,7 +445,7 @@ class InitialRegistration(Record):
 
 
 class PreflightReport(Record):
-    protocol: Literal[PROTOCOL] = PROTOCOL
+    protocol: Literal["source-formula-frontend-v2"] = PROTOCOL
     status: Literal["ready"] = "ready"
     target_sha256: str = Field(pattern=_HEX64)
     source_request_sha256: str = Field(pattern=_HEX64)
@@ -446,7 +477,13 @@ def _strict_object(raw: bytes, label: str) -> dict[str, Any]:
         return result
 
     try:
-        value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+
+        def invalid_constant(value: str) -> None:
+            raise FrontendPreflightError("invalid_json", f"{label}: invalid constant {value}")
+
+        value = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_constant
+        )
     except FrontendPreflightError:
         raise
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -456,10 +493,10 @@ def _strict_object(raw: bytes, label: str) -> dict[str, Any]:
     return value
 
 
-def _parse(model: type[T], raw: bytes, label: str) -> T:
+def _parse[T: BaseModel](model: type[T], raw: bytes, label: str) -> T:
     value = _strict_object(raw, label)
     try:
-        return model.model_validate(value)  # type: ignore[attr-defined, no-any-return]
+        return model.model_validate(value)
     except ValueError as error:
         raise FrontendPreflightError("schema", f"{label}: {error}") from error
 
@@ -504,6 +541,13 @@ def validate_neutral_formula_skeleton(raw: Mapping[str, Any]) -> FormulaReply:
         )
     if not set(parsed.outputs) <= declared:
         raise FrontendPreflightError("formula_skeleton", "formula output is undeclared")
+    try:
+        _require_boolean(parsed.premise, parsed.declarations, "formula premise")
+        _require_boolean(parsed.query, parsed.declarations, "formula query")
+        for rule in parsed.rules:
+            _require_boolean(rule.assertion, parsed.declarations, "formula rule " + rule.rule_id)
+    except ValueError as error:
+        raise FrontendPreflightError("formula_skeleton", str(error)) from error
     return parsed
 
 
@@ -558,10 +602,23 @@ def compile_guard(guard: FactualGuard, inventory: SourceInventoryDraft) -> Expr:
     if isinstance(guard, UnconditionalGuard):
         return Expr.boolean(True)
     predicates = {p.predicate_id: p for p in inventory.predicates}
+    symbol_to_predicate = {p.symbol_id: p.predicate_id for p in inventory.predicates}
+    used = refs(guard.expression)
+    if not used <= set(symbol_to_predicate):
+        raise FrontendPreflightError("nonfactual_guard", "guard uses unbound symbols")
+    used_ids = {symbol_to_predicate[s] for s in used}
+    if len(guard.predicate_ids) != len(set(guard.predicate_ids)) or used_ids != set(
+        guard.predicate_ids
+    ):
+        raise FrontendPreflightError("nonfactual_guard", "guard predicate inventory differs")
     if any(predicates[pid].role != "fact" for pid in guard.predicate_ids):
         raise FrontendPreflightError(
             "nonfactual_guard", "conditional applicability may reference factual predicates only"
         )
+    try:
+        _require_boolean(guard.expression, inventory.predicates, "conditional guard")
+    except ValueError as error:
+        raise FrontendPreflightError("nonfactual_guard", str(error)) from error
     return guard.expression
 
 
@@ -626,7 +683,9 @@ def admit_source(
 
     known_quotes = _citation_ids(source_request)
     for predicate in inventory.predicates:
-        _check_quote_ids(predicate.source_quote_ids, known_quotes, "predicate " + predicate.predicate_id)
+        _check_quote_ids(
+            predicate.source_quote_ids, known_quotes, "predicate " + predicate.predicate_id
+        )
     for requirement in inventory.requirements:
         _check_quote_ids(
             requirement.source_quote_ids, known_quotes, "requirement " + requirement.requirement_id
@@ -642,7 +701,9 @@ def admit_source(
         or review.target_sha256 != target.target_sha256
         or review.inventory_sha256 != inventory_sha
     ):
-        raise FrontendPreflightError("source_review_binding", "source review parent binding changed")
+        raise FrontendPreflightError(
+            "source_review_binding", "source review parent binding changed"
+        )
 
     predicate_ids = {p.predicate_id for p in inventory.predicates}
     requirement_ids = {r.requirement_id for r in inventory.requirements}
@@ -656,18 +717,27 @@ def admit_source(
         )
     for finding in review.findings:
         if not set(finding.predicate_ids) <= predicate_ids:
-            raise FrontendPreflightError("source_review_binding", "review names an unknown predicate")
+            raise FrontendPreflightError(
+                "source_review_binding", "review names an unknown predicate"
+            )
         if not set(finding.requirement_ids) <= requirement_ids:
-            raise FrontendPreflightError("source_review_binding", "review names an unknown requirement")
-        _check_quote_ids(finding.source_quote_ids, known_quotes, "review finding " + finding.finding_id)
+            raise FrontendPreflightError(
+                "source_review_binding", "review names an unknown requirement"
+            )
+        _check_quote_ids(
+            finding.source_quote_ids, known_quotes, "review finding " + finding.finding_id
+        )
 
     if inventory.gaps:
         raise FrontendPreflightError(
             "source_gap",
-            "source inventory remains incomplete: " + ", ".join(gap.gap_id for gap in inventory.gaps),
+            "source inventory remains incomplete: "
+            + ", ".join(gap.gap_id for gap in inventory.gaps),
         )
     if not review.complete:
-        raise FrontendPreflightError("source_review_incomplete", "independent source review is incomplete")
+        raise FrontendPreflightError(
+            "source_review_incomplete", "independent source review is incomplete"
+        )
     if review.findings:
         raise FrontendPreflightError(
             "source_review_finding",
@@ -688,7 +758,9 @@ def admit_source(
         "vocabulary": vocabulary.model_dump(mode="json"),
         "requirement_ids": sorted(requirement_ids),
     }
-    return SourceAdmission.model_validate({**body, "admission_sha256": digest(body)})
+    admission = SourceAdmission.model_validate({**body, "admission_sha256": digest(body)})
+    compile_neutral_skeleton(target, admission)
+    return admission
 
 
 def compile_neutral_skeleton(
@@ -737,9 +809,13 @@ def make_initial_request(
     if admission.target_sha256 != target.target_sha256:
         raise FrontendPreflightError("target_binding", "source admission belongs to another target")
     if admission.source_request_sha256 != source_request.request_sha256:
-        raise FrontendPreflightError("source_binding", "source admission belongs to another request")
+        raise FrontendPreflightError(
+            "source_binding", "source admission belongs to another request"
+        )
     if policy_text != source_request.policy_text:
-        raise FrontendPreflightError("source_binding", "initial policy text differs from source snapshot")
+        raise FrontendPreflightError(
+            "source_binding", "initial policy text differs from source snapshot"
+        )
     skeleton = compile_neutral_skeleton(target, admission)
     public = InitialPublicPayload(policy_text=policy_text, question=question, scenario=scenario)
     body = {
@@ -805,12 +881,18 @@ def preflight_dispatch(
             "source review request",
         ),
         (source_review_bytes, expected_source_review_bytes_sha256, "source review"),
-        (initial_request_bytes, expected_initial_request_bytes_sha256, "initial generation request"),
+        (
+            initial_request_bytes,
+            expected_initial_request_bytes_sha256,
+            "initial generation request",
+        ),
         (registration_bytes, expected_registration_bytes_sha256, "initial registration"),
     ):
         _trusted_hash(raw, expected, label)
 
-    source_request = _parse(SourceDiscoveryRequest, source_request_bytes, "source discovery request")
+    source_request = _parse(
+        SourceDiscoveryRequest, source_request_bytes, "source discovery request"
+    )
     inventory = _parse(SourceInventoryDraft, source_inventory_bytes, "source inventory")
     review_request = _parse(
         SourceReviewRequest, source_review_request_bytes, "source review request"
@@ -873,7 +955,7 @@ def preflight_dispatch(
     )
 
 
-def dispatch_after_preflight(
+def dispatch_after_preflight[T](
     *,
     dispatcher: Callable[[InitialGenerationRequest], T],
     target: TargetOutputBinding,

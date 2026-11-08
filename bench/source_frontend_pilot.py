@@ -65,71 +65,96 @@ def run_case(
     """Run one bounded source-first case with explicit call accounting."""
 
     source_calls = reference_calls = initial_calls = 0
-    source_request = make_source_request(
-        target, policy_text=policy_text, citation_catalog=citation_catalog
-    )
+    source_request = None
+    phase = "source_request"
     try:
+        source_request = make_source_request(
+            target, policy_text=policy_text, citation_catalog=citation_catalog
+        )
+        source_bytes = canonical_bytes(source_request)
+        phase = "source_author"
         source_calls += 1
-        inventory = SourceInventoryDraft.model_validate(source_author(source_request))
+        authored = source_author(source_request)
+        phase = "source_inventory_validation"
+        if canonical_bytes(source_request) != source_bytes:
+            raise FrontendPreflightError(
+                "byte_binding", "source provider mutated its frozen request"
+            )
+        inventory = SourceInventoryDraft.model_validate(authored)
+        inventory_bytes = canonical_bytes(inventory)
         review_request = make_source_review_request(source_request, inventory)
+        review_request_bytes = canonical_bytes(review_request)
+        phase = "source_review"
         reference_calls += 1
-        review = SourceInventoryReview.model_validate(source_reviewer(review_request))
+        reviewed = source_reviewer(review_request)
+        phase = "source_admission"
+        if canonical_bytes(review_request) != review_request_bytes:
+            raise FrontendPreflightError(
+                "byte_binding", "review provider mutated its frozen request"
+            )
+        review = SourceInventoryReview.model_validate(reviewed)
+        review_bytes = canonical_bytes(review)
         admission = admit_source(target, source_request, inventory, review_request, review)
-    except (FrontendPreflightError, ValueError) as error:
-        return {
-            "status": "SOURCE_ADMISSION_FAILED",
+
+        phase = "initial_preflight"
+        initial = make_initial_request(
+            target,
+            admission,
+            source_request,
+            policy_text=policy_text,
+            question=question,
+            scenario=scenario,
+        )
+        initial_bytes = canonical_bytes(initial)
+        registration = make_registration(initial, initial_bytes)
+        registration_bytes = canonical_bytes(registration)
+        preflight = preflight_dispatch(
+            target=target,
+            source_request_bytes=source_bytes,
+            source_inventory_bytes=inventory_bytes,
+            source_review_request_bytes=review_request_bytes,
+            source_review_bytes=review_bytes,
+            initial_request_bytes=initial_bytes,
+            registration_bytes=registration_bytes,
+            expected_source_request_bytes_sha256=bytes_digest(source_bytes),
+            expected_source_inventory_bytes_sha256=bytes_digest(inventory_bytes),
+            expected_source_review_request_bytes_sha256=bytes_digest(review_request_bytes),
+            expected_source_review_bytes_sha256=bytes_digest(review_bytes),
+            expected_initial_request_bytes_sha256=bytes_digest(initial_bytes),
+            expected_registration_bytes_sha256=bytes_digest(registration_bytes),
+        )
+        body: dict[str, Any] = {
+            "status": "SOURCE_ADMITTED",
             "calls": _accounting(source_calls, reference_calls, initial_calls),
-            "error_code": getattr(error, "code", "schema"),
-            "reason": str(error),
             "source_request_sha256": source_request.request_sha256,
+            "source_inventory_sha256": digest(inventory),
+            "source_review_request_sha256": review_request.request_sha256,
+            "source_review_sha256": digest(review),
+            "source_admission_sha256": admission.admission_sha256,
+            "initial_request_sha256": initial.request_sha256,
+            "preflight": preflight.model_dump(mode="json"),
+            "initial_request": initial.model_dump(mode="json"),
         }
-
-    initial = make_initial_request(
-        target,
-        admission,
-        source_request,
-        policy_text=policy_text,
-        question=question,
-        scenario=scenario,
-    )
-    source_bytes = canonical_bytes(source_request)
-    inventory_bytes = canonical_bytes(inventory)
-    review_request_bytes = canonical_bytes(review_request)
-    review_bytes = canonical_bytes(review)
-    initial_bytes = canonical_bytes(initial)
-    registration = make_registration(initial, initial_bytes)
-    registration_bytes = canonical_bytes(registration)
-
-    preflight = preflight_dispatch(
-        target=target,
-        source_request_bytes=source_bytes,
-        source_inventory_bytes=inventory_bytes,
-        source_review_request_bytes=review_request_bytes,
-        source_review_bytes=review_bytes,
-        initial_request_bytes=initial_bytes,
-        registration_bytes=registration_bytes,
-        expected_source_request_bytes_sha256=bytes_digest(source_bytes),
-        expected_source_inventory_bytes_sha256=bytes_digest(inventory_bytes),
-        expected_source_review_request_bytes_sha256=bytes_digest(review_request_bytes),
-        expected_source_review_bytes_sha256=bytes_digest(review_bytes),
-        expected_initial_request_bytes_sha256=bytes_digest(initial_bytes),
-        expected_registration_bytes_sha256=bytes_digest(registration_bytes),
-    )
-
-    body: dict[str, Any] = {
-        "status": "SOURCE_ADMITTED" if initial_dispatcher is None else "INITIAL_DISPATCHED",
-        "calls": _accounting(source_calls, reference_calls, initial_calls),
-        "source_request_sha256": source_request.request_sha256,
-        "source_inventory_sha256": digest(inventory),
-        "source_review_request_sha256": review_request.request_sha256,
-        "source_review_sha256": digest(review),
-        "source_admission_sha256": admission.admission_sha256,
-        "initial_request_sha256": initial.request_sha256,
-        "preflight": preflight.model_dump(mode="json"),
-        "initial_request": initial.model_dump(mode="json"),
-    }
-    if initial_dispatcher is not None:
-        initial_calls += 1
-        body["initial_response"] = initial_dispatcher(initial)
-        body["calls"] = _accounting(source_calls, reference_calls, initial_calls)
-    return body
+        if initial_dispatcher is not None:
+            phase = "initial_dispatch"
+            initial_calls += 1
+            body["initial_response"] = initial_dispatcher(initial)
+            if canonical_bytes(initial) != initial_bytes:
+                raise FrontendPreflightError(
+                    "byte_binding", "initial provider mutated its frozen request"
+                )
+            body["status"] = "INITIAL_DISPATCHED"
+            body["calls"] = _accounting(source_calls, reference_calls, initial_calls)
+        return body
+    except Exception as error:
+        provider_phase = phase in {"source_author", "source_review", "initial_dispatch"}
+        result = {
+            "status": "INITIAL_DISPATCH_FAILED" if initial_calls else "SOURCE_ADMISSION_FAILED",
+            "phase": phase,
+            "calls": _accounting(source_calls, reference_calls, initial_calls),
+            "error_code": getattr(error, "code", "provider_error" if provider_phase else "schema"),
+            "reason": str(error),
+        }
+        if source_request is not None:
+            result["source_request_sha256"] = source_request.request_sha256
+        return result

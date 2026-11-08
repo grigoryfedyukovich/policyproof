@@ -1,7 +1,6 @@
 import json
 
 import pytest
-
 from app.dsl.ast import Expr
 from app.translation.formula_models import FormulaReply
 from app.translation.source_frontend import (
@@ -12,8 +11,8 @@ from app.translation.source_frontend import (
     admit_source,
     bytes_digest,
     canonical_bytes,
-    dispatch_after_preflight,
     digest,
+    dispatch_after_preflight,
     make_initial_request,
     make_registration,
     make_source_request,

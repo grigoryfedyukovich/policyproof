@@ -1,61 +1,44 @@
-# Source frontend qualification
+# Source frontend qualification procedure
 
-This qualification is provider-free. It exercises the implementation mechanics
-that failed in the preserved 8-case run and the development controls requested
-before another live batch. No stored source reply was rewritten, no old score was
-changed, and no new model call was made for this qualification.
+Qualify the prospective frontend without provider calls before registering a
+source-admission pilot. Save executed counts, failures, environment details and
+generated evidence locally; do not commit validation reports or benchmark logs.
 
-## Executed checks
+Run the source frontend controls with the repository environment:
 
-The focused suite contains 25 tests across:
-
-- native `FormulaReply` parsing of the old malformed and corrected neutral
-  skeletons;
-- exact byte binding for source, review, initial, and registration requests;
-- source inventory and independent review coverage;
-- source-authored query rejection and fixed-query compilation;
-- factual-only conditional guards and explicit unconditional guards;
-- Denver-style primary-account restriction and educator exception inventory;
-- whole-party guest limits;
-- seasonal identification alternatives;
-- guardian exceptions;
-- meaningful missing facts that remain unknown;
-- known alternatives that do not erase other unknown alternatives;
-- explicit source gaps that stop admission;
-- end-to-end fake-provider accounting showing that a failed source parent consumes
-  no initial call and that an admitted parent reaches the initial provider only
-  after complete local preflight.
-
-Executed command:
-
-```text
-PYTHONPATH=backend python3 -m pytest -q \
+```sh
+.venv/bin/python -B -m pytest \
   tests/test_source_frontend_preflight.py \
   tests/test_source_frontend_admission.py \
   tests/test_source_frontend_pilot.py \
-  tests/test_source_frontend_qualification.py
+  tests/test_source_frontend_qualification.py \
+  tests/test_source_frontend_review_regressions.py
 ```
 
-Result: **25 passed**.
+Require coverage of:
 
-The repository Python sources were also checked with:
+- malformed operator declarations and corrected native skeletons;
+- schema parity with the hash-pinned historical formula models and citation API;
+- exact request/registration bytes, self hashes and callback request mutation;
+- source inventory, cited requirements, independent review coverage and findings;
+- full-question binding, output collisions and source-authored query rejection;
+- Boolean source requirements and factual-only, type-correct conditional guards;
+- nested operand errors and undeclared groups/enums;
+- complete account restrictions/exceptions, whole-party limits and alternate routes;
+- unknown facts retained in vocabulary rather than defaulted to false;
+- exact attempt accounting on provider failures and preflight rejection;
+- zero initial dispatches when source admission fails.
 
-```text
-python3 -m compileall -q backend bench tests tools scripts
-```
+Run the affected solver-backed formula and commitment-repair suites when the
+existing environment provides Z3. Keep frozen profile integrity checks enabled.
+If a profile's registered source bytes differ from its repository files, report
+that failure separately from live-tree tests; never refresh old hashes to create
+a passing result. Exercise foreign-working-directory imports for new entrypoints
+and verify that importing the prospective frontend does not load the solver stack.
 
-Result: **pass**.
-
-## Environment boundary
-
-The available Python environment does not contain the `z3` Python package, and no
-compatible reusable Python Z3 environment was found. An isolated dependency
-installation was attempted only after checking existing installations, but the
-sandbox has no package-network access. Therefore the full solver-dependent
-repository test suite was not run in this qualification. The focused source
-frontend tests are solver-independent and do not import Z3.
-
-This is a local mechanism qualification, not a live transfer result. The next
-empirical step is a bounded source-admission pilot. Initial generation should run
-only for source-admitted cases, and a failed source frontend should not be
-compensated for by a larger repair budget.
+These controls establish local representation and dispatch mechanics. They do
+not prove English-source completeness, reviewer accuracy or live certified
+coverage. A provider-neutral callback receiving a generation request is not a
+completed native candidate assessment or a released answer. Live evaluation
+requires separately frozen requests, complete source hypotheses, independent
+references, all registered case denominators and actual model-call accounting.

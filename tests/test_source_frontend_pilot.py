@@ -7,11 +7,7 @@ from app.translation.source_frontend import TargetOutputBinding
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 from source_frontend_pilot import run_case  # noqa: E402
 
-
-POLICY = (
-    "Only one primary account may be held. "
-    "Educators may open an additional educator account."
-)
+POLICY = "Only one primary account may be held. Educators may open an additional educator account."
 
 
 def target():

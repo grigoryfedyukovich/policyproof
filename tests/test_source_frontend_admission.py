@@ -1,8 +1,6 @@
 import pytest
-
 from app.dsl.ast import Expr, ExprOp
 from app.translation.source_frontend import (
-    ConditionalFactualGuard,
     FrontendPreflightError,
     SourceInventoryDraft,
     SourceInventoryReview,
@@ -38,8 +36,7 @@ def denver_target():
 
 def denver_source():
     policy = (
-        "Only one primary account may be held. "
-        "Educators may open an additional educator account."
+        "Only one primary account may be held. Educators may open an additional educator account."
     )
     return make_source_request(
         denver_target(),
