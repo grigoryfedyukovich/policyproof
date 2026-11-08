@@ -48,6 +48,11 @@ derives executable reference metadata from the authored AST and replays its exac
 raw-response lineage before independent review. Native V3.3 validation remains
 authoritative; semantic ownership, gaps and review completeness remain authored.
 
+The prospective [V3.5 lowering successor](SOURCE_FRONTEND_V35_LOWERING.md) keeps
+V3.4 frozen materialization unchanged while lowering only exact cited Boolean
+route constants, adding target/source-bound quantity roles, and rejecting
+contradictory complete grants with unresolved sufficiency gaps before review.
+
 [Review-driven correction and case proofs](SOURCE_REVIEW_CORRECTION_AND_CASE_PROOFS.md)
 preserve failed source lineages, require fresh source/effect review, and compose
 native source proofs with observation qualification for explicit structured

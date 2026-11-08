@@ -16,6 +16,7 @@ from pydantic import Field, StrictBool, model_validator
 from app.dsl.ast import Expr, ExprOp
 from app.translation import source_frontend_scoped as native
 from app.translation import source_frontend_scoped_v34 as authoring
+from app.translation import source_frontend_scoped_v35 as lowered_authoring
 from app.translation import source_review_correction as correction
 from app.translation.formula_models import FormulaReply, FormulaRule, FormulaSymbol
 
@@ -91,6 +92,31 @@ class ReviewedSourceContext:
     inventory_freeze: authoring.InventoryFreeze
     review_request: native.ReviewRequest
     raw_review_response: bytes
+
+
+@dataclass(frozen=True)
+class LoweredReviewedSourceContext:
+    """Normally reviewed V3.5 lowered inventory lineage for direct case proofs."""
+
+    source: native.Discovery
+    authoring_request: lowered_authoring.AuthoringRequest
+    raw_author_response: bytes
+    inventory_freeze: lowered_authoring.LoweringFreeze
+    review_request: lowered_authoring.ReviewRequest
+    raw_review_response: bytes
+
+
+type DirectReviewedSourceContext = ReviewedSourceContext | LoweredReviewedSourceContext
+
+
+def reviewed_inventory(context: DirectReviewedSourceContext) -> native.Inventory:
+    return context.inventory_freeze.native_inventory
+
+
+def _native_review_request(context: DirectReviewedSourceContext) -> native.ReviewRequest:
+    if isinstance(context, LoweredReviewedSourceContext):
+        return context.review_request.native_review_request
+    return context.review_request
 
 
 class ReviewedEffectEnvelope(native.Record):
@@ -198,8 +224,21 @@ def _effect_review_blockers(
     return blockers
 
 
-def verify_reviewed_context(context: ReviewedSourceContext) -> native.Review:
-    """Replay ordinary V3.4 authoring and require an independently approved review."""
+def verify_reviewed_context(context: DirectReviewedSourceContext) -> native.Review:
+    """Replay ordinary reviewed authoring, including V3.5 lowering when present."""
+    if isinstance(context, LoweredReviewedSourceContext):
+        expected = lowered_authoring.make_review_request(
+            context.source,
+            context.inventory_freeze,
+            authoring_request=context.authoring_request,
+            raw_response=context.raw_author_response,
+        )
+        if expected != context.review_request:
+            raise native.Error("case_source_binding", "lowered source review request is not exact replay")
+        return lowered_authoring.verify_review(
+            context.source, context.review_request, context.raw_review_response
+        )
+
     expected = authoring.make_review_request(
         context.source,
         context.inventory_freeze,
@@ -221,17 +260,33 @@ def verify_reviewed_context(context: ReviewedSourceContext) -> native.Review:
     return review
 
 
-def reviewed_context_sha256(context: ReviewedSourceContext) -> str:
+def reviewed_context_sha256(context: DirectReviewedSourceContext) -> str:
     review = verify_reviewed_context(context)
+    if isinstance(context, ReviewedSourceContext):
+        # V3.4 context identity is frozen for exact historical V2 proof replay.
+        return native.digest(
+            dict(
+                protocol="source-case-reviewed-context-v1",
+                source_request_sha256=context.source.request_sha256,
+                authoring_request_sha256=context.authoring_request.request_sha256,
+                raw_author_sha256=native.v2.bytes_digest(context.raw_author_response),
+                inventory_freeze_sha256=context.inventory_freeze.freeze_sha256,
+                inventory_sha256=context.inventory_freeze.native_inventory_sha256,
+                review_request_sha256=context.review_request.request_sha256,
+                raw_review_sha256=native.v2.bytes_digest(context.raw_review_response),
+                source_review_sha256=native.digest(review),
+            )
+        )
     return native.digest(
         dict(
-            protocol="source-case-reviewed-context-v1",
+            protocol="source-case-reviewed-context-v2",
             source_request_sha256=context.source.request_sha256,
             authoring_request_sha256=context.authoring_request.request_sha256,
             raw_author_sha256=native.v2.bytes_digest(context.raw_author_response),
-            inventory_freeze_sha256=context.inventory_freeze.freeze_sha256,
+            lowering_freeze_sha256=context.inventory_freeze.freeze_sha256,
             inventory_sha256=context.inventory_freeze.native_inventory_sha256,
-            review_request_sha256=context.review_request.request_sha256,
+            lowered_review_request_sha256=context.review_request.request_sha256,
+            native_review_request_sha256=context.review_request.native_review_request.request_sha256,
             raw_review_sha256=native.v2.bytes_digest(context.raw_review_response),
             source_review_sha256=native.digest(review),
         )
@@ -239,10 +294,10 @@ def reviewed_context_sha256(context: ReviewedSourceContext) -> str:
 
 
 def make_reviewed_envelope(
-    context: ReviewedSourceContext, effects: tuple[GapEffect, ...] = ()
+    context: DirectReviewedSourceContext, effects: tuple[GapEffect, ...] = ()
 ) -> ReviewedEffectEnvelope:
     context_sha256 = reviewed_context_sha256(context)
-    inventory = context.inventory_freeze.native_inventory
+    inventory = reviewed_inventory(context)
     effects = _validated_effects(inventory, effects)
     return native.sealed(
         ReviewedEffectEnvelope,
@@ -258,7 +313,7 @@ def make_reviewed_envelope(
 
 
 def make_reviewed_effect_review_request(
-    context: ReviewedSourceContext, envelope: ReviewedEffectEnvelope
+    context: DirectReviewedSourceContext, envelope: ReviewedEffectEnvelope
 ) -> ReviewedEffectReviewRequest:
     if envelope != make_reviewed_envelope(context, envelope.effects):
         raise native.Error("effect_binding", "reviewed effect envelope is not exact replay")
@@ -267,7 +322,7 @@ def make_reviewed_effect_review_request(
         dict(
             protocol="source-case-effect-review-v1",
             source_context_sha256=reviewed_context_sha256(context),
-            native_source_review_request=context.review_request.model_dump(mode="json"),
+            native_source_review_request=_native_review_request(context).model_dump(mode="json"),
             effect_envelope=envelope.model_dump(mode="json"),
             review_schema=ReviewedEffectReview.model_json_schema(),
             review_contract="Review every effect restriction independently. Value-only means all possible values of named policy variables with all other cited source clauses retained; it never follows from a stage label. Unknown effects and possible overrides remain blocking.",
@@ -277,7 +332,7 @@ def make_reviewed_effect_review_request(
 
 
 def reviewed_effect_blockers(
-    context: ReviewedSourceContext,
+    context: DirectReviewedSourceContext,
     envelope: ReviewedEffectEnvelope,
     request: ReviewedEffectReviewRequest,
     raw_review: bytes,
@@ -376,10 +431,48 @@ def review_blockers(
     return blockers
 
 
+def _duplicate_complete_grant(
+    requirement: native.Requirement,
+    inventory: native.Inventory,
+    original_conditions: Mapping[str, Expr] | None = None,
+) -> bool:
+    """Recognize a source implication redundant with one complete enabling relation."""
+    if (
+        requirement.kind not in {"prerequisite", "constraint"}
+        or requirement.exception_links
+        or requirement.applies_when.kind != "unconditional"
+        or requirement.assertion.op != ExprOp.IMPLIES
+        or requirement.assertion.antecedent is None
+        or requirement.assertion.consequent is None
+        or requirement.assertion.consequent.op != ExprOp.REF
+    ):
+        return False
+    for relation in inventory.acquisition_relations:
+        feasible = next(
+            p.symbol_id
+            for p in inventory.predicates
+            if p.predicate_id == relation.feasibility_predicate_id
+        )
+        if (
+            relation.direction == "enables"
+            and relation.scope == requirement.scope
+            and requirement.requirement_id in relation.requirement_ids
+            and requirement.assertion.consequent.symbol_id == feasible
+            and requirement.assertion.antecedent
+            == (original_conditions or {}).get(relation.relation_id, relation.condition)
+        ):
+            return True
+    return False
+
+
 def compile_case_formula(
     source: native.Discovery,
     inventory: native.Inventory,
     observations: Mapping[str, object],
+    *,
+    extra_rules: tuple[FormulaRule, ...] = (),
+    allow_duplicate_complete_grants: bool = False,
+    duplicate_grant_original_conditions: Mapping[str, Expr] | None = None,
 ) -> FormulaReply:
     """Use only frozen source assertions and native acquisition/domain rules."""
     native.validate_parent(source, inventory)
@@ -390,8 +483,14 @@ def compile_case_formula(
     facts = native.validate_observations(inventory, observations)
     scope = native.project_scope(source.target, inventory)
     rules = list(native.compile_mandatory_rules(source.target, inventory))
+    rules.extend(extra_rules)
     for requirement in inventory.requirements:
         if requirement.requirement_id not in scope.operative_requirement_ids:
+            continue
+        if allow_duplicate_complete_grants and _duplicate_complete_grant(
+            requirement, inventory, duplicate_grant_original_conditions
+        ):
+            # The native enabling rule already existentially projects the same complete plan.
             continue
         if requirement.exception_links or requirement.kind == "exception":
             raise native.Error(
@@ -447,7 +546,13 @@ def compile_case_formula(
     )
 
 
-def _validate_reviewed_case_fragment(source: native.Discovery, inventory: native.Inventory) -> None:
+def _validate_reviewed_case_fragment(
+    source: native.Discovery,
+    inventory: native.Inventory,
+    *,
+    allow_duplicate_complete_grants: bool = False,
+    duplicate_grant_original_conditions: Mapping[str, Expr] | None = None,
+) -> None:
     """Reject criteria/global-fact and incomplete action-plan interpretations.
 
     Native vocabulary review admits more source shapes than this case compiler
@@ -478,12 +583,21 @@ def _validate_reviewed_case_fragment(source: native.Discovery, inventory: native
 
     for requirement in requirements:
         assertion = requirement.assertion
+        duplicate_grant = allow_duplicate_complete_grants and _duplicate_complete_grant(
+            requirement, inventory, duplicate_grant_original_conditions
+        )
         symbols = native.v2.refs(assertion)
-        if symbols & (actions | results) and not result_postcondition(assertion):
+        if (
+            symbols & (actions | results)
+            and not result_postcondition(assertion)
+            and not duplicate_grant
+        ):
             raise native.Error(
                 "case_fragment",
                 "action constraints must be included in complete acquisition relation conditions; only realized-result postconditions may remain separate",
             )
+        if duplicate_grant:
+            continue
         if assertion.op == ExprOp.EQ:
             heads = (assertion.left, assertion.right)
             if requirement.kind != "definition" or not any(
@@ -518,11 +632,22 @@ def _solve_case(
     observations: Mapping[str, object],
     blockers: list[str],
     timeout_ms: int,
+    *,
+    extra_rules: tuple[FormulaRule, ...] = (),
+    allow_duplicate_complete_grants: bool = False,
+    duplicate_grant_original_conditions: Mapping[str, Expr] | None = None,
 ) -> dict[str, Any]:
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
         raise ValueError("timeout_ms must be an integer from 1 to 60000")
     blockers = list(blockers)
-    formula = compile_case_formula(source, inventory, observations)
+    formula = compile_case_formula(
+        source,
+        inventory,
+        observations,
+        extra_rules=extra_rules,
+        allow_duplicate_complete_grants=allow_duplicate_complete_grants,
+        duplicate_grant_original_conditions=duplicate_grant_original_conditions,
+    )
     # Lazy native imports keep source authoring/review/schema construction solver-free.
     import z3
 
@@ -661,14 +786,14 @@ def prove_case(
 
 
 def prove_reviewed_case(
-    context: ReviewedSourceContext,
+    context: DirectReviewedSourceContext,
     envelope: ReviewedEffectEnvelope,
     observations: Mapping[str, object],
     *,
     raw_effect_review: bytes | None = None,
     timeout_ms: int = 2000,
 ) -> dict[str, Any]:
-    """Run the same native case proof over an ordinarily reviewed V3.4 inventory."""
+    """Run the native case proof over an ordinarily reviewed V3.4/V3.5 inventory."""
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
         raise ValueError("timeout_ms must be an integer from 1 to 60000")
     source_review = verify_reviewed_context(context)
@@ -679,13 +804,40 @@ def prove_reviewed_case(
         blockers = ["fresh_source_effect_review_required"] if envelope.effects else []
     else:
         blockers = reviewed_effect_blockers(context, envelope, request, raw_effect_review)
-    inventory = context.inventory_freeze.native_inventory
-    _validate_reviewed_case_fragment(context.source, inventory)
+    inventory = reviewed_inventory(context)
+    extra_rules: tuple[FormulaRule, ...] = ()
+    if isinstance(context, LoweredReviewedSourceContext):
+        lowered_authoring.validate_quantity_observations(context.inventory_freeze, observations)
+        extra_rules = lowered_authoring.quantity_formula_rules(context.inventory_freeze)
+    allow_duplicate_grants = isinstance(context, LoweredReviewedSourceContext)
+    original_conditions = (
+        {rewrite.relation_id: rewrite.original_condition for rewrite in context.inventory_freeze.route_rewrites}
+        if isinstance(context, LoweredReviewedSourceContext)
+        else None
+    )
+    _validate_reviewed_case_fragment(
+        context.source,
+        inventory,
+        allow_duplicate_complete_grants=allow_duplicate_grants,
+        duplicate_grant_original_conditions=original_conditions,
+    )
     result = _solve_case(
-        context.source, inventory, envelope.effects, observations, blockers, timeout_ms
+        context.source,
+        inventory,
+        envelope.effects,
+        observations,
+        blockers,
+        timeout_ms,
+        extra_rules=extra_rules,
+        allow_duplicate_complete_grants=allow_duplicate_grants,
+        duplicate_grant_original_conditions=original_conditions,
     )
     body = dict(
-        protocol="source-case-proof-v2",
+        protocol=(
+            "source-case-proof-v3"
+            if isinstance(context, LoweredReviewedSourceContext)
+            else "source-case-proof-v2"
+        ),
         timeout_ms=timeout_ms,
         source_context_sha256=reviewed_context_sha256(context),
         source_request_sha256=context.source.request_sha256,
@@ -813,7 +965,7 @@ def verify_case(
 
 
 def verify_reviewed_case(
-    context: ReviewedSourceContext,
+    context: DirectReviewedSourceContext,
     envelope: ReviewedEffectEnvelope,
     proof: Mapping[str, Any],
     *,
@@ -844,4 +996,4 @@ def verify_reviewed_case(
             (r["check"], r["status"]) for r in replay[key]
         ]:
             raise native.Error("case_replay", "solver checks differ from replay")
-    _verify_case_witnesses(context.inventory_freeze.native_inventory, proof, replay)
+    _verify_case_witnesses(reviewed_inventory(context), proof, replay)

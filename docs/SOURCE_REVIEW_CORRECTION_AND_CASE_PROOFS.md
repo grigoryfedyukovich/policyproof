@@ -21,11 +21,12 @@ evidence and the proposed effect envelope; hashes alone are not review evidence.
 Unknown effects and possible overrides remain blocking even if a reviewer
 approves them. Cited value-only effects require a fresh bound approval.
 
-The ordinary path emits `source-case-proof-v2` and
-`structured-source-case-decision-v2`. The corrected-source V1 path retains its
-original lineage fields and valid replay behavior. The ordinary path uses the
-same native solver, witness checking and structured-observation qualification;
-its source-context lineage replaces the correction-artifact dependency.
+The V3.4 ordinary path emits `source-case-proof-v2` and
+`structured-source-case-decision-v2`. A V3.5 `LoweredReviewedSourceContext`
+replays the separate lowering/review wrapper and emits the additive V3 proof and
+decision protocols. The corrected-source V1 and ordinary V2 paths retain their
+original lineage fields and replay behavior. All paths use the same native
+solver, witness checking and structured-observation qualification.
 
 ## Correction lineage
 
@@ -81,9 +82,13 @@ The ordinary reviewed path additionally rejects equality criteria masquerading
 as global facts: equality must define derived Boolean policy state. Prerequisites
 must have an explicit positive derived/result antecedent. Separate action
 constraints are unsupported because Boolean action projection operates on each
-complete acquisition relation condition. Only guarded realized-result
-postconditions may remain separate; other action/result constraints must block
-the case path until represented in a qualified complete-plan fragment.
+complete acquisition relation condition. V3.5 alone recognizes a source
+implication that exactly duplicates a linked complete enabling relation and
+omits that redundant grant after projection; scope, ownership, antecedent and
+feasibility consequent must match, including the recorded pre-lowering route
+when exact Boolean constants were substituted. Only guarded realized-result
+postconditions may otherwise remain separate; other action/result constraints
+must block the case path until represented in a qualified complete-plan fragment.
 The native solver activates every compiled rule, checks nonempty context and
 both query polarities, and probes both values of each unresolved policy
 variable. A categorical answer requires the opposite polarity to be

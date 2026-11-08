@@ -275,7 +275,7 @@ def qualify_structured_case(
 
 
 def qualify_reviewed_structured_case(
-    context: cases.ReviewedSourceContext,
+    context: cases.DirectReviewedSourceContext,
     envelope: cases.ReviewedEffectEnvelope,
     proof: dict[str, Any],
     scenario_json: bytes,
@@ -285,7 +285,7 @@ def qualify_reviewed_structured_case(
     raw_effect_review: bytes | None = None,
 ) -> dict[str, Any]:
     """Apply the same observation gate directly to a normally reviewed inventory."""
-    inventory = context.inventory_freeze.native_inventory
+    inventory = cases.reviewed_inventory(context)
     return _qualify_structured_case(
         context.source,
         inventory,
@@ -296,7 +296,11 @@ def qualify_reviewed_structured_case(
         verify_proof=lambda: cases.verify_reviewed_case(
             context, envelope, proof, raw_effect_review=raw_effect_review
         ),
-        protocol="structured-source-case-decision-v2",
+        protocol=(
+            "structured-source-case-decision-v3"
+            if isinstance(context, cases.LoweredReviewedSourceContext)
+            else "structured-source-case-decision-v2"
+        ),
         review_digest_field="raw_effect_review_sha256",
         review_digest=None
         if raw_effect_review is None
@@ -343,7 +347,7 @@ def verify_decision(
 
 
 def verify_reviewed_decision(
-    context: cases.ReviewedSourceContext,
+    context: cases.DirectReviewedSourceContext,
     envelope: cases.ReviewedEffectEnvelope,
     decision: dict[str, Any],
     *,
