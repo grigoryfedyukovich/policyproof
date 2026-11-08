@@ -34,6 +34,13 @@ applicability fact and guarded versus unguarded ordinary-rule contrasts.
 
 ## Current experiment and frozen baselines
 
+[Source admission frontend](SOURCE_FRONTEND_ADMISSION.md) documents the prospective
+source-driven vocabulary, code-derived query, factual-guard, independent-review,
+and byte-bound preflight path added after the 8-case source-admission failure.
+[Source frontend qualification](SOURCE_FRONTEND_QUALIFICATION.md) records the
+provider-free controls and their environment boundary. Neither document relabels
+the preserved failed experiment or claims a fresh model result.
+
 [Solver-first conversion and calibration](SOLVER_FIRST.md) describes the explicit
 0.12.33 experiment: execute formulas first, retain semantic warnings, inspect
 global/query-local SAT evidence and perform one combined refinement. Its

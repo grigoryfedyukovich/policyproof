@@ -1,3 +1,14 @@
+# Unreleased — Executable source-frontend preflight
+
+- Promote the executable `FormulaReply` authoring schema to a lightweight native translation module and make the solver-first benchmark import it instead of maintaining a private copy.
+- Add a fail-closed source frontend that parses neutral skeletons through the actual native schema, binds source/initial/registration bytes by SHA-256, reconstructs the frozen query in code, and calls a provider only after complete local preflight.
+- Add provider-free regressions for the observed stray-`kind`/missing-`description` operator fixture and stale request/registration bytes; malformed parents consume zero dispatch calls.
+- Discover the generation vocabulary from a cited source inventory before freezing it. Source predicates are typed fact/derived bindings; prerequisites, alternatives, exceptions, definitions and constraints bind exact executable references and source citations.
+- Require an independent source review to cover every predicate and requirement before admission. Explicit source gaps, missing coverage and review findings block generation instead of being treated as ordinary uncertainty.
+- Remove the candidate query from the source-authoring schema entirely. Compile the fixed query from the target-to-output binding in code, compile unconditional applicability to `true`, and reject conditional guards that reference anything except factual source predicates.
+- Sanitize the initial generation request to public policy/question/scenario text, typed declaration meanings and the fixed query; source citation handles, requirement/check IDs, review findings and source-side executable tests are not forwarded.
+- Add a code-derived independent-review request with exact schema lineage, a provider-neutral source-admission pilot controller, and provider-free qualification controls for alternatives, exceptions, missing facts and source gaps. No fresh live batch is claimed.
+
 # Unreleased — Proof-backed source-issue relevance
 
 - Add `frozen-source-condition-contract-v2` as an additive successor to V1. Missing-source issues are first-class and blocking by default; unknown effects and possible overrides cannot be cleared by a textual `irrelevant` label.
