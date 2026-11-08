@@ -134,3 +134,6 @@ replies, runtime snapshots and benchmark evidence local and out of commits.
 Ordinary-context and unsupported-fragment controls also live in
 `tests/test_source_case_reviewed_context.py` and
 `tests/test_reviewed_case_fragment.py`.
+The V3.5 lowered-context controls in `tests/test_source_frontend_scoped_v35.py`
+exercise definition scope, mandatory unresolved guards, full effect-review
+evidence, quantity domains and end-to-end structured decision replay.

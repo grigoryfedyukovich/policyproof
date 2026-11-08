@@ -173,8 +173,6 @@ class LoweringFreeze(Record):
         return self
 
 
-
-
 class ReviewResponse(Record):
     request_sha256: str = Field(pattern=HASH)
     source_review: v33.Review
@@ -251,6 +249,7 @@ def _literal_definition(assertion: Expr) -> tuple[str, bool] | None:
 
 def _substitute_booleans(expression: Expr, values: Mapping[str, bool]) -> Expr:
     if expression.op == ExprOp.REF and expression.symbol_id in values:
+        assert expression.symbol_id is not None
         return Expr.boolean(values[expression.symbol_id])
     updates: dict[str, Any] = {}
     for field in ("arg", "left", "right", "antecedent", "consequent"):
@@ -274,10 +273,14 @@ def _quantity_rules(
         if quantity.target_sha256 != source.target.target_sha256:
             raise Error("quantity_binding", "quantity interpretation belongs to another target")
         if not set(quantity.source_quote_ids) <= known_quotes:
-            raise Error("quantity_citation", "quantity interpretation cites unknown source evidence")
+            raise Error(
+                "quantity_citation", "quantity interpretation cites unknown source evidence"
+            )
         predicate = predicates.get(quantity.predicate_id)
         if predicate is None or predicate.semantic_kind != "observation" or predicate.sort != "Int":
-            raise Error("quantity_role", "quantity semantics require an integer observation predicate")
+            raise Error(
+                "quantity_role", "quantity semantics require an integer observation predicate"
+            )
         if not set(quantity.source_quote_ids) <= set(predicate.source_quote_ids):
             raise Error(
                 "quantity_citation",
@@ -286,14 +289,20 @@ def _quantity_rules(
         for rid in quantity.requirement_ids:
             requirement = requirements.get(rid)
             if requirement is None:
-                raise Error("quantity_binding", "quantity interpretation names an unknown requirement")
+                raise Error(
+                    "quantity_binding", "quantity interpretation names an unknown requirement"
+                )
             if not set(quantity.source_quote_ids) & set(requirement.source_quote_ids):
-                raise Error("quantity_citation", "quantity evidence must overlap its linked requirement")
+                raise Error(
+                    "quantity_citation", "quantity evidence must overlap its linked requirement"
+                )
             used = v2.refs(requirement.assertion)
             if isinstance(requirement.applies_when, v34.AuthoringConditionalFactualGuard):
                 used |= v2.refs(requirement.applies_when.expression)
             if predicate.symbol_id not in used:
-                raise Error("quantity_binding", "linked quantity requirement does not use the count")
+                raise Error(
+                    "quantity_binding", "linked quantity requirement does not use the count"
+                )
         minimum = minimums[quantity.role]
         result.append(
             QuantityDomainRule(
@@ -318,7 +327,6 @@ def _definition_substitutions(
 ) -> tuple[dict[str, bool], tuple[DefinitionSubstitution, ...], tuple[RouteRewrite, ...]]:
     predicates = {p.predicate_id: p for p in authored.predicates}
     by_symbol = {p.symbol_id: p for p in authored.predicates}
-    requirements = {r.requirement_id: r for r in authored.requirements}
     known_quotes = {q.citation_id for q in source.citation_catalog}
     exception_targets = {
         link.requirement_id
@@ -326,9 +334,11 @@ def _definition_substitutions(
         if requirement.kind == "exception"
         for link in requirement.exception_links
     }
-    route_symbols = set().union(
-        *(v2.refs(relation.condition) for relation in authored.acquisition_relations)
-    ) if authored.acquisition_relations else set()
+    route_symbols = (
+        set().union(*(v2.refs(relation.condition) for relation in authored.acquisition_relations))
+        if authored.acquisition_relations
+        else set()
+    )
     for requirement in authored.requirements:
         if requirement.kind != "definition":
             continue
@@ -370,18 +380,27 @@ def _definition_substitutions(
                 relation.feasibility_predicate_id,
                 relation.result_predicate_id,
             }:
-                raise Error("definition_lowering", "acquisition outcome identities cannot be substituted")
+                raise Error(
+                    "definition_lowering", "acquisition outcome identities cannot be substituted"
+                )
             owners = [
                 requirement
                 for requirement in authored.requirements
-                if requirement.kind == "definition" and symbol in v2.refs(requirement.assertion)
+                if requirement.kind == "definition"
+                and requirement.assertion.op == ExprOp.EQ
+                and symbol in v2.refs(requirement.assertion)
             ]
             if len(owners) != 1:
                 literals = [_literal_definition(r.assertion) for r in owners]
-                literal_values = {item[1] for item in literals if item is not None and item[0] == symbol}
+                literal_values = {
+                    item[1] for item in literals if item is not None and item[0] == symbol
+                }
                 if len(literal_values) > 1:
                     raise Error("definition_conflict", "conflicting Boolean constant definitions")
-                raise Error("definition_ownership", "derived route constant needs one unambiguous definition")
+                raise Error(
+                    "definition_ownership",
+                    "derived route constant needs one unambiguous definition",
+                )
             requirement = owners[0]
             literal = _literal_definition(requirement.assertion)
             if literal is None or literal[0] != symbol:
@@ -392,14 +411,34 @@ def _definition_substitutions(
             if not isinstance(requirement.applies_when, v2.UnconditionalGuard):
                 raise Error("definition_lowering", "conditional policy constants cannot be lowered")
             if requirement.requirement_id in exception_targets:
-                raise Error("definition_lowering", "exception-modified policy constants cannot be lowered")
-            if requirement.scope.program_id != relation.scope.program_id or requirement.scope.stage not in {
-                "eligibility",
-                "acquisition",
-            }:
-                raise Error("definition_scope", "policy constant definition has incompatible program/stage scope")
+                raise Error(
+                    "definition_lowering", "exception-modified policy constants cannot be lowered"
+                )
+            if (
+                requirement.scope.program_id != relation.scope.program_id
+                or requirement.scope.stage
+                not in {
+                    "eligibility",
+                    "acquisition",
+                }
+            ):
+                raise Error(
+                    "definition_scope",
+                    "policy constant definition has incompatible program/stage scope",
+                )
+            if (
+                relation.scope.program_id == source.target.program_id
+                and relation.scope.stage in source.target.stages
+                and requirement.scope.stage not in source.target.stages
+            ):
+                raise Error(
+                    "definition_scope",
+                    "operative route lowering cannot assume a contextual definition",
+                )
             if not set(requirement.source_quote_ids) <= known_quotes:
-                raise Error("definition_citation", "policy constant definition lacks owned source citations")
+                raise Error(
+                    "definition_citation", "policy constant definition lacks owned source citations"
+                )
             _, bool_value = literal
             if symbol in values and values[symbol] != bool_value:
                 raise Error("definition_conflict", "conflicting Boolean constant definitions")
@@ -447,7 +486,12 @@ def _lowered_authoring(
     return v34.AuthoringInventory.model_validate(raw)
 
 
-def _grant_gap_checks(inventory: v33.Inventory) -> tuple[GrantGapDiagnostic, ...]:
+def _grant_gap_checks(
+    inventory: v33.Inventory,
+    *,
+    source: v33.Discovery | None = None,
+    quantity_rules: tuple[QuantityDomainRule, ...] = (),
+) -> tuple[GrantGapDiagnostic, ...]:
     """Reject contradictory complete grants and recognize explicit unresolved grant state.
 
     The unchanged native relation schema cannot put arbitrary derived policy state
@@ -458,13 +502,29 @@ def _grant_gap_checks(inventory: v33.Inventory) -> tuple[GrantGapDiagnostic, ...
     """
     predicates = {p.predicate_id: p for p in inventory.predicates}
     requirements = {r.requirement_id: r for r in inventory.requirements}
+
+    def grants_symbol(requirement: v33.Requirement, symbol: str) -> bool:
+        assertion = requirement.assertion
+        if assertion.op == ExprOp.IMPLIES and assertion.consequent is not None:
+            return symbol in v2.refs(assertion.consequent)
+        return assertion.op == ExprOp.EQ and symbol in v2.refs(assertion)
+
     diagnostics: list[GrantGapDiagnostic] = []
     for relation in inventory.acquisition_relations:
+        feasibility_symbol = predicates[relation.feasibility_predicate_id].symbol_id
         linked = [
             gap
             for gap in inventory.gaps
             if relation.relation_id in gap.acquisition_relation_ids
             or relation.feasibility_predicate_id in gap.predicate_ids
+            or bool(set(gap.requirement_ids) & set(relation.requirement_ids))
+            or any(
+                rid in requirements
+                and requirements[rid].scope.program_id == relation.scope.program_id
+                and requirements[rid].scope.stage in {"eligibility", "acquisition"}
+                and grants_symbol(requirements[rid], feasibility_symbol)
+                for rid in gap.requirement_ids
+            )
         ]
         if not linked:
             continue
@@ -474,40 +534,67 @@ def _grant_gap_checks(inventory: v33.Inventory) -> tuple[GrantGapDiagnostic, ...
                 "a complete enabling relation cannot simultaneously carry an unresolved sufficiency gap; either establish the grant or keep a necessary-only relation with explicit derived policy state",
             )
 
-        feasibility_symbol = predicates[relation.feasibility_predicate_id].symbol_id
-        gap_predicates = {pid for gap in linked for pid in gap.predicate_ids}
         explicit: set[str] = set()
         for gap in linked:
-            for rid in gap.requirement_ids:
-                requirement = requirements.get(rid)
-                if (
-                    requirement is None
-                    or requirement.scope.program_id != relation.scope.program_id
-                    or requirement.scope.stage != "acquisition"
-                    or requirement.assertion.op != ExprOp.IMPLIES
-                    or requirement.assertion.antecedent is None
-                    or requirement.assertion.consequent is None
-                    or requirement.assertion.consequent.op != ExprOp.REF
-                    or requirement.assertion.consequent.symbol_id != feasibility_symbol
-                ):
-                    continue
-                for symbol in v2.refs(requirement.assertion.antecedent):
-                    predicate = next(
-                        (p for p in inventory.predicates if p.symbol_id == symbol), None
+            grants = [
+                r
+                for r in inventory.requirements
+                if r.scope.program_id == relation.scope.program_id
+                and r.scope.stage in {"eligibility", "acquisition"}
+                and (
+                    (
+                        r.assertion.op == ExprOp.IMPLIES
+                        and r.assertion.consequent is not None
+                        and feasibility_symbol in v2.refs(r.assertion.consequent)
                     )
-                    if (
-                        predicate is not None
-                        and predicate.predicate_id in gap_predicates
-                        and predicate.semantic_kind == "derived"
-                        and predicate.sort == "Bool"
-                        and predicate.predicate_id
-                        not in {
-                            relation.eligibility_predicate_id,
-                            relation.feasibility_predicate_id,
-                            relation.result_predicate_id,
-                        }
-                    ):
-                        explicit.add(predicate.predicate_id)
+                    or (r.assertion.op == ExprOp.EQ and feasibility_symbol in v2.refs(r.assertion))
+                )
+            ]
+            owned_grants = [r for r in grants if r.requirement_id in gap.requirement_ids]
+            if owned_grants:
+                grants = owned_grants
+            for requirement in grants:
+                assertion = requirement.assertion
+                if (
+                    assertion.op != ExprOp.IMPLIES
+                    or assertion.antecedent is None
+                    or assertion.consequent is None
+                    or assertion.consequent.op != ExprOp.REF
+                    or assertion.consequent.symbol_id != feasibility_symbol
+                ):
+                    raise Error(
+                        "grant_gap",
+                        "unresolved grants require an explicit conditional feasibility assertion",
+                    )
+
+                def mandatory_symbols(term: Expr) -> set[str]:
+                    if term.op == ExprOp.REF and term.symbol_id is not None:
+                        return {term.symbol_id}
+                    if term.op == ExprOp.AND:
+                        return set().union(*(mandatory_symbols(arg) for arg in term.args))
+                    return set()
+
+                guards = {
+                    p.predicate_id
+                    for p in inventory.predicates
+                    if p.symbol_id in mandatory_symbols(assertion.antecedent)
+                    and p.predicate_id in gap.predicate_ids
+                    and p.semantic_kind == "derived"
+                    and p.sort == "Bool"
+                    and p.predicate_id
+                    not in {
+                        relation.eligibility_predicate_id,
+                        relation.feasibility_predicate_id,
+                        relation.result_predicate_id,
+                    }
+                }
+                if not guards:
+                    raise Error(
+                        "grant_gap",
+                        "an unresolved grant needs a mandatory positive gap-owned policy guard",
+                    )
+                _check_unresolved_states(inventory, relation, guards, source, quantity_rules)
+                explicit.update(guards)
         if explicit:
             diagnostics.append(
                 GrantGapDiagnostic(
@@ -517,6 +604,80 @@ def _grant_gap_checks(inventory: v33.Inventory) -> tuple[GrantGapDiagnostic, ...
                 )
             )
     return tuple(diagnostics)
+
+
+def _check_unresolved_states(
+    inventory: v33.Inventory,
+    relation: v33.AcquisitionRelation,
+    predicate_ids: set[str],
+    source: v33.Discovery | None,
+    quantity_rules: tuple[QuantityDomainRule, ...],
+) -> None:
+    """An alleged unresolved policy guard cannot be globally forced by the source."""
+    import z3
+
+    from app.compiler.z3_compiler import Z3Context, compile_expr
+
+    constructors = {"Bool": z3.Bool, "Int": z3.Int, "Real": z3.Real}
+    context = Z3Context(
+        symbols={p.symbol_id: constructors[p.sort](p.symbol_id) for p in inventory.predicates},
+        enums={},
+    )
+    stages: set[v33.Stage] = (
+        set(source.target.stages)
+        if source is not None and relation.scope.program_id == source.target.program_id
+        else {"eligibility", "acquisition"}
+    )
+    solver = z3.Solver()
+    solver.set(timeout=2000)
+    # Use the same native acquisition/domain theory as the case compiler. The
+    # internal policy-condition target suppresses only the irrelevant output
+    # alias; it does not add a new source hypothesis.
+    check_target = v33.TargetBinding(
+        target_sha256=source.target.target_sha256 if source is not None else "0" * 64,
+        output_symbol_id="sf_guard_check",
+        output_description="Internal unresolved-guard consistency check.",
+        query=Expr.ref("sf_guard_check"),
+        program_id=relation.scope.program_id,
+        stages=tuple(sorted(stages)),
+        question_kind="policy_condition",
+    )
+    for mandatory in v33.compile_mandatory_rules(check_target, inventory):
+        solver.add(compile_expr(mandatory.assertion, context))
+    for requirement in inventory.requirements:
+        if (
+            requirement.scope.program_id != relation.scope.program_id
+            or requirement.scope.stage not in stages
+        ):
+            continue
+        if requirement.exception_links or requirement.kind == "exception":
+            raise Error(
+                "grant_gap",
+                "exception-modified unresolved grants need a separately qualified fragment",
+            )
+        assertion = requirement.assertion
+        if requirement.applies_when.kind == "conditional":
+            assertion = Expr(
+                op=ExprOp.IMPLIES,
+                antecedent=requirement.applies_when.expression,
+                consequent=assertion,
+            )
+        solver.add(compile_expr(assertion, context))
+    for rule in quantity_rules:
+        solver.add(compile_expr(rule.assertion, context))
+    by_id = {p.predicate_id: p for p in inventory.predicates}
+    for pid in sorted(predicate_ids):
+        term = context.symbols[by_id[pid].symbol_id]
+        for value in (term, z3.Not(term)):
+            solver.push()
+            solver.add(value)
+            status = solver.check()
+            solver.pop()
+            if status != z3.sat:
+                raise Error(
+                    "grant_gap",
+                    "unresolved policy guards must retain both source-consistent values before case observations",
+                )
 
 
 def _equivalence_checks(
@@ -588,7 +749,7 @@ def lower_authoring_inventory(
     _, substitutions, rewrites = _definition_substitutions(source, authored)
     lowered = _lowered_authoring(authored, rewrites)
     native, references = v34.compile_authoring_inventory(source, lowered)
-    diagnostics = _grant_gap_checks(native)
+    diagnostics = _grant_gap_checks(native, source=source, quantity_rules=quantity_rules)
     checks = _equivalence_checks(
         authored, substitutions, rewrites, timeout_ms=equivalence_timeout_ms
     )
@@ -624,9 +785,7 @@ def materialize_authoring_reply(
         quantity_rules,
         diagnostics,
         checks,
-    ) = lower_authoring_inventory(
-        source, authored, equivalence_timeout_ms=equivalence_timeout_ms
-    )
+    ) = lower_authoring_inventory(source, authored, equivalence_timeout_ms=equivalence_timeout_ms)
     return v33.sealed(
         LoweringFreeze,
         dict(

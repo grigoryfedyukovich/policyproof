@@ -158,6 +158,29 @@ class ReviewedEffectReviewRequest(native.Record):
         return self
 
 
+class LoweredEffectReviewRequest(native.Record):
+    protocol: Literal["source-case-effect-review-v2"] = "source-case-effect-review-v2"
+    source_context_sha256: str = Field(pattern=native.HASH)
+    native_source_review_request: native.ReviewRequest
+    lowered_source_review_request: lowered_authoring.ReviewRequest
+    effect_envelope: ReviewedEffectEnvelope
+    review_schema: dict[str, Any]
+    review_contract: str = Field(min_length=1)
+    request_sha256: str = Field(pattern=native.HASH)
+
+    @model_validator(mode="after")
+    def binding(self) -> LoweredEffectReviewRequest:
+        if self.review_schema != ReviewedEffectReview.model_json_schema():
+            raise ValueError("effect review schema changed")
+        if (
+            self.native_source_review_request
+            != self.lowered_source_review_request.native_review_request
+        ):
+            raise ValueError("effect source evidence differs from lowering lineage")
+        native.check_hash(self, "request_sha256")
+        return self
+
+
 def _validated_effects(
     inventory: native.Inventory, effects: tuple[GapEffect, ...]
 ) -> tuple[GapEffect, ...]:
@@ -227,14 +250,16 @@ def _effect_review_blockers(
 def verify_reviewed_context(context: DirectReviewedSourceContext) -> native.Review:
     """Replay ordinary reviewed authoring, including V3.5 lowering when present."""
     if isinstance(context, LoweredReviewedSourceContext):
-        expected = lowered_authoring.make_review_request(
+        lowered_expected = lowered_authoring.make_review_request(
             context.source,
             context.inventory_freeze,
             authoring_request=context.authoring_request,
             raw_response=context.raw_author_response,
         )
-        if expected != context.review_request:
-            raise native.Error("case_source_binding", "lowered source review request is not exact replay")
+        if lowered_expected != context.review_request:
+            raise native.Error(
+                "case_source_binding", "lowered source review request is not exact replay"
+            )
         return lowered_authoring.verify_review(
             context.source, context.review_request, context.raw_review_response
         )
@@ -314,9 +339,25 @@ def make_reviewed_envelope(
 
 def make_reviewed_effect_review_request(
     context: DirectReviewedSourceContext, envelope: ReviewedEffectEnvelope
-) -> ReviewedEffectReviewRequest:
+) -> ReviewedEffectReviewRequest | LoweredEffectReviewRequest:
     if envelope != make_reviewed_envelope(context, envelope.effects):
         raise native.Error("effect_binding", "reviewed effect envelope is not exact replay")
+    if isinstance(context, LoweredReviewedSourceContext):
+        return native.sealed(
+            LoweredEffectReviewRequest,
+            dict(
+                protocol="source-case-effect-review-v2",
+                source_context_sha256=reviewed_context_sha256(context),
+                native_source_review_request=context.review_request.native_review_request.model_dump(
+                    mode="json"
+                ),
+                lowered_source_review_request=context.review_request.model_dump(mode="json"),
+                effect_envelope=envelope.model_dump(mode="json"),
+                review_schema=ReviewedEffectReview.model_json_schema(),
+                review_contract="Review every effect restriction against the complete source, original/lowered lineage and quantity domains. Value-only requires all named policy values with all retained source clauses; unknown effects and possible overrides remain blocking.",
+            ),
+            "request_sha256",
+        )
     return native.sealed(
         ReviewedEffectReviewRequest,
         dict(
@@ -334,7 +375,7 @@ def make_reviewed_effect_review_request(
 def reviewed_effect_blockers(
     context: DirectReviewedSourceContext,
     envelope: ReviewedEffectEnvelope,
-    request: ReviewedEffectReviewRequest,
+    request: ReviewedEffectReviewRequest | LoweredEffectReviewRequest,
     raw_review: bytes,
 ) -> list[str]:
     if request != make_reviewed_effect_review_request(context, envelope):
@@ -438,7 +479,7 @@ def _duplicate_complete_grant(
 ) -> bool:
     """Recognize a source implication redundant with one complete enabling relation."""
     if (
-        requirement.kind not in {"prerequisite", "constraint"}
+        requirement.kind not in {"prerequisite", "constraint", "alternative", "definition"}
         or requirement.exception_links
         or requirement.applies_when.kind != "unconditional"
         or requirement.assertion.op != ExprOp.IMPLIES
@@ -459,7 +500,10 @@ def _duplicate_complete_grant(
             and requirement.requirement_id in relation.requirement_ids
             and requirement.assertion.consequent.symbol_id == feasible
             and requirement.assertion.antecedent
-            == (original_conditions or {}).get(relation.relation_id, relation.condition)
+            in (
+                relation.condition,
+                (original_conditions or {}).get(relation.relation_id, relation.condition),
+            )
         ):
             return True
     return False
@@ -811,7 +855,10 @@ def prove_reviewed_case(
         extra_rules = lowered_authoring.quantity_formula_rules(context.inventory_freeze)
     allow_duplicate_grants = isinstance(context, LoweredReviewedSourceContext)
     original_conditions = (
-        {rewrite.relation_id: rewrite.original_condition for rewrite in context.inventory_freeze.route_rewrites}
+        {
+            rewrite.relation_id: rewrite.original_condition
+            for rewrite in context.inventory_freeze.route_rewrites
+        }
         if isinstance(context, LoweredReviewedSourceContext)
         else None
     )
@@ -821,17 +868,22 @@ def prove_reviewed_case(
         allow_duplicate_complete_grants=allow_duplicate_grants,
         duplicate_grant_original_conditions=original_conditions,
     )
-    result = _solve_case(
-        context.source,
-        inventory,
-        envelope.effects,
-        observations,
-        blockers,
-        timeout_ms,
-        extra_rules=extra_rules,
-        allow_duplicate_complete_grants=allow_duplicate_grants,
-        duplicate_grant_original_conditions=original_conditions,
-    )
+    if isinstance(context, LoweredReviewedSourceContext):
+        result = _solve_case(
+            context.source,
+            inventory,
+            envelope.effects,
+            observations,
+            blockers,
+            timeout_ms,
+            extra_rules=extra_rules,
+            allow_duplicate_complete_grants=allow_duplicate_grants,
+            duplicate_grant_original_conditions=original_conditions,
+        )
+    else:
+        result = _solve_case(
+            context.source, inventory, envelope.effects, observations, blockers, timeout_ms
+        )
     body = dict(
         protocol=(
             "source-case-proof-v3"

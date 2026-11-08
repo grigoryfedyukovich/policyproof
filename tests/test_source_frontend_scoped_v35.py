@@ -6,7 +6,6 @@ import copy
 import importlib.util
 
 import pytest
-
 from app.dsl.ast import Expr
 from app.translation import source_case_proof as cases
 from app.translation import source_frontend_scoped as native
@@ -272,11 +271,18 @@ def test_getty_shaped_constant_is_lowered_before_unchanged_native_validation():
     assert "admission_free" not in native.v2.refs(enable.condition)
     assert "admission_free" in native.v2.refs(authored.acquisition_relations[1].condition)
     # Every source predicate and assertion is retained; only route-condition occurrences change.
-    assert [p.predicate_id for p in inventory.predicates] == [p.predicate_id for p in authored.predicates]
-    assert [r.assertion for r in inventory.requirements] == [r.assertion for r in authored.requirements]
-    assert lowered.requirements == v34.AuthoringInventory.model_validate(
-        authored.model_dump(mode="json", exclude={"quantity_semantics"})
-    ).requirements
+    assert [p.predicate_id for p in inventory.predicates] == [
+        p.predicate_id for p in authored.predicates
+    ]
+    assert [r.assertion for r in inventory.requirements] == [
+        r.assertion for r in authored.requirements
+    ]
+    assert (
+        lowered.requirements
+        == v34.AuthoringInventory.model_validate(
+            authored.model_dump(mode="json", exclude={"quantity_semantics"})
+        ).requirements
+    )
 
 
 @pytest.mark.parametrize(
@@ -294,10 +300,14 @@ def test_getty_shaped_constant_is_lowered_before_unchanged_native_validation():
 )
 def test_disallowed_route_substitutions_fail_closed(mutation, code):
     source, raw = authored_fixture(route_constant=True)
-    definition = next(r for r in raw["requirements"] if r["requirement_id"] == "admission_free_definition")
+    definition = next(
+        r for r in raw["requirements"] if r["requirement_id"] == "admission_free_definition"
+    )
     predicate = next(p for p in raw["predicates"] if p["predicate_id"] == "admission_free")
     if mutation == "conditional":
-        definition["applies_when"] = dict(kind="conditional", expression=Expr.ref("active").model_dump(mode="json"))
+        definition["applies_when"] = dict(
+            kind="conditional", expression=Expr.ref("active").model_dump(mode="json")
+        )
     elif mutation == "dependency":
         definition["assertion"] = Expr(
             op="eq", left=Expr.ref("admission_free"), right=Expr.ref("active")
@@ -351,15 +361,18 @@ def test_quantity_roles_derive_domains_without_rewriting_native_count_types():
     freeze = v35.materialize_authoring_reply(source, request, v35.canonical_bytes(raw))
     rule = freeze.quantity_domain_rules[0]
     assert rule.minimum == 1 and rule.role == "total_party_size"
-    assert next(p for p in freeze.native_inventory.predicates if p.predicate_id == "count").value_domain == "integer"
+    assert (
+        next(
+            p for p in freeze.native_inventory.predicates if p.predicate_id == "count"
+        ).value_domain
+        == "integer"
+    )
     with pytest.raises(native.Error, match="observation_domain"):
         v35.validate_quantity_observations(freeze, {"count": 0})
     v35.validate_quantity_observations(freeze, {"count": 1})
 
 
-@pytest.mark.parametrize(
-    "role,minimum", [("accompanying_guests", 0), ("ticket_quantity", 0)]
-)
+@pytest.mark.parametrize("role,minimum", [("accompanying_guests", 0), ("ticket_quantity", 0)])
 def test_nonnegative_quantity_roles_allow_zero(role, minimum):
     source, raw = authored_fixture(quantity_role=role)
     freeze = v35.materialize_authoring_reply(
@@ -399,7 +412,10 @@ def test_necessary_only_gap_can_bind_explicit_derived_policy_state():
     assert diagnostics[0].relation_id == "necessary"
     assert diagnostics[0].explicit_policy_predicate_ids == ("whole_party_grant",)
     # The derived state remains unknown source state; it is not rewritten into a primitive fact.
-    assert next(p for p in inventory.predicates if p.predicate_id == "whole_party_grant").semantic_kind == "derived"
+    assert (
+        next(p for p in inventory.predicates if p.predicate_id == "whole_party_grant").semantic_kind
+        == "derived"
+    )
 
 
 def test_exact_duplicate_complete_grant_is_supported_but_not_compiled_twice():
@@ -479,7 +495,9 @@ def test_native_equivalence_and_complete_lowering_replay_reject_rehashed_mutatio
     changed = freeze.model_dump(mode="json")
     changed["route_rewrites"][0]["lowered_condition"] = Expr.boolean(False).model_dump(mode="json")
     changed["route_rewrites"][0]["lowered_condition_sha256"] = v35.digest(Expr.boolean(False))
-    changed["freeze_sha256"] = v35.digest({k: v for k, v in changed.items() if k != "freeze_sha256"})
+    changed["freeze_sha256"] = v35.digest(
+        {k: v for k, v in changed.items() if k != "freeze_sha256"}
+    )
     forged = v35.LoweringFreeze.model_validate(changed)
     with pytest.raises(native.Error, match="authoring_replay"):
         v35.verify_materialization(source, request, raw_response, forged)
@@ -543,7 +561,9 @@ def test_lowered_review_packet_exposes_original_native_and_replay_lineage():
     assert cases.reviewed_inventory(context) == context.inventory_freeze.native_inventory
     envelope = cases.make_reviewed_envelope(context)
     effect_request = cases.make_reviewed_effect_review_request(context, envelope)
-    assert effect_request.native_source_review_request == context.review_request.native_review_request
+    assert (
+        effect_request.native_source_review_request == context.review_request.native_review_request
+    )
 
 
 def test_total_party_zero_is_rejected_before_policy_solving():
@@ -561,12 +581,15 @@ def test_explicit_gap_state_remains_in_case_formula_and_is_not_a_primitive_obser
     cases._validate_reviewed_case_fragment(source, inventory)
     formula = cases.compile_case_formula(source, inventory, {"active": True, "available": True})
     grant_rule = next(
-        rule for rule in formula.rules if rule.rule_id == "source_requirement_whole_party_conditional_grant"
+        rule
+        for rule in formula.rules
+        if rule.rule_id == "source_requirement_whole_party_conditional_grant"
     )
     assert "whole_party_grant" in native.v2.refs(grant_rule.assertion)
-    assert next(
-        p for p in inventory.predicates if p.predicate_id == "whole_party_grant"
-    ).semantic_kind == "derived"
+    assert (
+        next(p for p in inventory.predicates if p.predicate_id == "whole_party_grant").semantic_kind
+        == "derived"
+    )
 
 
 @pytest.mark.parametrize("mutation", ["definition", "condition"])
@@ -577,9 +600,9 @@ def test_rehashed_definition_or_condition_mutation_cannot_pass_lowering_replay(m
     freeze = v35.materialize_authoring_reply(source, request, raw_response)
     forged = freeze.model_dump(mode="json")
     if mutation == "definition":
-        changed = Expr(
-            op="eq", left=Expr.ref("eligible"), right=Expr.boolean(False)
-        ).model_dump(mode="json")
+        changed = Expr(op="eq", left=Expr.ref("eligible"), right=Expr.boolean(False)).model_dump(
+            mode="json"
+        )
         forged["authored_inventory"]["requirements"][0]["assertion"] = changed
         forged["authored_inventory_sha256"] = v35.digest(
             v35.AuthoringInventory.model_validate(forged["authored_inventory"])
@@ -598,3 +621,207 @@ def test_rehashed_definition_or_condition_mutation_cannot_pass_lowering_replay(m
     forged_model = v35.LoweringFreeze.model_validate(forged)
     with pytest.raises(native.Error, match="authoring_replay"):
         v35.verify_materialization(source, request, raw_response, forged_model)
+
+
+def test_requirement_linked_gap_cannot_escape_complete_grant_check():
+    source, raw = authored_fixture(gap=True, explicit_gap_state=True, duplicate_grant=True)
+    raw["gaps"][0]["acquisition_relation_ids"] = []
+    raw["gaps"][0]["requirement_ids"] = ["complete_grant"]
+    with pytest.raises(native.Error, match="grant_gap"):
+        v35.materialize_authoring_reply(
+            source, v35.make_authoring_request(source), v35.canonical_bytes(raw)
+        )
+
+
+@pytest.mark.parametrize(
+    "mutation", ["tautology", "bypass", "forced_true", "forced_false", "missing_state"]
+)
+def test_unresolved_state_must_guard_the_grant_and_remain_source_unresolved(mutation):
+    source, raw = authored_fixture(necessary_only=True, gap=True, explicit_gap_state=True)
+    grant = next(
+        r for r in raw["requirements"] if r["requirement_id"] == "whole_party_conditional_grant"
+    )
+    if mutation in {"tautology", "bypass", "missing_state"}:
+        policy = Expr.ref("whole_party_grant")
+        if mutation == "tautology":
+            policy = Expr(op="or", args=(policy, Expr(op="not", arg=policy)))
+        elif mutation == "bypass":
+            policy = Expr(op="or", args=(policy, Expr.ref("active")))
+        else:
+            policy = Expr.boolean(True)
+        grant["assertion"]["antecedent"] = and_(
+            Expr.ref("eligible"), Expr.ref("available"), policy
+        ).model_dump(mode="json")
+    else:
+        raw["requirements"].append(
+            dict(
+                requirement_id="forced_policy",
+                kind="definition",
+                assertion=Expr(
+                    op="eq",
+                    left=Expr.ref("whole_party_grant"),
+                    right=Expr.boolean(mutation == "forced_true"),
+                ).model_dump(mode="json"),
+                source_quote_ids=["policy"],
+                interpretation="Contradicts declared unresolved state.",
+                scope=dict(program_id="offer", stage="acquisition"),
+            )
+        )
+    with pytest.raises(native.Error, match="grant_gap"):
+        v35.materialize_authoring_reply(
+            source, v35.make_authoring_request(source), v35.canonical_bytes(raw)
+        )
+
+
+def test_lowering_cannot_assume_a_definition_outside_the_target_scope():
+    source, raw = authored_fixture(route_constant=True)
+    target = source.target.model_copy(update={"stages": ("acquisition",)})
+    source = native.make_source_request(
+        target,
+        policy_text=source.policy_text,
+        citation_catalog=[q.model_dump(mode="json") for q in source.citation_catalog],
+    )
+    raw["source_request_sha256"] = source.request_sha256
+    definition = next(
+        r for r in raw["requirements"] if r["requirement_id"] == "admission_free_definition"
+    )
+    definition["scope"]["stage"] = "eligibility"
+    definition["assertion"]["right"] = Expr.boolean(False).model_dump(mode="json")
+    with pytest.raises(native.Error, match="definition_scope"):
+        v35.materialize_authoring_reply(
+            source, v35.make_authoring_request(source), v35.canonical_bytes(raw)
+        )
+
+
+def test_unresolved_guard_checks_include_native_acquisition_constraints():
+    source, raw = authored_fixture(necessary_only=True, gap=True, explicit_gap_state=True)
+    raw["requirements"][0]["assertion"] = Expr(
+        op="eq", left=Expr.ref("eligible"), right=Expr.ref("whole_party_grant")
+    ).model_dump(mode="json")
+    raw["requirements"].append(
+        dict(
+            requirement_id="other_grant",
+            kind="alternative",
+            assertion=Expr(
+                op="implies",
+                antecedent=Expr(op="not", arg=Expr.ref("whole_party_grant")),
+                consequent=Expr.ref("can_obtain"),
+            ).model_dump(mode="json"),
+            source_quote_ids=["policy"],
+            interpretation="Synthetic conflict visible only with the native necessary relation.",
+            scope=dict(program_id="offer", stage="acquisition"),
+        )
+    )
+    with pytest.raises(native.Error, match="grant_gap"):
+        v35.materialize_authoring_reply(
+            source, v35.make_authoring_request(source), v35.canonical_bytes(raw)
+        )
+
+
+def context_from(source, raw):
+    request = v35.make_authoring_request(source)
+    raw_author = v35.canonical_bytes(raw)
+    freeze = v35.materialize_authoring_reply(source, request, raw_author)
+    review_request = v35.make_review_request(
+        source, freeze, authoring_request=request, raw_response=raw_author
+    )
+    review = native_review_for(source, freeze, review_request)
+    return cases.LoweredReviewedSourceContext(
+        source,
+        request,
+        raw_author,
+        freeze,
+        review_request,
+        v35.canonical_bytes(
+            v35.ReviewResponse(request_sha256=review_request.request_sha256, source_review=review)
+        ),
+    )
+
+
+def test_effect_review_exposes_lowering_lineage_and_quantity_domains():
+    context = lowered_context(quantity_role="total_party_size")
+    request = cases.make_reviewed_effect_review_request(
+        context, cases.make_reviewed_envelope(context)
+    )
+    assert isinstance(request, cases.LoweredEffectReviewRequest)
+    assert request.protocol == "source-case-effect-review-v2"
+    assert request.lowered_source_review_request == context.review_request
+    assert (
+        request.lowered_source_review_request.lowering_freeze.quantity_domain_rules[0].minimum == 1
+    )
+
+
+@pytest.mark.parametrize("kind", ["alternative", "definition", "constraint", "prerequisite"])
+def test_duplicate_complete_grants_support_all_nonexception_source_kinds(kind):
+    source, raw = authored_fixture(route_constant=True, duplicate_grant=True)
+    next(r for r in raw["requirements"] if r["requirement_id"] == "complete_grant")["kind"] = kind
+    context = context_from(source, raw)
+    envelope = cases.make_reviewed_envelope(context)
+    proof = cases.prove_reviewed_case(
+        context, envelope, {"active": True, "count": 1, "available": True}
+    )
+    assert proof["mathematical_answer"] == "yes" and proof["source_hypothesis_qualified"]
+    cases.verify_reviewed_case(context, envelope, proof)
+
+
+@pytest.mark.parametrize("available,answer", [(True, "yes"), (False, "no"), (None, "abstain")])
+def test_v35_full_source_and_observation_path_replays(available, answer):
+    from bench import source_case_observation_bridge as bridge
+
+    source, raw = authored_fixture(
+        route_constant=True, quantity_role="total_party_size", duplicate_grant=True
+    )
+    context = context_from(source, raw)
+    envelope = cases.make_reviewed_envelope(context)
+    facts = {"active": True, "count": 1}
+    if available is not None:
+        facts["available"] = available
+    proof = cases.prove_reviewed_case(context, envelope, facts)
+    decision = bridge.qualify_reviewed_structured_case(
+        context,
+        envelope,
+        proof,
+        native.canonical_bytes(facts),
+        case_id="v35_complete",
+        quantifier="all",
+    )
+    assert decision["answer"] == answer and decision["release_authority"] == (answer != "abstain")
+    assert proof["protocol"] == "source-case-proof-v3"
+    assert decision["protocol"] == "structured-source-case-decision-v3"
+    bridge.verify_reviewed_decision(context, envelope, decision)
+
+
+def test_explicit_unknown_grant_preserves_a_fixed_negative_without_forcing_positive():
+    source, raw = authored_fixture(
+        necessary_only=True, gap=True, explicit_gap_state=True, quantity_role="total_party_size"
+    )
+    context = context_from(source, raw)
+    effect = cases.GapEffect(
+        gap_id="whole_party_sufficiency",
+        effect_class="value_only",
+        unresolved_predicate_ids=("whole_party_grant",),
+        source_quote_ids=("policy",),
+        basis="Synthetic cited guard restriction.",
+    )
+    envelope = cases.make_reviewed_envelope(context, (effect,))
+    request = cases.make_reviewed_effect_review_request(context, envelope)
+    review = cases.ReviewedEffectReview(
+        request_sha256=request.request_sha256,
+        effect_review=cases.EffectReview(
+            envelope_sha256=envelope.envelope_sha256,
+            reviewed_gap_ids=(effect.gap_id,),
+            approved=True,
+            interpretation="Synthetic effect approval.",
+        ),
+    )
+    raw_effect = native.canonical_bytes(review)
+    for available, expected in [(True, "unknown"), (False, "no")]:
+        proof = cases.prove_reviewed_case(
+            context,
+            envelope,
+            {"active": True, "count": 1, "available": available},
+            raw_effect_review=raw_effect,
+        )
+        assert proof["mathematical_answer"] == expected and proof["source_hypothesis_qualified"]
+        assert [check["status"] for check in proof["policy_value_checks"]] == ["sat", "sat"]
+        cases.verify_reviewed_case(context, envelope, proof, raw_effect_review=raw_effect)

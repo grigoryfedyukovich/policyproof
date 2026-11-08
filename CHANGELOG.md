@@ -1,5 +1,6 @@
 # Unreleased — Executable source-frontend preflight
 
+- Harden V3.5 lowering against contextual definition assumptions and grant gaps linked through requirements; require real unresolved policy guards, preserve complete-grant source kinds, and include lowering/quantity evidence in separately versioned effect reviews.
 - Add a prospective V3.5 source-contract lowering stage without changing frozen V3.4 materialization or the native V3.3 inventory schema. Lower only exact cited unconditional derived-Boolean route constants, freeze before/after lineage, require native solver equivalence under retained definitions, and bind independent review to the outer lowering request.
 - Add explicit source/target-bound quantity roles for total party size, accompanying guests and ticket quantities. Derive domain rules in code, reject invalid total-party zero as input-domain failure, and keep legacy count semantics untouched.
 - Reject complete enabling relations that coexist with unresolved sufficiency gaps; support conservative necessary-only gaps with explicit derived policy state. In the V3.5 direct case path, recognize only exact linked duplicate complete-plan grants while retaining the block on separate action constraints. No new live source/model calls are performed.

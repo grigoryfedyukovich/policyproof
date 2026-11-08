@@ -13,6 +13,9 @@ same authored inventory contains one unambiguous, cited, unconditional
 must belong to the same program and to eligibility/acquisition scope. It cannot
 be exception-modified. Observations, actions, results, conditional definitions,
 dependency graphs, conflicting definitions and ambiguous owners are rejected.
+An operative route cannot consume a definition excluded from the target's
+operative stages; the equivalence proof and case proof must retain the same
+definition assumptions.
 
 Only occurrences inside acquisition relation conditions are rewritten. Every
 predicate and original source assertion remains in the inventory. The lowering
@@ -67,5 +70,19 @@ enabling relation is recognized only in the V3.5 direct case path when scope,
 requirement ownership, antecedent and feasibility consequent all match. It is
 omitted as redundant after the native existential action projection. Other
 action-dependent requirements remain unsupported and block the case path.
+
+Grant/gap links are followed through relation IDs, feasibility predicates and
+linked requirements. Each affected positive grant must contain a mandatory
+positive gap-owned policy guard, not just mention one under a tautology or a
+bypass. Native checks require both values of that guard to remain consistent
+with retained source assertions and quantity domains before case observations.
+An unconditional or indirect source definition cannot silently turn an asserted
+unresolved permission into a known grant. A particular case can still determine
+the guard or make it irrelevant through separately reviewed source conditions.
+
+V3.5 effect-review requests use `source-case-effect-review-v2` and include the
+complete lowered source review packet, including original/lowered IR and
+quantity domains. The V3.4 effect-review request and its serialized identity
+remain unchanged.
 
 No live source/model calls are performed by this mechanism.
