@@ -6,6 +6,7 @@ import pytest
 from app.translation import source_case_proof as p
 from app.translation import source_review_correction as c
 from test_source_frontend_scoped import review_for
+from test_source_frontend_scoped_v34 import authoring_dict
 from test_source_review_correction import fixture
 
 
@@ -40,6 +41,57 @@ def setup(effect="value_only", *, calendar=False):
         ),
     )
     return evidence, child, envelope, p.native.canonical_bytes(review)
+
+
+def reviewed_setup(effect="value_only", *, calendar=False):
+    """Re-author the qualified child as an ordinary V3.4 inventory; no correction lineage is used by the case path."""
+    parent, repairs = fixture(calendar=calendar)
+    corrected = c.apply_corrections(parent, repairs)
+    source = parent.source
+    inventory = corrected.child_inventory
+    authoring_request = p.authoring.make_authoring_request(source)
+    raw_author = p.native.canonical_bytes(authoring_dict(inventory))
+    freeze = p.authoring.materialize_authoring_reply(
+        source, authoring_request, raw_author
+    )
+    source_review_request = p.authoring.make_review_request(
+        source,
+        freeze,
+        authoring_request=authoring_request,
+        raw_response=raw_author,
+    )
+    source_review = review_for(source, freeze.native_inventory, source_review_request)
+    context = p.ReviewedSourceContext(
+        source,
+        authoring_request,
+        raw_author,
+        freeze,
+        source_review_request,
+        p.native.canonical_bytes(source_review),
+    )
+    envelope = p.make_reviewed_envelope(
+        context,
+        (
+            p.GapEffect(
+                gap_id="month_gap",
+                effect_class=effect,
+                unresolved_predicate_ids=("month_scope",) if effect == "value_only" else (),
+                source_quote_ids=("policy",),
+                basis="Synthetic audited hypothesis: only month-membership value varies; all other cited source clauses remain fixed.",
+            ),
+        ),
+    )
+    request = p.make_reviewed_effect_review_request(context, envelope)
+    effect_review = p.ReviewedEffectReview(
+        request_sha256=request.request_sha256,
+        effect_review=p.EffectReview(
+            envelope_sha256=envelope.envelope_sha256,
+            reviewed_gap_ids=("month_gap",),
+            approved=True,
+            interpretation="Synthetic independent effect approval.",
+        ),
+    )
+    return context, envelope, p.native.canonical_bytes(effect_review)
 
 
 @pytest.mark.parametrize(
@@ -174,3 +226,49 @@ def test_invalid_month_is_an_observation_error_not_a_policy_denial(month):
     evidence, child, envelope, _ = setup(calendar=True)
     with pytest.raises(p.native.Error):
         p.prove_case(evidence, child, envelope, {"visit_month": month})
+
+
+@pytest.mark.parametrize(
+    "facts,expected",
+    [
+        ({"active": True, "guests": 1, "available": True}, "yes"),
+        ({"available": False}, "no"),
+        ({"active": True, "guests": 1}, "unknown"),
+    ],
+)
+def test_normally_reviewed_inventory_uses_same_case_proof_without_correction_lineage(
+    facts, expected
+):
+    context, envelope, review = reviewed_setup()
+    proof = p.prove_reviewed_case(
+        context, envelope, facts, raw_effect_review=review
+    )
+    assert proof["protocol"] == "source-case-proof-v2"
+    assert "correction_sha256" not in proof
+    assert proof["mathematical_answer"] == expected
+    assert proof["source_hypothesis_qualified"]
+    assert proof["unresolved_gap_ids"] == ["month_gap"]
+    p.verify_reviewed_case(context, envelope, proof, raw_effect_review=review)
+
+
+@pytest.mark.parametrize("effect", ["unknown", "possible_override"])
+def test_normally_reviewed_inventory_keeps_unbounded_effects_blocking(effect):
+    context, envelope, review = reviewed_setup(effect)
+    proof = p.prove_reviewed_case(
+        context, envelope, {"available": False}, raw_effect_review=review
+    )
+    assert proof["mathematical_answer"] == "no"
+    assert not proof["source_hypothesis_qualified"]
+    assert "unbounded_source_effect" in proof["blocking_reasons"]
+
+
+def test_reviewed_case_replay_rejects_rehashed_changes():
+    context, envelope, review = reviewed_setup()
+    proof = p.prove_reviewed_case(
+        context, envelope, {"available": False}, raw_effect_review=review
+    )
+    forged = copy.deepcopy(proof)
+    forged["source_context_sha256"] = "0" * 64
+    forged["sha256"] = p.native.digest({k: v for k, v in forged.items() if k != "sha256"})
+    with pytest.raises(p.native.Error, match="case_replay"):
+        p.verify_reviewed_case(context, envelope, forged, raw_effect_review=review)

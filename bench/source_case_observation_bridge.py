@@ -7,6 +7,7 @@ Historical observation and release protocols are unchanged.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from typing import Any, Literal
 
 from app.dsl.ast import Expr, ExprOp
@@ -17,27 +18,57 @@ from app.translation import source_review_correction as correction
 from bench import source_observation_contract as observations
 
 
-def qualify_structured_case(
-    evidence: correction.ParentEvidence,
-    child: correction.Correction,
-    envelope: cases.EffectEnvelope,
+def _probe_expression(
+    predicate: native.Predicate,
+    term: Expr,
+    proof: Mapping[str, Any],
+    *,
+    preferred_value: object | None = None,
+    use_witness_value: bool = False,
+) -> Expr:
+    if predicate.sort == "Bool":
+        return term
+    value = preferred_value
+    if value is None and use_witness_value:
+        for check in proof["solver_checks"]:
+            if check.get("status") != "sat":
+                continue
+            witness = check.get("witness", {})
+            if predicate.symbol_id in witness:
+                value = witness[predicate.symbol_id]
+                break
+    if predicate.sort == "Int":
+        if type(value) is not int:
+            value = 0
+        return Expr(op=ExprOp.EQ, left=term, right=Expr.integer(value))
+    return Expr(op=ExprOp.EQ, left=term, right=Expr.rational(0, 1))
+
+
+def _qualify_structured_case(
+    source: native.Discovery,
+    inventory: native.Inventory,
     proof: dict[str, Any],
     scenario_json: bytes,
     *,
     case_id: str,
     quantifier: Literal["individual", "all", "any", "comparison"],
-    raw_source_review: bytes | None = None,
+    verify_proof: Callable[[], None],
+    protocol: str,
+    review_digest_field: str,
+    review_digest: str | None,
+    extra_lineage: Mapping[str, object] | None = None,
+    preferred_probe_values: Mapping[str, object] | None = None,
+    use_witness_probe_values: bool = False,
 ) -> dict[str, Any]:
-    """Release only a replayed categorical case under exact structured inputs."""
     facts = native.v2._strict_object(scenario_json, "structured scenario")
-    facts = native.validate_observations(child.child_inventory, facts)
+    facts = native.validate_observations(inventory, facts)
     if native.canonical_bytes(facts) != native.canonical_bytes(proof["observations"]):
         raise native.Error("observation_binding", "structured scenario differs from proved case")
-    cases.verify_case(evidence, child, envelope, proof, raw_review=raw_source_review)
+    verify_proof()
     public = dict(
         id=case_id,
-        policy_text=evidence.source.policy_text,
-        question=evidence.source.target.output_description,
+        policy_text=source.policy_text,
+        question=source.target.output_description,
         scenario=scenario_json.decode("utf-8"),
     )
     anchor = dict(source="question", quote=public["question"])
@@ -65,18 +96,16 @@ def qualify_structured_case(
             scope_description=public["question"],
         ),
     )
-    source = observations.review.source_request(public, target)
-    catalog = source["citation_catalog"]
+    observation_source = observations.review.source_request(public, target)
+    catalog = observation_source["citation_catalog"]
     scenario_ids = [q["citation_id"] for q in catalog if q["source"] == "scenario"]
     policy_ids = [q["citation_id"] for q in catalog if q["source"] == "policy_text"]
     if not scenario_ids or not policy_ids:
         raise native.Error(
             "observation_binding", "native observation catalog lacks owned source context"
         )
-    predicates = [p for p in child.child_inventory.predicates if p.semantic_kind == "observation"]
-    calendar_predicates = {
-        r.month_support.month_predicate_id for r in child.repairs if r.month_support is not None
-    }
+    predicates = [p for p in inventory.predicates if p.semantic_kind == "observation"]
+    preferred_probe_values = preferred_probe_values or {}
     checks = []
     uncertainties = []
     required = []
@@ -110,16 +139,12 @@ def qualify_structured_case(
                 )
             )
         else:
-            probe = (
-                term
-                if predicate.sort == "Bool"
-                else Expr(
-                    op=ExprOp.EQ,
-                    left=term,
-                    right=Expr.integer(1 if pid in calendar_predicates else 0)
-                    if predicate.sort == "Int"
-                    else Expr.rational(0, 1),
-                )
+            probe = _probe_expression(
+                predicate,
+                term,
+                proof,
+                preferred_value=preferred_probe_values.get(pid),
+                use_witness_value=use_witness_probe_values,
             )
             checks.append(
                 dict(
@@ -168,12 +193,12 @@ def qualify_structured_case(
         source_interpretation="Exact structured JSON observations; omitted primitives remain unknown. No natural-language extraction or policy-variable observations.",
     )
     formula = proof["formula"]
-    contract = observations.seal_contract(public, target, formula, source, draft)
+    contract = observations.seal_contract(public, target, formula, observation_source, draft)
     qualification = observations.qualify(
         public,
         target,
         formula,
-        source,
+        observation_source,
         contract,
         formula,
         ledger,
@@ -187,18 +212,17 @@ def qualify_structured_case(
         and categorical
     )
     body = dict(
-        protocol="structured-source-case-decision-v1",
+        protocol=protocol,
         input_contract="explicit_structured_observations_only",
         natural_language_grounding_authorized=False,
-        source_target_sha256=evidence.source.target.target_sha256,
-        source_target_binding_sha256=native.digest(evidence.source.target),
+        source_target_sha256=source.target.target_sha256,
+        source_target_binding_sha256=native.digest(source.target),
         observation_target=target,
         public=public,
         source_case_proof=proof,
         source_case_proof_sha256=proof["sha256"],
-        raw_source_review_sha256=None
-        if raw_source_review is None
-        else native.v2.bytes_digest(raw_source_review),
+        **dict(extra_lineage or {}),
+        **{review_digest_field: review_digest},
         observation_contract=contract,
         observation_qualification=qualification,
         observations=ledger,
@@ -211,6 +235,78 @@ def qualify_structured_case(
         qualification="Conditional decision for the reviewed frozen source hypothesis and exact structured inputs only; not certification of English meaning or physical-world truth.",
     )
     return {**body, "sha256": native.digest(body)}
+
+
+def qualify_structured_case(
+    evidence: correction.ParentEvidence,
+    child: correction.Correction,
+    envelope: cases.EffectEnvelope,
+    proof: dict[str, Any],
+    scenario_json: bytes,
+    *,
+    case_id: str,
+    quantifier: Literal["individual", "all", "any", "comparison"],
+    raw_source_review: bytes | None = None,
+) -> dict[str, Any]:
+    """Release only a replayed categorical case under exact structured inputs."""
+    preferred = {
+        repair.month_support.month_predicate_id: 1
+        for repair in child.repairs
+        if repair.month_support is not None
+    }
+    return _qualify_structured_case(
+        evidence.source,
+        child.child_inventory,
+        proof,
+        scenario_json,
+        case_id=case_id,
+        quantifier=quantifier,
+        verify_proof=lambda: cases.verify_case(
+            evidence, child, envelope, proof, raw_review=raw_source_review
+        ),
+        protocol="structured-source-case-decision-v1",
+        review_digest_field="raw_source_review_sha256",
+        review_digest=None
+        if raw_source_review is None
+        else native.v2.bytes_digest(raw_source_review),
+        preferred_probe_values=preferred,
+        use_witness_probe_values=False,
+    )
+
+
+def qualify_reviewed_structured_case(
+    context: cases.ReviewedSourceContext,
+    envelope: cases.ReviewedEffectEnvelope,
+    proof: dict[str, Any],
+    scenario_json: bytes,
+    *,
+    case_id: str,
+    quantifier: Literal["individual", "all", "any", "comparison"],
+    raw_effect_review: bytes | None = None,
+) -> dict[str, Any]:
+    """Apply the same observation gate directly to a normally reviewed inventory."""
+    inventory = context.inventory_freeze.native_inventory
+    return _qualify_structured_case(
+        context.source,
+        inventory,
+        proof,
+        scenario_json,
+        case_id=case_id,
+        quantifier=quantifier,
+        verify_proof=lambda: cases.verify_reviewed_case(
+            context, envelope, proof, raw_effect_review=raw_effect_review
+        ),
+        protocol="structured-source-case-decision-v2",
+        review_digest_field="raw_effect_review_sha256",
+        review_digest=None
+        if raw_effect_review is None
+        else native.v2.bytes_digest(raw_effect_review),
+        extra_lineage={
+            "source_context_sha256": cases.reviewed_context_sha256(context),
+            "raw_source_review_sha256": native.v2.bytes_digest(context.raw_review_response),
+        },
+        use_witness_probe_values=True,
+    )
 
 
 def verify_decision(
@@ -243,4 +339,34 @@ def verify_decision(
     if replay != decision:
         raise native.Error(
             "decision_replay", "structured decision differs from native qualification replay"
+        )
+
+
+def verify_reviewed_decision(
+    context: cases.ReviewedSourceContext,
+    envelope: cases.ReviewedEffectEnvelope,
+    decision: dict[str, Any],
+    *,
+    raw_effect_review: bytes | None = None,
+) -> None:
+    """Replay the direct reviewed-source proof and the same observation qualification."""
+    if decision.get("sha256") != native.digest(
+        {k: v for k, v in decision.items() if k != "sha256"}
+    ):
+        raise native.Error("decision_replay", "structured decision seal changed")
+    public = decision["public"]
+    spec = observations.conditions.evaluation.verify_target(public, decision["observation_target"])
+    quantifier = spec.identity.parts[0].quantifier
+    replay = qualify_reviewed_structured_case(
+        context,
+        envelope,
+        decision["source_case_proof"],
+        public["scenario"].encode("utf-8"),
+        case_id=public["id"],
+        quantifier=quantifier,
+        raw_effect_review=raw_effect_review,
+    )
+    if replay != decision:
+        raise native.Error(
+            "decision_replay", "structured decision differs from reviewed qualification replay"
         )

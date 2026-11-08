@@ -8,12 +8,14 @@ English observation grounding and never grant answer-release authority.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import Field, StrictBool, model_validator
 
 from app.dsl.ast import Expr, ExprOp
 from app.translation import source_frontend_scoped as native
+from app.translation import source_frontend_scoped_v34 as authoring
 from app.translation import source_review_correction as correction
 from app.translation.formula_models import FormulaReply, FormulaRule, FormulaSymbol
 
@@ -79,15 +81,62 @@ class CaseReviewRequest(native.Record):
         return self
 
 
-def make_envelope(
-    evidence: correction.ParentEvidence,
-    child: correction.Correction,
-    effects: tuple[GapEffect, ...],
-) -> EffectEnvelope:
-    correction.verify_correction(evidence, child)
+@dataclass(frozen=True)
+class ReviewedSourceContext:
+    """Normally reviewed V3.4 inventory lineage for direct case proofs."""
+
+    source: native.Discovery
+    authoring_request: authoring.AuthoringRequest
+    raw_author_response: bytes
+    inventory_freeze: authoring.InventoryFreeze
+    review_request: native.ReviewRequest
+    raw_review_response: bytes
+
+
+class ReviewedEffectEnvelope(native.Record):
+    protocol: Literal["source-case-effect-envelope-v2"] = "source-case-effect-envelope-v2"
+    source_context_sha256: str = Field(pattern=native.HASH)
+    source_request_sha256: str = Field(pattern=native.HASH)
+    inventory_sha256: str = Field(pattern=native.HASH)
+    effects: tuple[GapEffect, ...]
+    envelope_sha256: str = Field(pattern=native.HASH)
+
+    @model_validator(mode="after")
+    def binding(self) -> "ReviewedEffectEnvelope":
+        native.unique([e.gap_id for e in self.effects], "gap effect")
+        native.check_hash(self, "envelope_sha256")
+        return self
+
+
+class ReviewedEffectReview(native.Record):
+    request_sha256: str = Field(pattern=native.HASH)
+    effect_review: EffectReview
+
+
+class ReviewedEffectReviewRequest(native.Record):
+    protocol: Literal["source-case-effect-review-v1"] = "source-case-effect-review-v1"
+    source_context_sha256: str = Field(pattern=native.HASH)
+    effect_envelope: ReviewedEffectEnvelope
+    review_schema: dict[str, Any]
+    review_contract: Literal[
+        "Review every effect restriction independently. Value-only means all possible values of named policy variables with all other cited source clauses retained; it never follows from a stage label. Unknown effects and possible overrides remain blocking."
+    ]
+    request_sha256: str = Field(pattern=native.HASH)
+
+    @model_validator(mode="after")
+    def binding(self) -> "ReviewedEffectReviewRequest":
+        if self.review_schema != ReviewedEffectReview.model_json_schema():
+            raise ValueError("effect review schema changed")
+        native.check_hash(self, "request_sha256")
+        return self
+
+
+def _validated_effects(
+    inventory: native.Inventory, effects: tuple[GapEffect, ...]
+) -> tuple[GapEffect, ...]:
     effects = tuple(GapEffect.model_validate(e.model_dump(mode="json")) for e in effects)
-    gaps = {g.gap_id: g for g in child.child_inventory.gaps}
-    predicates = {p.predicate_id: p for p in child.child_inventory.predicates}
+    gaps = {g.gap_id: g for g in inventory.gaps}
+    predicates = {p.predicate_id: p for p in inventory.predicates}
     native.unique([e.gap_id for e in effects], "gap effect")
     if {e.gap_id for e in effects} != set(gaps):
         raise native.Error("effect_coverage", "every source gap needs an explicit effect entry")
@@ -117,6 +166,139 @@ def make_envelope(
             raise native.Error(
                 "effect_binding", "unknown/override effects cannot smuggle a value-only bound"
             )
+    return effects
+
+
+def _effect_review_blockers(
+    source: native.Discovery,
+    effects: tuple[GapEffect, ...],
+    envelope_sha256: str,
+    effect_review: EffectReview,
+) -> list[str]:
+    if effect_review.envelope_sha256 != envelope_sha256:
+        raise native.Error("case_review_binding", "effect review belongs to another envelope")
+    ids = [e.gap_id for e in effects]
+    native.unique(list(effect_review.reviewed_gap_ids), "reviewed effect gap")
+    if set(effect_review.reviewed_gap_ids) != set(ids):
+        raise native.Error("effect_coverage", "review must explicitly cover every gap restriction")
+    for finding in effect_review.findings:
+        if finding.gap_id not in ids:
+            raise native.Error("effect_binding", "effect finding names an unknown issue")
+        native.v2._check_quote_ids(
+            finding.source_quote_ids,
+            {q.citation_id for q in source.citation_catalog},
+            "effect finding",
+        )
+    blockers = []
+    if not effect_review.approved or effect_review.findings:
+        blockers.append("effect_review_findings")
+    if any(e.effect_class != "value_only" for e in effects):
+        blockers.append("unbounded_source_effect")
+    return blockers
+
+
+def verify_reviewed_context(context: ReviewedSourceContext) -> native.Review:
+    """Replay ordinary V3.4 authoring and require an independently approved review."""
+    expected = authoring.make_review_request(
+        context.source,
+        context.inventory_freeze,
+        authoring_request=context.authoring_request,
+        raw_response=context.raw_author_response,
+    )
+    if expected != context.review_request:
+        raise native.Error("case_source_binding", "reviewed source request is not exact replay")
+    review = native.Review.model_validate(
+        native.v2._strict_object(context.raw_review_response, "reviewed source inventory")
+    )
+    native.prepare_vocabulary(
+        context.source.target,
+        context.source,
+        context.inventory_freeze.native_inventory,
+        context.review_request,
+        review,
+    )
+    return review
+
+
+def reviewed_context_sha256(context: ReviewedSourceContext) -> str:
+    review = verify_reviewed_context(context)
+    return native.digest(
+        dict(
+            protocol="source-case-reviewed-context-v1",
+            source_request_sha256=context.source.request_sha256,
+            authoring_request_sha256=context.authoring_request.request_sha256,
+            raw_author_sha256=native.v2.bytes_digest(context.raw_author_response),
+            inventory_freeze_sha256=context.inventory_freeze.freeze_sha256,
+            inventory_sha256=context.inventory_freeze.native_inventory_sha256,
+            review_request_sha256=context.review_request.request_sha256,
+            raw_review_sha256=native.v2.bytes_digest(context.raw_review_response),
+            source_review_sha256=native.digest(review),
+        )
+    )
+
+
+def make_reviewed_envelope(
+    context: ReviewedSourceContext, effects: tuple[GapEffect, ...] = ()
+) -> ReviewedEffectEnvelope:
+    context_sha256 = reviewed_context_sha256(context)
+    inventory = context.inventory_freeze.native_inventory
+    effects = _validated_effects(inventory, effects)
+    return native.sealed(
+        ReviewedEffectEnvelope,
+        dict(
+            protocol="source-case-effect-envelope-v2",
+            source_context_sha256=context_sha256,
+            source_request_sha256=context.source.request_sha256,
+            inventory_sha256=context.inventory_freeze.native_inventory_sha256,
+            effects=[e.model_dump(mode="json") for e in effects],
+        ),
+        "envelope_sha256",
+    )
+
+
+def make_reviewed_effect_review_request(
+    context: ReviewedSourceContext, envelope: ReviewedEffectEnvelope
+) -> ReviewedEffectReviewRequest:
+    if envelope != make_reviewed_envelope(context, envelope.effects):
+        raise native.Error("effect_binding", "reviewed effect envelope is not exact replay")
+    return native.sealed(
+        ReviewedEffectReviewRequest,
+        dict(
+            protocol="source-case-effect-review-v1",
+            source_context_sha256=reviewed_context_sha256(context),
+            effect_envelope=envelope.model_dump(mode="json"),
+            review_schema=ReviewedEffectReview.model_json_schema(),
+            review_contract="Review every effect restriction independently. Value-only means all possible values of named policy variables with all other cited source clauses retained; it never follows from a stage label. Unknown effects and possible overrides remain blocking.",
+        ),
+        "request_sha256",
+    )
+
+
+def reviewed_effect_blockers(
+    context: ReviewedSourceContext,
+    envelope: ReviewedEffectEnvelope,
+    request: ReviewedEffectReviewRequest,
+    raw_review: bytes,
+) -> list[str]:
+    if request != make_reviewed_effect_review_request(context, envelope):
+        raise native.Error("case_review_binding", "effect review request changed")
+    review = ReviewedEffectReview.model_validate(
+        native.v2._strict_object(raw_review, "source/case effect review")
+    )
+    if review.request_sha256 != request.request_sha256:
+        raise native.Error("case_review_binding", "effect review belongs to another request")
+    return _effect_review_blockers(
+        context.source, envelope.effects, envelope.envelope_sha256, review.effect_review
+    )
+
+
+def make_envelope(
+    evidence: correction.ParentEvidence,
+    child: correction.Correction,
+    effects: tuple[GapEffect, ...],
+) -> EffectEnvelope:
+    correction.verify_correction(evidence, child)
+    effects = _validated_effects(child.child_inventory, effects)
     return native.sealed(
         EffectEnvelope,
         dict(
@@ -184,23 +366,11 @@ def review_blockers(
         if error.code != "review_findings":
             raise
         blockers.append("source_review_findings")
-    effect_review = review.effect_review
-    ids = [e.gap_id for e in envelope.effects]
-    native.unique(list(effect_review.reviewed_gap_ids), "reviewed effect gap")
-    if set(effect_review.reviewed_gap_ids) != set(ids):
-        raise native.Error("effect_coverage", "review must explicitly cover every gap restriction")
-    for finding in effect_review.findings:
-        if finding.gap_id not in ids:
-            raise native.Error("effect_binding", "effect finding names an unknown issue")
-        native.v2._check_quote_ids(
-            finding.source_quote_ids,
-            {q.citation_id for q in evidence.source.citation_catalog},
-            "effect finding",
+    blockers.extend(
+        _effect_review_blockers(
+            evidence.source, envelope.effects, envelope.envelope_sha256, review.effect_review
         )
-    if not effect_review.approved or effect_review.findings:
-        blockers.append("effect_review_findings")
-    if any(e.effect_class != "value_only" for e in envelope.effects):
-        blockers.append("unbounded_source_effect")
+    )
     return blockers
 
 
@@ -275,33 +445,18 @@ def compile_case_formula(
     )
 
 
-def prove_case(
-    evidence: correction.ParentEvidence,
-    child: correction.Correction,
-    envelope: EffectEnvelope,
+def _solve_case(
+    source: native.Discovery,
+    inventory: native.Inventory,
+    effects: tuple[GapEffect, ...],
     observations: Mapping[str, object],
-    *,
-    raw_review: bytes | None = None,
-    timeout_ms: int = 2000,
+    blockers: list[str],
+    timeout_ms: int,
 ) -> dict[str, Any]:
-    """Check both polarities and witnesses; unreviewed source stays diagnostic."""
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
         raise ValueError("timeout_ms must be an integer from 1 to 60000")
-    request = make_review_request(evidence, child, envelope)
-    checked_inputs = native.validate_observations(child.child_inventory, observations)
-    for repair in child.repairs:
-        if repair.month_support is not None:
-            value = checked_inputs.get(repair.month_support.month_predicate_id)
-            if value is not None and not 1 <= value <= 12:
-                raise native.Error(
-                    "observation_domain", "calendar months must be integers 1 through 12"
-                )
-    blockers = (
-        ["fresh_source_effect_review_required"]
-        if raw_review is None
-        else review_blockers(evidence, child, envelope, request, raw_review)
-    )
-    formula = compile_case_formula(evidence.source, child.child_inventory, observations)
+    blockers = list(blockers)
+    formula = compile_case_formula(source, inventory, observations)
     # Lazy native imports keep source authoring/review/schema construction solver-free.
     import z3
 
@@ -372,8 +527,8 @@ def prove_case(
     elif statuses["negative"] == "unsat":
         answer = "yes"
     unknown_checks = []
-    symbols = {p.predicate_id: p.symbol_id for p in child.child_inventory.predicates}
-    for pid in sorted({pid for e in envelope.effects for pid in e.unresolved_predicate_ids}):
+    symbols = {p.predicate_id: p.symbol_id for p in inventory.predicates}
+    for pid in sorted({pid for effect in effects for pid in effect.unresolved_predicate_ids}):
         term = compiled.context.symbols[symbols[pid]]
         unknown_checks.extend(
             [
@@ -381,6 +536,52 @@ def prove_case(
                 probe("policy:" + pid + ":false", z3.Not(term)),
             ]
         )
+    return dict(
+        formula_sha256=native.digest(formula),
+        observations=native.validate_observations(inventory, observations),
+        formula=formula.model_dump(mode="json"),
+        mathematical_answer=answer,
+        source_hypothesis_qualified=not blockers,
+        blocking_reasons=blockers,
+        solver_checks=checks,
+        policy_value_checks=unknown_checks,
+        unresolved_gap_ids=[g.gap_id for g in inventory.gaps],
+        answer="abstain",
+        release_authority=False,
+        candidate_dispatch_authorized=False,
+        qualification="Source-hypothesis proof over explicit structured case inputs; English source/observation truth and external answer release are not certified.",
+    )
+
+
+def prove_case(
+    evidence: correction.ParentEvidence,
+    child: correction.Correction,
+    envelope: EffectEnvelope,
+    observations: Mapping[str, object],
+    *,
+    raw_review: bytes | None = None,
+    timeout_ms: int = 2000,
+) -> dict[str, Any]:
+    """Legacy corrected-source proof; the V1 serialized lineage is unchanged."""
+    if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
+        raise ValueError("timeout_ms must be an integer from 1 to 60000")
+    request = make_review_request(evidence, child, envelope)
+    checked_inputs = native.validate_observations(child.child_inventory, observations)
+    for repair in child.repairs:
+        if repair.month_support is not None:
+            value = checked_inputs.get(repair.month_support.month_predicate_id)
+            if value is not None and not 1 <= value <= 12:
+                raise native.Error(
+                    "observation_domain", "calendar months must be integers 1 through 12"
+                )
+    blockers = (
+        ["fresh_source_effect_review_required"]
+        if raw_review is None
+        else review_blockers(evidence, child, envelope, request, raw_review)
+    )
+    result = _solve_case(
+        evidence.source, child.child_inventory, envelope.effects, observations, blockers, timeout_ms
+    )
     body = dict(
         protocol="source-case-proof-v1",
         timeout_ms=timeout_ms,
@@ -388,21 +589,105 @@ def prove_case(
         envelope_sha256=envelope.envelope_sha256,
         review_request_sha256=request.request_sha256,
         raw_review_sha256=None if raw_review is None else native.v2.bytes_digest(raw_review),
-        formula_sha256=native.digest(formula),
-        observations=native.validate_observations(child.child_inventory, observations),
-        formula=formula.model_dump(mode="json"),
-        mathematical_answer=answer,
-        source_hypothesis_qualified=not blockers,
-        blocking_reasons=blockers,
-        solver_checks=checks,
-        policy_value_checks=unknown_checks,
-        unresolved_gap_ids=[g.gap_id for g in child.child_inventory.gaps],
-        answer="abstain",
-        release_authority=False,
-        candidate_dispatch_authorized=False,
-        qualification="Source-hypothesis proof over explicit structured case inputs; English source/observation truth and external answer release are not certified.",
+        **result,
     )
     return {**body, "sha256": native.digest(body)}
+
+
+def prove_reviewed_case(
+    context: ReviewedSourceContext,
+    envelope: ReviewedEffectEnvelope,
+    observations: Mapping[str, object],
+    *,
+    raw_effect_review: bytes | None = None,
+    timeout_ms: int = 2000,
+) -> dict[str, Any]:
+    """Run the same native case proof over an ordinarily reviewed V3.4 inventory."""
+    if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
+        raise ValueError("timeout_ms must be an integer from 1 to 60000")
+    source_review = verify_reviewed_context(context)
+    if envelope != make_reviewed_envelope(context, envelope.effects):
+        raise native.Error("effect_binding", "reviewed effect envelope is not exact replay")
+    request = make_reviewed_effect_review_request(context, envelope)
+    if raw_effect_review is None:
+        blockers = ["fresh_source_effect_review_required"] if envelope.effects else []
+    else:
+        blockers = reviewed_effect_blockers(context, envelope, request, raw_effect_review)
+    inventory = context.inventory_freeze.native_inventory
+    result = _solve_case(
+        context.source, inventory, envelope.effects, observations, blockers, timeout_ms
+    )
+    body = dict(
+        protocol="source-case-proof-v2",
+        timeout_ms=timeout_ms,
+        source_context_sha256=reviewed_context_sha256(context),
+        source_request_sha256=context.source.request_sha256,
+        inventory_sha256=context.inventory_freeze.native_inventory_sha256,
+        source_review_request_sha256=context.review_request.request_sha256,
+        raw_source_review_sha256=native.v2.bytes_digest(context.raw_review_response),
+        source_review_sha256=native.digest(source_review),
+        envelope_sha256=envelope.envelope_sha256,
+        effect_review_request_sha256=request.request_sha256,
+        raw_effect_review_sha256=None
+        if raw_effect_review is None
+        else native.v2.bytes_digest(raw_effect_review),
+        **result,
+    )
+    return {**body, "sha256": native.digest(body)}
+
+
+def _verify_case_witnesses(
+    inventory: native.Inventory, proof: Mapping[str, Any], replay: Mapping[str, Any]
+) -> None:
+    # SAT model choices may differ on replay. Validate each recorded witness
+    # independently instead of accepting a rehashed arbitrary assignment.
+    from fractions import Fraction
+
+    from app.compiler.evaluator import evaluate
+
+    formula = FormulaReply.model_validate(replay["formula"])
+    sorts = {d.symbol_id: d.sort for d in formula.declarations}
+    policy_symbols = {p.predicate_id: p.symbol_id for p in inventory.predicates}
+    for key in ("solver_checks", "policy_value_checks"):
+        for record in proof[key]:
+            if record["status"] != "sat":
+                if "witness" in record or "witness_validated" in record:
+                    raise native.Error("case_witness", "non-SAT check cannot carry a witness")
+                continue
+            if record.get("witness_validated") is not True:
+                raise native.Error("case_witness", "SAT check lacks a validated witness")
+            values = dict(record.get("witness", {}))
+            if set(values) != set(sorts):
+                raise native.Error("case_witness", "witness declaration set changed")
+            for sid, sort in sorts.items():
+                value = values[sid]
+                if (sort == "Bool" and type(value) is not bool) or (
+                    sort == "Int" and type(value) is not int
+                ):
+                    raise native.Error("case_witness", "witness has an incorrect primitive type")
+                if sort == "Real":
+                    if not isinstance(value, str):
+                        raise native.Error(
+                            "case_witness", "real witness must be an exact rational string"
+                        )
+                    values[sid] = Fraction(value)
+            if not evaluate(formula.premise, values) or not all(
+                evaluate(r.assertion, values) for r in formula.rules
+            ):
+                raise native.Error(
+                    "case_witness", "recorded assignment violates source or observations"
+                )
+            label = record["check"]
+            if label in {"positive", "negative"} and bool(evaluate(formula.query, values)) != (
+                label == "positive"
+            ):
+                raise native.Error("case_witness", "recorded assignment has wrong query polarity")
+            if label.startswith("policy:"):
+                _, pid, truth = label.split(":")
+                if values[policy_symbols[pid]] is not (truth == "true"):
+                    raise native.Error(
+                        "case_witness", "recorded assignment has wrong policy polarity"
+                    )
 
 
 def verify_case(
@@ -456,52 +741,39 @@ def verify_case(
             (r["check"], r["status"]) for r in replay[key]
         ]:
             raise native.Error("case_replay", "solver checks differ from replay")
-    # SAT model choices may differ on replay. Validate each recorded witness
-    # independently instead of accepting a rehashed arbitrary assignment.
-    from fractions import Fraction
+    _verify_case_witnesses(child.child_inventory, proof, replay)
 
-    from app.compiler.evaluator import evaluate
 
-    formula = FormulaReply.model_validate(replay["formula"])
-    sorts = {d.symbol_id: d.sort for d in formula.declarations}
-    policy_symbols = {p.predicate_id: p.symbol_id for p in child.child_inventory.predicates}
+def verify_reviewed_case(
+    context: ReviewedSourceContext,
+    envelope: ReviewedEffectEnvelope,
+    proof: Mapping[str, Any],
+    *,
+    raw_effect_review: bytes | None = None,
+    timeout_ms: int | None = None,
+) -> None:
+    if proof.get("sha256") != native.digest({k: v for k, v in proof.items() if k != "sha256"}):
+        raise native.Error("case_replay", "case proof hash changed")
+    recorded_timeout = proof.get("timeout_ms")
+    if type(recorded_timeout) is not int or not 1 <= recorded_timeout <= 60_000:
+        raise native.Error("case_replay", "case proof lacks a valid solver budget")
+    if timeout_ms is not None and timeout_ms != recorded_timeout:
+        raise native.Error("case_replay", "case proof solver budget changed")
+    replay = prove_reviewed_case(
+        context,
+        envelope,
+        proof["observations"],
+        raw_effect_review=raw_effect_review,
+        timeout_ms=recorded_timeout,
+    )
+    if set(proof) != set(replay):
+        raise native.Error("case_replay", "case proof fields changed")
+    ignored = {"sha256", "solver_checks", "policy_value_checks"}
+    if any(proof[k] != replay[k] for k in replay if k not in ignored):
+        raise native.Error("case_replay", "case result differs from reviewed source replay")
     for key in ("solver_checks", "policy_value_checks"):
-        for record in proof[key]:
-            if record["status"] != "sat":
-                if "witness" in record or "witness_validated" in record:
-                    raise native.Error("case_witness", "non-SAT check cannot carry a witness")
-                continue
-            if record.get("witness_validated") is not True:
-                raise native.Error("case_witness", "SAT check lacks a validated witness")
-            values = dict(record.get("witness", {}))
-            if set(values) != set(sorts):
-                raise native.Error("case_witness", "witness declaration set changed")
-            for sid, sort in sorts.items():
-                value = values[sid]
-                if (sort == "Bool" and type(value) is not bool) or (
-                    sort == "Int" and type(value) is not int
-                ):
-                    raise native.Error("case_witness", "witness has an incorrect primitive type")
-                if sort == "Real":
-                    if not isinstance(value, str):
-                        raise native.Error(
-                            "case_witness", "real witness must be an exact rational string"
-                        )
-                    values[sid] = Fraction(value)
-            if not evaluate(formula.premise, values) or not all(
-                evaluate(r.assertion, values) for r in formula.rules
-            ):
-                raise native.Error(
-                    "case_witness", "recorded assignment violates source or observations"
-                )
-            label = record["check"]
-            if label in {"positive", "negative"} and bool(evaluate(formula.query, values)) != (
-                label == "positive"
-            ):
-                raise native.Error("case_witness", "recorded assignment has wrong query polarity")
-            if label.startswith("policy:"):
-                _, pid, truth = label.split(":")
-                if values[policy_symbols[pid]] is not (truth == "true"):
-                    raise native.Error(
-                        "case_witness", "recorded assignment has wrong policy polarity"
-                    )
+        if [(r["check"], r["status"]) for r in proof[key]] != [
+            (r["check"], r["status"]) for r in replay[key]
+        ]:
+            raise native.Error("case_replay", "solver checks differ from replay")
+    _verify_case_witnesses(context.inventory_freeze.native_inventory, proof, replay)
