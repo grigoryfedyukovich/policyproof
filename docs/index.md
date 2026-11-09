@@ -1,7 +1,11 @@
 # PolicyProof documentation map
 
-[Current results and status — 4 November 2026](CURRENT_STATUS.md) summarizes the
-verified fresh run through round 2, the round-3 pause and the next investment.
+[Current implementation status — 9 November 2026](CURRENT_STATUS.md) summarizes the
+additive answer-specific research path and preserves the previous dated status at
+[4 November 2026](CURRENT_STATUS_2026-11-04.md). The
+[answer-specific proposal/challenge protocol and paired runner](ANSWER_SPECIFIC_REVIEW.md)
+define its public-input boundary, retain-or-abstain reducer, immutable two-wave
+ledger, score-only reference loading, call accounting, and limitations.
 The versioned experiment descriptions below retain their historical context.
 Use [selectable profiles](HISTORICAL_PROFILES.md) and the
 [fresh campaign runbook](FRESH_GROUNDED_CAMPAIGN.md) for the refactored entry points.

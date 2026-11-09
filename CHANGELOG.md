@@ -1,3 +1,9 @@
+# Unreleased — Add answer-specific paired review research path
+
+- Add strict source-cited common proposal and answer-specific challenge packets with a deterministic retain-or-abstain reducer. Keep evaluator labels outside model requests and keep empirical prediction separate from native/formal authority.
+- Add optional replay-bound adapters for the existing reviewed-source-case and primitive V5 native paths. Recognized malformed/foreign evidence is an integrity failure; absent or unsupported evidence cannot fabricate formal qualification.
+- Add an append-only two-wave paired runner/scorer with first-response capture, sealed phase boundaries, no retry/fallback, complete terminal denominators, exact shared-call accounting, uncertainty-control metrics and deterministic policy-cluster bootstrap. Existing V3/V4/V5 protocols and historical results remain unchanged.
+
 # Unreleased — Give source dependencies one identity and explicit pending claims
 
 - Add an explicitly selected V5 preservation and observation path with one discriminated finding collection for ordinary blockers and named source dependencies. Keep V2/V3/V4 request, reply and replay contracts unchanged; no old failure is adapted or rescored.
