@@ -9,6 +9,7 @@ from app.translation import source_measurement_binding as typed
 from app.translation import source_primitive_preservation_v3 as preservation_v3
 from app.translation import source_quantity_role_binding as roles
 from app.translation import source_quantity_target as quantity
+
 from bench import source_primitive_preservation_observation as observation_v2
 
 
@@ -64,9 +65,7 @@ def qualify_structured_case(
         raw_preservation_review_sha256=None
         if raw_preservation_review is None
         else native.v2.bytes_digest(raw_preservation_review),
-        quantity_target_sha256=None
-        if quantity_target is None
-        else quantity_target.binding_sha256,
+        quantity_target_sha256=None if quantity_target is None else quantity_target.binding_sha256,
         base_v2_observation_decision_sha256=base_decision["sha256"],
         public=base_decision["public"],
         observation_target=base_decision["observation_target"],
@@ -105,7 +104,10 @@ def verify_decision(
     if not isinstance(proof, dict):
         raise native.Error("preservation_v3_decision_replay", "V3 decision proof is missing")
     public = decision["public"]
-    quantifier = decision["observation_target"]["identity"]["parts"][0]["quantifier"]
+    target = observation_v2._observation_contract().conditions.evaluation.verify_target(
+        public, decision["observation_target"]
+    )
+    quantifier = target.identity.parts[0].quantifier
     replay = qualify_structured_case(
         context,
         proof,

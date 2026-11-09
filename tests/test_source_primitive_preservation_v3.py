@@ -7,7 +7,6 @@ import copy
 import pytest
 from app.translation import source_frontend_scoped as native
 from app.translation import source_primitive_preservation_v3 as v3
-from app.translation import source_quantity_role_binding as roles
 from test_source_quantity_role_binding import duration_context, raw_review, role_binding
 
 

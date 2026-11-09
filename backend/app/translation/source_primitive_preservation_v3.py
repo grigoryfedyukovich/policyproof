@@ -30,14 +30,18 @@ def _role_review(
     raw_role_review: bytes | None,
     quantity_target: quantity.QuantityTarget | None,
 ) -> tuple[list[str], str | None, str | None]:
-    request = roles.make_review_request(context, role_binding, quantity_target=quantity_target)
     if raw_role_review is None:
+        request = roles.make_review_request(context, role_binding, quantity_target=quantity_target)
         return ["fresh_quantity_role_review_required"], request.request_sha256, None
+    review = roles.parse_review(raw_role_review)
+    request = roles.make_review_request(
+        context,
+        role_binding,
+        quantity_target=quantity_target,
+        review_protocol=review.protocol,
+    )
     blockers = roles.review_blockers(
         context, role_binding, raw_role_review, quantity_target=quantity_target
-    )
-    review = roles.Review.model_validate(
-        native.v2._strict_object(raw_role_review, "quantity-role review first response")
     )
     return blockers, request.request_sha256, native.digest(review)
 
@@ -89,9 +93,7 @@ def _wrap(
         quantity_target=None
         if quantity_target is None
         else quantity_target.model_dump(mode="json"),
-        quantity_target_sha256=None
-        if quantity_target is None
-        else quantity_target.binding_sha256,
+        quantity_target_sha256=None if quantity_target is None else quantity_target.binding_sha256,
         observations=dict(base_proof["observations"]),
         formula_sha256=base_proof["formula_sha256"],
         mathematical_answer=base_proof["mathematical_answer"],

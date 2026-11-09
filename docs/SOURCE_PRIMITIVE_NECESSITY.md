@@ -127,3 +127,46 @@ quantity binding cannot be attached retrospectively to an author reply for the
 old question. Omitting the binding preserves the original target, including any
 quantity ambiguity; it does not default to exact equality. This helper does not
 add an action-choice solver or infer that a larger policy slot is available.
+
+## Typed measurement and role successor
+
+`source_measurement_binding.py` freezes canonical representation, unit, physical
+domain, subject and reference time before authoring. The typed author copies
+those fields exactly and retains source wording in its description. Exact raw
+reply replay reconstructs the deterministic lowering to the unchanged V1 kernel;
+neither unit aliases nor silent conversions decide structured input mapping.
+
+`source_quantity_role_binding.py` separately binds the target quantity role.
+Use `make_target_binding_set(source, typed_binding, roles)` before dispatch;
+the context-based helper replays that same binding after authoring. Fresh role
+review sees the complete source and typed lineage and classifies every claim's
+source quantity, including subject and reference time. Unsupported or mixed
+meaning stays blocking. Scalar request/reservation transfer requires exactly one
+canonical duration measurement so one relationship cannot be applied to unrelated
+quantities.
+
+Code permits a reservation bound to constrain requested duration in either
+direction under exact equality. Under minimum coverage, only an upper reservation
+bound transfers to requested demand. Actual-use bounds do not transfer to
+reservation/requested duration. Standalone requests also check source, target,
+catalog, typed-freeze, role and claim coverage lineage.
+
+`source_primitive_preservation_v3.py` and the V3 observation adapter compose these
+checks with fresh V2 whole-source preservation review and native proof/decision
+replay. A mathematical NO alone remains non-authoritative. Missing or blocking
+role review prevents conditional release even if the V2 hypothesis qualified.
+V1/V2 serializers, references and historical scores retain their own rules.
+
+Quantity-role review V2 is a distinct selectable request/reply contract. It
+classifies the quantity governed by the source clause before comparing it to the
+target. A known reservation rule remains `reserved_interval_duration` when the
+target is requested demand; the code-owned exact/coverage relation decides
+transfer. A known use rule remains `actual_use_duration` and cannot transfer to
+requested/reserved duration. Source/target role differences alone do not make
+the source classification unknown. Full subject, time, unit and domain fidelity
+remains a preservation-review obligation. The original role-review V1 contract,
+schema and request hashes are retained for replay; no old reply gains V2 meaning.
+Select V2 explicitly with
+`make_review_request(..., review_protocol=REVIEW_PROTOCOL_V2)`. The existing
+factory default remains V1 for compatibility; V3 proof replay selects the
+contract from the bound raw reply protocol.

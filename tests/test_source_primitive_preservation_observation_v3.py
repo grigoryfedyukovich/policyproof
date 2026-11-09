@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from bench import source_primitive_preservation_observation_v3 as observation
 from test_source_quantity_role_binding import duration_context, role_binding
+
+from bench import source_primitive_preservation_observation_v3 as observation
 
 
 def fake_base_decision(status="qualified"):
     return dict(
         sha256="a" * 64,
-        public=dict(id="case", policy_text="policy", question="question", scenario='{"requested_minutes":20161}'),
+        public=dict(
+            id="case",
+            policy_text="policy",
+            question="question",
+            scenario='{"requested_minutes":20161}',
+        ),
         observation_target=dict(identity=dict(parts=[dict(quantifier="all")])),
         observation_contract=dict(protocol="synthetic"),
         observation_qualification=dict(status=status),

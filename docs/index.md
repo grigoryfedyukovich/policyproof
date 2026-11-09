@@ -70,6 +70,9 @@ and keeps irrelevant stricter conditions separate from possible weakening.
 Optional quantity-target bindings distinguish exact requests from minimum
 coverage before authoring; existing targets and V1 recordings retain their
 original meanings.
+The typed V3 successor binds canonical units, subject/time and quantity roles
+before authoring, then requires independent role classification and native
+proof/observation replay for conditional negative release.
 
 [Review-driven correction and case proofs](SOURCE_REVIEW_CORRECTION_AND_CASE_PROOFS.md)
 preserve failed source lineages, require fresh source/effect review, and compose
