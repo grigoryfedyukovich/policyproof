@@ -170,3 +170,70 @@ Select V2 explicitly with
 `make_review_request(..., review_protocol=REVIEW_PROTOCOL_V2)`. The existing
 factory default remains V1 for compatibility; V3 proof replay selects the
 contract from the bound raw reply protocol.
+
+## Combined preservation review and source dependencies
+
+`source_primitive_preservation_v4` is an explicitly selected, additive path. One
+independent review supplies preservation assessments, source-side quantity-role
+classifications and structured `needs_source` findings. Code projects the reply
+through the V2 preservation and role-transfer validators; the reviewer cannot
+approve a transfer. V2 and V3 remain independently replayable.
+
+Each frozen dependency includes its complete preservation request: exact target,
+original source text and citations, authoring freeze with measurement meanings,
+and any code-owned quantity relationship. The adjudicator receives that context
+alongside one frozen primary-material snapshot for the named instrument. Hashes
+alone do not communicate target meaning or applicability. A response must bind
+the exact finding, material and request and cite the supplied primary material.
+
+Only `cannot_weaken_bound` clears that dependency's generated blocker. An unknown
+claim assessment, unrelated preservation failure, incompatible quantity role,
+unknown adjudication or concrete override still blocks release. Clearing a
+dependency does not silently convert an unknown claim assessment to preserved.
+The structured observation gate can release only a conditional negative after
+native proof and decision replay; it grants no positive or candidate authority.
+
+Cached schema templates are private. Each returned request owns an independent
+nested schema copy so caller mutation cannot redefine replay validation.
+
+## V5 dependency-scoped preservation
+
+`source_primitive_preservation_v5.py` and
+`bench/source_primitive_preservation_observation_v5.py` add an explicitly selected
+successor. They do not reinterpret V2, V3 or V4 replies, proofs or recorded
+failures. Select the V5 request and response protocol for a new review; an old
+reply cannot acquire pending-source meaning through an adapter.
+
+V5 uses one `findings` collection. Its entries have `kind="ordinary"` or
+`kind="needs_source"`, and every entry has one unique finding ID. A dependency
+entry contains its named instrument, precedence-trigger citations, affected
+claim IDs and missing applicability fact. There is no separate `needs_source`
+array in which the same finding must be repeated. Code owns the namespaces used
+when projecting these findings into V2 checks, so an ordinary blocker cannot
+collide with a generated dependency blocker.
+
+A claim with only identified external-source uncertainty may use
+`preservation="pending_source"`. It must explicitly state
+`non_dependency_preservation="preserved"`, explain that judgment in
+`non_dependency_reason`, and list nonempty, unique `dependency_ids`. Every ID
+must resolve to a `needs_source` finding affecting that claim, and the list must
+cover every declared dependency affecting it. This state asserts that no other
+unresolved source issue weakens the bound. If that assertion cannot be made, use
+ordinary `unknown` or `not_preserved`; do not force uncertainty into a dependency
+list merely to make it clearable.
+
+Pending claims always project to V2 `unknown`. V5 may
+clear the exact pending-claim blocker only when **all** linked dependencies have
+an exact, citation-bound `cannot_weaken_bound` adjudication. An absent result,
+`unknown`, concrete override, foreign dependency, mismatched material or incomplete
+linkage cannot clear it. Ordinary unknown claims and ordinary blocking findings
+are never upgraded or removed by source adjudication. Measurement/domain
+fidelity, author-uncertainty assessments, role transfer and observation checks
+remain independent release requirements.
+
+This contract makes dependency-only resolution expressible; it does not establish
+that a source package is complete or an adjudication is true. Material must be
+frozen against the exact target and bound, and missing applicability remains
+blocking. Proofs remain negative-only, require native proof and decision replay,
+and cannot authorize positive release or candidate dispatch. Implementation and
+deterministic checks alone establish no coverage or precision gain.

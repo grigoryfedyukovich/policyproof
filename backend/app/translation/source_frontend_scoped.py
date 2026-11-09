@@ -367,9 +367,7 @@ class Inventory(Record):
 def _source_inventory_schema(output_symbol_id: str) -> dict[str, Any]:
     """Cache the target-specific schema template without exposing mutable state."""
     schema = Inventory.model_json_schema()
-    schema["$defs"]["Predicate"]["properties"]["symbol_id"]["not"] = {
-        "const": output_symbol_id
-    }
+    schema["$defs"]["Predicate"]["properties"]["symbol_id"]["not"] = {"const": output_symbol_id}
     return schema
 
 

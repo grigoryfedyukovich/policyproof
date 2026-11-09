@@ -13,6 +13,7 @@ cannot clear unrelated preservation failures.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from functools import cache
 from typing import Any, Literal
 
@@ -20,11 +21,10 @@ from pydantic import Field, model_validator
 
 from app.translation import source_frontend_scoped as native
 from app.translation import source_primitive_necessity as primitive
+from app.translation import source_primitive_preservation as preservation
 from app.translation import source_quantity_target as quantity
 
-FINDING_PROTOCOL: Literal["source-primitive-needs-source-v1"] = (
-    "source-primitive-needs-source-v1"
-)
+FINDING_PROTOCOL: Literal["source-primitive-needs-source-v1"] = "source-primitive-needs-source-v1"
 MATERIAL_PROTOCOL: Literal["source-primitive-primary-material-v1"] = (
     "source-primitive-primary-material-v1"
 )
@@ -37,7 +37,10 @@ ADJUDICATION_PROTOCOL: Literal["source-primitive-source-adjudication-v1"] = (
 
 CONTRACT = (
     "Adjudicate only the named external instrument against the exact frozen target and affected "
-    "primitive bound(s). Use only the frozen primary material in this request. Report "
+    "primitive bound(s). The finding's preservation_request supplies the exact target, original "
+    "source and citations, code-owned quantities, and affected bound meanings. Use that frozen "
+    "context and only the frozen primary material in this request; do not reconstruct the target "
+    "from hashes or assume unprovided applicability facts. Report "
     "concrete_override when the material supplies an applicable rule that can weaken or override "
     "the bound. Report cannot_weaken_bound only when the cited material and its applicability to "
     "this target ground why the named dependency cannot weaken any affected bound. Otherwise "
@@ -73,6 +76,7 @@ class AffectedBound(native.Record):
 
 class NeedsSourceFinding(native.Record):
     protocol: Literal["source-primitive-needs-source-v1"] = FINDING_PROTOCOL
+    preservation_request: preservation.ReviewRequest
     source_context_sha256: str = Field(pattern=native.HASH)
     source_request_sha256: str = Field(pattern=native.HASH)
     target_sha256: str = Field(pattern=native.HASH)
@@ -89,8 +93,35 @@ class NeedsSourceFinding(native.Record):
 
     @model_validator(mode="after")
     def seal(self) -> NeedsSourceFinding:
+        request = self.preservation_request
+        if (
+            request.source_context_sha256 != self.source_context_sha256
+            or request.source_request_sha256 != self.source_request_sha256
+            or request.target.target_sha256 != self.target_sha256
+            or request.target_binding_sha256 != self.target_binding_sha256
+            or request.authoring_freeze.freeze_sha256 != self.freeze_sha256
+            or request.quantity_target_sha256 != self.quantity_target_sha256
+        ):
+            raise ValueError("needs-source target/source context changed")
         native.unique(list(self.precedence_trigger_quote_ids), "needs-source precedence quote")
         native.unique([bound.claim_id for bound in self.affected_bounds], "needs-source bound")
+        native.v2._check_quote_ids(
+            self.precedence_trigger_quote_ids,
+            {quote.citation_id for quote in request.citation_catalog},
+            "needs-source precedence trigger",
+        )
+        claims = {
+            binding.necessity.claim_id: binding.necessity
+            for binding in request.authoring_freeze.necessities
+        }
+        for bound in self.affected_bounds:
+            claim = claims.get(bound.claim_id)
+            if claim is None or (bound.measurement_id, bound.operator, bound.bound) != (
+                claim.measurement_id,
+                claim.operator,
+                claim.bound,
+            ):
+                raise ValueError("needs-source affected bound differs from frozen claim")
         native.check_hash(self, "finding_sha256")
         return self
 
@@ -159,7 +190,10 @@ class AdjudicationRequest(native.Record):
             raise ValueError("primary material belongs to another needs-source finding")
         if self.primary_material.instrument_name != self.finding.instrument_name:
             raise ValueError("primary material names another instrument")
-        if self.adjudication_schema != _adjudication_schema() or self.adjudication_contract != CONTRACT:
+        if (
+            self.adjudication_schema != _adjudication_schema()
+            or self.adjudication_contract != CONTRACT
+        ):
             raise ValueError("source adjudication schema or contract changed")
         native.check_hash(self, "request_sha256")
         return self
@@ -178,7 +212,9 @@ def freeze_needs_source(
     if quantity_target is not None:
         quantity.verify_binding(context, quantity_target)
         quantity_sha = quantity_target.binding_sha256
-    claims = {binding.necessity.claim_id: binding.necessity for binding in context.freeze.necessities}
+    claims = {
+        binding.necessity.claim_id: binding.necessity for binding in context.freeze.necessities
+    }
     if not set(parsed.affected_claim_ids) <= set(claims):
         raise native.Error("needs_source_binding", "needs-source finding names a foreign claim")
     known_quotes = {entry.citation_id for entry in context.source.citation_catalog}
@@ -200,6 +236,9 @@ def freeze_needs_source(
         NeedsSourceFinding,
         dict(
             protocol=FINDING_PROTOCOL,
+            preservation_request=preservation.make_review_request(
+                context, quantity_target=quantity_target
+            ).model_dump(mode="json"),
             source_context_sha256=primitive.context_sha256(context),
             source_request_sha256=context.source.request_sha256,
             target_sha256=context.source.target.target_sha256,
@@ -270,7 +309,7 @@ def make_adjudication_request(
             protocol=REQUEST_PROTOCOL,
             finding=finding.model_dump(mode="json"),
             primary_material=primary_material.model_dump(mode="json"),
-            adjudication_schema=_adjudication_schema(),
+            adjudication_schema=deepcopy(_adjudication_schema()),
             adjudication_contract=CONTRACT,
         ),
         "request_sha256",
@@ -295,9 +334,7 @@ def parse_adjudication(
             "source_adjudication_binding", "source adjudication belongs to another request/material"
         )
     known_quotes = {entry.citation_id for entry in primary_material.citation_catalog}
-    native.v2._check_quote_ids(
-        adjudication.source_quote_ids, known_quotes, "source adjudication"
-    )
+    native.v2._check_quote_ids(adjudication.source_quote_ids, known_quotes, "source adjudication")
     return adjudication
 
 

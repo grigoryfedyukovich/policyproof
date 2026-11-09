@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from app.translation import source_frontend_scoped as native
 from app.translation import source_primitive_preservation_v4 as v4
 from app.translation import source_quantity_role_binding as roles
 from test_source_measurement_binding import typed_context

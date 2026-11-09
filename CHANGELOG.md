@@ -1,3 +1,9 @@
+# Unreleased — Give source dependencies one identity and explicit pending claims
+
+- Add an explicitly selected V5 preservation and observation path with one discriminated finding collection for ordinary blockers and named source dependencies. Keep V2/V3/V4 request, reply and replay contracts unchanged; no old failure is adapted or rescored.
+- Add `pending_source` claim assessments with an explicit preserved non-dependency judgment and exact dependency links. Project pending claims to V2 unknowns and clear only their exact blockers after every linked, bound and cited adjudication reports `cannot_weaken_bound`.
+- Keep plain unknown/not-preserved claims, ordinary blockers, missing or foreign material, concrete overrides, quantity-role failures and observation failures blocking. Preserve negative-only release and disabled candidate dispatch; no empirical coverage or precision gain is claimed.
+
 # 0.12.35 — Merge quantity-role classification into preservation review
 
 - Add a one-call V4 preservation path whose single independent response covers V2 preservation fields plus source-side quantity-role classification. Code still owns canonical bindings and the transfer matrix; the response is projected through the unchanged V2 preservation and role validators.

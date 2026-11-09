@@ -14,6 +14,7 @@ finding, and only with a cited ``cannot_weaken_bound`` outcome.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from functools import cache
 from typing import Any, Literal
 
@@ -151,7 +152,9 @@ def make_review_request(
     role_binding = roles.BindingSet.model_validate(role_binding.model_dump(mode="json"))
     expected = roles.make_binding_set(context, list(role_binding.roles))
     if role_binding != expected:
-        raise native.Error("combined_preservation_binding", "quantity-role binding is not exact replay")
+        raise native.Error(
+            "combined_preservation_binding", "quantity-role binding is not exact replay"
+        )
     base = typed.base_context(context)
     base_request = preservation.make_review_request(base, quantity_target=quantity_target)
     return native.sealed(
@@ -164,7 +167,7 @@ def make_review_request(
             typed_authoring_freeze=context.freeze.model_dump(mode="json"),
             role_binding=role_binding.model_dump(mode="json"),
             role_review_contract=roles.REVIEW_CONTRACT_V2,
-            review_schema=_review_schema(),
+            review_schema=deepcopy(_review_schema()),
             review_contract=REVIEW_CONTRACT,
         ),
         "request_sha256",
@@ -211,7 +214,9 @@ def _project_preservation_review(
         source_context_sha256=request.source_context_sha256,
         freeze_sha256=base.freeze.freeze_sha256,
         quantity_target_sha256=request.quantity_target_sha256,
-        measurement_assessments=[item.model_dump(mode="json") for item in review.measurement_assessments],
+        measurement_assessments=[
+            item.model_dump(mode="json") for item in review.measurement_assessments
+        ],
         claim_assessments=[item.model_dump(mode="json") for item in review.claim_assessments],
         uncertainty_assessments=[
             item.model_dump(mode="json") for item in review.uncertainty_assessments
@@ -274,15 +279,11 @@ def _review(
     base_raw = _project_preservation_review(
         base, review, source_findings, quantity_target=quantity_target
     )
-    role_raw = _project_role_review(
-        context, role_binding, review, quantity_target=quantity_target
-    )
+    role_raw = _project_role_review(context, role_binding, review, quantity_target=quantity_target)
     # Reuse the unchanged validators to enforce complete coverage, citations and
     # deterministic role-transfer inputs.
     preservation.review_blockers(base, base_raw, quantity_target=quantity_target)
-    roles.review_blockers(
-        context, role_binding, role_raw, quantity_target=quantity_target
-    )
+    roles.review_blockers(context, role_binding, role_raw, quantity_target=quantity_target)
     return review, base_raw, role_raw, source_findings
 
 
@@ -299,9 +300,7 @@ def projected_base_review(
 
 def _dependency_results(
     source_findings: tuple[source_adjudication.NeedsSourceFinding, ...],
-    source_adjudications: Mapping[
-        str, tuple[source_adjudication.PrimaryMaterial, bytes]
-    ] | None,
+    source_adjudications: Mapping[str, tuple[source_adjudication.PrimaryMaterial, bytes]] | None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     supplied = {} if source_adjudications is None else dict(source_adjudications)
     known = {finding.finding_id for finding in source_findings}
@@ -331,9 +330,7 @@ def _dependency_results(
             )
             continue
         primary_material, raw_adjudication = bundle
-        parsed = source_adjudication.parse_adjudication(
-            finding, primary_material, raw_adjudication
-        )
+        parsed = source_adjudication.parse_adjudication(finding, primary_material, raw_adjudication)
         item_blockers = source_adjudication.adjudication_blockers(
             finding, primary_material, raw_adjudication
         )
@@ -358,9 +355,7 @@ def _wrap(
     *,
     role_binding: roles.BindingSet,
     raw_review: bytes | None,
-    source_adjudications: Mapping[
-        str, tuple[source_adjudication.PrimaryMaterial, bytes]
-    ] | None,
+    source_adjudications: Mapping[str, tuple[source_adjudication.PrimaryMaterial, bytes]] | None,
     quantity_target: quantity.QuantityTarget | None,
 ) -> dict[str, Any]:
     typed.verify_materialization(context)
@@ -407,10 +402,14 @@ def _wrap(
         base_preservation_proof_sha256=base_proof["sha256"],
         base_preservation_proof=dict(base_proof),
         combined_review_request_sha256=request.request_sha256,
-        raw_combined_review_sha256=None if raw_review is None else native.v2.bytes_digest(raw_review),
+        raw_combined_review_sha256=None
+        if raw_review is None
+        else native.v2.bytes_digest(raw_review),
         role_binding=role_binding.model_dump(mode="json"),
         role_binding_sha256=role_binding.binding_sha256,
-        quantity_target=None if quantity_target is None else quantity_target.model_dump(mode="json"),
+        quantity_target=None
+        if quantity_target is None
+        else quantity_target.model_dump(mode="json"),
         quantity_target_sha256=None if quantity_target is None else quantity_target.binding_sha256,
         review_calls_required=1,
         observations=dict(base_proof["observations"]),
@@ -445,9 +444,8 @@ def prove_case(
     *,
     role_binding: roles.BindingSet,
     raw_review: bytes | None = None,
-    source_adjudications: Mapping[
-        str, tuple[source_adjudication.PrimaryMaterial, bytes]
-    ] | None = None,
+    source_adjudications: Mapping[str, tuple[source_adjudication.PrimaryMaterial, bytes]]
+    | None = None,
     timeout_ms: int = 2000,
     quantity_target: quantity.QuantityTarget | None = None,
 ) -> dict[str, Any]:
@@ -478,9 +476,8 @@ def verify_case(
     *,
     role_binding: roles.BindingSet,
     raw_review: bytes | None = None,
-    source_adjudications: Mapping[
-        str, tuple[source_adjudication.PrimaryMaterial, bytes]
-    ] | None = None,
+    source_adjudications: Mapping[str, tuple[source_adjudication.PrimaryMaterial, bytes]]
+    | None = None,
     timeout_ms: int | None = None,
     quantity_target: quantity.QuantityTarget | None = None,
 ) -> None:

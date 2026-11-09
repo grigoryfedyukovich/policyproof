@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import copy
-
 import pytest
 from app.translation import source_frontend_scoped as native
 from app.translation import source_measurement_binding as typed
@@ -184,9 +182,7 @@ def test_needs_source_stays_blocking_until_exact_cited_adjudication_clears_it(mo
         missing_applicability_fact="Whether the named instrument can weaken this age bound.",
         reason="The frozen source gives the named instrument precedence on inconsistency.",
     )
-    raw = combined_review(
-        context, rb, "age_at_reference_time", needs_source=[dependency]
-    )
+    raw = combined_review(context, rb, "age_at_reference_time", needs_source=[dependency])
     _review, _base_raw, _role_raw, findings = v4._review(context, rb, raw, None)
     item = findings[0]
     monkeypatch.setattr(v4.preservation, "verify_case", lambda *_args, **_kwargs: None)
@@ -279,7 +275,9 @@ def test_exact_reserved_duration_transfers_but_default_like_floor_remains_unknow
     rb = role_binding(exact)
     raw = combined_review(exact, rb, "reserved_interval_duration", quantity_target=qt)
     _review, base_raw, role_raw, _ = v4._review(exact, rb, raw, qt)
-    assert preservation.review_blockers(typed.base_context(exact), base_raw, quantity_target=qt) == []
+    assert (
+        preservation.review_blockers(typed.base_context(exact), base_raw, quantity_target=qt) == []
+    )
     assert roles.review_blockers(exact, rb, role_raw, quantity_target=qt) == []
 
     coverage, coverage_qt = quantity_pair(

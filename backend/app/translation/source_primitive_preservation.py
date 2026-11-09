@@ -7,6 +7,7 @@ synthesizes a V1 approval or adapts an earlier review response.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from functools import cache
 from typing import Any, Literal
 
@@ -251,7 +252,7 @@ def make_review_request(
             if quantity_target is None
             else quantity_target.model_dump(mode="json"),
             quantity_target_sha256=quantity_hash,
-            review_schema=_review_schema(),
+            review_schema=deepcopy(_review_schema()),
             review_contract=CONTRACT,
         ),
         "request_sha256",

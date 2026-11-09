@@ -142,3 +142,29 @@ def test_primary_material_is_exact_snapshot_not_locator_only():
     edited["source_text"] += " changed"
     with pytest.raises(ValueError, match="source text hash"):
         adjudication.PrimaryMaterial.model_validate(edited)
+
+
+def test_adjudicator_receives_exact_target_source_and_measurement_meaning():
+    ctx = context()
+    item = finding(ctx)
+    request = adjudication.make_adjudication_request(item, material(item))
+    supplied = request.finding.preservation_request
+    assert supplied.target == ctx.source.target
+    assert supplied.policy_text == ctx.source.policy_text
+    assert supplied.citation_catalog == ctx.source.citation_catalog
+    assert supplied.authoring_freeze == ctx.freeze
+    assert supplied.authoring_freeze.measurements[0].measurement.unit == "years"
+
+
+def test_rehashed_finding_cannot_substitute_bound_or_target_context():
+    item = finding()
+    body = item.model_dump(mode="json")
+    body["affected_bounds"][0]["bound"] = 13
+    body["finding_sha256"] = native.digest({k: v for k, v in body.items() if k != "finding_sha256"})
+    with pytest.raises(ValueError, match="differs from frozen claim"):
+        adjudication.NeedsSourceFinding.model_validate(body)
+    body = item.model_dump(mode="json")
+    body["target_sha256"] = "f" * 64
+    body["finding_sha256"] = native.digest({k: v for k, v in body.items() if k != "finding_sha256"})
+    with pytest.raises(ValueError, match="target/source context"):
+        adjudication.NeedsSourceFinding.model_validate(body)

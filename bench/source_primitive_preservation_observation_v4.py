@@ -24,9 +24,8 @@ def qualify_structured_case(
     quantifier: Literal["individual", "all", "any", "comparison"],
     role_binding: roles.BindingSet,
     raw_review: bytes | None = None,
-    source_adjudications: Mapping[
-        str, tuple[source_adjudication.PrimaryMaterial, bytes]
-    ] | None = None,
+    source_adjudications: Mapping[str, tuple[source_adjudication.PrimaryMaterial, bytes]]
+    | None = None,
     quantity_target: quantity.QuantityTarget | None = None,
 ) -> dict[str, Any]:
     preservation_v4.verify_case(
@@ -70,7 +69,9 @@ def qualify_structured_case(
         primitive_preservation_v4_proof=proof,
         primitive_preservation_v4_proof_sha256=proof["sha256"],
         role_binding_sha256=role_binding.binding_sha256,
-        raw_combined_review_sha256=None if raw_review is None else native.v2.bytes_digest(raw_review),
+        raw_combined_review_sha256=None
+        if raw_review is None
+        else native.v2.bytes_digest(raw_review),
         quantity_target_sha256=None if quantity_target is None else quantity_target.binding_sha256,
         base_v2_observation_decision_sha256=base_decision["sha256"],
         public=base_decision["public"],
@@ -99,9 +100,8 @@ def verify_decision(
     *,
     role_binding: roles.BindingSet,
     raw_review: bytes | None = None,
-    source_adjudications: Mapping[
-        str, tuple[source_adjudication.PrimaryMaterial, bytes]
-    ] | None = None,
+    source_adjudications: Mapping[str, tuple[source_adjudication.PrimaryMaterial, bytes]]
+    | None = None,
     quantity_target: quantity.QuantityTarget | None = None,
 ) -> None:
     if decision.get("sha256") != native.digest(
