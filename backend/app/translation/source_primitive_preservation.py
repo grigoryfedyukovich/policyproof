@@ -7,6 +7,7 @@ synthesizes a V1 approval or adapts an earlier review response.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import cache
 from typing import Any, Literal
 
 from pydantic import Field, model_validator
@@ -144,6 +145,12 @@ def _obligations(freeze: primitive.AuthoringFreeze) -> tuple[ClaimObligation, ..
     return tuple(result)
 
 
+@cache
+def _review_schema() -> dict[str, Any]:
+    """Return the immutable-by-contract V2 review schema without regenerating it."""
+    return Review.model_json_schema()
+
+
 class ReviewRequest(native.Record):
     protocol: Literal["source-primitive-preservation-request-v2"] = (
         "source-primitive-preservation-request-v2"
@@ -207,7 +214,7 @@ class ReviewRequest(native.Record):
             or self.quantity_target.citation_catalog_sha256 != source.citation_catalog_sha256
         ):
             raise ValueError("preservation quantity binding belongs to another source/target")
-        if self.review_schema != Review.model_json_schema() or self.review_contract != CONTRACT:
+        if self.review_schema != _review_schema() or self.review_contract != CONTRACT:
             raise ValueError("preservation review schema or contract changed")
         native.check_hash(self, "request_sha256")
         return self
@@ -244,7 +251,7 @@ def make_review_request(
             if quantity_target is None
             else quantity_target.model_dump(mode="json"),
             quantity_target_sha256=quantity_hash,
-            review_schema=Review.model_json_schema(),
+            review_schema=_review_schema(),
             review_contract=CONTRACT,
         ),
         "request_sha256",

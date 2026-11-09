@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from copy import deepcopy
+from functools import cache
 from collections.abc import Callable, Iterable, Mapping
 from typing import Annotated, Any, Literal
 
@@ -133,6 +135,12 @@ class SourceCitation(Record):
     quote: str = Field(min_length=1)
 
 
+@cache
+def _source_inventory_schema() -> dict[str, Any]:
+    """Cache the immutable schema template used by discovery replay."""
+    return SourceInventoryDraft.model_json_schema()
+
+
 class SourceDiscoveryRequest(Record):
     protocol: Literal["source-formula-frontend-v2"] = PROTOCOL
     phase: Literal["source_discovery"] = "source_discovery"
@@ -159,7 +167,7 @@ class SourceDiscoveryRequest(Record):
                 raise ValueError("source citation does not match policy text")
         if self.citation_catalog_sha256 != digest(self.citation_catalog):
             raise ValueError("source citation catalog hash changed")
-        if self.inventory_schema != SourceInventoryDraft.model_json_schema():
+        if self.inventory_schema != _source_inventory_schema():
             raise ValueError("source inventory draft schema changed")
         body = self.model_dump(mode="json", exclude={"request_sha256"})
         if self.request_sha256 != digest(body):
@@ -570,7 +578,7 @@ def make_source_request(
         "citation_catalog_sha256": digest(catalog),
         "policy_text": policy_text,
         "citation_catalog": [item.model_dump(mode="json") for item in catalog],
-        "inventory_schema": SourceInventoryDraft.model_json_schema(),
+        "inventory_schema": deepcopy(_source_inventory_schema()),
     }
     return SourceDiscoveryRequest.model_validate({**body, "request_sha256": digest(body)})
 

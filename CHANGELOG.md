@@ -1,3 +1,10 @@
+# 0.12.35 — Merge quantity-role classification into preservation review
+
+- Add a one-call V4 preservation path whose single independent response covers V2 preservation fields plus source-side quantity-role classification. Code still owns canonical bindings and the transfer matrix; the response is projected through the unchanged V2 preservation and role validators.
+- Project structured `needs_source` items as hard V2 blockers and clear only the exact generated blocker after a separately frozen, citation-bound `cannot_weaken_bound` adjudication. Other preservation failures, concrete overrides and unknowns remain blocking.
+- Add a V4 structured-observation release gate and regressions for completed-age reference time, puppy-inclusive counts, exact reserved duration, default-vs-minimum uncertainty, and actual-use/requested-duration rejection. Historical V2/V3 schemas and replay paths remain unchanged.
+- Cache replay JSON-schema templates used by the source and preservation validators while returning fresh scoped-schema copies. This removes repeated schema-generation cost without changing request, schema, binding, or replay hashes.
+
 # 0.12.34 — Bind external source dependencies before preservation adjudication
 
 - Add a structured `needs_source` freeze that names the external instrument, binds the precedence trigger to source citations, derives affected primitive bounds from code-owned claims, and records the exact missing applicability fact.

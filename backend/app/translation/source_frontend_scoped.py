@@ -10,6 +10,8 @@ observation consistency; no model, source repair or historical adapter is invoke
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
+from functools import cache
 from itertools import product
 from typing import Any, Literal
 
@@ -361,13 +363,19 @@ class Inventory(Record):
         )
 
 
-def source_inventory_schema(target: TargetBinding) -> dict[str, Any]:
-    """Make the reserved fixed output explicit before source authoring."""
+@cache
+def _source_inventory_schema(output_symbol_id: str) -> dict[str, Any]:
+    """Cache the target-specific schema template without exposing mutable state."""
     schema = Inventory.model_json_schema()
     schema["$defs"]["Predicate"]["properties"]["symbol_id"]["not"] = {
-        "const": target.output_symbol_id
+        "const": output_symbol_id
     }
     return schema
+
+
+def source_inventory_schema(target: TargetBinding) -> dict[str, Any]:
+    """Make the reserved fixed output explicit before source authoring."""
+    return deepcopy(_source_inventory_schema(target.output_symbol_id))
 
 
 class Discovery(Record):
