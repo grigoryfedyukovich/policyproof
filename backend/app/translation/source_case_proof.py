@@ -458,7 +458,9 @@ def make_reviewed_effect_review_request(
 def reviewed_effect_blockers(
     context: DirectReviewedSourceContext,
     envelope: ReviewedEffectEnvelope,
-    request: ReviewedEffectReviewRequest | LoweredEffectReviewRequest | GuardedLoweredEffectReviewRequest,
+    request: ReviewedEffectReviewRequest
+    | LoweredEffectReviewRequest
+    | GuardedLoweredEffectReviewRequest,
     raw_review: bytes,
 ) -> list[str]:
     if request != make_reviewed_effect_review_request(context, envelope):
@@ -559,7 +561,7 @@ def _duplicate_complete_grant(
     requirement: native.Requirement,
     inventory: native.Inventory,
     original_conditions: Mapping[str, Expr] | None = None,
-    moved_relations: tuple[v34.AuthoringAcquisitionRelation, ...] = (),
+    moved_relations: tuple[authoring.AuthoringAcquisitionRelation, ...] = (),
 ) -> bool:
     """Recognize a source implication redundant with one complete enabling relation."""
     if (
@@ -591,14 +593,14 @@ def _duplicate_complete_grant(
         ):
             return True
     predicates = {p.predicate_id: p for p in inventory.predicates}
-    for relation in moved_relations:
-        feasible = predicates[relation.feasibility_predicate_id].symbol_id
+    for moved_relation in moved_relations:
+        feasible = predicates[moved_relation.feasibility_predicate_id].symbol_id
         if (
-            relation.direction == "enables"
-            and relation.scope == requirement.scope
-            and requirement.requirement_id in relation.requirement_ids
+            moved_relation.direction == "enables"
+            and moved_relation.scope == requirement.scope
+            and requirement.requirement_id in moved_relation.requirement_ids
             and requirement.assertion.consequent.symbol_id == feasible
-            and requirement.assertion.antecedent == relation.condition
+            and requirement.assertion.antecedent == moved_relation.condition
         ):
             return True
     return False
@@ -612,7 +614,7 @@ def compile_case_formula(
     extra_rules: tuple[FormulaRule, ...] = (),
     allow_duplicate_complete_grants: bool = False,
     duplicate_grant_original_conditions: Mapping[str, Expr] | None = None,
-    duplicate_grant_moved_relations: tuple[v34.AuthoringAcquisitionRelation, ...] = (),
+    duplicate_grant_moved_relations: tuple[authoring.AuthoringAcquisitionRelation, ...] = (),
 ) -> FormulaReply:
     """Use only frozen source assertions and native acquisition/domain rules."""
     native.validate_parent(source, inventory)
@@ -695,7 +697,7 @@ def _validate_reviewed_case_fragment(
     *,
     allow_duplicate_complete_grants: bool = False,
     duplicate_grant_original_conditions: Mapping[str, Expr] | None = None,
-    duplicate_grant_moved_relations: tuple[v34.AuthoringAcquisitionRelation, ...] = (),
+    duplicate_grant_moved_relations: tuple[authoring.AuthoringAcquisitionRelation, ...] = (),
 ) -> None:
     """Reject criteria/global-fact and incomplete action-plan interpretations.
 
@@ -783,20 +785,67 @@ def _solve_case(
     extra_rules: tuple[FormulaRule, ...] = (),
     allow_duplicate_complete_grants: bool = False,
     duplicate_grant_original_conditions: Mapping[str, Expr] | None = None,
-    duplicate_grant_moved_relations: tuple[v34.AuthoringAcquisitionRelation, ...] = (),
+    duplicate_grant_moved_relations: tuple[authoring.AuthoringAcquisitionRelation, ...] = (),
+    precompiled_formula: FormulaReply | None = None,
 ) -> dict[str, Any]:
     if type(timeout_ms) is not int or not 1 <= timeout_ms <= 60_000:
         raise ValueError("timeout_ms must be an integer from 1 to 60000")
     blockers = list(blockers)
-    formula = compile_case_formula(
-        source,
-        inventory,
-        observations,
-        extra_rules=extra_rules,
-        allow_duplicate_complete_grants=allow_duplicate_complete_grants,
-        duplicate_grant_original_conditions=duplicate_grant_original_conditions,
-        duplicate_grant_moved_relations=duplicate_grant_moved_relations,
-    )
+    if precompiled_formula is None:
+        formula = compile_case_formula(
+            source,
+            inventory,
+            observations,
+            extra_rules=extra_rules,
+            allow_duplicate_complete_grants=allow_duplicate_complete_grants,
+            duplicate_grant_original_conditions=duplicate_grant_original_conditions,
+            duplicate_grant_moved_relations=duplicate_grant_moved_relations,
+        )
+    else:
+        # Only separately replayed source-proof modes supply a precompiled
+        # theory. Ordinary case entry points never accept this parameter.
+        if (
+            extra_rules
+            or allow_duplicate_complete_grants
+            or duplicate_grant_original_conditions
+            or duplicate_grant_moved_relations
+        ):
+            raise native.Error(
+                "case_theory", "precompiled and full-source compilation cannot be combined"
+            )
+        native.validate_parent(source, inventory)
+        facts = native.validate_observations(inventory, observations)
+        formula = native.v2.validate_neutral_formula_skeleton(
+            precompiled_formula.model_dump(mode="json")
+        )
+        by_id = {p.predicate_id: p for p in inventory.predicates}
+        premise = Expr(
+            op=ExprOp.AND,
+            args=tuple(
+                Expr(
+                    op=ExprOp.EQ,
+                    left=Expr.ref(by_id[pid].symbol_id),
+                    right=Expr.boolean(value) if type(value) is bool else Expr.integer(value),
+                )
+                for pid, value in sorted(facts.items())
+            ),
+        )
+        if formula.premise != premise:
+            raise native.Error(
+                "case_observation_binding", "precompiled premise differs from explicit observations"
+            )
+        if formula.query != source.target.query or formula.outputs != (
+            source.target.output_symbol_id,
+        ):
+            raise native.Error("case_target", "precompiled theory changes the fixed target")
+        expected: dict[str, tuple[str, str]] = {
+            p.symbol_id: (p.sort, p.role) for p in inventory.predicates
+        }
+        expected[source.target.output_symbol_id] = ("Bool", "decision")
+        if {d.symbol_id: (d.sort, d.role) for d in formula.declarations} != expected:
+            raise native.Error(
+                "case_vocabulary", "precompiled theory changes the frozen declarations"
+            )
     # Lazy native imports keep source authoring/review/schema construction solver-free.
     import z3
 
@@ -969,10 +1018,10 @@ def prove_reviewed_case(
             rewrite.relation_id: rewrite.original_condition
             for rewrite in context.inventory_freeze.route_rewrites
         }
-        if allow_duplicate_grants
+        if isinstance(context, (LoweredReviewedSourceContext, GuardedLoweredReviewedSourceContext))
         else None
     )
-    moved_relations: tuple[v34.AuthoringAcquisitionRelation, ...] = ()
+    moved_relations: tuple[authoring.AuthoringAcquisitionRelation, ...] = ()
     if isinstance(context, GuardedLoweredReviewedSourceContext):
         moved_relations = tuple(
             item.original_relation for item in context.inventory_freeze.guarded_route_lowerings
@@ -984,18 +1033,35 @@ def prove_reviewed_case(
         duplicate_grant_original_conditions=original_conditions,
         duplicate_grant_moved_relations=moved_relations,
     )
-    result = _solve_case(
-        context.source,
-        inventory,
-        envelope.effects,
-        observations,
-        blockers,
-        timeout_ms,
-        extra_rules=extra_rules,
-        allow_duplicate_complete_grants=allow_duplicate_grants,
-        duplicate_grant_original_conditions=original_conditions,
-        duplicate_grant_moved_relations=moved_relations,
-    )
+    if isinstance(context, GuardedLoweredReviewedSourceContext):
+        result = _solve_case(
+            context.source,
+            inventory,
+            envelope.effects,
+            observations,
+            blockers,
+            timeout_ms,
+            extra_rules=extra_rules,
+            allow_duplicate_complete_grants=True,
+            duplicate_grant_original_conditions=original_conditions,
+            duplicate_grant_moved_relations=moved_relations,
+        )
+    elif isinstance(context, LoweredReviewedSourceContext):
+        result = _solve_case(
+            context.source,
+            inventory,
+            envelope.effects,
+            observations,
+            blockers,
+            timeout_ms,
+            extra_rules=extra_rules,
+            allow_duplicate_complete_grants=True,
+            duplicate_grant_original_conditions=original_conditions,
+        )
+    else:
+        result = _solve_case(
+            context.source, inventory, envelope.effects, observations, blockers, timeout_ms
+        )
     protocol = "source-case-proof-v2"
     if isinstance(context, GuardedLoweredReviewedSourceContext):
         protocol = "source-case-proof-v4"

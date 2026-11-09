@@ -234,6 +234,8 @@ def _mandatory_positive_symbols(term: Expr) -> set[str]:
         return {term.symbol_id}
     if term.op == ExprOp.AND:
         return set().union(*(_mandatory_positive_symbols(arg) for arg in term.args))
+    if term.op == ExprOp.OR and term.args:
+        return set.intersection(*(_mandatory_positive_symbols(arg) for arg in term.args))
     return set()
 
 
@@ -277,7 +279,9 @@ def _definition_partition(
             relation.result_predicate_id,
         ):
             if pid not in predicates:
-                raise Error("route_binding", "acquisition relation names an unknown outcome predicate")
+                raise Error(
+                    "route_binding", "acquisition relation names an unknown outcome predicate"
+                )
         used = v2.refs(relation.condition)
         unknown = used - set(by_symbol)
         if unknown:
@@ -287,9 +291,7 @@ def _definition_partition(
             )
         v2._require_boolean(relation.condition, authored.predicates, "acquisition condition")
         eligibility_symbol = predicates[relation.eligibility_predicate_id].symbol_id
-        action_symbols = {
-            p.symbol_id for p in authored.predicates if p.semantic_kind == "action"
-        }
+        action_symbols = {p.symbol_id for p in authored.predicates if p.semantic_kind == "action"}
         observation_symbols = {
             p.symbol_id for p in authored.predicates if p.semantic_kind == "observation"
         }
@@ -326,25 +328,29 @@ def _definition_partition(
                 and requirement.assertion.op == ExprOp.EQ
                 and symbol in v2.refs(requirement.assertion)
             ]
+            literal_owners = [(r, v35._literal_definition(r.assertion)) for r in owners]
             literal_owners = [
-                (r, v35._literal_definition(r.assertion)) for r in owners
-            ]
-            literal_owners = [
-                (r, item)
-                for r, item in literal_owners
-                if item is not None and item[0] == symbol
+                (r, item) for r, item in literal_owners if item is not None and item[0] == symbol
             ]
             if literal_owners:
-                literal_values = {item[1] for _, item in literal_owners}
+                literal_values = {item[1] for _, item in literal_owners if item is not None}
                 if len(literal_owners) != 1 or len(literal_values) != 1:
                     raise Error("definition_conflict", "conflicting Boolean constant definitions")
+                if len(owners) != 1:
+                    raise Error(
+                        "definition_ownership",
+                        "derived route constant has multiple definition owners",
+                    )
                 requirement, literal = literal_owners[0]
                 assert literal is not None
                 if not isinstance(requirement.applies_when, v2.UnconditionalGuard):
-                    raise Error("definition_lowering", "conditional policy constants cannot be lowered")
+                    raise Error(
+                        "definition_lowering", "conditional policy constants cannot be lowered"
+                    )
                 if requirement.requirement_id in exception_targets:
                     raise Error(
-                        "definition_lowering", "exception-modified policy constants cannot be lowered"
+                        "definition_lowering",
+                        "exception-modified policy constants cannot be lowered",
                     )
                 if (
                     requirement.scope.program_id != relation.scope.program_id
@@ -365,7 +371,8 @@ def _definition_partition(
                     )
                 if not set(requirement.source_quote_ids) <= known_quotes:
                     raise Error(
-                        "definition_citation", "policy constant definition lacks owned source citations"
+                        "definition_citation",
+                        "policy constant definition lacks owned source citations",
                     )
                 value = literal[1]
                 if symbol in values and values[symbol] != value:
@@ -406,7 +413,11 @@ def _definition_partition(
 
     rewrites: list[RouteRewrite] = []
     for relation in authored.acquisition_relations:
-        used_values = {symbol: value for symbol, value in values.items() if symbol in v2.refs(relation.condition)}
+        used_values = {
+            symbol: value
+            for symbol, value in values.items()
+            if symbol in v2.refs(relation.condition)
+        }
         if not used_values:
             continue
         lowered = v35._substitute_booleans(relation.condition, used_values)
@@ -422,7 +433,12 @@ def _definition_partition(
                 lowered_condition_sha256=digest(lowered),
             )
         )
-    return values, tuple(substitutions[s] for s in sorted(substitutions)), tuple(rewrites), unresolved
+    return (
+        values,
+        tuple(substitutions[s] for s in sorted(substitutions)),
+        tuple(rewrites),
+        unresolved,
+    )
 
 
 def _preflight_original(
@@ -439,20 +455,18 @@ def _preflight_original(
         if relation.relation_id not in unresolved:
             sanitized.append(relation.model_dump(mode="json"))
             continue
-        refs = v2.refs(relation.condition)
-        action_obs = sorted(
-            symbol
-            for symbol in refs
-            if by_symbol[symbol].semantic_kind in {"action", "observation"}
-        )
-        eligibility = next(
-            p.symbol_id for p in authored.predicates if p.predicate_id == relation.eligibility_predicate_id
-        )
-        keep = list(action_obs)
-        if relation.direction == "enables" or eligibility in refs:
-            keep.append(eligibility)
         body = relation.model_dump(mode="json")
-        body["condition"] = _conjunction(sorted(set(keep))).model_dump(mode="json")
+        # This is only a structural validation view. Preserve typed numeric
+        # comparisons and action expressions; conjoining raw Int references
+        # would turn a valid original Boolean condition into an invalid one.
+        body["condition"] = v35._substitute_booleans(
+            relation.condition,
+            {
+                by_symbol[s].symbol_id: True
+                for s in v2.refs(relation.condition)
+                if by_symbol[s].predicate_id in unresolved[relation.relation_id]
+            },
+        ).model_dump(mode="json")
         sanitized.append(body)
     preflight = v34.AuthoringInventory.model_validate(
         {
@@ -472,7 +486,6 @@ def _route_lowerings(
     unresolved: Mapping[str, tuple[str, ...]],
 ) -> tuple[GuardedRouteLowering, ...]:
     predicates = {p.predicate_id: p for p in authored.predicates}
-    by_symbol = {p.symbol_id: p for p in authored.predicates}
     original = {r.relation_id: r for r in authored.acquisition_relations}
     result: list[GuardedRouteLowering] = []
     existing_requirement_ids = {r.requirement_id for r in authored.requirements}
@@ -510,9 +523,16 @@ def _route_lowerings(
             else relation.condition
         )
         feasible = Expr.ref(predicates[relation.feasibility_predicate_id].symbol_id)
+        # Boolean projection is an OR of action assignments. Preserve the
+        # already-proved mandatory policy guards explicitly at the outer AND
+        # so the unchanged native grant/gap validator can inspect them too.
+        guarded_projected = Expr(
+            op=ExprOp.AND,
+            args=tuple(Expr.ref(symbol) for symbol in sorted(policy_symbols)) + (projected,),
+        )
         assertion = Expr(
             op=ExprOp.IMPLIES,
-            antecedent=projected if relation.direction == "enables" else feasible,
+            antecedent=guarded_projected if relation.direction == "enables" else feasible,
             consequent=feasible if relation.direction == "enables" else projected,
         )
         gap_ids = tuple(
@@ -578,7 +598,9 @@ def _normalize_inventory(
     relation_ids = {r["relation_id"] for r in remaining}
     existing_requirement_ids = {r["requirement_id"] for r in requirements}
     if len(existing_requirement_ids) != len(requirements):
-        raise Error("route_lowering_id_collision", "normalized requirement identities are not unique")
+        raise Error(
+            "route_lowering_id_collision", "normalized requirement identities are not unique"
+        )
 
     groups: dict[tuple[str, str, str, str], list[GuardedRouteLowering]] = defaultdict(list)
     for item in route_lowerings:
@@ -595,16 +617,24 @@ def _normalize_inventory(
     anchors: list[NeutralAnchor] = []
     carrier_for_old: dict[str, str] = {}
     for (program_id, eligibility, feasibility, result), items in sorted(groups.items()):
-        if any(
+        matching_identity = any(
             r["scope"]["program_id"] == program_id
             and r["eligibility_predicate_id"] == eligibility
             and r["feasibility_predicate_id"] == feasibility
             and r["result_predicate_id"] == result
             for r in remaining
+        )
+        if matching_identity and any(
+            r["scope"]["program_id"] == program_id and r["direction"] == "enables"
+            for r in remaining
         ):
             continue
         anchor_id = "lowered_anchor_" + program_id
-        if anchor_id in relation_ids or anchor_id in {r.relation_id for r in lowered.acquisition_relations}:
+        if sum(key[0] == program_id for key in groups) > 1:
+            anchor_id += "_" + digest((program_id, eligibility, feasibility, result))[:12]
+        if anchor_id in relation_ids or anchor_id in {
+            r.relation_id for r in lowered.acquisition_relations
+        }:
             raise Error(
                 "route_lowering_id_collision",
                 "generated neutral anchor identity collides with source inventory",
@@ -622,8 +652,8 @@ def _normalize_inventory(
                 feasibility_predicate_id=feasibility,
                 result_predicate_id=result,
                 condition=Expr.boolean(True),
-                requirement_ids=requirement_ids,
-                source_quote_ids=source_quotes,
+                requirement_ids=tuple(requirement_ids),
+                source_quote_ids=tuple(source_quotes),
                 interpretation=(
                     "Code-owned neutral acquisition identity anchor created after guarded routes were normalized into requirements; feasibility implies true and no permission is added."
                 ),
@@ -643,41 +673,15 @@ def _normalize_inventory(
         for item in items:
             carrier_for_old[item.relation_id] = anchor_id
 
-    # The unchanged native parent validator requires a necessary-only
-    # acquisition program to keep an explicit gap relation link.  When an
-    # unaffected necessary relation survives but all enabling relations were
-    # moved, use that existing relation as the structural carrier.  This does
-    # not add a rule; the semantic gap is still mapped to the normalized
-    # requirement below.
-    for (program_id, eligibility, feasibility, result), items in sorted(groups.items()):
-        program_rows = [r for r in remaining if r["scope"]["program_id"] == program_id]
-        if any(r["direction"] == "enables" for r in program_rows):
-            continue
-        if all(item.relation_id in carrier_for_old for item in items):
-            continue
-        candidates = sorted(
-            (
-                r for r in program_rows
-                if r["direction"] == "necessary"
-                and r["eligibility_predicate_id"] == eligibility
-                and r["feasibility_predicate_id"] == feasibility
-                and r["result_predicate_id"] == result
-            ),
-            key=lambda r: r["relation_id"],
-        )
-        if not candidates:
-            raise Error("acquisition_link", "guarded-route lowering lost its acquisition carrier")
-        carrier = candidates[0]["relation_id"]
-        for item in items:
-            carrier_for_old.setdefault(item.relation_id, carrier)
-
     gaps: list[dict[str, Any]] = []
     rewrites: list[GapRewrite] = []
     for gap in lowered.gaps:
         removed = tuple(sorted(rid for rid in gap.acquisition_relation_ids if rid in moved))
         body = gap.model_dump(mode="json")
         if removed:
-            added_requirements = tuple(sorted(moved[rid].normalized_requirement_id for rid in removed))
+            added_requirements = tuple(
+                sorted(moved[rid].normalized_requirement_id for rid in removed)
+            )
             body["acquisition_relation_ids"] = sorted(
                 rid for rid in gap.acquisition_relation_ids if rid not in moved
             )
@@ -703,9 +707,7 @@ def _normalize_inventory(
         else:
             gaps.append(body)
 
-    raw = lowered.model_dump(
-        mode="json", exclude={"requirements", "gaps", "acquisition_relations"}
-    )
+    raw = lowered.model_dump(mode="json", exclude={"requirements", "gaps", "acquisition_relations"})
     raw["requirements"] = requirements
     raw["gaps"] = gaps
     raw["acquisition_relations"] = remaining
@@ -723,6 +725,10 @@ def _is_original_complete_plan_implication(
     assertion = requirement.assertion
     return bool(
         relation.direction == "enables"
+        and requirement.scope == relation.scope
+        and requirement.applies_when.kind == "unconditional"
+        and not requirement.exception_links
+        and requirement.kind != "exception"
         and requirement.requirement_id in relation.requirement_ids
         and assertion.op == ExprOp.IMPLIES
         and assertion.antecedent == relation.condition
@@ -753,7 +759,7 @@ def _check_unknown_guards(
         enums={},
     )
     predicates = {p.predicate_id: p for p in native.predicates}
-    generated = {x.normalized_requirement_id for x in route_lowerings}
+    generated = {x.normalized_requirement_id for x in route_lowerings if x.direction == "enables"}
     result: list[GuardGapDiagnostic] = []
     for item in route_lowerings:
         stages: set[v33.Stage] = (
@@ -805,13 +811,23 @@ def _check_unknown_guards(
                     consequent=assertion,
                 )
             solver.add(compile_expr(assertion, context))
-        for rule in quantity_rules:
-            solver.add(compile_expr(rule.assertion, context))
+        for quantity_rule in quantity_rules:
+            solver.add(compile_expr(quantity_rule.assertion, context))
         if solver.check() != z3.sat:
             raise Error(
                 "guard_gap",
                 "guarded-route source context must remain nonempty before case observations",
             )
+        if item.direction == "enables":
+            solver.push()
+            solver.add(compile_expr(item.projected_condition, context))
+            reachable = solver.check()
+            solver.pop()
+            if reachable != z3.sat:
+                raise Error(
+                    "guard_gap",
+                    "guarded enabling plan must have a source-consistent witness before case observations",
+                )
         for pid in item.unresolved_policy_predicate_ids:
             term = context.symbols[predicates[pid].symbol_id]
             for value in (term, z3.Not(term)):
@@ -929,7 +945,9 @@ def _constant_rewrites(
         result.append(
             RouteRewrite(
                 relation_id=relation.relation_id,
-                substituted_requirement_ids=tuple(sorted(by_requirement[symbol] for symbol in used)),
+                substituted_requirement_ids=tuple(
+                    sorted(by_requirement[symbol] for symbol in used)
+                ),
                 original_condition=relation.condition,
                 lowered_condition=lowered,
                 original_condition_sha256=digest(relation.condition),
@@ -956,6 +974,16 @@ def _reject_gap_guard_role_bypass(authored: AuthoringInventory) -> None:
                         "guard_gap",
                         "gap-owned acquisition guards must remain derived Boolean policy state, not observations, actions or results",
                     )
+                if any(
+                    requirement.kind == "definition"
+                    and (literal := v35._literal_definition(requirement.assertion)) is not None
+                    and literal[0] == predicate.symbol_id
+                    for requirement in authored.requirements
+                ):
+                    raise Error(
+                        "guard_gap",
+                        "a gap-owned policy guard cannot be collapsed to a Boolean literal",
+                    )
 
 
 def _validate_legacy_gaps(
@@ -964,18 +992,10 @@ def _validate_legacy_gaps(
     route_lowerings: tuple[GuardedRouteLowering, ...],
     quantity_rules: tuple[QuantityDomainRule, ...],
 ) -> tuple[v35.GrantGapDiagnostic, ...]:
-    normalized_gap_ids = {gid for item in route_lowerings for gid in item.gap_ids}
-    legacy = [g for g in native.gaps if g.gap_id not in normalized_gap_ids]
-    if not legacy:
+    if not native.gaps:
         return ()
-    raw = native.model_dump(mode="json")
-    raw["gaps"] = [g.model_dump(mode="json") for g in legacy]
-    legacy_inventory = v33.Inventory.model_validate(raw)
-    # Preserve the V3.5 blanket grant/gap semantics for every gap that did not
-    # enter this new guarded-route lineage.
-    return v35._grant_gap_checks(
-        legacy_inventory, source=source, quantity_rules=quantity_rules
-    )
+    # Moving a guarded route never exempts sibling grants sharing its gap.
+    return v35._grant_gap_checks(native, source=source, quantity_rules=quantity_rules)
 
 
 def lower_authoring_inventory(
@@ -998,6 +1018,8 @@ def lower_authoring_inventory(
     tuple[v35.EquivalenceCheck, ...],
     tuple[EquivalenceCheck, ...],
 ]:
+    if type(equivalence_timeout_ms) is not int or not 1 <= equivalence_timeout_ms <= 60_000:
+        raise Error("solver_budget", "equivalence timeout must be an integer from 1 through 60000")
     source = v33.Discovery.model_validate(source.model_dump(mode="json"))
     authored = AuthoringInventory.model_validate(authored.model_dump(mode="json"))
     quantity_rules = v35._quantity_rules(source, authored)
@@ -1053,9 +1075,7 @@ def lower_authoring_inventory(
     route_lowerings = _route_lowerings(authored, lowered, unresolved)
     normalized, gap_rewrites, anchors = _normalize_inventory(authored, lowered, route_lowerings)
     native, refs = v34.compile_authoring_inventory(source, normalized)
-    legacy_diagnostics = _validate_legacy_gaps(
-        source, native, route_lowerings, quantity_rules
-    )
+    legacy_diagnostics = _validate_legacy_gaps(source, native, route_lowerings, quantity_rules)
     definition_checks = v35._equivalence_checks(
         authored, substitutions, rewrites, timeout_ms=equivalence_timeout_ms
     )
@@ -1133,13 +1153,9 @@ def materialize_authoring_reply(
             gap_rewrites=[x.model_dump(mode="json") for x in gap_rewrites],
             neutral_anchors=[x.model_dump(mode="json") for x in anchors],
             quantity_domain_rules=[x.model_dump(mode="json") for x in quantity_rules],
-            legacy_grant_gap_diagnostics=[
-                x.model_dump(mode="json") for x in legacy_diagnostics
-            ],
+            legacy_grant_gap_diagnostics=[x.model_dump(mode="json") for x in legacy_diagnostics],
             guard_gap_diagnostics=[x.model_dump(mode="json") for x in diagnostics],
-            definition_equivalence_checks=[
-                x.model_dump(mode="json") for x in definition_checks
-            ],
+            definition_equivalence_checks=[x.model_dump(mode="json") for x in definition_checks],
             equivalence_checks=[x.model_dump(mode="json") for x in checks],
             native_inventory=native.model_dump(mode="json"),
             native_inventory_sha256=digest(native),

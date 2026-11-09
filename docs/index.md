@@ -53,6 +53,14 @@ V3.4 frozen materialization unchanged while lowering only exact cited Boolean
 route constants, adding target/source-bound quantity roles, and rejecting
 contradictory complete grants with unresolved sufficiency gaps before review.
 
+The [V3.6 guarded-route successor](SOURCE_FRONTEND_V36_GUARDED_ROUTES.md)
+normalizes explicitly guarded policy-state routes into equivalent conditional
+requirements, preserves unknown permission and quantity domains, and binds fresh
+source/effect review to the full original/normalized lineage. Its separate
+negative-only preserved-necessity mode permits arbitrary remaining structural
+uncertainty after a fresh review certifies the nominated necessary bounds;
+weakened-theory proofs never authorize positive answers.
+
 [Review-driven correction and case proofs](SOURCE_REVIEW_CORRECTION_AND_CASE_PROOFS.md)
 preserve failed source lineages, require fresh source/effect review, and compose
 native source proofs with observation qualification for explicit structured
