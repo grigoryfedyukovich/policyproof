@@ -1,3 +1,9 @@
+# 0.12.34 — Bind external source dependencies before preservation adjudication
+
+- Add a structured `needs_source` freeze that names the external instrument, binds the precedence trigger to source citations, derives affected primitive bounds from code-owned claims, and records the exact missing applicability fact.
+- Freeze one exact primary-material snapshot per finding and bind later adjudication to that material, target and finding. Only a cited `cannot_weaken_bound` result clears the dependency; concrete overrides and unknown outcomes remain blocking.
+- Keep primitive-preservation V2 and all historical schemas/replays unchanged. The new adjudication is negative-only and cannot create positive release authority.
+
 # Unreleased — Executable source-frontend preflight
 
 - Add separately selectable quantity-role review V2: classify source meaning before code checks transfer, retaining role-review V1 replay. Preserve whole-source fidelity review and prevent actual-use bounds from authorizing reservation/request denials.
