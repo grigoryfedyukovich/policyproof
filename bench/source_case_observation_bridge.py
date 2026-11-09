@@ -297,9 +297,13 @@ def qualify_reviewed_structured_case(
             context, envelope, proof, raw_effect_review=raw_effect_review
         ),
         protocol=(
-            "structured-source-case-decision-v3"
-            if isinstance(context, cases.LoweredReviewedSourceContext)
-            else "structured-source-case-decision-v2"
+            "structured-source-case-decision-v4"
+            if isinstance(context, cases.GuardedLoweredReviewedSourceContext)
+            else (
+                "structured-source-case-decision-v3"
+                if isinstance(context, cases.LoweredReviewedSourceContext)
+                else "structured-source-case-decision-v2"
+            )
         ),
         review_digest_field="raw_effect_review_sha256",
         review_digest=None
