@@ -61,6 +61,16 @@ negative-only preserved-necessity mode permits arbitrary remaining structural
 uncertainty after a fresh review certifies the nominated necessary bounds;
 weakened-theory proofs never authorize positive answers.
 
+The [source-first primitive-necessity path](SOURCE_PRIMITIVE_NECESSITY.md)
+reviews directly cited integer necessities without requiring a full acquisition
+graph. Code owns executable identities; exact structured inputs and fresh
+whole-source preservation review are required for conditional negative release.
+Its additive preservation-review V2 assesses uncertainty effects on each bound
+and keeps irrelevant stricter conditions separate from possible weakening.
+Optional quantity-target bindings distinguish exact requests from minimum
+coverage before authoring; existing targets and V1 recordings retain their
+original meanings.
+
 [Review-driven correction and case proofs](SOURCE_REVIEW_CORRECTION_AND_CASE_PROOFS.md)
 preserve failed source lineages, require fresh source/effect review, and compose
 native source proofs with observation qualification for explicit structured
