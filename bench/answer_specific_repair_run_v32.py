@@ -162,8 +162,12 @@ def reserve_call(directory: str | Path, stage: Stage, *, job_id: str) -> dict[st
 
 
 def capture_first_response(
-    directory: str | Path, stage: Stage, *, job_id: str,
-    raw_bytes: bytes | None, failure_reason: str | None = None,
+    directory: str | Path,
+    stage: Stage,
+    *,
+    job_id: str,
+    raw_bytes: bytes | None,
+    failure_reason: str | None = None,
 ) -> None:
     root = Path(directory)
     _open_stage(root, stage)
@@ -204,7 +208,11 @@ def finalize(directory: str | Path) -> dict[str, Any]:
     validation = None
     result = None
     validation_data = _captured(root, "validation")
-    if candidate is not None and candidate["status"] == "valid" and candidate["candidate"] is not None:
+    if (
+        candidate is not None
+        and candidate["status"] == "valid"
+        and candidate["candidate"] is not None
+    ):
         validation = repair.prepare_validation_bundle(bundle, candidate)
         if (root / "validation-bundle.json").exists():
             if _read(root / "validation-bundle.json") != validation:

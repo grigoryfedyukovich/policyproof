@@ -81,11 +81,9 @@ def prepare_challenge(
     policy_contract: dict[str, Any],
 ) -> dict[str, Any]:
     facts.verify_policy(policy_contract)
-    if (
-        policy_contract["public"] != proposal_request.get("public")
-        or policy_contract["source_snapshot_identity"]
-        != proposal_request.get("source_snapshot_identity")
-    ):
+    if policy_contract["public"] != proposal_request.get("public") or policy_contract[
+        "source_snapshot_identity"
+    ] != proposal_request.get("source_snapshot_identity"):
         raise ValueError("policy contract belongs to a different public source snapshot")
     base = atomic.prepare_challenge(proposal_request, bound)
     body = {key: value for key, value in base.items() if key != "request_sha256"}
@@ -154,7 +152,7 @@ def _compile(
 
     def materiality(source_id: str, value: Materiality) -> dict[str, Any]:
         legacy._check_evidence(catalog, value.evidence_ids)
-        result = value.model_dump(mode="json")
+        result: dict[str, Any] = value.model_dump(mode="json")
         completion = value.defeating_completion
         if completion is None:
             return result
@@ -169,8 +167,10 @@ def _compile(
             atom.atom_id + "=" + str(atom.value).lower() for atom in completion.assignments
         ]
         result["defeating_completion"] = {
-            "additional_assumptions": assignments or ["No additional facts; reported facts suffice."],
-            "opposite_result_reason": "Checked frozen-rule trace: " + ", ".join(completion.rule_ids),
+            "additional_assumptions": assignments
+            or ["No additional facts; reported facts suffice."],
+            "opposite_result_reason": "Checked frozen-rule trace: "
+            + ", ".join(completion.rule_ids),
             "evidence_ids": list(value.evidence_ids),
         }
         return result
@@ -223,7 +223,12 @@ def validate_challenge(request: dict[str, Any], raw_bytes: bytes) -> dict[str, A
         reply = AnswerChallengeV32.model_validate(value)
         payload = _semantic_payload(request, reply)
     except (TypeError, ValueError) as error:
-        return {**base, "status": "invalid", "operational_reason": "review_invalid", "error": str(error)}
+        return {
+            **base,
+            "status": "invalid",
+            "operational_reason": "review_invalid",
+            "error": str(error),
+        }
     return {**base, "status": "valid", "operational_reason": None, **payload}
 
 
@@ -255,7 +260,9 @@ def reduce_answer(
                 raise ValueError("review validation payload changed")
     result = review.reduce_answer(proposal_result, challenge_result)
     result["completion_admission"] = (
-        {} if challenge_result is None else copy.deepcopy(challenge_result.get("completion_admission", {}))
+        {}
+        if challenge_result is None
+        else copy.deepcopy(challenge_result.get("completion_admission", {}))
     )
     result["policy_contract_sha256"] = request["policy_contract"]["request_sha256"]
     result["protocol"] = PROTOCOL

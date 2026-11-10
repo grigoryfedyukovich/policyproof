@@ -1,6 +1,7 @@
 # Unreleased - V3.2 bounded local claim repair
 
 - Add one restricted local correction and one independent review, preserving literal target, polarity, observed facts and parent lineage; never release an unreviewed candidate or silently resample an abstention.
+- Allow one exact source-qualified compound-condition replacement so an invalid restriction can be removed while preserving legitimate conjuncts; reject wholesale deletion or arbitrary weakening.
 - Add an append-only two-slot collection runner with exclusive reservations, first-response freezing, explicit transport failures and deterministic terminal replay.
 - Require total-model consistency for residual derived predicates in fact-only counterexamples; retain unsupported certificates as visible, unproven findings rather than hard vetoes.
 

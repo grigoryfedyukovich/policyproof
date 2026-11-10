@@ -95,7 +95,11 @@ a decisive source gap. Those remain separate terminal/withholding paths.
 The edit scope is derived in code from the original defect components. At most
 two source/inference grounds may be replaced. Extra explicit conditions may be
 removed only when the defect identifies the target and the already frozen,
-source-qualified literal target has exactly the remaining conditions. No new
+source-qualified literal target has exactly the remaining conditions. One compound
+condition may instead be replaced in place by its exact source-qualified
+replacement, preserving legitimate conjuncts such as an earnings limit while
+removing a defective annual-allowance restriction. The model cannot invent the
+replacement or remove both conjuncts. No arbitrary new
 conditions, polarity change, observed-fact rewrite, uncertainty deletion, changed
 YES proposition, time, scope, quantifier or modality is permitted. A nonlocal
 mismatch between the proposal and literal source target is not repairable here.

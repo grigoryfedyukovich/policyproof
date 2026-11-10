@@ -25,6 +25,8 @@ VALIDATION_FORMAT = "answer-specific-local-repair-validation-v3.2"
 PROMPT = """Make at most one local repair of the identified substantiated claim defect.
 Use only the frozen policy, question, scenario and local citation IDs. You may replace
 only allowed ground claims and their evidence, and remove only the listed extra conditions.
+You may replace one compound condition only with its exact listed source-qualified
+replacement; do not discard a legitimate conjunct along with the defective one.
 Do not edit observations, the YES proposition, polarity, mode, quantifier, time, scope,
 decisive-ground membership or uncertainty inventory. Do not invent missing case facts or
 policy rules. Do not replace an actual-outcome question with a mere possibility or route.
@@ -42,10 +44,16 @@ class GroundRepair(Record):
     evidence_ids: tuple[str, ...] = Field(min_length=1)
 
 
+class ConditionRepair(Record):
+    original_condition: str = Field(min_length=1)
+    replacement_condition: str = Field(min_length=1)
+
+
 class LocalRepairResponse(Record):
     disposition: Literal["repair", "abstain"]
     ground_repairs: tuple[GroundRepair, ...] = Field(default=(), max_length=2)
     remove_conditions: tuple[str, ...] = Field(default=(), max_length=16)
+    condition_repairs: tuple[ConditionRepair, ...] = Field(default=(), max_length=1)
     rationale: str | None = None
     explanation: str = Field(min_length=1)
 
@@ -53,7 +61,9 @@ class LocalRepairResponse(Record):
     def bounded_edit_shape(self) -> LocalRepairResponse:
         legacy._unique(tuple(item.component_id for item in self.ground_repairs), "repair component")
         legacy._unique(self.remove_conditions, "removed condition")
-        edited = bool(self.ground_repairs or self.remove_conditions)
+        if set(self.remove_conditions) & {r.original_condition for r in self.condition_repairs}:
+            raise ValueError("one condition cannot be removed and replaced")
+        edited = bool(self.ground_repairs or self.remove_conditions or self.condition_repairs)
         if self.disposition == "repair":
             if not edited or not self.rationale or not self.rationale.strip():
                 raise ValueError("repair needs a local edit and an updated rationale")
@@ -68,18 +78,32 @@ def _sealed(body: dict[str, Any]) -> dict[str, Any]:
 
 def _edit_scope(
     request: dict[str, Any], result: dict[str, Any]
-) -> tuple[list[str], list[str], dict[str, Any]]:
+) -> tuple[list[str], list[str], dict[str, str], dict[str, Any]]:
     proposal = request["frozen_proposal"]
     target = policy.target_interpretation(request["policy_contract"])
     interpretation = proposal["interpretation"]
     for key, value in target.items():
         if key != "explicit_conditions" and interpretation[key] != value:
-            raise ValueError("nonlocal target mismatch cannot be repaired by weakening the question")
+            raise ValueError(
+                "nonlocal target mismatch cannot be repaired by weakening the question"
+            )
     old_conditions = interpretation["explicit_conditions"]
     expected_conditions = target["explicit_conditions"]
-    if [value for value in old_conditions if value in expected_conditions] != expected_conditions:
+    replacements: dict[str, str] = {}
+    if [value for value in old_conditions if value in expected_conditions] == expected_conditions:
+        removable = [value for value in old_conditions if value not in expected_conditions]
+    elif len(old_conditions) == len(expected_conditions):
+        changed = [
+            (old, new)
+            for old, new in zip(old_conditions, expected_conditions, strict=True)
+            if old != new
+        ]
+        if len(changed) != 1:
+            raise ValueError("local repair cannot add, reorder or invent target conditions")
+        replacements = dict(changed)
+        removable = []
+    else:
         raise ValueError("local repair cannot add, reorder or invent target conditions")
-    removable = [value for value in old_conditions if value not in expected_conditions]
     canonical = result["challenge"]
     if any(
         row["effect"] in {"defeating_completion", "decisive_source_gap"}
@@ -101,18 +125,26 @@ def _edit_scope(
         for component_id in issue["affected_component_ids"]:
             if component_id == "target":
                 target_affected = True
-                if not removable:
+                if not (removable or replacements):
                     raise ValueError("target defect has no removable local condition")
                 continue
             component = components[component_id]
-            if component["component_kind"] != "ground" or component["ground_kind"] == "observed_fact":
+            if (
+                component["component_kind"] != "ground"
+                or component["ground_kind"] == "observed_fact"
+            ):
                 raise ValueError("local repair must not edit observations or uncertainty inventory")
             allowed.add(component_id)
     if len(allowed) > 2:
         raise ValueError("local repair exceeds its two-ground edit bound")
-    if removable and not target_affected:
+    if (removable or replacements) and not target_affected:
         raise ValueError("unidentified target-condition defect cannot be silently repaired")
-    return sorted(allowed), removable if target_affected else [], target
+    return (
+        sorted(allowed),
+        removable if target_affected else [],
+        replacements if target_affected else {},
+        target,
+    )
 
 
 def prepare_repair_bundle(
@@ -126,14 +158,18 @@ def prepare_repair_bundle(
     review.verify_proposal_binding(proposal_request, proposal_result)
     decision = challenge.reduce_answer(proposal_result, challenge_result, request=challenge_request)
     if challenge_result.get("status") != "valid" or decision["primary_reason"] not in {
-        "target_mismatch", "answer_defect"
+        "target_mismatch",
+        "answer_defect",
     }:
         raise ValueError("local repair requires a valid review withholding for a local defect")
-    if challenge.prepare_challenge(
-        proposal_request, proposal_result, challenge_request["policy_contract"]
-    ) != challenge_request:
+    if (
+        challenge.prepare_challenge(
+            proposal_request, proposal_result, challenge_request["policy_contract"]
+        )
+        != challenge_request
+    ):
         raise ValueError("local repair parent challenge differs from its original request")
-    grounds, removable, target = _edit_scope(challenge_request, challenge_result)
+    grounds, removable, replacements, target = _edit_scope(challenge_request, challenge_result)
     lineage = {
         "proposal_request_sha256": proposal_request["request_sha256"],
         "proposal_raw_sha256": proposal_result["raw_sha256"],
@@ -157,6 +193,7 @@ def prepare_repair_bundle(
             ],
             "allowed_ground_ids": grounds,
             "removable_conditions": removable,
+            "allowed_condition_replacements": replacements,
             "target_lock": target,
             "lineage": lineage,
             "maximum_candidate_calls": 1,
@@ -185,8 +222,10 @@ def verify_repair_bundle(bundle: dict[str, Any]) -> None:
             raise ValueError("foreign repair format")
         parent = bundle["parent"]
         rebuilt = prepare_repair_bundle(
-            parent["proposal_request"], parent["proposal_result"],
-            parent["challenge_request"], parent["challenge_result"],
+            parent["proposal_request"],
+            parent["proposal_result"],
+            parent["challenge_request"],
+            parent["challenge_result"],
         )
         if rebuilt != bundle:
             raise ValueError("repair scope or lineage changed")
@@ -210,7 +249,9 @@ def _apply(bundle: dict[str, Any], reply: LocalRepairResponse) -> dict[str, Any]
         change = replacement.model_dump(mode="json", exclude={"component_id"})
         if all(current[key] == value for key, value in change.items()):
             raise ValueError("ground replacement is a no-op")
-        edits.append({"component_id": component_id, "before": copy.deepcopy(current), "after": change})
+        edits.append(
+            {"component_id": component_id, "before": copy.deepcopy(current), "after": change}
+        )
         current.update(change)
     if not set(reply.remove_conditions) <= set(request["removable_conditions"]):
         raise ValueError("repair removes a condition outside the exact approved scope")
@@ -219,7 +260,19 @@ def _apply(bundle: dict[str, Any], reply: LocalRepairResponse) -> dict[str, Any]
         updated = [condition for condition in old if condition not in reply.remove_conditions]
         candidate["interpretation"]["explicit_conditions"] = updated
         edits.append({"component_id": "target", "before": old, "after": updated})
-    if any(candidate["interpretation"][key] != value for key, value in request["target_lock"].items()):
+    for replacement in reply.condition_repairs:
+        old = replacement.original_condition
+        new = replacement.replacement_condition
+        if request["allowed_condition_replacements"].get(old) != new:
+            raise ValueError("condition replacement differs from the exact source-qualified edit")
+        current_conditions = candidate["interpretation"]["explicit_conditions"]
+        candidate["interpretation"]["explicit_conditions"] = [
+            new if value == old else value for value in current_conditions
+        ]
+        edits.append({"component_id": "target", "before": old, "after": new})
+    if any(
+        candidate["interpretation"][key] != value for key, value in request["target_lock"].items()
+    ):
         raise ValueError("repaired candidate does not preserve the source-qualified literal target")
     candidate["rationale"] = reply.rationale
     unbound = copy.deepcopy(candidate)
@@ -251,10 +304,18 @@ def validate_repair_candidate(bundle: dict[str, Any], raw_bytes: bytes) -> dict[
         reply = LocalRepairResponse.model_validate(value)
         payload = _apply(bundle, reply)
     except (KeyError, TypeError, ValueError) as error:
-        return {**base, "status": "invalid", "operational_reason": "repair_invalid", "error": str(error)}
+        return {
+            **base,
+            "status": "invalid",
+            "operational_reason": "repair_invalid",
+            "error": str(error),
+        }
     return {
-        **base, "status": "valid", "operational_reason": None,
-        "wire_reply": reply.model_dump(mode="json"), **payload,
+        **base,
+        "status": "valid",
+        "operational_reason": None,
+        "wire_reply": reply.model_dump(mode="json"),
+        **payload,
     }
 
 
@@ -315,8 +376,10 @@ def verify_validation_bundle(
 
 
 def validate_repair_review(
-    bundle: dict[str, Any], candidate: dict[str, Any],
-    validation: dict[str, Any], raw_bytes: bytes,
+    bundle: dict[str, Any],
+    candidate: dict[str, Any],
+    validation: dict[str, Any],
+    raw_bytes: bytes,
 ) -> dict[str, Any]:
     verify_validation_bundle(bundle, candidate, validation)
     return challenge.validate_challenge(validation["request"], raw_bytes)

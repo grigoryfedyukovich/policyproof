@@ -122,7 +122,9 @@ def freeze_policy(
     legacy._check_evidence(
         catalog, parsed.target.question_evidence_ids, allowed_sources={"question"}
     )
-    legacy._check_evidence(catalog, parsed.target.context_evidence_ids)
+    legacy._check_evidence(
+        catalog, parsed.target.context_evidence_ids, allowed_sources={"question", "scenario"}
+    )
     facts = [fact.fact_id for fact in parsed.case_facts]
     derived = [fact.fact_id for fact in parsed.derived_facts]
     _unique(facts + derived + [GOAL], "policy atom")
@@ -179,7 +181,14 @@ def target_interpretation(contract: dict[str, Any]) -> dict[str, Any]:
     target = contract["spec"]["target"]
     return {
         key: copy.deepcopy(target[key])
-        for key in ("yes_means", "answer_mode", "quantifier", "time", "scope", "explicit_conditions")
+        for key in (
+            "yes_means",
+            "answer_mode",
+            "quantifier",
+            "time",
+            "scope",
+            "explicit_conditions",
+        )
     }
 
 
@@ -220,7 +229,10 @@ def check_completion(
     # an existential route, a universal or a comparison. Such proofs require a
     # richer, explicitly qualified modality-aware kernel, not a Boolean shortcut.
     if target["quantifier"] != "individual" or target["answer_mode"] in {
-        "route_exists", "likely_outcome", "guaranteed_approval", "guidance"
+        "route_exists",
+        "likely_outcome",
+        "guaranteed_approval",
+        "guidance",
     }:
         return unproven("unsupported_counterexample_modality")
     if proposal["answer"] not in {"yes", "no"}:
@@ -237,9 +249,7 @@ def check_completion(
     if set(assignment_ids) != unknown:
         return unproven("incomplete_fact_world")
     known: dict[str, bool] = {
-        key: fact.observed_value
-        for key, fact in facts.items()
-        if fact.observed_value is not None
+        key: fact.observed_value for key, fact in facts.items() if fact.observed_value is not None
     }
     known.update({atom.atom_id: atom.value for atom in parsed.assignments})
     rules = {rule.rule_id: rule for rule in spec.rules}
