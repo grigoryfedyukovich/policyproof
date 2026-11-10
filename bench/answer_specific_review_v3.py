@@ -9,14 +9,14 @@ are derived and checked in code.
 from __future__ import annotations
 
 import copy
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field, StrictInt, model_validator
 
 from bench import answer_specific_reference_v3 as reference
 from bench import answer_specific_review as previous
+from bench.answer_specific_review import Record
 
-Record = previous.Record
 PROPOSAL_PROTOCOL = "answer-specific-proposal-v3"
 CHALLENGE_PROTOCOL = "answer-specific-challenge-v3"
 
@@ -119,13 +119,16 @@ class AnswerProposalV3(Record):
 
 def _claim_frame(proposal: dict[str, Any]) -> dict[str, Any]:
     interpretation = proposal["interpretation"]
-    return ClaimFrame(
-        answer_mode=interpretation["answer_mode"],
-        quantifier=interpretation["quantifier"],
-        time=interpretation["time"],
-        scope=interpretation["scope"],
-        explicit_conditions=tuple(interpretation.get("explicit_conditions", [])),
-    ).model_dump(mode="json")
+    return cast(
+        dict[str, Any],
+        ClaimFrame(
+            answer_mode=interpretation["answer_mode"],
+            quantifier=interpretation["quantifier"],
+            time=interpretation["time"],
+            scope=interpretation["scope"],
+            explicit_conditions=tuple(interpretation.get("explicit_conditions", [])),
+        ).model_dump(mode="json"),
+    )
 
 
 def prepare_proposal(
@@ -193,8 +196,7 @@ def _validate_proposal_semantics(request: dict[str, Any], proposal: AnswerPropos
 def _bound_semantic(proposal: AnswerProposalV3) -> dict[str, Any]:
     value: dict[str, Any] = proposal.model_dump(mode="json")
     value["grounds"] = [
-        {"component_id": f"g{index:03d}", **ground}
-        for index, ground in enumerate(value["grounds"])
+        {"component_id": f"g{index:03d}", **ground} for index, ground in enumerate(value["grounds"])
     ]
     value["uncertainties"] = [
         {"uncertainty_id": f"u{index:03d}", **uncertainty}
@@ -334,7 +336,10 @@ def _component_catalog(bound_proposal: dict[str, Any]) -> dict[str, dict[str, An
             "decisive": ground["component_id"] in decisive,
         }
     for uncertainty in proposal["uncertainties"]:
-        affected = [proposal["grounds"][index]["component_id"] for index in uncertainty["affected_ground_indices"]]
+        affected = [
+            proposal["grounds"][index]["component_id"]
+            for index in uncertainty["affected_ground_indices"]
+        ]
         result[uncertainty["uncertainty_id"]] = {
             **copy.deepcopy(uncertainty),
             "component_kind": "uncertainty",
@@ -467,6 +472,8 @@ def _validate_challenge_semantics(request: dict[str, Any], reply: AnswerChalleng
     issue_ids = [issue.issue_id for issue in reply.issues]
     previous._unique(tuple(issue_ids), "issue identity")
     issues = {issue.issue_id: issue for issue in reply.issues}
+    if set(issues) & components:
+        raise ValueError("issue identity collides with an original component")
     for issue in reply.issues:
         previous._unique(issue.affected_component_ids, "issue component identity")
         if not set(issue.affected_component_ids) <= components:
@@ -490,7 +497,8 @@ def _validate_challenge_semantics(request: dict[str, Any], reply: AnswerChalleng
     required_concerns = {
         issue.issue_id
         for issue in reply.issues
-        if issue.severity == "concern" and _is_answer_sensitive(request, issue.affected_component_ids)
+        if issue.severity == "concern"
+        and _is_answer_sensitive(request, issue.affected_component_ids)
     }
     required_sources = expected_uncertainties | required_concerns
     if not required_sources <= set(by_source):
@@ -524,7 +532,12 @@ def _validate_challenge_semantics(request: dict[str, Any], reply: AnswerChalleng
 
 def _scope_statuses(request: dict[str, Any], reply: AnswerChallengeV3) -> dict[str, dict[str, Any]]:
     scopes: dict[str, dict[str, Any]] = {
-        name: {"status": "supported", "defect_issue_ids": [], "concern_issue_ids": [], "blocker_ids": []}
+        name: {
+            "status": "supported",
+            "defect_issue_ids": [],
+            "concern_issue_ids": [],
+            "blocker_ids": [],
+        }
         for name in ("target_alignment", "scenario_derivation", "included_commitment_fidelity")
     }
     for issue in reply.issues:
@@ -614,6 +627,10 @@ def reduce_answer(
         primary_reason = "proposal_abstain"
     elif challenge_result is None:
         primary_reason = "review_missing"
+    elif challenge_result.get("proposal_request_sha256") != proposal_result.get(
+        "request_sha256"
+    ) or challenge_result.get("proposal_raw_sha256") != proposal_result.get("raw_sha256"):
+        primary_reason = "review_parent_mismatch"
     elif challenge_result.get("status") != "valid":
         primary_reason = "review_invalid"
     elif challenge is None or judgments is None:
@@ -634,15 +651,23 @@ def reduce_answer(
         primary_reason = "retained"
 
     return {
-        "proposal_request_sha256": None if not proposal_result else proposal_result.get("request_sha256"),
+        "proposal_request_sha256": None
+        if not proposal_result
+        else proposal_result.get("request_sha256"),
         "proposal_raw_sha256": None if not proposal_result else proposal_result.get("raw_sha256"),
-        "challenge_request_sha256": None if not challenge_result else challenge_result.get("request_sha256"),
-        "challenge_raw_sha256": None if not challenge_result else challenge_result.get("raw_sha256"),
+        "challenge_request_sha256": None
+        if not challenge_result
+        else challenge_result.get("request_sha256"),
+        "challenge_raw_sha256": None
+        if not challenge_result
+        else challenge_result.get("raw_sha256"),
         "proposed_answer": proposed_answer,
         "empirical_answer": empirical_answer,
         "primary_reason": primary_reason,
         "target_alignment": None if judgments is None else judgments["target_alignment"]["status"],
-        "scenario_derivation": None if judgments is None else judgments["scenario_derivation"]["status"],
+        "scenario_derivation": None
+        if judgments is None
+        else judgments["scenario_derivation"]["status"],
         "included_commitment_fidelity": None
         if judgments is None
         else judgments["included_commitment_fidelity"]["status"],

@@ -83,9 +83,7 @@ def blocker(challenge_req, source_id, affected, *, effect="cannot_change_claim")
     if effect == "defeating_completion":
         value["defeating_completion"] = {
             "fixed_claim": challenge_req["claim_frame"],
-            "preserved_reported_fact_component_ids": challenge_req[
-                "reported_fact_component_ids"
-            ],
+            "preserved_reported_fact_component_ids": challenge_req["reported_fact_component_ids"],
             "additional_assumptions": ["A source-compatible exception applies."],
             "opposite_result_reason": "The same fixed claim would then be false.",
             "evidence_ids": [cite(challenge_req, "policy_text")],
@@ -286,3 +284,31 @@ def test_target_concern_still_withholds_and_must_be_explicitly_target_typed():
     b = blocker(challenge_req, "i1", ["target"], effect="unknown")
     _, invalid = challenge(req, p, issues=[bad], blockers=[b])
     assert invalid["status"] == "invalid"
+
+
+def test_review_for_another_first_response_cannot_retain_this_answer():
+    req = R.prepare_proposal(PUBLIC)
+    first = bound(req)
+    second = bound(req, extra_ground=True)
+    _, review = challenge(req, first)
+    decision = R.reduce_answer(second, review)
+    assert decision["empirical_answer"] == "abstain"
+    assert decision["primary_reason"] == "review_parent_mismatch"
+
+
+def test_review_for_another_public_request_cannot_retain_this_answer():
+    req = R.prepare_proposal(PUBLIC)
+    first = bound(req)
+    _, review = challenge(req, first)
+    other = R.prepare_proposal({**PUBLIC, "id": "different-case"})
+    decision = R.reduce_answer(bound(other), review)
+    assert decision["primary_reason"] == "review_parent_mismatch"
+
+
+def test_issue_cannot_reuse_a_component_identity_as_its_blocker_source():
+    req = R.prepare_proposal(PUBLIC)
+    p = bound(req)
+    i = issue(R.prepare_challenge(req, p), "g000", issue_id="g000")
+    _, review = challenge(req, p, issues=[i])
+    assert review["status"] == "invalid"
+    assert "collides" in review["error"]

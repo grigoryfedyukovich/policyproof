@@ -99,6 +99,8 @@ concrete defeating completion, or demonstrated defect.
 
 The reducer still never flips polarity. Its only empirical outcomes are the
 frozen proposal polarity or abstention.
+It also checks the review's exact proposal request and first-response hashes;
+a review of another parent cannot authorize the current answer.
 
 ## Bounded initial-abstention recovery
 
@@ -109,7 +111,7 @@ abstention. It reserves at most two additional calls and no retries:
 2. only for a binary candidate, one independent V3 challenge of that exact claim.
 
 If the first pass already resolved the claim frame, a binary recovery must preserve
-it exactly. If the first pass left the mode unresolved, any newly introduced
+it and the literal YES proposition exactly. If the first pass left the mode unresolved, any newly introduced
 explicit condition must be bound to the literal question rather than assumed from
 missing scenario facts. A malformed, still-abstaining, unvalidated, or
 independently rejected candidate leaves the final answer at abstain.
@@ -143,6 +145,9 @@ Scoring reports separately:
 
 Original-reference and qualified-literal-reference views are scored separately;
 one never silently replaces the other.
+Unresolved references remain in an explicit unscored denominator, separate from
+genuinely undetermined uncertainty controls. Operational failures must withhold a
+categorical answer and cannot be counted as successful predictions.
 
 ## Qualification boundary
 
@@ -152,3 +157,20 @@ the complete project test/static-check suite in the normal dependency-complete
 environment and construct the actual frozen failure-mix/reference manifests from
 the retained local evidence. Synthetic controls in the repository validate code
 contracts only; they are not empirical performance evidence.
+
+## Prospective atomic wire format V3.1
+
+`bench.answer_specific_challenge_v31` provides a separate challenge protocol.
+It never adapts or accepts an old V3 raw reply under a changed contract. Each
+concern carries its materiality once, and proposal uncertainty assessments are
+keyed by the exact required uncertainty IDs. The request schema enumerates those
+keys. Code derives blocker IDs, source links, repeated component sets, claim
+copies, reported-fact identities and scope judgments. Component attachment owns
+scope; an issue's diagnostic kind is retained without becoming a second scope
+gate. Missing assessments, foreign IDs, demonstrated defects and material source
+gaps remain checked.
+
+The compiler preserves the authored wire object alongside its derived internal
+review. Copying fixed claim/fact identities in code establishes provenance; it
+does not prove that a reviewer's natural-language completion is compatible with
+the source or scenario. Empirical answers retain no formal publication authority.

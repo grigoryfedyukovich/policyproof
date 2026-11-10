@@ -15,8 +15,8 @@ from pydantic import Field
 
 from bench import answer_specific_review as legacy
 from bench import answer_specific_review_v3 as review
+from bench.answer_specific_review import Record
 
-Record = legacy.Record
 RECOVERY_PROTOCOL = "answer-specific-abstention-recovery-v1"
 VALIDATION_BUNDLE_FORMAT = "answer-specific-recovery-validation-bundle-v1"
 RECOVERY_PROMPT = """Reconsider this exact valid first-pass abstention using the complete policy,
@@ -128,15 +128,11 @@ def verify_recovery_request(request: dict[str, Any]) -> None:
 
 def _question_citations(request: dict[str, Any]) -> set[str]:
     return {
-        item["citation_id"]
-        for item in request["citation_catalog"]
-        if item["source"] == "question"
+        item["citation_id"] for item in request["citation_catalog"] if item["source"] == "question"
     }
 
 
-def _validate_recovery_semantics(
-    request: dict[str, Any], response: RecoveryResponseV1
-) -> None:
+def _validate_recovery_semantics(request: dict[str, Any], response: RecoveryResponseV1) -> None:
     candidate = response.candidate
     proposal_request = review.prepare_proposal(
         request["public"],
@@ -148,9 +144,10 @@ def _validate_recovery_semantics(
     question_ids = _question_citations(request)
     for qualification in response.qualifications:
         legacy._check_evidence(catalog, qualification.evidence_ids)
-        if qualification.kind == "literal_question_condition" and not set(
-            qualification.evidence_ids
-        ) <= question_ids:
+        if (
+            qualification.kind == "literal_question_condition"
+            and not set(qualification.evidence_ids) <= question_ids
+        ):
             raise ValueError("literal-question condition must be cited to the question")
 
     if candidate.answer not in {"yes", "no"}:
@@ -165,11 +162,14 @@ def _validate_recovery_semantics(
     )
     if initial_frame.answer_mode != "unresolved" and candidate_frame != initial_frame:
         raise ValueError("binary recovery changes a claim frame already resolved by the first pass")
+    if (
+        initial_frame.answer_mode != "unresolved"
+        and candidate.interpretation.yes_means != initial["interpretation"]["yes_means"]
+    ):
+        raise ValueError("binary recovery changes the resolved literal YES proposition")
 
     condition_qualifications = {
-        item.text
-        for item in response.qualifications
-        if item.kind == "literal_question_condition"
+        item.text for item in response.qualifications if item.kind == "literal_question_condition"
     }
     initial_conditions = set(initial["interpretation"].get("explicit_conditions", []))
     new_conditions = set(candidate.interpretation.explicit_conditions) - initial_conditions
@@ -282,9 +282,10 @@ def reduce_recovery(
 ) -> dict[str, Any]:
     """Combine the frozen abstention, one candidate, and at most one validation."""
 
-    if initial_result.get("status") != "valid" or initial_result.get("proposal", {}).get(
-        "answer"
-    ) != "abstain":
+    if (
+        initial_result.get("status") != "valid"
+        or initial_result.get("proposal", {}).get("answer") != "abstain"
+    ):
         raise ValueError("recovery reducer requires the original valid abstention")
     candidate_answer = None
     final_answer = "abstain"
@@ -294,6 +295,10 @@ def reduce_recovery(
         reason = "recovery_missing"
     elif candidate_result.get("status") != "valid":
         reason = "recovery_candidate_invalid"
+    elif candidate_result.get("proposal_request_sha256") != initial_result.get(
+        "request_sha256"
+    ) or candidate_result.get("proposal_raw_sha256") != initial_result.get("raw_sha256"):
+        reason = "recovery_parent_mismatch"
     else:
         candidate_answer = candidate_result["candidate"]["answer"]
         if candidate_answer == "abstain":
@@ -305,7 +310,7 @@ def reduce_recovery(
         else:
             proposal_view = {
                 "status": "valid",
-                "request_sha256": candidate_result["request_sha256"],
+                "request_sha256": candidate_result["proposal_request_sha256"],
                 "raw_sha256": candidate_result["raw_sha256"],
                 "proposal": candidate_result["candidate"],
             }

@@ -9,14 +9,14 @@ operational attrition separate.
 from __future__ import annotations
 
 import copy
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
 
 from bench import answer_specific_reference_v3 as reference
 from bench import answer_specific_review as legacy
+from bench.answer_specific_review import Record
 
-Record = legacy.Record
 MANIFEST_FORMAT = "answer-specific-development-v3"
 FailureCategory = Literal[
     "lost_correct",
@@ -67,6 +67,15 @@ class DevelopmentResult(Record):
     candidate_status: ResultStatus
     baseline_status: ResultStatus
 
+    @model_validator(mode="after")
+    def operational_withholding(self) -> DevelopmentResult:
+        for arm in ("candidate", "baseline"):
+            if (
+                getattr(self, arm + "_status") == "operational"
+                and getattr(self, arm + "_answer") != "abstain"
+            ):
+                raise ValueError("operational failure must withhold a categorical answer")
+        return self
 
 
 def _seal(body: dict[str, Any]) -> dict[str, Any]:
@@ -91,7 +100,9 @@ def freeze_manifest(
     coverage = {category for case in parsed for category in case["categories"]}
     missing = _REQUIRED_CATEGORIES - coverage
     if missing:
-        raise ValueError("development cohort misses required failure categories: " + ",".join(sorted(missing)))
+        raise ValueError(
+            "development cohort misses required failure categories: " + ",".join(sorted(missing))
+        )
     parsed.sort(key=lambda item: item["case_id"])
     body = {
         "format": MANIFEST_FORMAT,
@@ -116,10 +127,14 @@ def verify_manifest(manifest: dict[str, Any], reference_pack: dict[str, Any]) ->
 
 
 def _reference_value(row: dict[str, Any], view: ReferenceView) -> str:
-    return row["original_reference"] if view == "original" else row["qualified_literal_reference"]
+    return cast(
+        str, row["original_reference"] if view == "original" else row["qualified_literal_reference"]
+    )
 
 
 def _outcome(answer: str, expected: str) -> str:
+    if expected == "unresolved":
+        return "unscored"
     if expected not in {"yes", "no"}:
         return "control_abstain" if answer == "abstain" else "control_categorical"
     if answer == "abstain":
@@ -137,6 +152,8 @@ def score_development(
     """Score the frozen failure mix with semantic/operational withholding separated."""
 
     verify_manifest(manifest, reference_pack)
+    if reference_view not in {"original", "qualified"}:
+        raise ValueError("unknown reference view")
     rows = [DevelopmentResult.model_validate(row).model_dump(mode="json") for row in result_rows]
     by_id = {row["case_id"]: row for row in rows}
     expected_ids = {case["case_id"] for case in manifest["cases"]}
@@ -159,11 +176,20 @@ def score_development(
         "baseline_wrong": 0,
         "candidate_abstain": 0,
         "baseline_abstain": 0,
+        "binary_reference_cases": 0,
+        "uncertainty_control_cases": 0,
+        "unresolved_reference_cases": 0,
     }
     scored_rows: list[dict[str, Any]] = []
     for case in manifest["cases"]:
         row = by_id[case["case_id"]]
         expected = _reference_value(references[case["case_id"]], reference_view)
+        if expected in {"yes", "no"}:
+            metrics["binary_reference_cases"] += 1
+        elif expected == "undetermined":
+            metrics["uncertainty_control_cases"] += 1
+        else:
+            metrics["unresolved_reference_cases"] += 1
         candidate = _outcome(row["candidate_answer"], expected)
         baseline = _outcome(row["baseline_answer"], expected)
         if candidate == "correct":
@@ -186,7 +212,7 @@ def score_development(
             metrics["wrong_retained"] += 1
         if baseline == "wrong" and candidate != "wrong":
             metrics["wrong_removed"] += 1
-        if expected not in {"yes", "no"}:
+        if expected == "undetermined":
             if row["candidate_answer"] == "abstain" and row["candidate_status"] == "semantic":
                 metrics["clean_control_abstentions"] += 1
             elif row["candidate_answer"] != "abstain":

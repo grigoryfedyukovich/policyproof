@@ -1,5 +1,7 @@
 # Unreleased — Refine answer-specific review after E1 V2
 
+- Add a separate V3.1 atomic challenge wire format: code derives mechanical blocker identities, component sets and claim copies from keyed uncertainty assessments and per-issue materiality. Preserve the original V3 contract and raw-reply validation.
+- Bind review/recovery reduction to the exact parent, preserve resolved literal YES propositions, and separate unresolved references from uncertainty controls and operational predictions.
 - Add source-only literal-target qualification and separately bound reference-polarity metadata. Preserve original labels while recording aligned, reversed, or unresolved literal references; model answers never participate in target selection.
 - Add additive V3 proposal/challenge contracts with explicit mode, quantifier, time, scope and conditions. Reviewers author atomic issues once; code derives scope judgments and requires claim-preserving evidence for decisive source gaps or defeating completions instead of applying a global uncertainty veto.
 - Add bounded first-pass-abstention recovery with one candidate and one independent validation call, no retries, exact claim-frame preservation, and literal-question binding for new conditions.

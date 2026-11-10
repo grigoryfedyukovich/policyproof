@@ -31,9 +31,9 @@ def pack():
                 "target_sha256": f"{index + 31:064x}",
                 "original_reference": original,
                 "qualified_literal_reference": qualified,
-                "polarity_relation": "reversed" if category == "reference_flag" else (
-                    "unresolved" if original == "undetermined" else "aligned"
-                ),
+                "polarity_relation": "reversed"
+                if category == "reference_flag"
+                else ("unresolved" if original == "undetermined" else "aligned"),
                 "mapping_sha256": f"{index + 41:064x}",
             }
         )
@@ -89,17 +89,59 @@ def test_scoring_separates_gains_losses_wrong_retention_controls_and_operational
     manifest = D.freeze_manifest(cases(), refs)
     rows = [
         # lost_correct: baseline correct, candidate abstains
-        {"case_id": "case-0", "initial_answer": "yes", "candidate_answer": "abstain", "baseline_answer": "yes", "candidate_status": "semantic", "baseline_status": "semantic"},
+        {
+            "case_id": "case-0",
+            "initial_answer": "yes",
+            "candidate_answer": "abstain",
+            "baseline_answer": "yes",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        },
         # initial_abstention: candidate recovers, baseline remains abstain
-        {"case_id": "case-1", "initial_answer": "abstain", "candidate_answer": "yes", "baseline_answer": "abstain", "candidate_status": "semantic", "baseline_status": "semantic"},
+        {
+            "case_id": "case-1",
+            "initial_answer": "abstain",
+            "candidate_answer": "yes",
+            "baseline_answer": "abstain",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        },
         # retained_wrong: both wrong against yes
-        {"case_id": "case-2", "initial_answer": "no", "candidate_answer": "no", "baseline_answer": "no", "candidate_status": "semantic", "baseline_status": "semantic"},
+        {
+            "case_id": "case-2",
+            "initial_answer": "no",
+            "candidate_answer": "no",
+            "baseline_answer": "no",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        },
         # caught_wrong: baseline wrong, candidate abstains
-        {"case_id": "case-3", "initial_answer": "no", "candidate_answer": "abstain", "baseline_answer": "no", "candidate_status": "semantic", "baseline_status": "semantic"},
+        {
+            "case_id": "case-3",
+            "initial_answer": "no",
+            "candidate_answer": "abstain",
+            "baseline_answer": "no",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        },
         # uncertainty control: clean semantic abstention
-        {"case_id": "case-4", "initial_answer": "yes", "candidate_answer": "abstain", "baseline_answer": "yes", "candidate_status": "semantic", "baseline_status": "semantic"},
+        {
+            "case_id": "case-4",
+            "initial_answer": "yes",
+            "candidate_answer": "abstain",
+            "baseline_answer": "yes",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        },
         # reference flag: candidate operationally withholds; original ref yes
-        {"case_id": "case-5", "initial_answer": "yes", "candidate_answer": "abstain", "baseline_answer": "yes", "candidate_status": "operational", "baseline_status": "semantic"},
+        {
+            "case_id": "case-5",
+            "initial_answer": "yes",
+            "candidate_answer": "abstain",
+            "baseline_answer": "yes",
+            "candidate_status": "operational",
+            "baseline_status": "semantic",
+        },
     ]
     score = D.score_development(manifest, refs, rows)
     metrics = score["metrics"]
@@ -115,7 +157,14 @@ def test_original_and_qualified_reference_views_are_reported_separately():
     refs = pack()
     manifest = D.freeze_manifest(cases(), refs)
     rows = [
-        {"case_id": f"case-{index}", "initial_answer": "abstain", "candidate_answer": "abstain", "baseline_answer": "abstain", "candidate_status": "semantic", "baseline_status": "semantic"}
+        {
+            "case_id": f"case-{index}",
+            "initial_answer": "abstain",
+            "candidate_answer": "abstain",
+            "baseline_answer": "abstain",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        }
         for index in range(6)
     ]
     rows[-1] = {**rows[-1], "candidate_answer": "no", "baseline_answer": "yes"}
@@ -134,3 +183,47 @@ def test_manifest_seal_detects_post_freeze_selection_change():
     forged["cases"][0]["selection_reason"] = "Changed after dispatch."
     with pytest.raises(ValueError, match="seal"):
         D.verify_manifest(forged, refs)
+
+
+def test_unresolved_reference_is_unscored_rather_than_an_uncertainty_control():
+    original = pack()
+    ref_rows = copy.deepcopy(original["rows"])
+    ref_rows[-1].update(qualified_literal_reference="unresolved", polarity_relation="unresolved")
+    refs = Q.build_reference_pack(ref_rows)
+    manifest = D.freeze_manifest(cases(), refs)
+    rows = [
+        {
+            "case_id": f"case-{i}",
+            "initial_answer": "yes",
+            "candidate_answer": "yes",
+            "baseline_answer": "abstain",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        }
+        for i in range(6)
+    ]
+    score = D.score_development(manifest, refs, rows, reference_view="qualified")
+    assert score["rows"][-1]["candidate_outcome"] == "unscored"
+    assert score["metrics"]["unresolved_reference_cases"] == 1
+    assert score["metrics"]["uncertainty_control_cases"] == 1
+    assert score["metrics"]["control_false_categorical"] == 1
+    rows[-1]["candidate_answer"] = "abstain"
+    rescored = D.score_development(manifest, refs, rows, reference_view="qualified")
+    assert rescored["metrics"]["clean_control_abstentions"] == 0
+    with pytest.raises(ValueError, match="reference view"):
+        D.score_development(manifest, refs, rows, reference_view="typo")
+
+
+def test_operational_failures_cannot_be_counted_as_categorical_successes():
+    for arm in ("candidate", "baseline"):
+        value = {
+            "case_id": "case-0",
+            "initial_answer": "yes",
+            "candidate_answer": "yes",
+            "baseline_answer": "yes",
+            "candidate_status": "semantic",
+            "baseline_status": "semantic",
+        }
+        value[arm + "_status"] = "operational"
+        with pytest.raises(ValueError, match="operational failure"):
+            D.DevelopmentResult.model_validate(value)

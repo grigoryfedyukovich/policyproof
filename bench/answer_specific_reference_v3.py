@@ -16,8 +16,8 @@ from typing import Any, Literal, cast
 from pydantic import Field, model_validator
 
 from bench import answer_specific_review as previous
+from bench.answer_specific_review import Record
 
-Record = previous.Record
 TARGET_PROTOCOL = "answer-specific-reference-target-v1"
 PACK_FORMAT = "answer-specific-reference-pack-v1"
 TARGET_PROMPT = """Read only the complete frozen policy, literal question and literal scenario.
@@ -88,6 +88,14 @@ class ReferencePackRow(Record):
     polarity_relation: PolarityRelation
     mapping_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
+    @model_validator(mode="after")
+    def consistent_polarity(self) -> ReferencePackRow:
+        if self.polarity_relation != _polarity_relation(
+            self.original_reference, self.qualified_literal_reference
+        ):
+            raise ValueError("polarity relation differs from the reference values")
+        return self
+
 
 def _seal(body: dict[str, Any]) -> dict[str, Any]:
     value = copy.deepcopy(body)
@@ -105,9 +113,7 @@ def _check_evidence(
     *,
     allowed_sources: set[str],
 ) -> None:
-    previous._check_evidence(
-        _citation_map(request), evidence_ids, allowed_sources=allowed_sources
-    )
+    previous._check_evidence(_citation_map(request), evidence_ids, allowed_sources=allowed_sources)
 
 
 def prepare_target_request(
@@ -254,7 +260,10 @@ def bind_reference(
 def verify_reference_binding(
     request: dict[str, Any], bound_target: dict[str, Any], reference: dict[str, Any]
 ) -> None:
-    if not isinstance(reference, dict) or reference.get("format") != "answer-specific-qualified-reference-v1":
+    if (
+        not isinstance(reference, dict)
+        or reference.get("format") != "answer-specific-qualified-reference-v1"
+    ):
         raise ValueError("not a qualified answer-specific reference")
     try:
         mapping = ReferenceMapping.model_validate(reference["mapping"])
@@ -280,17 +289,20 @@ def pack_row(reference: dict[str, Any]) -> dict[str, Any]:
     """Project one full bound reference into the hidden scoring-pack row."""
 
     mapping = cast(dict[str, Any], reference["mapping"])
-    return ReferencePackRow(
-        case_id=reference["case_id"],
-        public_sha256=reference["public_sha256"],
-        target_request_sha256=reference["target_request_sha256"],
-        target_raw_sha256=reference["target_raw_sha256"],
-        target_sha256=reference["target_sha256"],
-        original_reference=reference["original_reference"],
-        qualified_literal_reference=reference["qualified_literal_reference"],
-        polarity_relation=reference["polarity_relation"],
-        mapping_sha256=previous.digest(mapping),
-    ).model_dump(mode="json")
+    return cast(
+        dict[str, Any],
+        ReferencePackRow(
+            case_id=reference["case_id"],
+            public_sha256=reference["public_sha256"],
+            target_request_sha256=reference["target_request_sha256"],
+            target_raw_sha256=reference["target_raw_sha256"],
+            target_sha256=reference["target_sha256"],
+            original_reference=reference["original_reference"],
+            qualified_literal_reference=reference["qualified_literal_reference"],
+            polarity_relation=reference["polarity_relation"],
+            mapping_sha256=previous.digest(mapping),
+        ).model_dump(mode="json"),
+    )
 
 
 def verify_reference_pack(pack: dict[str, Any]) -> None:

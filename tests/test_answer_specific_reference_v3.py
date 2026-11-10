@@ -148,3 +148,6 @@ def test_reference_pack_is_deterministic_and_rejects_duplicate_cases():
     assert R.build_reference_pack(list(reversed(pack["rows"]))) == pack
     with pytest.raises(ValueError, match="duplicate"):
         R.build_reference_pack([row, row])
+    contradictory = {**row, "polarity_relation": "aligned"}
+    with pytest.raises(ValueError, match="polarity relation"):
+        R.build_reference_pack([contradictory])

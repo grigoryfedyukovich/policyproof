@@ -60,7 +60,9 @@ def initial(req, *, mode="approved_outcome", conditions=()):
     return result
 
 
-def recovery_value(req, *, answer="abstain", mode="approved_outcome", conditions=(), qualifications=()):
+def recovery_value(
+    req, *, answer="abstain", mode="approved_outcome", conditions=(), qualifications=()
+):
     value = proposal(req, answer=answer, mode=mode, conditions=conditions)
     if answer != "abstain":
         value["decisive_ground_indices"] = [0, 1]
@@ -91,14 +93,10 @@ def test_supported_same_claim_can_recover_after_one_independent_validation():
     req = R.prepare_proposal(PUBLIC)
     abstain = initial(req)
     recovery = A.prepare_recovery_request(req, abstain)
-    candidate = A.validate_recovery_candidate(
-        recovery, raw(recovery_value(recovery, answer="no"))
-    )
+    candidate = A.validate_recovery_candidate(recovery, raw(recovery_value(recovery, answer="no")))
     assert candidate["status"] == "valid", candidate
     bundle = A.prepare_validation_bundle(recovery, candidate)
-    review = A.validate_recovery_review(
-        recovery, candidate, bundle, raw(supported_review(bundle))
-    )
+    review = A.validate_recovery_review(recovery, candidate, bundle, raw(supported_review(bundle)))
     assert review["status"] == "valid", review
     decision = A.reduce_recovery(abstain, candidate, review)
     assert decision["final_answer"] == "no"
@@ -173,9 +171,7 @@ def test_independent_target_concern_blocks_a_recovery_candidate():
     req = R.prepare_proposal(PUBLIC)
     abstain = initial(req)
     recovery = A.prepare_recovery_request(req, abstain)
-    candidate = A.validate_recovery_candidate(
-        recovery, raw(recovery_value(recovery, answer="no"))
-    )
+    candidate = A.validate_recovery_candidate(recovery, raw(recovery_value(recovery, answer="no")))
     bundle = A.prepare_validation_bundle(recovery, candidate)
     challenge = bundle["challenge_request"]
     issue = {
@@ -225,11 +221,48 @@ def test_validation_bundle_is_bound_to_exact_candidate_raw_hash():
     req = R.prepare_proposal(PUBLIC)
     abstain = initial(req)
     recovery = A.prepare_recovery_request(req, abstain)
-    candidate = A.validate_recovery_candidate(
-        recovery, raw(recovery_value(recovery, answer="no"))
-    )
+    candidate = A.validate_recovery_candidate(recovery, raw(recovery_value(recovery, answer="no")))
     bundle = A.prepare_validation_bundle(recovery, candidate)
     forged = copy.deepcopy(candidate)
     forged["raw_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="binding changed"):
         A.verify_validation_bundle(recovery, forged, bundle)
+
+
+def test_resolved_recovery_cannot_invert_yes_proposition_with_same_frame():
+    req = R.prepare_proposal(PUBLIC)
+    recovery = A.prepare_recovery_request(req, initial(req))
+    value = recovery_value(recovery, answer="yes")
+    value["candidate"]["interpretation"]["yes_means"] = (
+        "The stated application will not be approved."
+    )
+    result = A.validate_recovery_candidate(recovery, raw(value))
+    assert result["status"] == "invalid"
+    assert "literal YES" in result["error"]
+
+
+def test_recovery_cannot_use_a_candidate_from_another_initial_response():
+    req = R.prepare_proposal(PUBLIC)
+    first = initial(req)
+    recovery = A.prepare_recovery_request(req, first)
+    candidate = A.validate_recovery_candidate(recovery, raw(recovery_value(recovery, answer="no")))
+    other_value = proposal(req)
+    other_value["rationale"] = "A different first response to the same request."
+    other = R.validate_proposal(req, raw(other_value))
+    decision = A.reduce_recovery(other, candidate, None)
+    assert decision["final_answer"] == "abstain"
+    assert decision["primary_reason"] == "recovery_parent_mismatch"
+
+
+def test_recovery_cannot_use_a_review_of_another_candidate():
+    req = R.prepare_proposal(PUBLIC)
+    first = initial(req)
+    recovery = A.prepare_recovery_request(req, first)
+    candidate = A.validate_recovery_candidate(recovery, raw(recovery_value(recovery, answer="no")))
+    bundle = A.prepare_validation_bundle(recovery, candidate)
+    review = A.validate_recovery_review(recovery, candidate, bundle, raw(supported_review(bundle)))
+    value = recovery_value(recovery, answer="yes")
+    other = A.validate_recovery_candidate(recovery, raw(value))
+    decision = A.reduce_recovery(first, other, review)
+    assert decision["final_answer"] == "abstain"
+    assert decision["validation_decision"]["primary_reason"] == "review_parent_mismatch"
