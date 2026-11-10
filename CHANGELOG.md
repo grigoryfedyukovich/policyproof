@@ -1,3 +1,14 @@
+# Unreleased - V3.2 bounded local claim repair
+
+- Add one restricted local correction and one independent review, preserving literal target, polarity, observed facts and parent lineage; never release an unreviewed candidate or silently resample an abstention.
+- Add an append-only two-slot collection runner with exclusive reservations, first-response freezing, explicit transport failures and deterministic terminal replay.
+- Require total-model consistency for residual derived predicates in fact-only counterexamples; retain unsupported certificates as visible, unproven findings rather than hard vetoes.
+
+# Unreleased - V3.2 fixed-policy counterexamples
+
+- Add source-bound fact-only completion certificates with ordered opposite derivations, full frozen-rule consistency checks and visible unproven findings. Preserve all previous answer-review protocols.
+- Prevent failed counterexamples from becoming target vetoes while retaining independent target defects, genuine source gaps and source-supported fact-sensitive blockers.
+
 # Unreleased — Refine answer-specific review after E1 V2
 
 - Add a separate V3.1 atomic challenge wire format: code derives mechanical blocker identities, component sets and claim copies from keyed uncertainty assessments and per-issue materiality. Preserve the original V3 contract and raw-reply validation.
