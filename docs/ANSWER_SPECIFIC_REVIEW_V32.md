@@ -244,3 +244,17 @@ The target-author prompt now also states the same semantic guard directly: broad
 obligation questions must not be narrowed to one payment, route or legal basis merely
 because that part is better evidenced; uncovered scope belongs in `limitations`.
 
+Select this broader prompt explicitly with
+`prepare_target_request(public, protocol=TARGET_PROTOCOL_V2)`. The default V1 prompt
+and request identity are preserved for historical replay.
+
+`prepare_answer_bundle(target_request, bound_target)` fixes the literal interpretation
+in code. Its model-visible packet requests only answer, grounds, decisive indices,
+rationale and uncertainty. `validate_answer(bundle, raw_bytes)` keeps the actual wire
+request/raw identities and returns a separately identified `native_parent` plus the
+bundle's `base_proposal_request` for the existing V3.2 reviewer. The base request is a
+derived native representation, not a claim that the ordinary V3 wire was dispatched.
+No source graph or policy qualification is required for this answer path. A rejected
+counterexample model therefore cannot by itself create an answer abstention. Target
+bindings also revalidate their source-qualification payload before being used.
+

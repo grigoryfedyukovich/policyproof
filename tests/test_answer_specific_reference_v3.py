@@ -61,6 +61,32 @@ def test_source_only_target_request_has_no_reference_or_model_answer():
         assert forbidden not in present
 
 
+def test_v1_target_request_keeps_its_historical_bytes_and_v2_is_explicit():
+    old = R.prepare_target_request(PUBLIC, source_snapshot_identity="snapshot")
+    assert (
+        old["request_sha256"] == "fec7a12c9acfda51f3968c10d0cf7555706d966e1870e62aaee81df43ebcb4e1"
+    )
+    new = R.prepare_target_request(
+        PUBLIC, source_snapshot_identity="snapshot", protocol=R.TARGET_PROTOCOL_V2
+    )
+    assert new["request_sha256"] != old["request_sha256"]
+    assert new["prompt"] == R.TARGET_PROMPT_V2
+    R.verify_target_request(old)
+    R.verify_target_request(new)
+
+
+def test_target_root_cannot_drift_from_the_sealed_source_qualification():
+    import copy
+
+    req = R.prepare_target_request(PUBLIC)
+    target = bound(req)
+    altered = copy.deepcopy(target)
+    altered["target"]["yes_means"] = "A different question."
+    altered["target_sha256"] = R.previous.digest(altered["target"])
+    with pytest.raises(ValueError, match="source-qualification"):
+        R.verify_target_binding(req, altered)
+
+
 def test_target_requires_question_and_policy_domains():
     req = R.prepare_target_request(PUBLIC)
     value = target_reply(req)

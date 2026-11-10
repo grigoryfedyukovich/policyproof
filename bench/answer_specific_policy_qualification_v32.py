@@ -11,16 +11,19 @@ absence of source coverage into a Boolean conclusion.
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import Field, StrictBool, model_validator
+from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from bench import answer_specific_counterexample_v32 as facts
 from bench import answer_specific_reference_v3 as reference
 from bench import answer_specific_review as legacy
+from bench import answer_specific_review_v3 as review
 from bench.answer_specific_review import Record
 
 FORMAT = "answer-specific-policy-qualification-v3.2"
+ANSWER_PROTOCOL = "answer-specific-literal-answer-v3.2"
+ANSWER_BUNDLE_FORMAT = "answer-specific-literal-answer-bundle-v3.2"
 
 
 class ContrastProbe(Record):
@@ -52,6 +55,120 @@ class QualificationSpec(Record):
         return self
 
 
+class LiteralAnswer(Record):
+    """Model-owned answer fields; target interpretation is supplied by code."""
+
+    answer: Literal["yes", "no", "abstain"]
+    grounds: tuple[review.GroundV3, ...]
+    decisive_ground_indices: tuple[StrictInt, ...]
+    rationale: str = Field(min_length=1)
+    uncertainties: tuple[review.UncertaintyV3, ...] = ()
+
+
+def prepare_answer_bundle(
+    target_request: dict[str, Any], bound_target: dict[str, Any]
+) -> dict[str, Any]:
+    """Fix the literal target without requiring a graph or counterexample authority."""
+
+    reference.verify_target_binding(target_request, bound_target)
+    base = review.prepare_proposal(
+        target_request["public"],
+        source_snapshot_identity=target_request["source_snapshot_identity"],
+    )
+    model_request = legacy._seal(
+        {
+            "protocol": ANSWER_PROTOCOL,
+            "public": copy.deepcopy(target_request["public"]),
+            "citation_catalog": copy.deepcopy(target_request["citation_catalog"]),
+            "source_snapshot_identity": target_request["source_snapshot_identity"],
+            "target_request_sha256": target_request["request_sha256"],
+            "target_raw_sha256": bound_target["raw_sha256"],
+            "literal_target": copy.deepcopy(bound_target["target"]),
+            "prompt": """Read the complete policy, literal question and scenario. Answer the exact
+frozen literal_target, including its full scope, mode, quantifier, time and conditions.
+Code owns the target; do not return or replace its interpretation. Return a cited YES, NO
+or abstention with grounds, decisive ground indices, rationale and remaining uncertainties.
+A missing graph or unqualified counterexample model is not a reason to abstain. Distinguish
+missing case facts from missing source support, and do not assume either. Source-rule
+citations must be policy text; observed-fact citations must be question/scenario. Inferences
+may cite any supplied domain. Do not narrow broad relief or obligation to one payment,
+route or legal basis, or turn an actual outcome into mere possibility. The target is an
+empirical source-only interpretation, not proof of either answer. Return exactly one
+LiteralAnswer schema-root JSON object, without interpretation, labels or bookkeeping.""",
+            "response_schema": LiteralAnswer.model_json_schema(),
+        }
+    )
+    return legacy._seal(
+        {
+            "format": ANSWER_BUNDLE_FORMAT,
+            "target_request": copy.deepcopy(target_request),
+            "bound_target": copy.deepcopy(bound_target),
+            "base_proposal_request": base,
+            "request": model_request,
+        }
+    )
+
+
+def verify_answer_bundle(bundle: dict[str, Any]) -> None:
+    try:
+        if bundle.get("format") != ANSWER_BUNDLE_FORMAT:
+            raise ValueError("foreign literal-answer bundle")
+        if prepare_answer_bundle(bundle["target_request"], bundle["bound_target"]) != bundle:
+            raise ValueError("literal answer target or request changed")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("literal-answer bundle binding or reconstruction changed") from error
+
+
+def validate_answer(bundle: dict[str, Any], raw_bytes: bytes) -> dict[str, Any]:
+    """Compile the new wire explicitly; preserve actual request/raw identities."""
+
+    verify_answer_bundle(bundle)
+    base = {
+        "request_sha256": bundle["request"]["request_sha256"],
+        "raw_sha256": legacy._bytes_digest(raw_bytes),
+        "target_sha256": bundle["bound_target"]["target_sha256"],
+    }
+    try:
+        value = legacy._strict_json_object(raw_bytes, "literal answer response")
+        authored = LiteralAnswer.model_validate(value)
+        interpretation = copy.deepcopy(bundle["bound_target"]["target"])
+        interpretation["evidence_ids"] = interpretation.pop("question_evidence_ids")
+        interpretation.pop("context_evidence_ids")
+        parsed = review.AnswerProposalV3.model_validate(
+            {
+                **authored.model_dump(mode="json"),
+                "interpretation": interpretation,
+            }
+        )
+        review._validate_proposal_semantics(bundle["base_proposal_request"], parsed)
+    except (KeyError, TypeError, ValueError) as error:
+        return {
+            **base,
+            "status": "invalid",
+            "operational_reason": "literal_answer_invalid",
+            "error": str(error),
+        }
+    parent = {
+        "status": "valid",
+        "operational_reason": None,
+        "request_sha256": bundle["base_proposal_request"]["request_sha256"],
+        "citation_catalog_sha256": bundle["base_proposal_request"]["citation_catalog_sha256"],
+        "raw_sha256": base["raw_sha256"],
+        "proposal": review._bound_semantic(parsed),
+    }
+    return {
+        **base,
+        "status": "valid",
+        "operational_reason": None,
+        "wire_answer": authored.model_dump(mode="json"),
+        "native_parent": parent,
+        "target_derived_in_code": True,
+        "graph_required": False,
+        "semantic_truth_verified": False,
+        "publication_authority": "none",
+    }
+
+
 def _unique(values: list[str], description: str) -> None:
     if len(values) != len(set(values)):
         raise ValueError("duplicate " + description)
@@ -76,8 +193,7 @@ def _probe_result(contract: dict[str, Any], probe: ContrastProbe) -> dict[str, A
     }
     checked = facts.check_completion(contract, synthetic_parent, probe.completion)
     expressible = (
-        checked.get("status") == "admitted"
-        and checked.get("derived_answer") == expected_answer
+        checked.get("status") == "admitted" and checked.get("derived_answer") == expected_answer
     )
     return {
         "probe_id": probe.probe_id,
@@ -112,8 +228,7 @@ def qualify_policy(
     if (
         policy_contract["public"] != target_request["public"]
         or policy_contract["public_sha256"] != target_request["public_sha256"]
-        or policy_contract["source_snapshot_identity"]
-        != target_request["source_snapshot_identity"]
+        or policy_contract["source_snapshot_identity"] != target_request["source_snapshot_identity"]
     ):
         raise ValueError("policy and qualified target belong to different source snapshots")
 
@@ -149,9 +264,7 @@ def qualify_policy(
         "policy_contract_sha256": policy_contract["request_sha256"],
         "spec": parsed.model_dump(mode="json"),
         "probe_results": results,
-        "scope_limitations": [
-            row.model_dump(mode="json") for row in parsed.scope_limitations
-        ],
+        "scope_limitations": [row.model_dump(mode="json") for row in parsed.scope_limitations],
         "proof_scope": "counterexample_authority_under_qualified_frozen_abstraction",
         "semantic_truth_verified": False,
         "publication_authority": "none",

@@ -10,10 +10,10 @@ import json
 
 import pytest
 
+from bench import answer_specific_challenge_v32 as C
 from bench import answer_specific_counterexample_v32 as F
 from bench import answer_specific_policy_qualification_v32 as Q
 from bench import answer_specific_reference_v3 as T
-
 
 PENSION = {
     "id": "train-1080",
@@ -43,7 +43,7 @@ GRIEVANCE = {
     "scenario": (
         "I am an employee at a catering services firm in Birmingham, and have lodged a grievance "
         "with my employer with the help of my trade union representative. We have been verbally "
-        "assured by the company's HR manager that they \"follow the Acas Code of Practice\"."
+        'assured by the company\'s HR manager that they "follow the Acas Code of Practice".'
     ),
     "question": "Is the company in fact obliged to follow the Acas Code of Practice?",
     "policy_text": (
@@ -74,7 +74,7 @@ def atom(name, value):
 
 
 def bind_target(public, target, *, limitations=()):
-    request = T.prepare_target_request(public)
+    request = T.prepare_target_request(public, protocol=T.TARGET_PROTOCOL_V2)
     response = {
         "target": {
             **target,
@@ -115,7 +115,9 @@ def pension_policy(target):
             {
                 "fact_id": "questioner_contributed",
                 "description": "The questioner put £3,000 into her personal pension.",
-                "policy_spans": [span(public, "policy_text", "money you put into a private pension")],
+                "policy_spans": [
+                    span(public, "policy_text", "money you put into a private pension")
+                ],
                 "observed_value": True,
                 "observation_spans": [
                     span(
@@ -137,9 +139,7 @@ def pension_policy(target):
             {
                 "fact_id": "own_payment_within_earnings",
                 "description": "The £3,000 own contribution is within £120,000 annual earnings.",
-                "policy_spans": [
-                    span(public, "policy_text", "up to 100% of your annual earnings")
-                ],
+                "policy_spans": [span(public, "policy_text", "up to 100% of your annual earnings")],
                 "observed_value": True,
                 "observation_spans": [span(public, "scenario")],
             },
@@ -172,7 +172,11 @@ def pension_policy(target):
                         "policy_text",
                         "You can claim additional tax relief on your Self Assessment tax return for money you put into a private pension",
                     ),
-                    span(public, "policy_text", "20% up to the amount of any income you have paid 40% tax on"),
+                    span(
+                        public,
+                        "policy_text",
+                        "20% up to the amount of any income you have paid 40% tax on",
+                    ),
                 ],
             }
         ],
@@ -217,7 +221,9 @@ def test_pension_full_literal_target_qualifies_without_annual_allowance_conditio
 def test_pension_old_narrowed_target_cannot_be_qualified_against_full_literal_question():
     request, bound = bind_target(PENSION, pension_target())
     narrowed = copy.deepcopy(bound["target"])
-    narrowed["yes_means"] = "The questioner can claim additional higher-rate relief on her own payment."
+    narrowed["yes_means"] = (
+        "The questioner can claim additional higher-rate relief on her own payment."
+    )
     narrowed["scope"] = "Additional higher-rate relief on the questioner's own contribution"
     narrowed["explicit_conditions"] = ["The contribution is within the annual allowance"]
     contract = F.freeze_policy(PENSION, pension_policy(narrowed))
@@ -238,9 +244,7 @@ def test_pension_old_narrowed_target_cannot_be_qualified_against_full_literal_qu
         },
     )
     assert qualification["status"] == "rejected"
-    assert qualification["reasons"] == [
-        "policy_target_differs_from_qualified_literal_target"
-    ]
+    assert qualification["reasons"] == ["policy_target_differs_from_qualified_literal_target"]
     assert qualification["probe_results"] == []
     with pytest.raises(ValueError, match="not qualified for counterexample authority"):
         Q.require_counterexample_authority(qualification, request, bound, contract)
@@ -284,7 +288,11 @@ def test_grievance_current_excerpt_is_explicitly_unqualified_for_broad_counterex
                     "premises": [],
                     "conclusion": atom("code_legally_binding", False),
                     "policy_spans": [
-                        span(GRIEVANCE, "policy_text", "The Acas Code of Practice isn’t legally binding")
+                        span(
+                            GRIEVANCE,
+                            "policy_text",
+                            "The Acas Code of Practice isn’t legally binding",
+                        )
                     ],
                 }
             ],
@@ -358,7 +366,9 @@ def test_grievance_contrast_probe_detects_a_blanket_no_that_erases_contractual_r
                 "rule_id": "blanket_no",
                 "premises": [],
                 "conclusion": atom(F.GOAL, False),
-                "policy_spans": [span(public, "policy_text", "The Code itself is not legally binding")],
+                "policy_spans": [
+                    span(public, "policy_text", "The Code itself is not legally binding")
+                ],
             },
         ],
     }
@@ -393,10 +403,115 @@ def test_grievance_contrast_probe_detects_a_blanket_no_that_erases_contractual_r
 
 
 def test_target_prompt_preserves_broad_payment_route_and_legal_basis_scope():
-    prompt = " ".join(T.TARGET_PROMPT.split())
+    prompt = " ".join(T.TARGET_PROMPT_V2.split())
     assert "one payment" in prompt
     assert "one possible legal basis" in prompt
     assert "record the uncovered part in limitations" in prompt
+
+
+def literal_answer_reply(bundle):
+    req = bundle["request"]
+    return {
+        "answer": "yes",
+        "grounds": [
+            {
+                "kind": "source_rule",
+                "claim": "An own-contribution relief route is available.",
+                "evidence_ids": [cite(req, "policy_text")],
+            },
+            {
+                "kind": "observed_fact",
+                "claim": "The questioner reports own contributions and higher-rate status.",
+                "evidence_ids": [cite(req, "scenario")],
+            },
+        ],
+        "decisive_ground_indices": [0, 1],
+        "rationale": "A source-supported route supports at least some relief, not every payment.",
+        "uncertainties": [],
+    }
+
+
+def test_literal_answer_owns_no_target_fields_and_needs_no_source_graph():
+    target_request, target = bind_target(PENSION, pension_target())
+    bundle = Q.prepare_answer_bundle(target_request, target)
+    value = literal_answer_reply(bundle)
+    data = raw(value)
+    result = Q.validate_answer(bundle, data)
+    assert result["status"] == "valid", result
+    assert not result["graph_required"]
+    assert result["request_sha256"] == bundle["request"]["request_sha256"]
+    assert result["native_parent"]["raw_sha256"] == T.previous._bytes_digest(data)
+    interpretation = result["native_parent"]["proposal"]["interpretation"]
+    for field in ("yes_means", "answer_mode", "quantifier", "time", "scope", "explicit_conditions"):
+        assert interpretation[field] == target["target"][field]
+    assert "interpretation" not in bundle["request"]["response_schema"]["properties"]
+
+
+def test_literal_answer_cannot_reauthor_or_narrow_the_target_in_its_wire():
+    req, target = bind_target(PENSION, pension_target())
+    bundle = Q.prepare_answer_bundle(req, target)
+    value = literal_answer_reply(bundle)
+    value["interpretation"] = {"yes_means": "Only her own additional higher-rate relief."}
+    assert Q.validate_answer(bundle, raw(value))["status"] == "invalid"
+    value = literal_answer_reply(bundle)
+    value["grounds"][1]["evidence_ids"] = [cite(bundle["request"], "policy_text")]
+    assert Q.validate_answer(bundle, raw(value))["status"] == "invalid"
+
+
+def test_literal_answer_target_reaches_the_production_counterexample_checker_exactly():
+    req, target = bind_target(PENSION, pension_target())
+    bundle = Q.prepare_answer_bundle(req, target)
+    result = Q.validate_answer(bundle, raw(literal_answer_reply(bundle)))
+    contract = F.freeze_policy(PENSION, pension_policy(target["target"]))
+    creq = C.prepare_challenge(bundle["base_proposal_request"], result["native_parent"], contract)
+    validation = C.validate_challenge(creq, raw({"issues": [], "uncertainty_assessments": {}}))
+    assert validation["status"] == "valid"
+    assert (
+        C.reduce_answer(result["native_parent"], validation, request=creq)["empirical_answer"]
+        == "yes"
+    )
+    assert F.target_interpretation(contract) == {
+        field: result["native_parent"]["proposal"]["interpretation"][field]
+        for field in (
+            "yes_means",
+            "answer_mode",
+            "quantifier",
+            "time",
+            "scope",
+            "explicit_conditions",
+        )
+    }
+
+
+def test_rejected_counterexample_authority_does_not_prevent_an_ordinary_answer():
+    req, target = bind_target(PENSION, pension_target())
+    contract = F.freeze_policy(PENSION, pension_policy(target["target"]))
+    qualification = Q.qualify_policy(
+        req,
+        target,
+        contract,
+        {
+            "scope_limitations": [
+                {
+                    "limitation_id": "uncovered",
+                    "description": "A source basis remains unqualified.",
+                    "evidence_ids": [cite(req, "policy_text")],
+                }
+            ]
+        },
+    )
+    assert not qualification["counterexample_authority"]
+    bundle = Q.prepare_answer_bundle(req, target)
+    assert (
+        Q.validate_answer(bundle, raw(literal_answer_reply(bundle)))["native_parent"]["proposal"][
+            "answer"
+        ]
+        == "yes"
+    )
+    changed = copy.deepcopy(bundle)
+    changed["request"]["literal_target"]["scope"] = "Only one payment"
+    with pytest.raises(ValueError, match="reconstruction"):
+        Q.validate_answer(changed, raw(literal_answer_reply(bundle)))
 
 
 def test_qualification_evidence_is_source_domain_checked_and_sealed():

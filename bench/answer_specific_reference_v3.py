@@ -19,8 +19,16 @@ from bench import answer_specific_review as previous
 from bench.answer_specific_review import Record
 
 TARGET_PROTOCOL = "answer-specific-reference-target-v1"
+TARGET_PROTOCOL_V2 = "answer-specific-reference-target-v2"
 PACK_FORMAT = "answer-specific-reference-pack-v1"
 TARGET_PROMPT = """Read only the complete frozen policy, literal question and literal scenario.
+Define the proposition answered by literal YES before considering any dataset label or model
+answer. Preserve the question's modality, quantifier, time, scope and explicit conditions;
+do not narrow an outcome question into route existence, permission to apply, or eligibility.
+Use only local citation handles from citation_catalog. Explain the source basis and any
+remaining target ambiguity. Return exactly one schema-root SourceTargetQualification JSON
+object. Do not return a dataset reference, model answer, score, arm, or prior decision."""
+TARGET_PROMPT_V2 = """Read only the complete frozen policy, literal question and literal scenario.
 Define the proposition answered by literal YES before considering any dataset label or model
 answer. Preserve the question's modality, quantifier, time, scope and explicit conditions;
 do not narrow an outcome question into route existence, permission to apply, or eligibility.
@@ -124,18 +132,21 @@ def prepare_target_request(
     public_case: dict[str, Any] | previous.PublicCase,
     *,
     source_snapshot_identity: str | None = None,
+    protocol: str = TARGET_PROTOCOL,
 ) -> dict[str, Any]:
     """Prepare a source-only target request with no label or model-answer fields."""
 
+    if protocol not in {TARGET_PROTOCOL, TARGET_PROTOCOL_V2}:
+        raise ValueError("unknown reference-target protocol")
     public = previous.PublicCase.model_validate(public_case).model_dump(mode="json")
     snapshot = source_snapshot_identity or previous._default_snapshot_identity(public)
     if not isinstance(snapshot, str) or not snapshot:
         raise ValueError("source_snapshot_identity must be nonempty")
     catalog = previous._catalog(public)
     body = {
-        "protocol": TARGET_PROTOCOL,
+        "protocol": protocol,
         "stage": "reference_target_qualification",
-        "prompt": TARGET_PROMPT,
+        "prompt": TARGET_PROMPT if protocol == TARGET_PROTOCOL else TARGET_PROMPT_V2,
         "public": public,
         "public_sha256": previous.digest(public),
         "question_scenario_sha256": previous.digest(
@@ -150,11 +161,16 @@ def prepare_target_request(
 
 
 def verify_target_request(request: dict[str, Any]) -> None:
-    if not isinstance(request, dict) or request.get("protocol") != TARGET_PROTOCOL:
+    if not isinstance(request, dict) or request.get("protocol") not in {
+        TARGET_PROTOCOL,
+        TARGET_PROTOCOL_V2,
+    }:
         raise ValueError("not an answer-specific reference-target request")
     try:
         rebuilt = prepare_target_request(
-            request["public"], source_snapshot_identity=request["source_snapshot_identity"]
+            request["public"],
+            source_snapshot_identity=request["source_snapshot_identity"],
+            protocol=request["protocol"],
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("reference-target request is incomplete or foreign") from error
@@ -219,6 +235,18 @@ def verify_target_binding(request: dict[str, Any], bound: dict[str, Any]) -> Non
         or bound.get("target_sha256") != previous.digest(bound.get("target"))
     ):
         raise ValueError("reference target belongs to a different request or is invalid")
+    try:
+        reconstructed = validate_target_qualification(
+            request, previous._canonical(bound["qualification"])
+        )
+        if (
+            reconstructed["status"] != "valid"
+            or reconstructed["target"] != bound["target"]
+            or reconstructed["qualification"] != bound["qualification"]
+        ):
+            raise ValueError("target payload differs from its source qualification")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("reference target source-qualification payload is invalid") from error
 
 
 def _polarity_relation(original: ReferenceValue, qualified: ReferenceValue) -> PolarityRelation:
