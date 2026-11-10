@@ -22,7 +22,9 @@ from pydantic import Field
 from bench import answer_specific_review as review
 
 RUN_FORMAT = "answer-specific-comparison-v1"
+RUN_FORMAT_V2 = "answer-specific-comparison-v2"
 BASELINE_PROTOCOL = "answer-specific-baseline-v1"
+BASELINE_PROTOCOL_V2 = "answer-specific-baseline-v2"
 BASELINE_PROMPT = """Independently recheck the complete policy, literal question and literal
 scenario, using the frozen first proposal only as a fallible starting point.  Return a fresh
 strict AnswerProposal: retain, revise to the opposite polarity, or abstain according to the
@@ -135,7 +137,7 @@ def _job_id(stage: str, case_id: str) -> str:
 
 
 def _registration(value: dict[str, Any] | RunRegistration) -> dict[str, Any]:
-    result = RunRegistration.model_validate(value).model_dump(mode="json")
+    result: dict[str, Any] = RunRegistration.model_validate(value).model_dump(mode="json")
     _no_evaluator_data(result)
     return result
 
@@ -156,9 +158,12 @@ def prepare_run(
     public_cases: Any,
     registration: dict[str, Any] | RunRegistration,
     out_dir: str | Path,
+    *,
+    proposal_protocol: str = review.PROPOSAL_PROTOCOL,
 ) -> dict[str, Any]:
     """Create the immutable first-wave proposal ledger."""
 
+    review.proposal_model(proposal_protocol)
     out = Path(out_dir).resolve()
     if out.exists():
         raise ValueError("comparison requires a new output directory")
@@ -173,7 +178,9 @@ def prepare_run(
         public_path = out / "public" / f"{case_id}.json"
         write_json(public_path, case)
         request = review.prepare_proposal(
-            case, source_snapshot_identity=reg["source_snapshot_identity"]
+            case,
+            source_snapshot_identity=reg["source_snapshot_identity"],
+            protocol=proposal_protocol,
         )
         _no_evaluator_data(request)
         job_id = _job_id("proposal", case_id)
@@ -197,7 +204,7 @@ def prepare_run(
         )
     count = len(cases)
     body = {
-        "format": RUN_FORMAT,
+        "format": RUN_FORMAT_V2 if proposal_protocol == review.PROPOSAL_PROTOCOL_V2 else RUN_FORMAT,
         "run_id": reg["run_id"],
         "runner_sha256": _runner_sha256(),
         "registration_sha256": file_sha256(out / "registration.json"),
@@ -211,16 +218,23 @@ def prepare_run(
             "max_concurrency": reg["max_concurrency"],
         },
     }
+    if proposal_protocol == review.PROPOSAL_PROTOCOL_V2:
+        body["proposal_protocol"] = proposal_protocol
     manifest = _sealed(body)
     write_json(out / "run-manifest.json", manifest)
     return manifest
 
 
 def _manifest(run: Path) -> dict[str, Any]:
-    value = read_json(run / "run-manifest.json")
+    value: dict[str, Any] = read_json(run / "run-manifest.json")
     _verify_sealed(value)
-    if value.get("format") != RUN_FORMAT:
+    if value.get("format") not in {RUN_FORMAT, RUN_FORMAT_V2}:
         raise ValueError("unknown run format")
+    if (
+        value.get("format") == RUN_FORMAT_V2
+        and value.get("proposal_protocol") != review.PROPOSAL_PROTOCOL_V2
+    ):
+        raise ValueError("run proposal protocol changed")
     if value.get("runner_sha256") != _runner_sha256():
         raise ValueError("runner source changed since preparation")
     if file_sha256(run / "registration.json") != value["registration_sha256"]:
@@ -230,7 +244,7 @@ def _manifest(run: Path) -> dict[str, Any]:
 
 
 def _all_jobs(run: Path, manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    jobs = copy.deepcopy(manifest["jobs"])
+    jobs: dict[str, dict[str, Any]] = copy.deepcopy(manifest["jobs"])
     followup_path = run / "followups.json"
     if followup_path.exists():
         followups = read_json(followup_path)
@@ -246,10 +260,18 @@ def _verify_job_request(run: Path, job: dict[str, Any]) -> dict[str, Any]:
     path = run / "jobs" / job["job_id"] / "request.json"
     if file_sha256(path) != job["request_file_sha256"]:
         raise ValueError("job request bytes changed")
-    request = read_json(path)
+    request: dict[str, Any] = read_json(path)
     if request.get("request_sha256") != job["request_sha256"]:
         raise ValueError("job request identity changed")
     _no_evaluator_data(request)
+    v2 = _manifest(run)["format"] == RUN_FORMAT_V2
+    expected_protocol = {
+        "proposal": review.PROPOSAL_PROTOCOL_V2 if v2 else review.PROPOSAL_PROTOCOL,
+        "challenge": review.CHALLENGE_PROTOCOL_V2 if v2 else review.CHALLENGE_PROTOCOL,
+        "baseline": BASELINE_PROTOCOL_V2 if v2 else BASELINE_PROTOCOL,
+    }.get(job["stage"])
+    if request.get("protocol") != expected_protocol:
+        raise ValueError("job protocol differs from run")
     if job["stage"] == "proposal":
         review.verify_proposal_request(request)
     elif job["stage"] == "challenge":
@@ -281,7 +303,10 @@ def verify_run(run_dir: str | Path) -> dict[str, Any]:
         captures += 1
         capture = read_json(capture_path)
         _verify_sealed(capture, "capture_sha256")
-        if capture["job_id"] != job["job_id"] or capture["request_sha256"] != request["request_sha256"]:
+        if (
+            capture["job_id"] != job["job_id"]
+            or capture["request_sha256"] != request["request_sha256"]
+        ):
             raise ValueError("capture belongs to another job/request")
         receipt = DispatchReceipt.model_validate(capture["dispatch_receipt"])
         if receipt.job_id != job["job_id"] or receipt.request_sha256 != request["request_sha256"]:
@@ -326,12 +351,16 @@ def prepare_baseline_request(
 ) -> dict[str, Any]:
     review.verify_proposal_request(proposal_request)
     review.verify_proposal_binding(proposal_request, bound_proposal)
-    if bound_proposal.get("status") != "valid" or bound_proposal["proposal"]["answer"] not in {"yes", "no"}:
+    if bound_proposal.get("status") != "valid" or bound_proposal["proposal"]["answer"] not in {
+        "yes",
+        "no",
+    }:
         raise ValueError("baseline recheck requires a valid binary common proposal")
+    v2 = proposal_request["protocol"] == review.PROPOSAL_PROTOCOL_V2
     body = {
-        "protocol": BASELINE_PROTOCOL,
+        "protocol": BASELINE_PROTOCOL_V2 if v2 else BASELINE_PROTOCOL,
         "stage": "baseline",
-        "prompt": BASELINE_PROMPT,
+        "prompt": BASELINE_PROMPT + ("\n" + review.PROPOSAL_PROMPT_V2 if v2 else ""),
         "public": copy.deepcopy(proposal_request["public"]),
         "semantic_target": copy.deepcopy(proposal_request["semantic_target"]),
         "source_snapshot_identity": proposal_request["source_snapshot_identity"],
@@ -340,19 +369,25 @@ def prepare_baseline_request(
         "citation_catalog": copy.deepcopy(proposal_request["citation_catalog"]),
         "citation_catalog_sha256": proposal_request["citation_catalog_sha256"],
         "frozen_proposal": copy.deepcopy(bound_proposal["proposal"]),
-        "response_schema": review.AnswerProposal.model_json_schema(),
+        "response_schema": review.proposal_model(proposal_request["protocol"]).model_json_schema(),
     }
+    if v2:
+        body["proposal_protocol"] = review.PROPOSAL_PROTOCOL_V2
+        body["target_input_binding"] = copy.deepcopy(proposal_request["target_input_binding"])
     return review._seal(body)
 
 
 def verify_baseline_request(request: dict[str, Any]) -> None:
-    if request.get("protocol") != BASELINE_PROTOCOL:
+    if request.get("protocol") not in {BASELINE_PROTOCOL, BASELINE_PROTOCOL_V2}:
         raise ValueError("not an answer-specific baseline request")
     try:
         proposal_request = review.prepare_proposal(
             request["public"],
             semantic_target=request["semantic_target"],
             source_snapshot_identity=request["source_snapshot_identity"],
+            protocol=review.PROPOSAL_PROTOCOL_V2
+            if request["protocol"] == BASELINE_PROTOCOL_V2
+            else review.PROPOSAL_PROTOCOL,
         )
         if proposal_request["request_sha256"] != request["proposal_request_sha256"]:
             raise ValueError("baseline proposal parent changed")
@@ -365,7 +400,7 @@ def verify_baseline_request(request: dict[str, Any]) -> None:
             {key: value for key, value in item.items() if key != "uncertainty_id"}
             for item in semantic["uncertainties"]
         ]
-        parsed = review.AnswerProposal.model_validate(semantic)
+        parsed = review.proposal_model(proposal_request["protocol"]).model_validate(semantic)
         review._validate_proposal_semantics(proposal_request, parsed)
         bound = {
             "status": "valid",
@@ -391,12 +426,15 @@ def validate_baseline(request: dict[str, Any], raw_bytes: bytes) -> dict[str, An
     }
     try:
         value = review._strict_json_object(raw_bytes, "baseline response")
-        parsed = review.AnswerProposal.model_validate(value)
         proposal_request = review.prepare_proposal(
             request["public"],
             semantic_target=request["semantic_target"],
             source_snapshot_identity=request["source_snapshot_identity"],
+            protocol=review.PROPOSAL_PROTOCOL_V2
+            if request["protocol"] == BASELINE_PROTOCOL_V2
+            else review.PROPOSAL_PROTOCOL,
         )
+        parsed = review.proposal_model(proposal_request["protocol"]).model_validate(value)
         review._validate_proposal_semantics(proposal_request, parsed)
     except (TypeError, ValueError) as error:
         return {
@@ -485,7 +523,7 @@ def _capture(run: Path, job_id: str) -> dict[str, Any]:
     path = run / "jobs" / job_id / "capture.json"
     if not path.exists():
         raise ValueError("job has no recorded first attempt")
-    value = read_json(path)
+    value: dict[str, Any] = read_json(path)
     _verify_sealed(value, "capture_sha256")
     return value
 
@@ -519,7 +557,7 @@ def prepare_followups(run_dir: str | Path) -> dict[str, Any]:
     run = _safe_run(run_dir)
     manifest = _manifest(run)
     if (run / "followups.json").exists():
-        existing = read_json(run / "followups.json")
+        existing: dict[str, Any] = read_json(run / "followups.json")
         _verify_sealed(existing)
         verify_run(run)
         return existing
@@ -532,15 +570,17 @@ def prepare_followups(run_dir: str | Path) -> dict[str, Any]:
         proposal_job = case["proposal_job_id"]
         capture = _capture(run, proposal_job)
         validation = capture["validation"]
-        if validation.get("status") != "valid" or validation.get("proposal", {}).get("answer") not in {"yes", "no"}:
+        if validation.get("status") != "valid" or validation.get("proposal", {}).get(
+            "answer"
+        ) not in {"yes", "no"}:
             continue
         eligible.append(case_id)
         proposal_request = read_json(run / "jobs" / proposal_job / "request.json")
         for stage, arm, builder in (
-            ("challenge", "candidate", lambda: review.prepare_challenge(proposal_request, validation)),
-            ("baseline", "baseline", lambda: prepare_baseline_request(proposal_request, validation)),
+            ("challenge", "candidate", review.prepare_challenge),
+            ("baseline", "baseline", prepare_baseline_request),
         ):
-            request = builder()
+            request = builder(proposal_request, validation)
             _no_evaluator_data(request)
             job_id = _job_id(stage, case_id)
             job_dir = run / "jobs" / job_id
@@ -573,7 +613,9 @@ def prepare_followups(run_dir: str | Path) -> dict[str, Any]:
     return followups
 
 
-def _candidate_row(case_id: str, proposal_capture: dict[str, Any], challenge_capture: dict[str, Any] | None) -> dict[str, Any]:
+def _candidate_row(
+    case_id: str, proposal_capture: dict[str, Any], challenge_capture: dict[str, Any] | None
+) -> dict[str, Any]:
     proposal = proposal_capture["validation"]
     if proposal.get("status") != "valid":
         decision = review.reduce_answer(proposal)
@@ -588,12 +630,15 @@ def _candidate_row(case_id: str, proposal_capture: dict[str, Any], challenge_cap
         "arm": "candidate",
         "proposal_answer": proposal.get("proposal", {}).get("answer", "abstain"),
         "answer": decision["empirical_answer"],
-        "operational_failure": decision["primary_reason"] in {"proposal_invalid", "review_missing", "review_invalid", "integrity_failure"},
+        "operational_failure": decision["primary_reason"]
+        in {"proposal_invalid", "review_missing", "review_invalid", "integrity_failure"},
         "decision": decision,
     }
 
 
-def _baseline_row(case_id: str, proposal_capture: dict[str, Any], baseline_capture: dict[str, Any] | None) -> dict[str, Any]:
+def _baseline_row(
+    case_id: str, proposal_capture: dict[str, Any], baseline_capture: dict[str, Any] | None
+) -> dict[str, Any]:
     proposal = proposal_capture["validation"]
     proposal_answer = proposal.get("proposal", {}).get("answer", "abstain")
     if proposal.get("status") != "valid":
@@ -762,7 +807,9 @@ def _proposal_rows(run: Path, manifest: dict[str, Any]) -> dict[str, dict[str, A
             operational = False
         else:
             answer = "abstain"
-            reason = "proposal_invalid" if validation.get("status") == "invalid" else "proposal_missing"
+            reason = (
+                "proposal_invalid" if validation.get("status") == "invalid" else "proposal_missing"
+            )
             operational = True
         result[case["case_id"]] = {
             "case_id": case["case_id"],
@@ -797,7 +844,9 @@ def _bootstrap(
     baseline: dict[str, dict[str, Any]],
     references: dict[str, dict[str, Any]],
 ) -> dict[str, Any] | None:
-    binary_ids = [case_id for case_id, item in references.items() if item["reference"] in {"yes", "no"}]
+    binary_ids = [
+        case_id for case_id, item in references.items() if item["reference"] in {"yes", "no"}
+    ]
     if not binary_ids:
         return None
     groups: dict[str, list[str]] = defaultdict(list)
@@ -806,7 +855,11 @@ def _bootstrap(
         groups[group].append(case_id)
     names = sorted(groups)
     rng = random.Random("answer-specific-e1-2026-11-09")
-    samples: dict[str, list[float]] = {"correct_difference": [], "wrong_difference": [], "coverage_difference": []}
+    samples: dict[str, list[float]] = {
+        "correct_difference": [],
+        "wrong_difference": [],
+        "coverage_difference": [],
+    }
     for _ in range(10_000):
         selected = [rng.choice(names) for _ in names]
         ids = [case_id for group in selected for case_id in groups[group]]
@@ -828,9 +881,11 @@ def _bootstrap(
         samples["correct_difference"].append((c_correct - b_correct) / denom)
         samples["wrong_difference"].append((c_wrong - b_wrong) / denom)
         samples["coverage_difference"].append((c_answered - b_answered) / denom)
+
     def interval(values: list[float]) -> list[float]:
         ordered = sorted(values)
         return [ordered[249], ordered[9749]]
+
     return {
         "draws": 10_000,
         "seed": "answer-specific-e1-2026-11-09",
@@ -906,8 +961,16 @@ def score_run(run_dir: str | Path, evaluator_reference_path: str | Path) -> dict
         "case_count": n,
         "arms": {
             "proposal": proposal_metrics,
-            "candidate": {**candidate_metrics, "transitions": candidate_transitions, **candidate_retention},
-            "baseline": {**baseline_metrics, "transitions": baseline_transitions, **baseline_retention},
+            "candidate": {
+                **candidate_metrics,
+                "transitions": candidate_transitions,
+                **candidate_retention,
+            },
+            "baseline": {
+                **baseline_metrics,
+                "transitions": baseline_transitions,
+                **baseline_retention,
+            },
         },
         "development_decision": _development_decision(candidate_metrics, baseline_metrics),
         "call_accounting": call_accounting,
@@ -931,6 +994,11 @@ def main() -> None:
     p.add_argument("--public-manifest", required=True, type=Path)
     p.add_argument("--registration", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument(
+        "--proposal-protocol",
+        choices=[review.PROPOSAL_PROTOCOL, review.PROPOSAL_PROTOCOL_V2],
+        default=review.PROPOSAL_PROTOCOL,
+    )
     p = sub.add_parser("capture")
     p.add_argument("--run", required=True, type=Path)
     p.add_argument("--job-id", required=True)
@@ -946,9 +1014,15 @@ def main() -> None:
     p = sub.add_parser("verify")
     p.add_argument("--run", required=True, type=Path)
     args = parser.parse_args()
+    result: dict[str, Any] | list[dict[str, Any]]
     try:
         if args.command == "prepare":
-            result = prepare_run(_cli_json(args.public_manifest), _cli_json(args.registration), args.out)
+            result = prepare_run(
+                _cli_json(args.public_manifest),
+                _cli_json(args.registration),
+                args.out,
+                proposal_protocol=args.proposal_protocol,
+            )
         elif args.command == "capture":
             result = capture_first_response(
                 args.run, args.job_id, args.raw, _cli_json(args.dispatch_receipt)

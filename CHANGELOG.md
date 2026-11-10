@@ -1,5 +1,8 @@
 # Unreleased — Add answer-specific paired review research path
 
+- Add explicitly selected V2 target provenance: code binds the complete question/scenario, while interpretation citations are optional contextual support. Preserve V1 requests and strict results, source-rule/observation citation domains, and independent semantic target review.
+- Tag V2 paired requests and runs separately; expose remaining citation-domain requirements in the model-facing contract. Input provenance grants no semantic or publication authority.
+
 - Add strict source-cited common proposal and answer-specific challenge packets with a deterministic retain-or-abstain reducer. Keep evaluator labels outside model requests and keep empirical prediction separate from native/formal authority.
 - Add optional replay-bound adapters for the existing reviewed-source-case and primitive V5 native paths. Recognized malformed/foreign evidence is an integrity failure; absent or unsupported evidence cannot fabricate formal qualification.
 - Add an append-only two-wave paired runner/scorer with first-response capture, sealed phase boundaries, no retry/fallback, complete terminal denominators, exact shared-call accounting, uncertainty-control metrics and deterministic policy-cluster bootstrap. Existing V3/V4/V5 protocols and historical results remain unchanged.

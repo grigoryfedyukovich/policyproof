@@ -8,6 +8,34 @@ ordinary second source recheck. It grants no production or publication authority
 
 ## Public input boundary
 
+### Prospective V2 target provenance
+
+Select `answer-specific-proposal-v2` explicitly with `prepare_proposal(...,
+protocol=PROPOSAL_PROTOCOL_V2)` or `prepare_run(...,
+proposal_protocol=review.PROPOSAL_PROTOCOL_V2)`. The CLI prepare action accepts
+`--proposal-protocol answer-specific-proposal-v2`. Defaults retain V1 behavior.
+
+V2 binds the complete question and scenario in a code-owned
+`target_input_binding`: public/text hashes and their catalog identities. This is
+input provenance only, with `semantic_truth_verified=false`; it cannot approve an
+authored meaning. The proposer still supplies `yes_means`, mode and scope for
+independent target-alignment review. Its interpretation `evidence_ids` are
+optional context from any supplied source, including policy text, and may be
+omitted. The responder never recreates the input binding.
+
+Ground evidence keeps its original constraints: policy-text citations for source
+rules, question/scenario citations for observations, and any supplied citation
+domain for explicit inferences. The V2 schema and prompt explain these constraints.
+Unknown/foreign citations, unsupported observations, changed targets and material
+uncertainty remain blocking. Passing the input contract creates no answer authority.
+
+V2 uses distinct proposal, challenge, baseline and run protocol tags. Both paired
+requests carry the same code-owned target binding. V1 schemas, prompts, default
+requests and rejection behavior remain intact; old replies are not silently
+rescored. Closed runs whose runner fingerprint changed must replay with their
+pinned runtime. Frozen old replies may be used as explicitly labeled development
+fixtures, never reported as fresh V2 model responses or efficacy gains.
+
 A model-visible case contains only `id`, `policy_text`, `question`, and
 `scenario`. The proposal builder rejects extra fields, including evaluator labels,
 expected answers, prior scores, correctness feedback, or evaluator reasons. A
@@ -110,7 +138,7 @@ The module exposes the following actions:
 
 ```text
 python -m bench.answer_specific_comparison prepare --public-manifest PUBLIC.json --registration REGISTRATION.json --out RUN_DIR
-python -m bench.answer_specific_comparison capture --run RUN_DIR --job JOB_ID --raw RESPONSE.bin --dispatch-receipt RECEIPT.json
+python -m bench.answer_specific_comparison capture --run RUN_DIR --job-id JOB_ID --raw RESPONSE.bin --dispatch-receipt RECEIPT.json
 python -m bench.answer_specific_comparison prepare-followups --run RUN_DIR
 python -m bench.answer_specific_comparison collect --run RUN_DIR
 python -m bench.answer_specific_comparison score --run RUN_DIR --references REFERENCES.json
@@ -121,6 +149,13 @@ For `capture`, omit `--raw` only when the dispatch receipt explicitly records a
 `missing` or `interrupted` outcome. Only `score` accepts evaluator references.
 
 ## Qualification and limits
+
+Run focused type checks with explicit package bases because `bench` is a namespace
+package:
+
+```bash
+.venv/bin/python -B -m mypy --follow-imports=silent --explicit-package-bases bench/answer_specific_review.py bench/answer_specific_comparison.py
+```
 
 The implementation is intended for the planned E1 comparison but has not been
 shown empirically superior. E0 requires the exact frozen public, target, and raw

@@ -11,16 +11,20 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+from app.translation.decision import Record as Record
 from pydantic import Field, StrictInt, model_validator
 
 from bench import source_fidelity_review_v3 as source_review
 
-Record = source_review.Record
-digest = source_review.digest
+
+def digest(value: Any) -> str:
+    return cast(str, source_review.digest(value))
+
 
 PROPOSAL_PROTOCOL = "answer-specific-proposal-v1"
+PROPOSAL_PROTOCOL_V2 = "answer-specific-proposal-v2"
 PROPOSAL_PROMPT = """Read the complete frozen policy, literal question and literal scenario.
 Propose a cited answer to that exact question without requiring a complete formal policy
 inventory.  YES and NO are both allowed; abstain when the source does not support a
@@ -102,6 +106,59 @@ class AnswerProposal(Record):
         return self
 
 
+class InterpretationV2(Interpretation):
+    evidence_ids: tuple[str, ...] = Field(
+        default=(),
+        description="Optional interpretation context from any supplied citation domain, including policy_text. Input identity is bound by code; these citations do not establish target alignment.",
+    )
+
+
+class GroundV2(Ground):
+    evidence_ids: tuple[str, ...] = Field(
+        min_length=1,
+        description="source_rule: policy_text citations only. observed_fact: question/scenario citations only. inference: any supplied citation domain. Copy local handles exactly.",
+    )
+
+
+class AnswerProposalV2(AnswerProposal):
+    interpretation: InterpretationV2
+    grounds: tuple[GroundV2, ...]
+
+
+PROPOSAL_PROMPT_V2 = (
+    PROPOSAL_PROMPT.replace("AnswerProposal", "AnswerProposalV2")
+    + """
+target_input_binding is code-owned provenance for the complete literal question and
+scenario, not approval of your interpretation. Do not return or recreate it.
+interpretation.evidence_ids is optional contextual support; it may include policy
+citations or be empty. Keep yes_means, mode and scope precise. For grounds, source_rule
+evidence must come only from policy_text; observed_fact evidence only from question or
+scenario; inference may use any supplied domain. Target meaning and all answer-sensitive
+uncertainty still require independent review."""
+)
+
+
+def proposal_model(protocol: str) -> type[AnswerProposal]:
+    if protocol == PROPOSAL_PROTOCOL:
+        return AnswerProposal
+    if protocol == PROPOSAL_PROTOCOL_V2:
+        return AnswerProposalV2
+    raise ValueError("unknown proposal protocol")
+
+
+def target_input_binding(public: dict[str, Any], catalog: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bind complete inputs, without asserting that an authored meaning is correct."""
+    return {
+        "public_sha256": digest(public),
+        "question_sha256": _bytes_digest(public["question"].encode("utf-8")),
+        "scenario_sha256": _bytes_digest(public["scenario"].encode("utf-8")),
+        "question_citation_ids": [q["citation_id"] for q in catalog if q["source"] == "question"],
+        "scenario_citation_ids": [q["citation_id"] for q in catalog if q["source"] == "scenario"],
+        "provenance_only": True,
+        "semantic_truth_verified": False,
+    }
+
+
 def _canonical(value: Any) -> bytes:
     return json.dumps(
         value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
@@ -134,11 +191,11 @@ def _strict_json_object(raw: bytes, label: str) -> dict[str, Any]:
 def _catalog(public: dict[str, Any]) -> list[dict[str, Any]]:
     # Reuse the exact V3 short-handle construction; do not create a parallel
     # citation namespace for the answer-specific path.
-    return source_review.citation_catalog(public)
+    return cast(list[dict[str, Any]], source_review.citation_catalog(public))
 
 
 def _catalog_identity(public: dict[str, Any], catalog: list[dict[str, Any]]) -> str:
-    return source_review.catalog_identity(public, catalog)
+    return cast(str, source_review.catalog_identity(public, catalog))
 
 
 def _default_snapshot_identity(public: dict[str, Any]) -> str:
@@ -155,9 +212,11 @@ def prepare_proposal(
     *,
     semantic_target: dict[str, Any] | None = None,
     source_snapshot_identity: str | None = None,
+    protocol: str = PROPOSAL_PROTOCOL,
 ) -> dict[str, Any]:
     """Prepare one sealed proposal request without any source-admission gate."""
 
+    model = proposal_model(protocol)
     public = PublicCase.model_validate(public_case).model_dump(mode="json")
     if semantic_target is not None:
         # A pre-existing target is an interpretation hypothesis, not an admission
@@ -169,9 +228,9 @@ def prepare_proposal(
         raise ValueError("source_snapshot_identity must be nonempty")
     catalog = _catalog(public)
     body = {
-        "protocol": PROPOSAL_PROTOCOL,
+        "protocol": protocol,
         "stage": "proposal",
-        "prompt": PROPOSAL_PROMPT,
+        "prompt": PROPOSAL_PROMPT if protocol == PROPOSAL_PROTOCOL else PROPOSAL_PROMPT_V2,
         "public": public,
         "semantic_target": semantic_target,
         "public_sha256": digest(public),
@@ -181,21 +240,27 @@ def prepare_proposal(
         "citation_catalog": catalog,
         "citation_catalog_sha256": _catalog_identity(public, catalog),
         "source_snapshot_identity": snapshot,
-        "response_schema": AnswerProposal.model_json_schema(),
+        "response_schema": model.model_json_schema(),
     }
+    if protocol == PROPOSAL_PROTOCOL_V2:
+        body["target_input_binding"] = target_input_binding(public, catalog)
     return _seal(body)
 
 
 def verify_proposal_request(request: dict[str, Any]) -> None:
     """Reject a resealed substitution by exact deterministic reconstruction."""
 
-    if not isinstance(request, dict) or request.get("protocol") != PROPOSAL_PROTOCOL:
+    if not isinstance(request, dict) or request.get("protocol") not in {
+        PROPOSAL_PROTOCOL,
+        PROPOSAL_PROTOCOL_V2,
+    }:
         raise ValueError("not an answer-specific proposal request")
     try:
         rebuilt = prepare_proposal(
             request["public"],
             semantic_target=request["semantic_target"],
             source_snapshot_identity=request["source_snapshot_identity"],
+            protocol=request["protocol"],
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("proposal request is incomplete or foreign") from error
@@ -232,7 +297,9 @@ def _validate_proposal_semantics(request: dict[str, Any], proposal: AnswerPropos
     _check_evidence(
         catalog,
         proposal.interpretation.evidence_ids,
-        allowed_sources={"question", "scenario"},
+        allowed_sources={"question", "scenario"}
+        if request["protocol"] == PROPOSAL_PROTOCOL
+        else None,
     )
     for ground in proposal.grounds:
         allowed = None
@@ -258,10 +325,9 @@ def verify_proposal_binding(request: dict[str, Any], bound: dict[str, Any]) -> N
 
 
 def _bound_semantic(proposal: AnswerProposal) -> dict[str, Any]:
-    value = proposal.model_dump(mode="json")
+    value: dict[str, Any] = proposal.model_dump(mode="json")
     value["grounds"] = [
-        {"component_id": f"g{index:03d}", **ground}
-        for index, ground in enumerate(value["grounds"])
+        {"component_id": f"g{index:03d}", **ground} for index, ground in enumerate(value["grounds"])
     ]
     value["uncertainties"] = [
         {"uncertainty_id": f"u{index:03d}", **uncertainty}
@@ -290,7 +356,7 @@ def validate_proposal(request: dict[str, Any], raw_bytes: bytes) -> dict[str, An
             "error": str(error),
         }
     try:
-        proposal = AnswerProposal.model_validate(value)
+        proposal = proposal_model(request["protocol"]).model_validate(value)
     except ValueError as error:
         return {
             **base,
@@ -314,7 +380,9 @@ def validate_proposal(request: dict[str, Any], raw_bytes: bytes) -> dict[str, An
         "proposal": _bound_semantic(proposal),
     }
 
+
 CHALLENGE_PROTOCOL = "answer-specific-challenge-v1"
+CHALLENGE_PROTOCOL_V2 = "answer-specific-challenge-v2"
 CHALLENGE_PROMPT = """Independently challenge this exact proposed answer against the complete
 policy, literal question and literal scenario.  Assess the frozen target meaning separately
 from the current scenario derivation and from fidelity of all included commitments.  Check
@@ -435,18 +503,27 @@ def prepare_challenge(
     if proposal["answer"] not in {"yes", "no"}:
         raise ValueError("challenge is not prepared for an abstaining proposal")
     native_view = _native_request_view(native_evidence)
-    bridge_catalog = [] if native_view is None else copy.deepcopy(native_view.get("bridge_catalog", []))
+    bridge_catalog = (
+        [] if native_view is None else copy.deepcopy(native_view.get("bridge_catalog", []))
+    )
     component_catalog = _component_catalog(bound_proposal)
     for bridge in bridge_catalog:
         component_id = bridge.get("bridge_component_id")
-        if not isinstance(component_id, str) or not component_id or component_id in component_catalog:
+        if (
+            not isinstance(component_id, str)
+            or not component_id
+            or component_id in component_catalog
+        ):
             raise ValueError("invalid or duplicate native bridge component identity")
         empirical_components = bridge.get("empirical_component_ids", [])
-        if not isinstance(empirical_components, list) or not set(empirical_components) <= set(component_catalog):
+        if not isinstance(empirical_components, list) or not set(empirical_components) <= set(
+            component_catalog
+        ):
             raise ValueError("native bridge references an unknown empirical component")
         component_catalog[component_id] = {"kind": "native_bridge", **copy.deepcopy(bridge)}
+    v2 = proposal_request["protocol"] == PROPOSAL_PROTOCOL_V2
     body = {
-        "protocol": CHALLENGE_PROTOCOL,
+        "protocol": CHALLENGE_PROTOCOL_V2 if v2 else CHALLENGE_PROTOCOL,
         "stage": "challenge",
         "prompt": CHALLENGE_PROMPT,
         "public": copy.deepcopy(proposal_request["public"]),
@@ -462,17 +539,26 @@ def prepare_challenge(
         "native_bridge_catalog": bridge_catalog,
         "response_schema": AnswerChallenge.model_json_schema(),
     }
+    if v2:
+        body["proposal_protocol"] = PROPOSAL_PROTOCOL_V2
+        body["target_input_binding"] = copy.deepcopy(proposal_request["target_input_binding"])
     return _seal(body)
 
 
 def verify_challenge_request(request: dict[str, Any]) -> None:
-    if not isinstance(request, dict) or request.get("protocol") != CHALLENGE_PROTOCOL:
+    if not isinstance(request, dict) or request.get("protocol") not in {
+        CHALLENGE_PROTOCOL,
+        CHALLENGE_PROTOCOL_V2,
+    }:
         raise ValueError("not an answer-specific challenge request")
     try:
         proposal_request = prepare_proposal(
             request["public"],
             semantic_target=request["semantic_target"],
             source_snapshot_identity=request["source_snapshot_identity"],
+            protocol=PROPOSAL_PROTOCOL_V2
+            if request["protocol"] == CHALLENGE_PROTOCOL_V2
+            else PROPOSAL_PROTOCOL,
         )
         if proposal_request["request_sha256"] != request["proposal_request_sha256"]:
             raise ValueError("proposal request identity changed")
@@ -493,7 +579,7 @@ def verify_challenge_request(request: dict[str, Any]) -> None:
             {key: value for key, value in item.items() if key != "uncertainty_id"}
             for item in raw_semantic["uncertainties"]
         ]
-        parsed = AnswerProposal.model_validate(raw_semantic)
+        parsed = proposal_model(proposal_request["protocol"]).model_validate(raw_semantic)
         _validate_proposal_semantics(proposal_request, parsed)
         if _bound_semantic(parsed) != request["frozen_proposal"]:
             raise ValueError("frozen proposal component identities changed")
@@ -530,10 +616,10 @@ def _challenge_structure(request: dict[str, Any], reply: AnswerChallenge) -> Non
     components = set(request["component_catalog"])
     proposal = request["frozen_proposal"]
     decisive = {
-        proposal["grounds"][index]["component_id"]
-        for index in proposal["decisive_ground_indices"]
+        proposal["grounds"][index]["component_id"] for index in proposal["decisive_ground_indices"]
     }
-    for item in (*reply.findings, *reply.concerns):
+    scoped_items: tuple[ScopedFinding | ScopedConcern, ...] = (*reply.findings, *reply.concerns)
+    for item in scoped_items:
         _unique(item.affected_component_ids, "affected component identity")
         _unique(item.scopes, "scope")
         if not set(item.affected_component_ids) <= components:
@@ -547,7 +633,10 @@ def _challenge_structure(request: dict[str, Any], reply: AnswerChallenge) -> Non
     for finding in reply.findings:
         # A demonstrated source mismatch in the current derivation is also a defect
         # of the included commitment, matching the established V3 discipline.
-        if "scenario_derivation" in finding.scopes and "included_commitment_fidelity" not in finding.scopes:
+        if (
+            "scenario_derivation" in finding.scopes
+            and "included_commitment_fidelity" not in finding.scopes
+        ):
             raise ValueError("scenario source defect also affects an included commitment")
     by_finding = {item.finding_id: item for item in reply.findings}
     by_concern = {item.concern_id: item for item in reply.concerns}
@@ -557,7 +646,10 @@ def _challenge_structure(request: dict[str, Any], reply: AnswerChallenge) -> Non
         _unique(judgment.concern_ids, "judgment concern identity")
         expected_findings = {item.finding_id for item in reply.findings if scope in item.scopes}
         expected_concerns = {item.concern_id for item in reply.concerns if scope in item.scopes}
-        if set(judgment.finding_ids) != expected_findings or set(judgment.concern_ids) != expected_concerns:
+        if (
+            set(judgment.finding_ids) != expected_findings
+            or set(judgment.concern_ids) != expected_concerns
+        ):
             raise ValueError("judgment links differ from scoped findings or concerns")
         expected_status = (
             "defective" if expected_findings else "unresolved" if expected_concerns else "supported"
@@ -566,7 +658,10 @@ def _challenge_structure(request: dict[str, Any], reply: AnswerChallenge) -> Non
             raise ValueError("judgment status conflicts with scoped findings or concerns")
     expected_uncertainties = {item["uncertainty_id"] for item in proposal["uncertainties"]}
     actual_uncertainties = [item.uncertainty_id for item in reply.uncertainty_assessments]
-    if len(actual_uncertainties) != len(set(actual_uncertainties)) or set(actual_uncertainties) != expected_uncertainties:
+    if (
+        len(actual_uncertainties) != len(set(actual_uncertainties))
+        or set(actual_uncertainties) != expected_uncertainties
+    ):
         raise ValueError("uncertainty assessment coverage is incomplete or foreign")
     for counterexample in reply.counterexamples:
         _unique(counterexample.finding_ids, "counterexample finding identity")
@@ -577,15 +672,33 @@ def _challenge_structure(request: dict[str, Any], reply: AnswerChallenge) -> Non
         if not any(
             {"target_alignment", "scenario_derivation"} & set(item.scopes) for item in linked
         ):
-            raise ValueError("answer-changing counterexample is not linked to an adverse answer scope")
+            raise ValueError(
+                "answer-changing counterexample is not linked to an adverse answer scope"
+            )
         affected = {component for item in linked for component in item.affected_component_ids}
         if set(counterexample.affected_component_ids) != affected:
             raise ValueError("counterexample affected components differ from its linked findings")
     # Referencing an unknown concern/finding from a judgment is already rejected by
     # exact scoped-link equality; retain these maps to make that invariant explicit.
-    if any(identifier not in by_finding for j in (reply.target_alignment, reply.scenario_derivation, reply.included_commitment_fidelity) for identifier in j.finding_ids):
+    if any(
+        identifier not in by_finding
+        for j in (
+            reply.target_alignment,
+            reply.scenario_derivation,
+            reply.included_commitment_fidelity,
+        )
+        for identifier in j.finding_ids
+    ):
         raise ValueError("judgment links an unknown finding")
-    if any(identifier not in by_concern for j in (reply.target_alignment, reply.scenario_derivation, reply.included_commitment_fidelity) for identifier in j.concern_ids):
+    if any(
+        identifier not in by_concern
+        for j in (
+            reply.target_alignment,
+            reply.scenario_derivation,
+            reply.included_commitment_fidelity,
+        )
+        for identifier in j.concern_ids
+    ):
         raise ValueError("judgment links an unknown concern")
 
 
@@ -617,17 +730,32 @@ def validate_challenge(request: dict[str, Any], raw_bytes: bytes) -> dict[str, A
     try:
         value = _strict_json_object(raw_bytes, "challenge response")
     except (TypeError, ValueError) as error:
-        return {**base, "status": "invalid", "operational_reason": "review_invalid_json", "error": str(error)}
+        return {
+            **base,
+            "status": "invalid",
+            "operational_reason": "review_invalid_json",
+            "error": str(error),
+        }
     try:
         reply = AnswerChallenge.model_validate(value)
     except ValueError as error:
-        return {**base, "status": "invalid", "operational_reason": "review_schema_invalid", "error": str(error)}
+        return {
+            **base,
+            "status": "invalid",
+            "operational_reason": "review_schema_invalid",
+            "error": str(error),
+        }
     try:
         _challenge_evidence(request, reply)
         _challenge_structure(request, reply)
         _native_assessment_structure(request, reply)
     except ValueError as error:
-        return {**base, "status": "invalid", "operational_reason": "review_consistency_invalid", "error": str(error)}
+        return {
+            **base,
+            "status": "invalid",
+            "operational_reason": "review_consistency_invalid",
+            "error": str(error),
+        }
     return {
         **base,
         "status": "valid",
@@ -638,7 +766,9 @@ def validate_challenge(request: dict[str, Any], raw_bytes: bytes) -> dict[str, A
 
 
 def _decisive_components(proposal: dict[str, Any]) -> list[str]:
-    return [proposal["grounds"][index]["component_id"] for index in proposal["decisive_ground_indices"]]
+    return [
+        proposal["grounds"][index]["component_id"] for index in proposal["decisive_ground_indices"]
+    ]
 
 
 def _secondary_reasons(proposal: dict[str, Any], challenge: dict[str, Any] | None) -> list[str]:
@@ -667,7 +797,9 @@ def reduce_answer(
         if challenge_result and challenge_result.get("status") == "valid"
         else None
     )
-    native_status = "absent" if native_evidence is None else native_evidence.get("status", "unsupported")
+    native_status = (
+        "absent" if native_evidence is None else native_evidence.get("status", "unsupported")
+    )
     native_answer = None if native_evidence is None else native_evidence.get("native_answer")
     native_protocol = None if native_evidence is None else native_evidence.get("native_protocol")
     native_identity = None if native_evidence is None else native_evidence.get("evidence_identity")
@@ -688,10 +820,17 @@ def reduce_answer(
         primary_reason = "review_missing"
     elif challenge_result.get("status") != "valid":
         primary_reason = "review_invalid"
-    elif native_status == "replayed" and native_target_established and native_answer in {"yes", "no"} and native_answer != proposed_answer:
+    elif (
+        native_status == "replayed"
+        and native_target_established
+        and native_answer in {"yes", "no"}
+        and native_answer != proposed_answer
+    ):
         primary_reason = "native_conflict"
     elif native_bridge_blocker is not None:
         primary_reason = native_bridge_blocker
+    elif challenge is None:
+        raise ValueError("valid challenge lacks semantic payload")
     elif challenge["target_alignment"]["status"] != "supported":
         primary_reason = "target_mismatch"
     elif challenge["scenario_derivation"]["status"] == "defective":
@@ -701,6 +840,7 @@ def reduce_answer(
     ):
         primary_reason = "answer_material_uncertainty"
     else:
+        assert proposed_answer in {"yes", "no"} and challenge is not None
         empirical_answer = proposed_answer
         primary_reason = "retained"
 
@@ -725,15 +865,25 @@ def reduce_answer(
             formal_scope = native_evidence.get("formal_scope", "structured_native_only")
 
     return {
-        "proposal_request_sha256": None if not proposal_result else proposal_result.get("request_sha256"),
+        "proposal_request_sha256": None
+        if not proposal_result
+        else proposal_result.get("request_sha256"),
         "proposal_raw_sha256": None if not proposal_result else proposal_result.get("raw_sha256"),
-        "challenge_request_sha256": None if not challenge_result else challenge_result.get("request_sha256"),
-        "challenge_raw_sha256": None if not challenge_result else challenge_result.get("raw_sha256"),
+        "challenge_request_sha256": None
+        if not challenge_result
+        else challenge_result.get("request_sha256"),
+        "challenge_raw_sha256": None
+        if not challenge_result
+        else challenge_result.get("raw_sha256"),
         "proposed_answer": proposed_answer,
         "empirical_answer": empirical_answer,
         "target_alignment": None if challenge is None else challenge["target_alignment"]["status"],
-        "scenario_derivation": None if challenge is None else challenge["scenario_derivation"]["status"],
-        "included_commitment_fidelity": None if challenge is None else challenge["included_commitment_fidelity"]["status"],
+        "scenario_derivation": None
+        if challenge is None
+        else challenge["scenario_derivation"]["status"],
+        "included_commitment_fidelity": None
+        if challenge is None
+        else challenge["included_commitment_fidelity"]["status"],
         "primary_reason": primary_reason,
         "secondary_reasons": [] if proposal is None else _secondary_reasons(proposal, challenge),
         "decisive_component_ids": [] if proposal is None else _decisive_components(proposal),
@@ -747,6 +897,7 @@ def reduce_answer(
         "publication_authority": "none",
     }
 
+
 NATIVE_REVIEWED_SOURCE_CASE = "reviewed_source_case"
 NATIVE_PRIMITIVE_V5 = "primitive_v5"
 
@@ -754,7 +905,7 @@ NATIVE_PRIMITIVE_V5 = "primitive_v5"
 def _integrity_failed(kind: str, error: Exception | str) -> dict[str, Any]:
     message = str(error)
     identity = digest({"kind": kind, "status": "integrity_failed", "error": message})
-    request_view = {
+    request_view: dict[str, Any] = {
         "status": "integrity_failed",
         "kind": kind,
         "native_protocol": None,
@@ -772,7 +923,7 @@ def _integrity_failed(kind: str, error: Exception | str) -> dict[str, Any]:
 
 def _unsupported_native(kind: str) -> dict[str, Any]:
     identity = digest({"kind": kind, "status": "unsupported"})
-    request_view = {
+    request_view: dict[str, Any] = {
         "status": "unsupported",
         "kind": kind,
         "native_protocol": None,
@@ -824,9 +975,10 @@ def _native_bridges(
             }
         )
     else:
-        supplied = isinstance(target_bridge, dict)
-        evidence_ids = [] if not supplied else list(target_bridge.get("evidence_ids", []))
-        if supplied:
+        target_bridge = target_bridge if isinstance(target_bridge, dict) else None
+        supplied = target_bridge is not None
+        evidence_ids = [] if target_bridge is None else list(target_bridge.get("evidence_ids", []))
+        if target_bridge is not None:
             _known_citations(proposal_request, evidence_ids)
             if not target_bridge.get("claim"):
                 raise ValueError("native target bridge needs a nonempty claim")
@@ -835,12 +987,13 @@ def _native_bridges(
         catalog.append(
             {
                 "bridge_component_id": _bridge_id(
-                    "target", {"native": decision.get("observation_target"), "public": public["question"]}
+                    "target",
+                    {"native": decision.get("observation_target"), "public": public["question"]},
                 ),
                 "kind": "target",
                 "requires_review": True,
                 "bridge_state": "supplied" if supplied else "missing",
-                "bridge_claim": None if not supplied else target_bridge["claim"],
+                "bridge_claim": None if target_bridge is None else target_bridge["claim"],
                 "bridge_evidence_ids": evidence_ids,
                 "empirical_component_ids": ["target"],
             }
@@ -869,10 +1022,13 @@ def _native_bridges(
             )
             continue
         bridge = supplied_bridges.get(identity)
-        supplied = isinstance(bridge, dict)
-        evidence_ids = [] if not supplied else list(bridge.get("evidence_ids", []))
-        empirical_components = [] if not supplied else list(bridge.get("empirical_component_ids", []))
-        if supplied:
+        bridge = bridge if isinstance(bridge, dict) else None
+        supplied = bridge is not None
+        evidence_ids = [] if bridge is None else list(bridge.get("evidence_ids", []))
+        empirical_components = (
+            [] if bridge is None else list(bridge.get("empirical_component_ids", []))
+        )
+        if bridge is not None:
             _known_citations(proposal_request, evidence_ids)
             if not bridge.get("claim"):
                 raise ValueError("native observation bridge needs a nonempty claim")
@@ -885,7 +1041,7 @@ def _native_bridges(
                 "requires_review": True,
                 "bridge_state": "supplied" if supplied else "missing",
                 "observation_sha256": identity,
-                "bridge_claim": None if not supplied else bridge["claim"],
+                "bridge_claim": None if bridge is None else bridge["claim"],
                 "bridge_evidence_ids": evidence_ids,
                 "empirical_component_ids": empirical_components,
             }
@@ -917,6 +1073,7 @@ def adapt_native_evidence(
             raise ValueError("native proof and decision must be mappings")
         if kind == NATIVE_REVIEWED_SOURCE_CASE:
             from app.translation import source_case_proof as case_proof
+
             from bench import source_case_observation_bridge as case_bridge
 
             context = attachment["context"]
@@ -932,6 +1089,7 @@ def adapt_native_evidence(
             )
         else:
             from app.translation import source_primitive_preservation_v5 as primitive_v5
+
             from bench import source_primitive_preservation_observation_v5 as primitive_bridge
 
             context = attachment["context"]
@@ -972,7 +1130,7 @@ def adapt_native_evidence(
                 "protocol": protocol,
             }
         )
-        request_view = {
+        request_view: dict[str, Any] = {
             "status": "replayed",
             "kind": kind,
             "native_protocol": protocol,
@@ -1010,7 +1168,9 @@ def _native_binding_effect(
     if not challenge_result or challenge_result.get("status") != "valid":
         return None, target_established
     challenge = challenge_result["challenge"]
-    assessments = {item["bridge_component_id"]: item for item in challenge["native_binding_assessments"]}
+    assessments = {
+        item["bridge_component_id"]: item for item in challenge["native_binding_assessments"]
+    }
     for bridge in native_evidence.get("request_view", {}).get("bridge_catalog", []):
         if not bridge.get("requires_review"):
             continue
@@ -1018,7 +1178,11 @@ def _native_binding_effect(
         if assessment is None:
             continue
         empirical_components = set(bridge.get("empirical_component_ids", []))
-        if bridge["kind"] == "target" and assessment["status"] == "supported" and bridge.get("bridge_state") == "supplied":
+        if (
+            bridge["kind"] == "target"
+            and assessment["status"] == "supported"
+            and bridge.get("bridge_state") == "supplied"
+        ):
             target_established = True
         if assessment["status"] == "supported":
             continue

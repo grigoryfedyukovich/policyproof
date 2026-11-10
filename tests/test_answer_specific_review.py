@@ -20,7 +20,9 @@ def request(public=None):
 
 
 def cite(req, source):
-    return next(entry["citation_id"] for entry in req["citation_catalog"] if entry["source"] == source)
+    return next(
+        entry["citation_id"] for entry in req["citation_catalog"] if entry["source"] == source
+    )
 
 
 def proposal(req, *, answer="yes"):
@@ -169,7 +171,9 @@ def supported_judgment(req, *, findings=(), concerns=(), scope):
     }
 
 
-def challenge_reply(challenge_req, *, findings=(), concerns=(), uncertainty_effects=None, counterexamples=()):
+def challenge_reply(
+    challenge_req, *, findings=(), concerns=(), uncertainty_effects=None, counterexamples=()
+):
     proposal_value = challenge_req["frozen_proposal"]
     assessments = []
     effects = uncertainty_effects or {}
@@ -268,9 +272,7 @@ def test_t10_no_sufficient_route_cannot_be_upgraded_from_satisfied_necessity():
 def test_t11_unused_overbroad_rule_can_survive_empirically_but_not_formally():
     req = request()
     p = bound(req, extra_ground=True)
-    issue = with_request_evidence(
-        req, finding("g002", scopes=("included_commitment_fidelity",))
-    )
+    issue = with_request_evidence(req, finding("g002", scopes=("included_commitment_fidelity",)))
     _, c = validated_challenge(req, p, findings=[issue])
     decision = review.reduce_answer(p, c)
     assert decision["empirical_answer"] == "yes"
@@ -283,9 +285,7 @@ def test_t12_exception_affecting_decisive_rule_withholds():
     p = bound(req)
     issue = with_request_evidence(
         req,
-        finding(
-            "g000", scopes=("scenario_derivation", "included_commitment_fidelity")
-        ),
+        finding("g000", scopes=("scenario_derivation", "included_commitment_fidelity")),
     )
     _, c = validated_challenge(req, p, findings=[issue])
     decision = review.reduce_answer(p, c)
@@ -343,9 +343,7 @@ def test_t17_opposite_polarity_is_not_automatically_substituted():
     p = bound(req, answer="yes")
     issue = with_request_evidence(
         req,
-        finding(
-            "g000", scopes=("scenario_derivation", "included_commitment_fidelity")
-        ),
+        finding("g000", scopes=("scenario_derivation", "included_commitment_fidelity")),
     )
     counterexample = {
         "finding_ids": ["f1"],
@@ -393,9 +391,7 @@ def reviewed_native(answer):
         if answer == "yes"
         else {"available": False}
     )
-    proof = cases.prove_reviewed_case(
-        context, envelope, facts, raw_effect_review=effect_review
-    )
+    proof = cases.prove_reviewed_case(context, envelope, facts, raw_effect_review=effect_review)
     decision = bridge.qualify_reviewed_structured_case(
         context,
         envelope,
@@ -563,9 +559,10 @@ def test_t23_english_scenario_without_observation_or_target_bridge_never_formall
 
 
 def test_t24_legacy_protocol_constants_remain_unchanged():
+    from app.translation import source_primitive_preservation_v5 as v5
+
     from bench import source_fidelity_review_v3 as v3
     from bench import source_fidelity_review_v4 as v4
-    from app.translation import source_primitive_preservation_v5 as v5
 
     assert v3.PROTOCOL == "source-fidelity-retrospective-review-v3"
     assert v4.PROTOCOL == "source-fidelity-retrospective-review-v4"

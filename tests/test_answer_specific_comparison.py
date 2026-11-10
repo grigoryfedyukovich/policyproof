@@ -35,11 +35,7 @@ def _catalog(request: dict[str, object]) -> list[dict[str, object]]:
 
 
 def _citation_ids(request: dict[str, object], kind: str) -> list[str]:
-    return [
-        item["citation_id"]
-        for item in _catalog(request)
-        if item["source"] == kind
-    ]
+    return [item["citation_id"] for item in _catalog(request) if item["source"] == kind]
 
 
 def proposal_payload(request: dict[str, object], answer: str = "yes") -> dict[str, object]:
@@ -68,7 +64,9 @@ def proposal_payload(request: dict[str, object], answer: str = "yes") -> dict[st
             },
         ],
         "decisive_ground_indices": [0, 1] if binary else [],
-        "rationale": "The source rule and scenario fact determine the result." if binary else "Support is not decisive.",
+        "rationale": "The source rule and scenario fact determine the result."
+        if binary
+        else "Support is not decisive.",
         "uncertainties": [],
     }
 
@@ -115,14 +113,18 @@ def challenge_payload(request: dict[str, object], *, defect: bool = False) -> di
         },
         "scenario_derivation": {
             "status": "defective" if defect else "supported",
-            "reason": "The decisive derivation is defective." if defect else "The derivation is supported.",
+            "reason": "The decisive derivation is defective."
+            if defect
+            else "The derivation is supported.",
             "evidence_ids": [policy_id],
             "finding_ids": links,
             "concern_ids": [],
         },
         "included_commitment_fidelity": {
             "status": "defective" if defect else "supported",
-            "reason": "An included commitment is defective." if defect else "Included commitments are supported.",
+            "reason": "An included commitment is defective."
+            if defect
+            else "Included commitments are supported.",
             "evidence_ids": [policy_id],
             "finding_ids": links,
             "concern_ids": [],
@@ -174,9 +176,7 @@ def _proposal_job(run: Path, case_id: str) -> str:
 def _followup_jobs(run: Path, case_id: str) -> dict[str, str]:
     followups = comparison.read_json(run / "followups.json")
     return {
-        job["arm"]: job_id
-        for job_id, job in followups["jobs"].items()
-        if job["case_id"] == case_id
+        job["arm"]: job_id for job_id, job in followups["jobs"].items() if job["case_id"] == case_id
     }
 
 
@@ -224,7 +224,9 @@ def _capture_followups(
         _capture(run, tmp_path, job_id, value)
 
 
-def test_t25_common_binary_prepares_two_branches_with_identical_proposal_bytes(tmp_path: Path) -> None:
+def test_t25_common_binary_prepares_two_branches_with_identical_proposal_bytes(
+    tmp_path: Path,
+) -> None:
     run = _prepare_with_proposals(tmp_path, ["case-1"], ["yes"])
     followups = comparison.prepare_followups(run)
     assert len(followups["jobs"]) == 2
@@ -311,7 +313,9 @@ def test_t30_scorer_counts_raw_correct_rejected_and_raw_wrong_retained(tmp_path:
     assert scores["arms"]["candidate"]["raw_wrong_retained"] == 1
 
 
-def test_t31_sixty_seven_enrolled_cases_always_emit_sixty_seven_rows_per_arm(tmp_path: Path) -> None:
+def test_t31_sixty_seven_enrolled_cases_always_emit_sixty_seven_rows_per_arm(
+    tmp_path: Path,
+) -> None:
     case_ids = [f"case-{i:02d}" for i in range(67)]
     run = _prepare_with_proposals(tmp_path, case_ids, ["abstain"] * 67)
     rows = comparison.collect_run(run)
@@ -320,7 +324,9 @@ def test_t31_sixty_seven_enrolled_cases_always_emit_sixty_seven_rows_per_arm(tmp
     assert sum(row["arm"] == "baseline" for row in rows) == 67
 
 
-def test_t32_sixty_seven_binary_proposals_have_201_actual_and_134_logical_caps(tmp_path: Path) -> None:
+def test_t32_sixty_seven_binary_proposals_have_201_actual_and_134_logical_caps(
+    tmp_path: Path,
+) -> None:
     case_ids = [f"case-{i:02d}" for i in range(67)]
     run = _prepare_with_proposals(tmp_path, case_ids, ["yes"] * 67)
     followups = comparison.prepare_followups(run)
@@ -357,14 +363,23 @@ def test_t34_processing_order_does_not_change_collection_or_scoring(tmp_path: Pa
     assert rows_a == rows_b
 
     refs = tmp_path / "refs.json"
-    refs.write_text(json.dumps({"case-a": "yes", "case-b": "yes", "case-c": "no"}), encoding="utf-8")
+    refs.write_text(
+        json.dumps({"case-a": "yes", "case-b": "yes", "case-c": "no"}), encoding="utf-8"
+    )
     scores_a = comparison.score_run(run_a, refs)
     scores_b = comparison.score_run(run_b, refs)
-    for key in ("arms", "development_decision", "call_accounting", "paired_policy_cluster_bootstrap"):
+    for key in (
+        "arms",
+        "development_decision",
+        "call_accounting",
+        "paired_policy_cluster_bootstrap",
+    ):
         assert scores_a[key] == scores_b[key]
 
 
-def test_t35_undetermined_binary_is_false_categorical_and_unresolved_is_unscored(tmp_path: Path) -> None:
+def test_t35_undetermined_binary_is_false_categorical_and_unresolved_is_unscored(
+    tmp_path: Path,
+) -> None:
     case_ids = ["uncertain", "unresolved"]
     run = _prepare_with_proposals(tmp_path, case_ids, ["yes", "abstain"])
     comparison.prepare_followups(run)
