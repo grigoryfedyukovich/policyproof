@@ -1,3 +1,10 @@
+# Unreleased — Refine answer-specific review after E1 V2
+
+- Add source-only literal-target qualification and separately bound reference-polarity metadata. Preserve original labels while recording aligned, reversed, or unresolved literal references; model answers never participate in target selection.
+- Add additive V3 proposal/challenge contracts with explicit mode, quantifier, time, scope and conditions. Reviewers author atomic issues once; code derives scope judgments and requires claim-preserving evidence for decisive source gaps or defeating completions instead of applying a global uncertainty veto.
+- Add bounded first-pass-abstention recovery with one candidate and one independent validation call, no retries, exact claim-frame preservation, and literal-question binding for new conditions.
+- Add a frozen failure-mix development gate tied to qualified references, equal logical arm budgets, and separate metrics for correct gains/losses, retained/removed errors, clean control abstentions, and operational attrition. Frozen V1/V2 requests and E1 evidence are unchanged.
+
 # Unreleased — Add answer-specific paired review research path
 
 - Add explicitly selected V2 target provenance: code binds the complete question/scenario, while interpretation citations are optional contextual support. Preserve V1 requests and strict results, source-rule/observation citation domains, and independent semantic target review.
