@@ -169,7 +169,7 @@ Run all affected tests in the normal dependency-complete environment:
 python -m pytest tests/test_answer_specific*.py
 ruff check bench/answer_specific_*v32.py tests/test_answer_specific*v32.py
 ruff format --check bench/answer_specific_*v32.py tests/test_answer_specific*v32.py
-mypy --follow-imports=silent bench/answer_specific_counterexample_v32.py bench/answer_specific_challenge_v32.py bench/answer_specific_repair_v32.py bench/answer_specific_repair_run_v32.py
+mypy --follow-imports=silent bench/answer_specific_counterexample_v32.py bench/answer_specific_challenge_v32.py bench/answer_specific_policy_qualification_v32.py bench/answer_specific_repair_v32.py bench/answer_specific_repair_run_v32.py
 ```
 
 No broad experiment or model dispatch is performed by these modules. The existing
@@ -187,3 +187,60 @@ allowance-style correction, invented-policy rejection, retained genuine
 fact-sensitive blocker and disconnected-cycle checks. They establish no empirical
 coverage gain, held-out efficacy or source-semantic truth. Qualification outcomes
 for the current delivery are recorded separately from the source repository.
+
+## Counterexample-authority source qualification
+
+The pension/grievance diagnostic exposed a different failure class from malformed
+certificates: a mechanically valid frozen graph can still answer a proposition narrower
+than the literal question or silently treat one source-supported basis as exhaustive.
+`answer_specific_policy_qualification_v32` adds an **opt-in** boundary for this case. It is
+not a new global admission gate for ordinary source-cited answers.
+
+A counterexample-authority qualification binds the policy contract to the independently
+sealed source-only `LiteralTarget`. Any drift in YES meaning, modality, quantifier, time,
+scope or explicit conditions rejects the contract. It can also register source-qualified
+contrast worlds. Each contrast is checked by the unchanged finite fact-only completion
+checker against all frozen rules and constraints; a graph that hard-wires one polarity and
+thereby makes a legitimate opposite route inconsistent is rejected. Finally, the qualifier
+can record known source-scope limitations. A contract with such a limitation remains useful
+for diagnostics but is not qualified as counterexample authority. Qualification never
+claims natural-language semantic truth or publication authority.
+
+This specifically guards the two exposed cases without retroactively rescoring them:
+
+- **train-1080 (pension):** the literal question is the broad “Can I claim tax relief?” The
+  corrected target therefore asks whether the questioner can claim at least some tax relief
+  in the described private-pension contribution situation; it does not redefine YES as only
+  additional higher-rate relief on her own payment, and it does not import annual allowance
+  as an explicit question condition. The supplied excerpts support an own-payment/high-rate
+  YES route. The husband's separate payment remains visible in scope, while its separate
+  treatment is a limitation rather than a reason to narrow the target or derive a blanket
+  NO.
+- **train-779 (grievance):** the literal question asks whether the company is obliged to
+  follow the Acas Code. The supplied excerpt establishes that the Code itself is not legally
+  binding, but it does not establish that this is the only possible basis of an employer
+  obligation. The corrected graph therefore does not turn that sentence directly into
+  `literal_yes=false`. With only the supplied excerpt, contractual-incorporation scope is
+  explicitly unresolved and the contract is rejected for broad counterexample authority.
+  A synthetic source-extended control shows that, when a contractual route is actually
+  present in the frozen policy, an unconditional blanket-NO edge is detected because it
+  makes the incorporated YES world inconsistent.
+
+Use the qualifier only where a frozen source abstraction is being elevated to
+counterexample authority:
+
+```python
+from bench import answer_specific_policy_qualification_v32 as qualification
+
+qualified = qualification.qualify_policy(target_request, bound_target, contract, audit_spec)
+contract = qualification.require_counterexample_authority(
+    qualified, target_request, bound_target, contract
+)
+# Only the defensively copied contract returned by the explicit authority check
+# should be used for a counterexample-authority comparison arm.
+```
+
+The target-author prompt now also states the same semantic guard directly: broad relief or
+obligation questions must not be narrowed to one payment, route or legal basis merely
+because that part is better evidenced; uncovered scope belongs in `limitations`.
+

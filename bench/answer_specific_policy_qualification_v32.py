@@ -1,0 +1,197 @@
+"""Source-policy qualification for V3.2 counterexample authority.
+
+This module is deliberately opt-in. It does not become a global admission gate for
+ordinary source-cited answers. Before a frozen V3.2 policy contract is used as
+counterexample authority, callers can bind it to an independently qualified literal
+target and require selected source-qualified contrast worlds to remain expressible.
+Known source-scope gaps keep the contract diagnostic-only rather than converting
+absence of source coverage into a Boolean conclusion.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from pydantic import Field, StrictBool, model_validator
+
+from bench import answer_specific_counterexample_v32 as facts
+from bench import answer_specific_reference_v3 as reference
+from bench import answer_specific_review as legacy
+from bench.answer_specific_review import Record
+
+FORMAT = "answer-specific-policy-qualification-v3.2"
+
+
+class ContrastProbe(Record):
+    """A source-qualified world that the frozen graph must be able to express."""
+
+    probe_id: facts.Identifier
+    expected_literal_yes: StrictBool
+    rationale: str = Field(min_length=1)
+    evidence_ids: tuple[str, ...] = Field(min_length=1)
+    completion: facts.FactCompletion
+
+
+class ScopeLimitation(Record):
+    """A known source/target gap that prevents counterexample authority."""
+
+    limitation_id: facts.Identifier
+    description: str = Field(min_length=1)
+    evidence_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class QualificationSpec(Record):
+    contrast_probes: tuple[ContrastProbe, ...] = Field(default=(), max_length=64)
+    scope_limitations: tuple[ScopeLimitation, ...] = Field(default=(), max_length=64)
+
+    @model_validator(mode="after")
+    def nonvacuous(self) -> QualificationSpec:
+        if not self.contrast_probes and not self.scope_limitations:
+            raise ValueError("qualification needs a contrast probe or an explicit scope limitation")
+        return self
+
+
+def _unique(values: list[str], description: str) -> None:
+    if len(values) != len(set(values)):
+        raise ValueError("duplicate " + description)
+
+
+def _source_evidence(request: dict[str, Any], evidence_ids: tuple[str, ...]) -> None:
+    reference._check_evidence(
+        request,
+        evidence_ids,
+        allowed_sources={"policy_text", "question", "scenario"},
+    )
+
+
+def _probe_result(contract: dict[str, Any], probe: ContrastProbe) -> dict[str, Any]:
+    expected_answer = "yes" if probe.expected_literal_yes else "no"
+    # check_completion proves the opposite of its parent answer. Supplying only
+    # the already frozen interpretation and opposite parent polarity lets us use
+    # the exact production checker without constructing or scoring a model answer.
+    synthetic_parent = {
+        "answer": "no" if probe.expected_literal_yes else "yes",
+        "interpretation": facts.target_interpretation(contract),
+    }
+    checked = facts.check_completion(contract, synthetic_parent, probe.completion)
+    expressible = (
+        checked.get("status") == "admitted"
+        and checked.get("derived_answer") == expected_answer
+    )
+    return {
+        "probe_id": probe.probe_id,
+        "expected_literal_yes": probe.expected_literal_yes,
+        "expected_answer": expected_answer,
+        "status": "expressible" if expressible else "unproven",
+        "checker": checked,
+    }
+
+
+def qualify_policy(
+    target_request: dict[str, Any],
+    bound_target: dict[str, Any],
+    policy_contract: dict[str, Any],
+    spec: dict[str, Any] | QualificationSpec,
+) -> dict[str, Any]:
+    """Qualify one frozen policy only for V3.2 counterexample authority.
+
+    Qualification is conservative. Exact target identity is mandatory. Every
+    registered contrast probe must be admitted by the unchanged fact-only checker,
+    and any declared unresolved source-scope limitation rejects authority. A
+    rejection does not invalidate the policy contract for diagnostics and does not
+    imply either answer polarity.
+    """
+
+    reference.verify_target_binding(target_request, bound_target)
+    facts.verify_policy(policy_contract)
+    parsed = QualificationSpec.model_validate(spec)
+    _unique([row.probe_id for row in parsed.contrast_probes], "contrast probe")
+    _unique([row.limitation_id for row in parsed.scope_limitations], "scope limitation")
+
+    if (
+        policy_contract["public"] != target_request["public"]
+        or policy_contract["public_sha256"] != target_request["public_sha256"]
+        or policy_contract["source_snapshot_identity"]
+        != target_request["source_snapshot_identity"]
+    ):
+        raise ValueError("policy and qualified target belong to different source snapshots")
+
+    for probe in parsed.contrast_probes:
+        _source_evidence(target_request, probe.evidence_ids)
+    for limitation in parsed.scope_limitations:
+        _source_evidence(target_request, limitation.evidence_ids)
+
+    target_matches = policy_contract["spec"]["target"] == bound_target["target"]
+    results: list[dict[str, Any]] = []
+    if target_matches:
+        results = [_probe_result(policy_contract, probe) for probe in parsed.contrast_probes]
+
+    reasons: list[str] = []
+    if not target_matches:
+        reasons.append("policy_target_differs_from_qualified_literal_target")
+    if any(row["status"] != "expressible" for row in results):
+        reasons.append("required_contrast_not_expressible")
+    if parsed.scope_limitations:
+        reasons.append("unresolved_source_scope")
+
+    qualified = not reasons
+    body = {
+        "format": FORMAT,
+        "status": "qualified" if qualified else "rejected",
+        "counterexample_authority": qualified,
+        "reasons": reasons,
+        "public_sha256": target_request["public_sha256"],
+        "source_snapshot_identity": target_request["source_snapshot_identity"],
+        "target_request_sha256": target_request["request_sha256"],
+        "target_raw_sha256": bound_target["raw_sha256"],
+        "target_sha256": bound_target["target_sha256"],
+        "policy_contract_sha256": policy_contract["request_sha256"],
+        "spec": parsed.model_dump(mode="json"),
+        "probe_results": results,
+        "scope_limitations": [
+            row.model_dump(mode="json") for row in parsed.scope_limitations
+        ],
+        "proof_scope": "counterexample_authority_under_qualified_frozen_abstraction",
+        "semantic_truth_verified": False,
+        "publication_authority": "none",
+        "global_answer_admission_gate": False,
+    }
+    return legacy._seal(body)
+
+
+def verify_policy_qualification(
+    qualification: dict[str, Any],
+    target_request: dict[str, Any],
+    bound_target: dict[str, Any],
+    policy_contract: dict[str, Any],
+) -> None:
+    """Reconstruct one qualification from its frozen inputs and compare exactly."""
+
+    try:
+        if qualification.get("format") != FORMAT:
+            raise ValueError("foreign qualification format")
+        rebuilt = qualify_policy(
+            target_request,
+            bound_target,
+            policy_contract,
+            qualification["spec"],
+        )
+        if rebuilt != qualification:
+            raise ValueError("policy qualification reconstruction changed")
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("invalid V3.2 policy qualification") from error
+
+
+def require_counterexample_authority(
+    qualification: dict[str, Any],
+    target_request: dict[str, Any],
+    bound_target: dict[str, Any],
+    policy_contract: dict[str, Any],
+) -> dict[str, Any]:
+    """Verify qualification and return a defensive copy of the authorized contract."""
+
+    verify_policy_qualification(qualification, target_request, bound_target, policy_contract)
+    if qualification["status"] != "qualified" or not qualification["counterexample_authority"]:
+        raise ValueError("source-policy contract is not qualified for counterexample authority")
+    return copy.deepcopy(policy_contract)

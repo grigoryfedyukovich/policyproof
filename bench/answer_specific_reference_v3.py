@@ -24,9 +24,13 @@ TARGET_PROMPT = """Read only the complete frozen policy, literal question and li
 Define the proposition answered by literal YES before considering any dataset label or model
 answer. Preserve the question's modality, quantifier, time, scope and explicit conditions;
 do not narrow an outcome question into route existence, permission to apply, or eligibility.
-Use only local citation handles from citation_catalog. Explain the source basis and any
-remaining target ambiguity. Return exactly one schema-root SourceTargetQualification JSON
-object. Do not return a dataset reference, model answer, score, arm, or prior decision."""
+Do not silently restrict a broad entitlement, relief or obligation question to one payment,
+one route, or one possible legal basis merely because that part is better evidenced. If the
+source covers only part of the literal proposition, preserve the broad target and record the
+uncovered part in limitations instead of changing what YES means. Use only local citation
+handles from citation_catalog. Explain the source basis and any remaining target ambiguity.
+Return exactly one schema-root SourceTargetQualification JSON object. Do not return a dataset
+reference, model answer, score, arm, or prior decision."""
 
 AnswerMode = Literal[
     "route_exists",
