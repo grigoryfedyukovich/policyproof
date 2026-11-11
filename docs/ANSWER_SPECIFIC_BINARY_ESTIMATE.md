@@ -101,3 +101,10 @@ exception with other material conditions unknown, and a genuine exemption that
 directly answers a negative-obligation question.  The narrow measurement flags
 only the first and third.  It is benchmark-only and is **not** a production veto,
 semantic classifier, prevalence estimate, or claim of empirical generalization.
+
+For new experiments, apply the opt-in [identity and reply I/O boundary](ANSWER_SPECIFIC_EXPERIMENT_IO.md)
+before sealing source-target requests. Opaque case/job IDs prevent descriptive
+mechanism cues, and a fixed stdin writer captures literal first-response bytes
+without embedding model JSON in executable Python. Historical runs stay unchanged.
+The opt-in [V3 target prompt](ANSWER_SPECIFIC_TARGET_V3.md) separately guards
+against strengthening weaker questions and expanding their contextual scope.

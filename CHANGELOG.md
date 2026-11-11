@@ -1,3 +1,9 @@
+# Unreleased - V3.4 selective source/scope repair
+
+- Add one reference-blind repair path that opens only for a concrete V3.3.1 target-narrowing or unsupported-commitment finding; ordinary abstention and unresolved review alone do not trigger repair.
+- Freeze the literal target, observed facts, supported grounds, ground shape and uncertainty inventory; permit at most two audit-implicated non-observation ground edits plus an authorized rationale correction, with polarity changes requiring a concrete ground edit.
+- Keep the repair output empirical and non-certifying, allow withdrawal to abstention, and add transition accounting that separates correct recovery, new wrong binaries, correct losses and binary-to-abstain changes. Forced binary estimation remains a separate experimental path.
+
 # Unreleased - V3.2 bounded local claim repair
 
 - Add one restricted local correction and one independent review, preserving literal target, polarity, observed facts and parent lineage; never release an unreviewed candidate or silently resample an abstention.

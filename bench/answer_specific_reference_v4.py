@@ -104,11 +104,7 @@ def _reference_coherent(
     qualified: ReferenceValue,
     mode_relation: ModeRelation,
 ) -> bool:
-    return (
-        original in {"yes", "no"}
-        and qualified in {"yes", "no"}
-        and mode_relation == "aligned"
-    )
+    return original in {"yes", "no"} and qualified in {"yes", "no"} and mode_relation == "aligned"
 
 
 def bind_reference(

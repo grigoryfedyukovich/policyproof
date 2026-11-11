@@ -18,6 +18,9 @@ eligibility/likely-outcome/approved-outcome predictions, requires that an
 exception remove one bar, and requires a remaining blocker or unknown condition.
 Negative obligation answers are excluded so that legitimate exemption reasoning
 is not conflated with affirmative eligibility from partial bar removal.
+Control modes use the sealed literal target's V3 `AnswerMode` vocabulary,
+including `route_exists`; the older proposal-only `available_route` value is
+rejected rather than silently treated as a different literal target.
 
 These are synthetic mechanism tests authored after inspecting development
 failures.  They are not held-out examples, not source-qualified natural cases,

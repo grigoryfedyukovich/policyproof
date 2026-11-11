@@ -1,5 +1,6 @@
 """Mode-aware reference binding without rewriting V3 artifacts."""
 
+import copy
 import json
 
 import pytest
@@ -129,9 +130,10 @@ def test_v4_pack_recomputes_mode_and_coherence_fields():
 
 def test_v3_pack_and_request_bytes_are_unchanged_by_importing_v4():
     req = V3.prepare_target_request(PUBLIC, source_snapshot_identity="snapshot")
-    assert req["request_sha256"] == V3.prepare_target_request(
-        PUBLIC, source_snapshot_identity="snapshot"
-    )["request_sha256"]
+    assert (
+        req["request_sha256"]
+        == V3.prepare_target_request(PUBLIC, source_snapshot_identity="snapshot")["request_sha256"]
+    )
 
     target = bound_target(req)
     old = V3.bind_reference(
@@ -147,3 +149,49 @@ def test_v3_pack_and_request_bytes_are_unchanged_by_importing_v4():
     )
     V3.verify_reference_binding(req, target, old)
     V3.verify_reference_pack(V3.build_reference_pack([V3.pack_row(old)]))
+
+
+@pytest.mark.parametrize("field", ["target", "mapping", "target_sha256", "reference_coherent"])
+def test_binding_verification_rejects_resealed_changes(field):
+    req = V3.prepare_target_request(PUBLIC)
+    target = bound_target(req)
+    reference = R.bind_reference(req, target, mapping(req, reference_mode="permission_to_apply"))
+    changed = copy.deepcopy(reference)
+    if field == "target":
+        changed[field]["answer_mode"] = "permission_to_apply"
+    elif field == "mapping":
+        # Even coherent metadata edits require a new binding, not just a new seal.
+        changed[field]["reference_proposition"]["answer_mode"] = "approved_outcome"
+    elif field == "target_sha256":
+        changed[field] = "0" * 64
+    else:
+        changed[field] = True
+    changed.pop("sha256")
+    changed = V3._seal(changed)
+    with pytest.raises(ValueError, match="binding changed"):
+        R.verify_reference_binding(req, target, changed)
+
+
+def test_foreign_citations_and_duplicate_pack_cases_are_rejected():
+    req = V3.prepare_target_request(PUBLIC)
+    target = bound_target(req)
+    value = mapping(req, reference_mode="permission_to_apply")
+    value["reference_proposition"]["evidence_ids"] = ["foreign-citation"]
+    with pytest.raises(ValueError):
+        R.bind_reference(req, target, value)
+
+    reference = R.bind_reference(req, target, mapping(req, reference_mode="permission_to_apply"))
+    row = R.pack_row(reference)
+    with pytest.raises(ValueError, match="duplicate case"):
+        R.build_reference_pack([row, row])
+
+
+def test_reference_pack_rejects_resealed_inconsistent_relations():
+    req = V3.prepare_target_request(PUBLIC)
+    target = bound_target(req)
+    reference = R.bind_reference(req, target, mapping(req, reference_mode="permission_to_apply"))
+    pack = R.build_reference_pack([R.pack_row(reference)])
+    pack["rows"][0]["mode_relation"] = "aligned"
+    pack.pop("sha256")
+    with pytest.raises(ValueError, match="mode relation"):
+        R.verify_reference_pack(V3._seal(pack))
