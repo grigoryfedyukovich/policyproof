@@ -73,7 +73,9 @@ SelectiveRepairResponse = Annotated[
     BinaryRepairResponse | WithdrawalResponse,
     Field(discriminator="disposition"),
 ]
-_RESPONSE = TypeAdapter(SelectiveRepairResponse)
+_RESPONSE: TypeAdapter[BinaryRepairResponse | WithdrawalResponse] = TypeAdapter(
+    SelectiveRepairResponse
+)
 
 
 def _raw(hex_bytes: str) -> bytes:
@@ -273,11 +275,7 @@ def _candidate(bundle: dict[str, Any], reply: BinaryRepairResponse) -> dict[str,
 
     grounds: list[dict[str, Any]] = []
     for ground in parent["grounds"]:
-        item = {
-            key: copy.deepcopy(value)
-            for key, value in ground.items()
-            if key != "component_id"
-        }
+        item = {key: copy.deepcopy(value) for key, value in ground.items() if key != "component_id"}
         replacement = repairs.get(ground["component_id"])
         if replacement is not None:
             item["claim"] = replacement.claim
@@ -485,7 +483,8 @@ def select_prediction(
 
     A withdrawal response is recommendation-only unless ``apply_withdrawal`` is explicitly
     enabled and the frozen source audit identifies an unsupported included commitment.  A
-    binary repair never replaces the parent without its separately frozen independent review.
+    binary repair never replaces the parent without its separately frozen, valid independent
+    review. Review concerns remain qualification metadata rather than an empirical-answer veto.
     """
 
     review_bundle, review_result = _review_context(answer_bundle, raw_answer, raw_audit)
@@ -545,6 +544,7 @@ def select_prediction(
         result["selection_reason"] = "binary_repair_pending_independent_review"
         return result
 
+    assert raw_candidate_review is not None
     expected_review_bundle = prepare_candidate_review_bundle(repair_bundle, raw_repair)
     if candidate_review_bundle != expected_review_bundle:
         raise ValueError("binary repair review belongs to a different candidate")
@@ -560,10 +560,6 @@ def select_prediction(
         "source_review_complete"
     ]
     source["candidate_action"] = candidate_review["assessment"]["action"]
-    if not source["candidate_source_review_complete"]:
-        result["selection_reason"] = "binary_repair_not_source_complete"
-        return result
-
     result["selected_prediction"] = repair_result["proposed_answer"]
     result["selection_disposition"] = "actual_replacement"
     result["selection_reason"] = "independently_reviewed_binary_repair"
@@ -600,7 +596,9 @@ def compare_selections(
     ) -> tuple[str, str | None]:
         if initial_result == "operational":
             if row.get("selected_prediction") is not None:
-                raise ValueError("selection cannot fabricate an answer from initial operational loss")
+                raise ValueError(
+                    "selection cannot fabricate an answer from initial operational loss"
+                )
             return "operational", None
         prediction = row.get("selected_prediction")
         if prediction not in {"yes", "no", "abstain"}:
@@ -613,7 +611,7 @@ def compare_selections(
         "initial": dict.fromkeys(("TP", "TN", "FP", "FN", "abstain", "operational"), 0),
         "selected": dict.fromkeys(("TP", "TN", "FP", "FN", "abstain", "operational"), 0),
     }
-    transitions = {
+    transitions: dict[str, list[str]] = {
         key: []
         for key in (
             "additional_correct",

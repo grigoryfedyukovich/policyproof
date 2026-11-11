@@ -2,7 +2,7 @@
 
 - Preserve V3.4 reconstruction unchanged while refusing repair dispatch for narrowed-field allegations that implicate only supported commitments; keep those findings as review concerns on the empirical parent.
 - Publish disjoint machine-visible binary-repair and withdrawal response branches. A withdrawal carries no edit fields and is a recommendation until a separate selection policy explicitly applies it.
-- Separate ordinary prediction, proposed repair/withdrawal, source qualification and final selection. Binary repairs require a separately frozen V3.3.1 review with bound target/source lineage before replacement; retained parents gain no semantic certification.
+- Separate ordinary prediction, proposed repair/withdrawal, source qualification and final selection. Binary repairs require a separately frozen, native-valid V3.3.1 review with bound target/source lineage before replacement; review concerns remain visible without vetoing empirical predictions, and retained parents gain no semantic certification.
 - Add same-denominator selection metrics for repair opportunities, withdrawals, replacements and repair operational failures, including explicit correct-to-wrong and abstain-to-wrong detection. No new live model calls or rescoring are performed.
 
 # Unreleased - V3.4 selective source/scope repair
