@@ -20,6 +20,7 @@ from bench.answer_specific_review import Record
 
 TARGET_PROTOCOL = "answer-specific-reference-target-v1"
 TARGET_PROTOCOL_V2 = "answer-specific-reference-target-v2"
+TARGET_PROTOCOL_V3 = "answer-specific-reference-target-v3"
 PACK_FORMAT = "answer-specific-reference-pack-v1"
 TARGET_PROMPT = """Read only the complete frozen policy, literal question and literal scenario.
 Define the proposition answered by literal YES before considering any dataset label or model
@@ -39,6 +40,54 @@ uncovered part in limitations instead of changing what YES means. Use only local
 handles from citation_catalog. Explain the source basis and any remaining target ambiguity.
 Return exactly one schema-root SourceTargetQualification JSON object. Do not return a dataset
 reference, model answer, score, arm, or prior decision."""
+TARGET_PROMPT_V3 = """Read only the complete frozen policy, literal question and literal scenario.
+Define the proposition answered by literal YES before considering any dataset label or model
+answer. Preserve the question's modality, quantifier, time, contextual scope and explicit
+conditions in BOTH directions. Possibility, route existence, permission to apply, eligibility,
+likely outcome, actual approval and guaranteed approval are different propositions. Do not
+narrow an actual-outcome question into a route, and do not strengthen a possibility, route or
+eligibility question into proof of completed approval, payment or every future procedural step.
+Choose answer_mode to agree with yes_means; putting 'possible' into an approved-outcome
+description does not resolve a modality mismatch. If wording is ambiguous, explain the natural
+contextual reading and competing reading in source_justification and limitations rather than
+automatically choosing the strongest mode. This qualification does not decide the answer.
+Preserve scope without expanding it: a contextual question about a stated route or status is
+not automatically about every other program, legal regime or imaginable charge. Conversely,
+do not restrict a genuinely broad question to one better-evidenced route or payment. Distinguish
+'any fee' within the asked route from 'fees under every possible route'. Preserve an explicit
+causal qualifier such as 'because of this fact' rather than asking about all possible grounds.
+Identify which source conditions matter to the chosen proposition. Missing substantive facts,
+explicit blockers and genuine source gaps remain limitations; do not assume missing facts
+true or false. But unknown future administrative decisions or uncompleted later steps do not
+by themselves defeat permission to pursue a route or a possibility proposition. Do not invent
+unstated alternative charges or requirements merely to make an answer uncertain. Record real
+uncertainty at its actual scope instead of silently widening or strengthening the target.
+Use only local citation handles from citation_catalog. Explain the source basis and remaining
+target ambiguity. Return exactly one schema-root SourceTargetQualification JSON object. Do not
+return a dataset reference, model answer, score, arm, or prior decision."""
+
+_TARGET_PROMPTS = {
+    TARGET_PROTOCOL: TARGET_PROMPT,
+    TARGET_PROTOCOL_V2: TARGET_PROMPT_V2,
+    TARGET_PROTOCOL_V3: TARGET_PROMPT_V3,
+}
+
+# Opt-in guidance for an independent source reviewer, whose own response schema
+# is supplied separately by the experiment. No reference or candidate is added.
+TARGET_REVIEW_GUIDANCE_V3 = """Independently compare the proposed literal target with the
+complete question, scenario and policy before judging the reference. Check modality and
+contextual scope in BOTH directions. Reject an actual-outcome question narrowed into a
+route, but also reject a possibility, route or eligibility question strengthened into
+completed approval or payment. Match answer_mode to the proposition, not to a descriptive
+label that conflicts with its actual wording. A contextual question about a stated route or
+status does not automatically range over every other program or hypothetical charge.
+Preserve explicit breadth and causal qualifiers where the question really asks for them.
+Identify missing conditions that can change this exact proposition. Do not require future
+procedural completion or a known administrative decision merely to establish a possibility
+or route. Genuine eligibility requirements, explicit blockers and real source gaps must not
+be ignored. Where natural language permits competing readings, state that ambiguity instead
+of automatically preferring the strongest or broadest interpretation. Source-author agreement
+is not proof; do not infer the reference from the target's label or any dataset annotation."""
 
 AnswerMode = Literal[
     "route_exists",
@@ -136,7 +185,7 @@ def prepare_target_request(
 ) -> dict[str, Any]:
     """Prepare a source-only target request with no label or model-answer fields."""
 
-    if protocol not in {TARGET_PROTOCOL, TARGET_PROTOCOL_V2}:
+    if protocol not in _TARGET_PROMPTS:
         raise ValueError("unknown reference-target protocol")
     public = previous.PublicCase.model_validate(public_case).model_dump(mode="json")
     snapshot = source_snapshot_identity or previous._default_snapshot_identity(public)
@@ -146,7 +195,7 @@ def prepare_target_request(
     body = {
         "protocol": protocol,
         "stage": "reference_target_qualification",
-        "prompt": TARGET_PROMPT if protocol == TARGET_PROTOCOL else TARGET_PROMPT_V2,
+        "prompt": _TARGET_PROMPTS[protocol],
         "public": public,
         "public_sha256": previous.digest(public),
         "question_scenario_sha256": previous.digest(
@@ -161,10 +210,7 @@ def prepare_target_request(
 
 
 def verify_target_request(request: dict[str, Any]) -> None:
-    if not isinstance(request, dict) or request.get("protocol") not in {
-        TARGET_PROTOCOL,
-        TARGET_PROTOCOL_V2,
-    }:
+    if not isinstance(request, dict) or request.get("protocol") not in _TARGET_PROMPTS:
         raise ValueError("not an answer-specific reference-target request")
     try:
         rebuilt = prepare_target_request(

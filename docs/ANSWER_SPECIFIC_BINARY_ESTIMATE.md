@@ -80,3 +80,31 @@ nonblocking audit behavior, denominator accounting and error tradeoff metrics.
 They do not establish empirical accuracy, natural-language entailment, calibrated
 confidence or production readiness. Keep generated reports and evidence outside
 Git commits.
+
+## Post-comparison reference/mode and exception controls
+
+The broader paired comparison replicated coarse original-label coverage gains but
+did not add a source-qualified binary win.  Follow-up development therefore keeps
+binary estimation opt-in and the support audit nonblocking while separating two
+measurement problems from generation itself.
+
+`bench.answer_specific_reference_v4` adds a separately versioned evaluator pack
+that records the proposition/mode attributed to a historical dataset label.  A
+route/permission label can therefore be retained as a mode conflict rather than
+silently scored against an approved-outcome target.  Historical V3 artifacts are
+not rewritten.
+
+`bench.answer_specific_exception_controls` contains four provider-free authored
+mechanism tests for the exception-only hypothesis: an exception with another
+explicit blocker, an exception with all sufficient conditions established, an
+exception with other material conditions unknown, and a genuine exemption that
+directly answers a negative-obligation question.  The narrow measurement flags
+only the first and third.  It is benchmark-only and is **not** a production veto,
+semantic classifier, prevalence estimate, or claim of empirical generalization.
+
+For new experiments, apply the opt-in [identity and reply I/O boundary](ANSWER_SPECIFIC_EXPERIMENT_IO.md)
+before sealing source-target requests. Opaque case/job IDs prevent descriptive
+mechanism cues, and a fixed stdin writer captures literal first-response bytes
+without embedding model JSON in executable Python. Historical runs stay unchanged.
+The opt-in [V3 target prompt](ANSWER_SPECIFIC_TARGET_V3.md) separately guards
+against strengthening weaker questions and expanding their contextual scope.
