@@ -82,13 +82,20 @@ the frozen conditional route under its stated antecedents. present_eligibility s
 reports whether the observed case establishes those antecedents now; use undetermined or
 not_claimed rather than assuming missing facts. Assess every code-owned condition_id from
 condition_catalog exactly once and keep its current status explicit. uncertainty_ids on a
-condition identify only existing review uncertainties that concern whether that condition is
-presently satisfied; they do not change the frozen route proposition. Do not mark a faithful
+condition are fixed by applicability_contract and condition_catalog: copy them exactly;
+do not choose new links or a different target_layer. These links concern only whether a
+condition is presently satisfied; they do not change the frozen route proposition. The
+catalog contains separately bound route antecedents or case requirements, not an automatic
+copy of the target's observed context facts. Do not mark a faithful
 conditional rationale unsupported merely because present eligibility is unestablished. A
 condition may still expose a real target defect if the frozen answer silently drops it. The
 review may therefore support a conditional route while retaining visible eligibility
 concerns; this is not proof that the current claimant, charity, organization, payment, or
-other instance is presently eligible."""
+other instance is presently eligible. Uncertainty branches still answer the exact frozen
+proposition, not a stronger present-eligibility question. For a rule or document-type target
+in the other layer, assess the rule/type rather than certifying a particular presentation.
+Conversely, an actual-outcome target in the other layer still requires support for that
+outcome; do not weaken it into the existence of a possible route."""
 )
 
 
@@ -219,6 +226,31 @@ class ConditionAssessmentV332(Record):
         return self
 
 
+class ConditionBindingV332(Record):
+    description: str = Field(min_length=1)
+    policy_evidence_ids: tuple[str, ...] = Field(min_length=1)
+    uncertainty_ids: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def unique_links(self) -> ConditionBindingV332:
+        legacy._unique(self.policy_evidence_ids, "condition policy evidence")
+        legacy._unique(self.uncertainty_ids, "condition uncertainty")
+        return self
+
+
+class ApplicabilityContractV332(Record):
+    """Caller-bound claim layer and conditions; not a source-truth certificate."""
+
+    target_layer: Literal["conditional_route", "present_eligibility", "other"]
+    conditions: tuple[ConditionBindingV332, ...] = Field(default=(), max_length=32)
+
+    @model_validator(mode="after")
+    def conditional_antecedents(self) -> ApplicabilityContractV332:
+        if self.target_layer == "conditional_route" and not self.conditions:
+            raise ValueError("conditional-route contract requires explicit antecedents")
+        return self
+
+
 class ApplicabilityReviewV332(Record):
     target_layer: Literal["conditional_route", "present_eligibility", "other"]
     conditional_route_support: Literal["yes", "no", "undetermined", "not_applicable"]
@@ -332,6 +364,7 @@ def prepare_review_bundle(
     revision_bundle: dict[str, Any] | None = None,
     estimate_bundle: dict[str, Any] | None = None,
     protocol: str | None = None,
+    applicability_contract: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bind a new independent review to exact ordinary or reconsidered first bytes."""
 
@@ -347,6 +380,8 @@ def prepare_review_bundle(
     )
     if protocol not in {PROTOCOL, PROTOCOL_V331, PROTOCOL_V332}:
         raise ValueError("unknown revalidation protocol")
+    if protocol != PROTOCOL_V332 and applicability_contract is not None:
+        raise ValueError("applicability contract is only available in V3.3.2")
     if (
         revision_bundle is not None
         and protocol != revision_bundle["review_bundle"]["request"]["protocol"]
@@ -414,15 +449,52 @@ def prepare_review_bundle(
             "additionalProperties": False,
         }
     packet = answer_bundle["request"]
-    condition_catalog = {
-        f"c{i:03d}": {"description": condition, "origin": "literal_target"}
-        for i, condition in enumerate(packet["literal_target"]["explicit_conditions"])
-    }
+    condition_catalog: dict[str, Any] = {}
     if v332:
+        if revision_bundle is not None:
+            inherited = copy.deepcopy(
+                revision_bundle["review_bundle"]["request"]["applicability_contract"]
+            )
+            for condition in inherited["conditions"]:
+                condition["uncertainty_ids"] = [
+                    key if key.startswith("l") else "i_" + key
+                    for key in condition["uncertainty_ids"]
+                ]
+            if applicability_contract is not None and applicability_contract != inherited:
+                raise ValueError("confirmation changed the frozen applicability contract")
+            applicability_contract = inherited
+        if applicability_contract is None:
+            raise ValueError("V3.3.2 requires an explicit caller-bound applicability contract")
+        contract = ApplicabilityContractV332.model_validate(applicability_contract)
+        applicability_contract = contract.model_dump(mode="json")
+        catalog = legacy._citation_map(packet)
+        for i, condition in enumerate(contract.conditions):
+            legacy._check_evidence(
+                catalog, condition.policy_evidence_ids, allowed_sources={"policy_text"}
+            )
+            if not set(condition.uncertainty_ids) <= set(uncertainties):
+                raise ValueError("condition contract names an unknown uncertainty")
+            condition_catalog[f"c{i:03d}"] = {
+                **condition.model_dump(mode="json"),
+                "origin": "applicability_contract",
+            }
+        schema["$defs"]["ApplicabilityReviewV332"]["properties"]["target_layer"] = {
+            "type": "string",
+            "const": contract.target_layer,
+        }
         schema["$defs"]["ApplicabilityReviewV332"]["properties"]["conditions"] = {
             "type": "object",
             "properties": {
-                key: {"$ref": "#/$defs/ConditionAssessmentV332"} for key in condition_catalog
+                key: {
+                    "allOf": [
+                        {"$ref": "#/$defs/ConditionAssessmentV332"},
+                        {
+                            "properties": {"uncertainty_ids": {"const": value["uncertainty_ids"]}},
+                            "required": ["uncertainty_ids"],
+                        },
+                    ]
+                }
+                for key, value in condition_catalog.items()
             },
             "required": list(condition_catalog),
             "additionalProperties": False,
@@ -442,6 +514,7 @@ def prepare_review_bundle(
         "uncertainty_catalog": uncertainties,
     }
     if v332:
+        request_body["applicability_contract"] = applicability_contract
         request_body["condition_catalog"] = condition_catalog
     request_body["response_schema"] = schema
     request = legacy._seal(request_body)
@@ -467,6 +540,7 @@ def verify_review_bundle(bundle: dict[str, Any]) -> None:
                 revision_bundle=bundle["revision_bundle"],
                 estimate_bundle=bundle.get("estimate_bundle"),
                 protocol=bundle["request"]["protocol"],
+                applicability_contract=bundle["request"].get("applicability_contract"),
             )
             != bundle
         ):
@@ -536,6 +610,8 @@ def _validate_semantics(
     if applicability is None:
         raise ValueError("V3.3.2 requires applicability review")
     condition_catalog = request["condition_catalog"]
+    if applicability.target_layer != request["applicability_contract"]["target_layer"]:
+        raise ValueError("review changed the code-owned target layer")
     if set(applicability.conditions) != set(condition_catalog):
         raise ValueError("applicability must assess exactly all explicit target conditions")
     legacy._check_evidence(catalog, applicability.evidence_ids)
@@ -548,6 +624,8 @@ def _validate_semantics(
         if applicability.conditional_route_support == "not_applicable":
             raise ValueError("conditional-route layer must assess route support")
     elif applicability.target_layer == "present_eligibility":
+        if applicability.conditional_route_support != "not_applicable":
+            raise ValueError("present-eligibility layer cannot claim conditional-route support")
         if applicability.present_eligibility == "not_claimed":
             raise ValueError("present-eligibility layer must assess present eligibility")
     else:
@@ -557,14 +635,22 @@ def _validate_semantics(
             raise ValueError("other target layer cannot claim present eligibility")
 
     known_uncertainties = set(request["uncertainty_catalog"])
-    for condition in applicability.conditions.values():
+    for key, condition in applicability.conditions.items():
         legacy._check_evidence(catalog, condition.evidence_ids)
         if not set(condition.uncertainty_ids) <= known_uncertainties:
             raise ValueError("condition names an unknown uncertainty")
+        if list(condition.uncertainty_ids) != condition_catalog[key]["uncertainty_ids"]:
+            raise ValueError("review changed the code-owned condition uncertainty links")
+        if condition.status != "unknown" and not any(
+            catalog[c]["source"] in {"question", "scenario"} for c in condition.evidence_ids
+        ):
+            raise ValueError("established condition status needs observed case evidence")
     if applicability.present_eligibility == "yes" and any(
         item.status != "satisfied" for item in applicability.conditions.values()
     ):
-        raise ValueError("present eligibility cannot be established with an unestablished condition")
+        raise ValueError(
+            "present eligibility cannot be established with an unestablished condition"
+        )
 
 
 def _assessment(
@@ -603,7 +689,7 @@ def _assessment(
         if applicability is None:
             raise ValueError("V3.3.2 assessment requires applicability review")
         for key, condition in applicability.conditions.items():
-            condition_uncertainties.update(condition.uncertainty_ids)
+            condition_uncertainties.update(request["condition_catalog"][key]["uncertainty_ids"])
             if condition.status != "satisfied":
                 unestablished_conditions.append(key)
         if applicability.target_layer == "conditional_route":
@@ -660,7 +746,13 @@ def _assessment(
             else:
                 action = "retain"
         else:
-            if parent_answer == "abstain" or narrowed or changing or unsupported_parent or defective:
+            if (
+                parent_answer == "abstain"
+                or narrowed
+                or changing
+                or unsupported_parent
+                or defective
+            ):
                 action = "reconsider"
             elif unresolved_fields or unresolved or unresolved_commitments:
                 action = "retain_with_concerns"
@@ -696,9 +788,7 @@ def _assessment(
             exact_layer_result=exact_layer_result,
             conditional_route_support=applicability.conditional_route_support,
             present_eligibility=applicability.present_eligibility,
-            condition_statuses={
-                key: item.status for key, item in applicability.conditions.items()
-            },
+            condition_statuses={key: item.status for key, item in applicability.conditions.items()},
             unestablished_condition_ids=unestablished_conditions,
             eligibility_only_uncertainties=eligibility_only_uncertainties,
         )
@@ -771,6 +861,15 @@ def prepare_revision_bundle(bundle: dict[str, Any], raw_review: bytes) -> dict[s
             "review_raw_sha256": result["raw_sha256"],
             "frozen_answer": copy.deepcopy(bundle["request"]["frozen_answer"]),
             "review_findings": copy.deepcopy(result.get("wire_review", result["review"])),
+            **(
+                {
+                    "applicability_contract": copy.deepcopy(
+                        bundle["request"]["applicability_contract"]
+                    )
+                }
+                if bundle["request"]["protocol"] == PROTOCOL_V332
+                else {}
+            ),
             "response_schema": answers.LiteralAnswer.model_json_schema(),
         }
     )

@@ -1,6 +1,7 @@
 # Unreleased - V3.3.2 conditional-route applicability audit
 
 - Add an opt-in V3.3.2 revalidation contract that separately records support for a frozen conditional route and proof of present eligibility, with an exact code-owned catalog of the target's explicit conditions.
+- Require a caller-bound claim layer, separately specified antecedents or case requirements, and fixed links to existing uncertainties; reviewers cannot reclassify the question or relink unrelated uncertainties to suppress material findings. Reconsideration confirmations preserve the frame and rebind inherited uncertainty IDs.
 - Keep condition satisfaction and its linked uncertainties visible without treating missing present-eligibility facts as a reason to withdraw an otherwise supported conditional-route answer; present-eligibility targets continue to treat those uncertainties as answer-material.
 - Preserve V3.3 and V3.3.1 request/replay bytes unchanged, and version the matching reconsideration contract so conditional-route revisions retain their antecedent conditions rather than strengthening the target.
 - Add regressions for the conditional-route positive control, opposite route support, present-eligibility uncertainty, exact condition coverage, invalid uncertainty links and unsupported present-eligibility claims. No historical target or score is changed.

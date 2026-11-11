@@ -584,6 +584,37 @@ def test_missing_initial_review_is_operational_attrition_not_fabricated_reply_or
         V.select_answer(bundle, None, raw_revision=raw(wire))
 
 
+def route_contract(cites):
+    return {
+        "target_layer": "conditional_route",
+        "conditions": [
+            {
+                "description": "The scheme is registered.",
+                "policy_evidence_ids": cites["policy_text"],
+                "uncertainty_ids": ["u000", "l000"],
+            },
+            {
+                "description": "The contribution is qualifying.",
+                "policy_evidence_ids": cites["policy_text"],
+                "uncertainty_ids": ["u001", "l001"],
+            },
+        ],
+    }
+
+
+def eligibility_contract(cites):
+    return {
+        "target_layer": "present_eligibility",
+        "conditions": [
+            {
+                "description": "The scheme is registered.",
+                "policy_evidence_ids": cites["policy_text"],
+                "uncertainty_ids": ["u001", "l000"],
+            },
+        ],
+    }
+
+
 def conditional_route_fixture():
     public = {
         "id": "synthetic-conditional-route",
@@ -717,7 +748,12 @@ def v332_route_reply(bundle, cites):
 
 def test_v332_conditional_route_separates_support_from_present_eligibility():
     answer_bundle, wire, cites = conditional_route_fixture()
-    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
     response = v332_route_reply(bundle, cites)
     result = V.validate_review(bundle, raw(response))
     assert result["status"] == "valid", result
@@ -746,7 +782,12 @@ def test_v332_conditional_route_separates_support_from_present_eligibility():
 
 def test_v332_opposite_route_support_remains_actionable():
     answer_bundle, wire, cites = conditional_route_fixture()
-    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
     response = v332_route_reply(bundle, cites)
     response["applicability"]["conditional_route_support"] = "no"
     result = V.validate_review(bundle, raw(response))
@@ -759,13 +800,25 @@ def test_v332_opposite_route_support_remains_actionable():
 
 def test_v332_present_eligibility_does_not_suppress_answer_material_unknowns():
     answer_bundle, wire, cites = fixture(registration_unknown=True)
-    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=eligibility_contract(cites),
+    )
     response = future_reply(bundle, cites)
     response["applicability"] = {
         "target_layer": "present_eligibility",
         "conditional_route_support": "not_applicable",
         "present_eligibility": "undetermined",
-        "conditions": {},
+        "conditions": {
+            "c000": {
+                "status": "unknown",
+                "uncertainty_ids": ["u001", "l000"],
+                "reason": "Registration is unknown.",
+                "evidence_ids": cites["policy_text"] + cites["scenario"],
+            }
+        },
         "reason": "The frozen target asks whether the current contribution is eligible now.",
         "evidence_ids": cites["policy_text"] + cites["scenario"],
     }
@@ -776,10 +829,17 @@ def test_v332_present_eligibility_does_not_suppress_answer_material_unknowns():
     assert result["assessment"]["present_eligibility"] == "undetermined"
 
 
-@pytest.mark.parametrize("mutation", ["missing_condition", "extra_condition", "unknown_uncertainty"])
+@pytest.mark.parametrize(
+    "mutation", ["missing_condition", "extra_condition", "unknown_uncertainty"]
+)
 def test_v332_binds_exact_condition_catalog_and_uncertainty_ids(mutation):
     answer_bundle, wire, cites = conditional_route_fixture()
-    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
     response = v332_route_reply(bundle, cites)
     if mutation == "missing_condition":
         response["applicability"]["conditions"].pop("c001")
@@ -794,7 +854,12 @@ def test_v332_binds_exact_condition_catalog_and_uncertainty_ids(mutation):
 
 def test_v332_cannot_establish_present_eligibility_with_unknown_explicit_conditions():
     answer_bundle, wire, cites = conditional_route_fixture()
-    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
     response = v332_route_reply(bundle, cites)
     response["applicability"]["present_eligibility"] = "yes"
     result = V.validate_review(bundle, raw(response))
@@ -805,7 +870,12 @@ def test_v332_cannot_establish_present_eligibility_with_unknown_explicit_conditi
 def test_v332_is_opt_in_and_preserves_v331_wire_shape():
     answer_bundle, wire, cites = conditional_route_fixture()
     v331 = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V331)
-    v332 = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    v332 = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
     assert v331["request"]["protocol"] == V.PROTOCOL_V331
     assert v332["request"]["protocol"] == V.PROTOCOL_V332
     assert "condition_catalog" not in v331["request"]
@@ -817,3 +887,132 @@ def test_v332_is_opt_in_and_preserves_v331_wire_shape():
     V.verify_review_bundle(v332)
     assert V.validate_review(v331, raw(future_reply(v331, cites)))["status"] == "valid"
     assert V.validate_review(v332, raw(v332_route_reply(v332, cites)))["status"] == "valid"
+
+
+def test_v332_requires_a_frozen_frame_instead_of_treating_context_facts_as_antecedents():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    with pytest.raises(ValueError, match="explicit caller-bound"):
+        V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    with pytest.raises(ValueError, match="only available"):
+        V.prepare_review_bundle(
+            answer_bundle,
+            raw(wire),
+            protocol=V.PROTOCOL_V331,
+            applicability_contract=route_contract(cites),
+        )
+
+
+def test_v332_rejects_a_reviewer_changing_the_bound_claim_layer():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
+    response = v332_route_reply(bundle, cites)
+    response["applicability"].update(
+        target_layer="present_eligibility", conditional_route_support="not_applicable"
+    )
+    result = V.validate_review(bundle, raw(response))
+    assert result["status"] == "invalid" and "code-owned target layer" in result["error"]
+    assert (
+        bundle["request"]["response_schema"]["$defs"]["ApplicabilityReviewV332"]["properties"][
+            "target_layer"
+        ]["const"]
+        == "conditional_route"
+    )
+
+
+def test_v332_rejects_relinking_other_existing_uncertainties_to_hide_them():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
+    response = v332_route_reply(bundle, cites)
+    response["applicability"]["conditions"]["c000"]["uncertainty_ids"] = ["u001", "l001"]
+    result = V.validate_review(bundle, raw(response))
+    assert (
+        result["status"] == "invalid"
+        and "code-owned condition uncertainty links" in result["error"]
+    )
+
+
+def test_v332_present_eligibility_cannot_be_reclassified_as_a_route():
+    answer_bundle, wire, cites = fixture(registration_unknown=True)
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=eligibility_contract(cites),
+    )
+    response = future_reply(bundle, cites)
+    response["applicability"] = {
+        "target_layer": "conditional_route",
+        "conditional_route_support": "yes",
+        "present_eligibility": "undetermined",
+        "conditions": {
+            "c000": {
+                "status": "unknown",
+                "uncertainty_ids": ["u001", "l000"],
+                "reason": "Registration is missing.",
+                "evidence_ids": cites["policy_text"] + cites["scenario"],
+            },
+        },
+        "reason": "Try to avoid the actual eligibility question by reporting a route.",
+        "evidence_ids": cites["policy_text"],
+    }
+    result = V.validate_review(bundle, raw(response))
+    assert result["status"] == "invalid" and "code-owned target layer" in result["error"]
+
+
+def test_v332_contract_conditions_need_policy_evidence_and_existing_uncertainties():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bad = route_contract(cites)
+    bad["conditions"][0]["policy_evidence_ids"] = cites["scenario"]
+    with pytest.raises(ValueError):
+        V.prepare_review_bundle(
+            answer_bundle, raw(wire), protocol=V.PROTOCOL_V332, applicability_contract=bad
+        )
+    bad = route_contract(cites)
+    bad["conditions"][0]["uncertainty_ids"] = ["missing"]
+    with pytest.raises(ValueError, match="unknown uncertainty"):
+        V.prepare_review_bundle(
+            answer_bundle, raw(wire), protocol=V.PROTOCOL_V332, applicability_contract=bad
+        )
+
+
+def test_v332_confirmation_rebinds_inherited_uncertainties_without_drifting_frame():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bundle = V.prepare_review_bundle(
+        answer_bundle,
+        raw(wire),
+        protocol=V.PROTOCOL_V332,
+        applicability_contract=route_contract(cites),
+    )
+    response = v332_route_reply(bundle, cites)
+    response["applicability"]["conditional_route_support"] = "no"
+    revision = V.prepare_revision_bundle(bundle, raw(response))
+    assert (
+        revision["request"]["applicability_contract"] == bundle["request"]["applicability_contract"]
+    )
+    confirmation = V.prepare_review_bundle(
+        answer_bundle, raw(wire), revision_bundle=revision, protocol=V.PROTOCOL_V332
+    )
+    V.verify_review_bundle(confirmation)
+    contract = confirmation["request"]["applicability_contract"]
+    assert contract["conditions"][0]["uncertainty_ids"] == ["i_u000", "l000"]
+    assert contract["conditions"][1]["uncertainty_ids"] == ["i_u001", "l001"]
+    bad = copy.deepcopy(contract)
+    bad["target_layer"] = "present_eligibility"
+    with pytest.raises(ValueError, match="changed the frozen applicability contract"):
+        V.prepare_review_bundle(
+            answer_bundle,
+            raw(wire),
+            revision_bundle=revision,
+            protocol=V.PROTOCOL_V332,
+            applicability_contract=bad,
+        )
