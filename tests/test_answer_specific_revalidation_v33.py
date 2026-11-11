@@ -582,3 +582,238 @@ def test_missing_initial_review_is_operational_attrition_not_fabricated_reply_or
     assert not selected["selected_answer_source_review_complete"]
     with pytest.raises(ValueError, match="actionable"):
         V.select_answer(bundle, None, raw_revision=raw(wire))
+
+
+def conditional_route_fixture():
+    public = {
+        "id": "synthetic-conditional-route",
+        "policy_text": (
+            "A registered scheme has a tax-relief route for a qualifying contribution. "
+            "An unregistered scheme has no such route. "
+            "A contribution that is not qualifying cannot use the route."
+        ),
+        "question": (
+            "If the scheme is registered and the contribution qualifies, "
+            "is there a tax-relief route for this contribution?"
+        ),
+        "scenario": (
+            "The contribution is contemplated. Scheme registration and contribution "
+            "qualification are not established."
+        ),
+    }
+    request = T.prepare_target_request(public, protocol=T.TARGET_PROTOCOL_V2)
+    by_source = {
+        domain: [c["citation_id"] for c in request["citation_catalog"] if c["source"] == domain]
+        for domain in ("policy_text", "question", "scenario")
+    }
+    target = {
+        "yes_means": (
+            "If the scheme is registered and the contribution is qualifying, "
+            "the stated tax-relief route is available for this contribution."
+        ),
+        "answer_mode": "route_exists",
+        "quantifier": "individual",
+        "time": "Now",
+        "scope": "Availability of the stated tax-relief route for this contribution",
+        "explicit_conditions": [
+            "The scheme is registered.",
+            "The contribution is qualifying.",
+        ],
+        "question_evidence_ids": by_source["question"],
+        "context_evidence_ids": by_source["scenario"],
+    }
+    bound = T.validate_target_qualification(
+        request,
+        raw(
+            {
+                "target": target,
+                "source_justification": "The question states a conditional route proposition.",
+                "policy_evidence_ids": by_source["policy_text"],
+                "limitations": [
+                    "Scheme registration is not established in the scenario.",
+                    "Contribution qualification is not established in the scenario.",
+                ],
+            }
+        ),
+    )
+    assert bound["status"] == "valid", bound
+    bundle = Q.prepare_answer_bundle(request, bound)
+    answer_wire = {
+        "answer": "yes",
+        "grounds": [
+            {
+                "kind": "source_rule",
+                "claim": "The policy supplies the route under the two stated conditions.",
+                "evidence_ids": by_source["policy_text"],
+            },
+            {
+                "kind": "observed_fact",
+                "claim": public["scenario"],
+                "evidence_ids": by_source["scenario"],
+            },
+            {
+                "kind": "inference",
+                "claim": "Under the explicit conditions, the stated route is available.",
+                "evidence_ids": by_source["policy_text"] + by_source["question"],
+            },
+        ],
+        "decisive_ground_indices": [0, 2],
+        "rationale": (
+            "This is a conditional route answer; it does not assert that registration or "
+            "contribution qualification is presently established."
+        ),
+        "uncertainties": [
+            {
+                "kind": "missing_fact",
+                "description": "Scheme registration is not established.",
+                "evidence_ids": by_source["scenario"],
+                "affected_ground_indices": [1],
+            },
+            {
+                "kind": "missing_fact",
+                "description": "Contribution qualification is not established.",
+                "evidence_ids": by_source["scenario"],
+                "affected_ground_indices": [1],
+            },
+        ],
+    }
+    return bundle, answer_wire, by_source
+
+
+def v332_route_reply(bundle, cites):
+    result = future_reply(bundle, cites)
+    # Reproduce the old stronger-instance reading: these uncertainties can flip
+    # present eligibility even though the frozen target is the conditional route.
+    for uid in ("u000", "u001", "l000", "l001"):
+        assessment = result["uncertainty_effects"][uid]
+        assessment["when_true"]["answer"] = "yes"
+        assessment["when_false"]["answer"] = "no"
+    result["applicability"] = {
+        "target_layer": "conditional_route",
+        "conditional_route_support": "yes",
+        "present_eligibility": "undetermined",
+        "conditions": {
+            "c000": {
+                "status": "unknown",
+                "uncertainty_ids": ["u000", "l000"],
+                "reason": "The route condition is explicit but its present satisfaction is unstated.",
+                "evidence_ids": cites["policy_text"] + cites["scenario"],
+            },
+            "c001": {
+                "status": "unknown",
+                "uncertainty_ids": ["u001", "l001"],
+                "reason": "The second route condition is explicit but presently unstated.",
+                "evidence_ids": cites["policy_text"] + cites["scenario"],
+            },
+        },
+        "reason": (
+            "The source supports the route under the explicit antecedents, while the scenario "
+            "does not establish those antecedents now."
+        ),
+        "evidence_ids": cites["policy_text"] + cites["scenario"],
+    }
+    return result
+
+
+def test_v332_conditional_route_separates_support_from_present_eligibility():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    response = v332_route_reply(bundle, cites)
+    result = V.validate_review(bundle, raw(response))
+    assert result["status"] == "valid", result
+    assessment = result["assessment"]
+    assert assessment["action"] == "retain_with_concerns"
+    assert assessment["conditional_route_support"] == "yes"
+    assert assessment["present_eligibility"] == "undetermined"
+    assert assessment["condition_statuses"] == {"c000": "unknown", "c001": "unknown"}
+    assert assessment["unestablished_condition_ids"] == ["c000", "c001"]
+    assert set(assessment["eligibility_only_uncertainties"]) == {
+        "u000",
+        "u001",
+        "l000",
+        "l001",
+    }
+    assert set(assessment["reported_answer_changing_uncertainties"]) == {
+        "u000",
+        "u001",
+        "l000",
+        "l001",
+    }
+    assert not assessment["source_review_complete"]
+    with pytest.raises(ValueError, match="actionable"):
+        V.prepare_revision_bundle(bundle, raw(response))
+
+
+def test_v332_opposite_route_support_remains_actionable():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    response = v332_route_reply(bundle, cites)
+    response["applicability"]["conditional_route_support"] = "no"
+    result = V.validate_review(bundle, raw(response))
+    assert result["status"] == "valid", result
+    assert result["assessment"]["action"] == "reconsider"
+    revision = V.prepare_revision_bundle(bundle, raw(response))
+    assert revision["request"]["protocol"] == V.REVISION_PROTOCOL_V332
+    assert "do not strengthen it into proof of present eligibility" in revision["request"]["prompt"]
+
+
+def test_v332_present_eligibility_does_not_suppress_answer_material_unknowns():
+    answer_bundle, wire, cites = fixture(registration_unknown=True)
+    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    response = future_reply(bundle, cites)
+    response["applicability"] = {
+        "target_layer": "present_eligibility",
+        "conditional_route_support": "not_applicable",
+        "present_eligibility": "undetermined",
+        "conditions": {},
+        "reason": "The frozen target asks whether the current contribution is eligible now.",
+        "evidence_ids": cites["policy_text"] + cites["scenario"],
+    }
+    result = V.validate_review(bundle, raw(response))
+    assert result["status"] == "valid", result
+    assert result["assessment"]["action"] == "reconsider"
+    assert result["assessment"]["target_layer"] == "present_eligibility"
+    assert result["assessment"]["present_eligibility"] == "undetermined"
+
+
+@pytest.mark.parametrize("mutation", ["missing_condition", "extra_condition", "unknown_uncertainty"])
+def test_v332_binds_exact_condition_catalog_and_uncertainty_ids(mutation):
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    response = v332_route_reply(bundle, cites)
+    if mutation == "missing_condition":
+        response["applicability"]["conditions"].pop("c001")
+    elif mutation == "extra_condition":
+        response["applicability"]["conditions"]["c999"] = copy.deepcopy(
+            response["applicability"]["conditions"]["c000"]
+        )
+    else:
+        response["applicability"]["conditions"]["c000"]["uncertainty_ids"] = ["missing"]
+    assert V.validate_review(bundle, raw(response))["status"] == "invalid"
+
+
+def test_v332_cannot_establish_present_eligibility_with_unknown_explicit_conditions():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    bundle = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    response = v332_route_reply(bundle, cites)
+    response["applicability"]["present_eligibility"] = "yes"
+    result = V.validate_review(bundle, raw(response))
+    assert result["status"] == "invalid"
+    assert "unestablished condition" in result["error"]
+
+
+def test_v332_is_opt_in_and_preserves_v331_wire_shape():
+    answer_bundle, wire, cites = conditional_route_fixture()
+    v331 = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V331)
+    v332 = V.prepare_review_bundle(answer_bundle, raw(wire), protocol=V.PROTOCOL_V332)
+    assert v331["request"]["protocol"] == V.PROTOCOL_V331
+    assert v332["request"]["protocol"] == V.PROTOCOL_V332
+    assert "condition_catalog" not in v331["request"]
+    assert set(v332["request"]["condition_catalog"]) == {"c000", "c001"}
+    assert "applicability" not in v331["request"]["response_schema"]["properties"]
+    assert "applicability" in v332["request"]["response_schema"]["properties"]
+    assert v331["request"]["request_sha256"] != v332["request"]["request_sha256"]
+    V.verify_review_bundle(v331)
+    V.verify_review_bundle(v332)
+    assert V.validate_review(v331, raw(future_reply(v331, cites)))["status"] == "valid"
+    assert V.validate_review(v332, raw(v332_route_reply(v332, cites)))["status"] == "valid"

@@ -1,3 +1,10 @@
+# Unreleased - V3.3.2 conditional-route applicability audit
+
+- Add an opt-in V3.3.2 revalidation contract that separately records support for a frozen conditional route and proof of present eligibility, with an exact code-owned catalog of the target's explicit conditions.
+- Keep condition satisfaction and its linked uncertainties visible without treating missing present-eligibility facts as a reason to withdraw an otherwise supported conditional-route answer; present-eligibility targets continue to treat those uncertainties as answer-material.
+- Preserve V3.3 and V3.3.1 request/replay bytes unchanged, and version the matching reconsideration contract so conditional-route revisions retain their antecedent conditions rather than strengthening the target.
+- Add regressions for the conditional-route positive control, opposite route support, present-eligibility uncertainty, exact condition coverage, invalid uncertainty links and unsupported present-eligibility claims. No historical target or score is changed.
+
 # Unreleased - V3.5 repair authorization and explicit selection
 
 - Preserve V3.4 reconstruction unchanged while refusing repair dispatch for narrowed-field allegations that implicate only supported commitments; keep those findings as review concerns on the empirical parent.

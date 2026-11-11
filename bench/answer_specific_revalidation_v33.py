@@ -20,9 +20,11 @@ from bench.answer_specific_review import Record
 
 PROTOCOL = "answer-specific-revalidation-v3.3"
 PROTOCOL_V331 = "answer-specific-revalidation-v3.3.1"
+PROTOCOL_V332 = "answer-specific-revalidation-v3.3.2"
 BUNDLE_FORMAT = "answer-specific-revalidation-bundle-v3.3"
 REVISION_PROTOCOL = "answer-specific-reconsideration-v3.3"
 REVISION_PROTOCOL_V331 = "answer-specific-reconsideration-v3.3.1"
+REVISION_PROTOCOL_V332 = "answer-specific-reconsideration-v3.3.2"
 REVISION_FORMAT = "answer-specific-reconsideration-bundle-v3.3"
 TARGET_FIELDS = (
     "yes_means",
@@ -66,6 +68,27 @@ necessary conditions prevent a categorical branch answer, return undetermined fo
 branch instead of YES subject to an unverified condition. Do not silently fix other unknown
 facts to favorable values. The literal question is already bound in the packet and need not
 be cited again in every narrowing row; source-based narrowing still needs policy evidence."""
+)
+PROMPT_V332 = (
+    PROMPT_V331
+    + """
+This version additionally separates support for the frozen conditional route from proof that
+its conditions are presently satisfied. Complete applicability exactly once. target_layer is
+conditional_route only when the literal YES proposition itself states a route/rule under
+explicit antecedent conditions; it is present_eligibility when YES asserts that the current
+case satisfies the substantive requirements. Do not strengthen a conditional route into a
+claim of present eligibility. conditional_route_support answers whether the source supports
+the frozen conditional route under its stated antecedents. present_eligibility separately
+reports whether the observed case establishes those antecedents now; use undetermined or
+not_claimed rather than assuming missing facts. Assess every code-owned condition_id from
+condition_catalog exactly once and keep its current status explicit. uncertainty_ids on a
+condition identify only existing review uncertainties that concern whether that condition is
+presently satisfied; they do not change the frozen route proposition. Do not mark a faithful
+conditional rationale unsupported merely because present eligibility is unestablished. A
+condition may still expose a real target defect if the frozen answer silently drops it. The
+review may therefore support a conditional route while retaining visible eligibility
+concerns; this is not proof that the current claimant, charity, organization, payment, or
+other instance is presently eligible."""
 )
 
 
@@ -183,12 +206,49 @@ class ReviewV331(Record):
     new_uncertainties: tuple[NewUncertaintyV331, ...] = Field(default=(), max_length=16)
 
 
-def _parse_review(request: dict[str, Any], raw_review: bytes) -> tuple[Review, dict[str, Any]]:
+class ConditionAssessmentV332(Record):
+    status: Literal["satisfied", "unsatisfied", "unknown"]
+    uncertainty_ids: tuple[str, ...] = ()
+    reason: str = Field(min_length=1)
+    evidence_ids: tuple[str, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def unique_uncertainties(self) -> ConditionAssessmentV332:
+        if len(self.uncertainty_ids) != len(set(self.uncertainty_ids)):
+            raise ValueError("condition uncertainty ids must be unique")
+        return self
+
+
+class ApplicabilityReviewV332(Record):
+    target_layer: Literal["conditional_route", "present_eligibility", "other"]
+    conditional_route_support: Literal["yes", "no", "undetermined", "not_applicable"]
+    present_eligibility: Literal["yes", "no", "undetermined", "not_claimed"]
+    conditions: dict[str, ConditionAssessmentV332]
+    reason: str = Field(min_length=1)
+    evidence_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class ReviewV332(Record):
+    target_coverage: dict[str, CoverageV331]
+    commitment_fidelity: dict[str, Fidelity]
+    uncertainty_effects: dict[str, UncertaintyReviewV331]
+    applicability: ApplicabilityReviewV332
+    new_uncertainties: tuple[NewUncertaintyV331, ...] = Field(default=(), max_length=16)
+
+
+def _parse_review(
+    request: dict[str, Any], raw_review: bytes
+) -> tuple[Review, dict[str, Any], ApplicabilityReviewV332 | None]:
     value = legacy._strict_json_object(raw_review, "revalidation")
     if request["protocol"] == PROTOCOL:
         parsed = Review.model_validate(value)
-        return parsed, parsed.model_dump(mode="json")
-    parsed_new = ReviewV331.model_validate(value)
+        return parsed, parsed.model_dump(mode="json"), None
+    if request["protocol"] == PROTOCOL_V331:
+        parsed_new: ReviewV331 | ReviewV332 = ReviewV331.model_validate(value)
+        applicability = None
+    else:
+        parsed_new = ReviewV332.model_validate(value)
+        applicability = parsed_new.applicability
     catalog = legacy._citation_map(request)
 
     def effect(item: UncertaintyReviewV331) -> UncertaintyEffect:
@@ -243,7 +303,7 @@ def _parse_review(request: dict[str, Any], raw_review: bytes) -> tuple[Review, d
             for item in parsed_new.new_uncertainties
         ),
     )
-    return canonical, parsed_new.model_dump(mode="json")
+    return canonical, parsed_new.model_dump(mode="json"), applicability
 
 
 def _raw(hex_bytes: str) -> bytes:
@@ -285,7 +345,7 @@ def prepare_review_bundle(
         if estimate_bundle is not None
         else PROTOCOL
     )
-    if protocol not in {PROTOCOL, PROTOCOL_V331}:
+    if protocol not in {PROTOCOL, PROTOCOL_V331, PROTOCOL_V332}:
         raise ValueError("unknown revalidation protocol")
     if (
         revision_bundle is not None
@@ -323,7 +383,7 @@ def prepare_review_bundle(
                     "description": item["description"],
                     "evidence_ids": copy.deepcopy(item["evidence_ids"]),
                 }
-        prior_review, _ = _parse_review(
+        prior_review, _, _ = _parse_review(
             revision_bundle["review_bundle"]["request"], _raw(revision_bundle["review_raw_hex"])
         )
         for i, item in enumerate(prior_review.new_uncertainties):
@@ -334,15 +394,17 @@ def prepare_review_bundle(
             }
     commitments = {g["component_id"]: copy.deepcopy(g) for g in parent["grounds"]}
     commitments["rationale"] = {"kind": "rationale", "claim": parent["rationale"]}
-    new_version = protocol == PROTOCOL_V331
-    schema = (ReviewV331 if new_version else Review).model_json_schema()
+    modern_version = protocol in {PROTOCOL_V331, PROTOCOL_V332}
+    v332 = protocol == PROTOCOL_V332
+    schema_model = ReviewV332 if v332 else ReviewV331 if modern_version else Review
+    schema = schema_model.model_json_schema()
     for field, keys, ref in (
-        ("target_coverage", TARGET_FIELDS, "CoverageV331" if new_version else "Coverage"),
+        ("target_coverage", TARGET_FIELDS, "CoverageV331" if modern_version else "Coverage"),
         ("commitment_fidelity", tuple(commitments), "Fidelity"),
         (
             "uncertainty_effects",
             tuple(uncertainties),
-            "UncertaintyReviewV331" if new_version else "UncertaintyEffect",
+            "UncertaintyReviewV331" if modern_version else "UncertaintyEffect",
         ),
     ):
         schema["properties"][field] = {
@@ -352,23 +414,37 @@ def prepare_review_bundle(
             "additionalProperties": False,
         }
     packet = answer_bundle["request"]
-    request = legacy._seal(
-        {
-            "protocol": protocol,
-            "prompt": PROMPT_V331 if new_version else PROMPT,
-            "public": copy.deepcopy(packet["public"]),
-            "citation_catalog": copy.deepcopy(packet["citation_catalog"]),
-            "source_snapshot_identity": packet["source_snapshot_identity"],
-            "literal_target": copy.deepcopy(packet["literal_target"]),
-            "answer_origin_request_sha256": origin_request,
-            "answer_raw_sha256": native["raw_sha256"],
-            "frozen_answer": copy.deepcopy(parent),
-            "required_target_fields": list(TARGET_FIELDS),
-            "commitment_catalog": commitments,
-            "uncertainty_catalog": uncertainties,
-            "response_schema": schema,
+    condition_catalog = {
+        f"c{i:03d}": {"description": condition, "origin": "literal_target"}
+        for i, condition in enumerate(packet["literal_target"]["explicit_conditions"])
+    }
+    if v332:
+        schema["$defs"]["ApplicabilityReviewV332"]["properties"]["conditions"] = {
+            "type": "object",
+            "properties": {
+                key: {"$ref": "#/$defs/ConditionAssessmentV332"} for key in condition_catalog
+            },
+            "required": list(condition_catalog),
+            "additionalProperties": False,
         }
-    )
+    request_body = {
+        "protocol": protocol,
+        "prompt": PROMPT_V332 if v332 else PROMPT_V331 if modern_version else PROMPT,
+        "public": copy.deepcopy(packet["public"]),
+        "citation_catalog": copy.deepcopy(packet["citation_catalog"]),
+        "source_snapshot_identity": packet["source_snapshot_identity"],
+        "literal_target": copy.deepcopy(packet["literal_target"]),
+        "answer_origin_request_sha256": origin_request,
+        "answer_raw_sha256": native["raw_sha256"],
+        "frozen_answer": copy.deepcopy(parent),
+        "required_target_fields": list(TARGET_FIELDS),
+        "commitment_catalog": commitments,
+        "uncertainty_catalog": uncertainties,
+    }
+    if v332:
+        request_body["condition_catalog"] = condition_catalog
+    request_body["response_schema"] = schema
+    request = legacy._seal(request_body)
     body = {
         "format": BUNDLE_FORMAT,
         "answer_bundle": copy.deepcopy(answer_bundle),
@@ -405,7 +481,11 @@ def _effects(reply: Review) -> list[UncertaintyEffect]:
     ]
 
 
-def _validate_semantics(request: dict[str, Any], reply: Review) -> None:
+def _validate_semantics(
+    request: dict[str, Any],
+    reply: Review,
+    applicability: ApplicabilityReviewV332 | None = None,
+) -> None:
     if set(reply.target_coverage) != set(TARGET_FIELDS):
         raise ValueError("coverage must assess exactly all frozen target fields")
     if set(reply.uncertainty_effects) != set(request["uncertainty_catalog"]):
@@ -449,8 +529,49 @@ def _validate_semantics(request: dict[str, Any], reply: Review) -> None:
                     catalog, branch.policy_evidence_ids, allowed_sources={"policy_text"}
                 )
 
+    if request["protocol"] != PROTOCOL_V332:
+        if applicability is not None:
+            raise ValueError("legacy revalidation cannot carry applicability metadata")
+        return
+    if applicability is None:
+        raise ValueError("V3.3.2 requires applicability review")
+    condition_catalog = request["condition_catalog"]
+    if set(applicability.conditions) != set(condition_catalog):
+        raise ValueError("applicability must assess exactly all explicit target conditions")
+    legacy._check_evidence(catalog, applicability.evidence_ids)
+    applicability_sources = {catalog[c]["source"] for c in applicability.evidence_ids}
+    if applicability.target_layer != "other" and "policy_text" not in applicability_sources:
+        raise ValueError("applicability needs policy evidence")
+    if applicability.target_layer == "conditional_route":
+        if not condition_catalog:
+            raise ValueError("conditional-route layer requires explicit target conditions")
+        if applicability.conditional_route_support == "not_applicable":
+            raise ValueError("conditional-route layer must assess route support")
+    elif applicability.target_layer == "present_eligibility":
+        if applicability.present_eligibility == "not_claimed":
+            raise ValueError("present-eligibility layer must assess present eligibility")
+    else:
+        if applicability.conditional_route_support != "not_applicable":
+            raise ValueError("other target layer cannot claim conditional-route support")
+        if applicability.present_eligibility != "not_claimed":
+            raise ValueError("other target layer cannot claim present eligibility")
 
-def _assessment(request: dict[str, Any], reply: Review) -> dict[str, Any]:
+    known_uncertainties = set(request["uncertainty_catalog"])
+    for condition in applicability.conditions.values():
+        legacy._check_evidence(catalog, condition.evidence_ids)
+        if not set(condition.uncertainty_ids) <= known_uncertainties:
+            raise ValueError("condition names an unknown uncertainty")
+    if applicability.present_eligibility == "yes" and any(
+        item.status != "satisfied" for item in applicability.conditions.values()
+    ):
+        raise ValueError("present eligibility cannot be established with an unestablished condition")
+
+
+def _assessment(
+    request: dict[str, Any],
+    reply: Review,
+    applicability: ApplicabilityReviewV332 | None = None,
+) -> dict[str, Any]:
     parent_answer = request["frozen_answer"]["answer"]
     narrowed = [key for key, check in reply.target_coverage.items() if check.status == "narrowed"]
     unresolved_fields = [
@@ -473,13 +594,87 @@ def _assessment(request: dict[str, Any], reply: Review) -> dict[str, Any]:
     unresolved_commitments = [
         key for key, check in reply.commitment_fidelity.items() if check.status == "unresolved"
     ]
-    if parent_answer == "abstain" or narrowed or changing or unsupported_parent or defective:
-        action = "reconsider"
-    elif unresolved_fields or unresolved or unresolved_commitments:
-        action = "retain_with_concerns"
+
+    condition_uncertainties: set[str] = set()
+    unestablished_conditions: list[str] = []
+    eligibility_only_uncertainties: list[str] = []
+    exact_layer_result: str | None = None
+    if request["protocol"] == PROTOCOL_V332:
+        if applicability is None:
+            raise ValueError("V3.3.2 assessment requires applicability review")
+        for key, condition in applicability.conditions.items():
+            condition_uncertainties.update(condition.uncertainty_ids)
+            if condition.status != "satisfied":
+                unestablished_conditions.append(key)
+        if applicability.target_layer == "conditional_route":
+            exact_layer_result = applicability.conditional_route_support
+            eligibility_only_uncertainties = sorted(
+                condition_uncertainties & set(changing + unsupported_parent + unresolved)
+            )
+            driving_changing = [key for key in changing if key not in condition_uncertainties]
+            driving_unsupported = [
+                key for key in unsupported_parent if key not in condition_uncertainties
+            ]
+            driving_unresolved = [key for key in unresolved if key not in condition_uncertainties]
+            exact_mismatch = (
+                exact_layer_result in {"yes", "no"} and exact_layer_result != parent_answer
+            )
+            exact_unresolved = exact_layer_result == "undetermined"
+            if (
+                parent_answer == "abstain"
+                or narrowed
+                or driving_changing
+                or driving_unsupported
+                or defective
+                or exact_mismatch
+            ):
+                action = "reconsider"
+            elif (
+                unresolved_fields
+                or driving_unresolved
+                or unresolved_commitments
+                or exact_unresolved
+                or unestablished_conditions
+                or applicability.present_eligibility in {"no", "undetermined"}
+            ):
+                action = "retain_with_concerns"
+            else:
+                action = "retain"
+        elif applicability.target_layer == "present_eligibility":
+            exact_layer_result = applicability.present_eligibility
+            exact_mismatch = (
+                exact_layer_result in {"yes", "no"} and exact_layer_result != parent_answer
+            )
+            exact_unresolved = exact_layer_result == "undetermined"
+            if (
+                parent_answer == "abstain"
+                or narrowed
+                or changing
+                or unsupported_parent
+                or defective
+                or exact_mismatch
+            ):
+                action = "reconsider"
+            elif unresolved_fields or unresolved or unresolved_commitments or exact_unresolved:
+                action = "retain_with_concerns"
+            else:
+                action = "retain"
+        else:
+            if parent_answer == "abstain" or narrowed or changing or unsupported_parent or defective:
+                action = "reconsider"
+            elif unresolved_fields or unresolved or unresolved_commitments:
+                action = "retain_with_concerns"
+            else:
+                action = "retain"
     else:
-        action = "retain"
-    return {
+        if parent_answer == "abstain" or narrowed or changing or unsupported_parent or defective:
+            action = "reconsider"
+        elif unresolved_fields or unresolved or unresolved_commitments:
+            action = "retain_with_concerns"
+        else:
+            action = "retain"
+
+    result = {
         "action": action,
         "candidate_answer": parent_answer,
         "source_review_complete": action == "retain",
@@ -495,6 +690,19 @@ def _assessment(request: dict[str, Any], reply: Review) -> dict[str, Any]:
         "formal_counterexample_verified": False,
         "publication_authority": "none",
     }
+    if applicability is not None:
+        result.update(
+            target_layer=applicability.target_layer,
+            exact_layer_result=exact_layer_result,
+            conditional_route_support=applicability.conditional_route_support,
+            present_eligibility=applicability.present_eligibility,
+            condition_statuses={
+                key: item.status for key, item in applicability.conditions.items()
+            },
+            unestablished_condition_ids=unestablished_conditions,
+            eligibility_only_uncertainties=eligibility_only_uncertainties,
+        )
+    return result
 
 
 def validate_review(bundle: dict[str, Any], raw_review: bytes) -> dict[str, Any]:
@@ -506,8 +714,8 @@ def validate_review(bundle: dict[str, Any], raw_review: bytes) -> dict[str, Any]
         "raw_sha256": legacy._bytes_digest(raw_review),
     }
     try:
-        reply, wire = _parse_review(request, raw_review)
-        _validate_semantics(request, reply)
+        reply, wire, applicability = _parse_review(request, raw_review)
+        _validate_semantics(request, reply, applicability)
     except (KeyError, TypeError, ValueError) as error:
         return {
             **base,
@@ -520,9 +728,9 @@ def validate_review(bundle: dict[str, Any], raw_review: bytes) -> dict[str, Any]
         "status": "valid",
         "operational_reason": None,
         "review": reply.model_dump(mode="json"),
-        "assessment": _assessment(request, reply),
+        "assessment": _assessment(request, reply, applicability),
     }
-    if request["protocol"] == PROTOCOL_V331:
+    if request["protocol"] in {PROTOCOL_V331, PROTOCOL_V332}:
         payload["wire_review"] = wire
     return payload
 
@@ -540,10 +748,21 @@ def prepare_revision_bundle(bundle: dict[str, Any], raw_review: bytes) -> dict[s
     source = bundle["answer_bundle"]["request"]
     request = legacy._seal(
         {
-            "protocol": REVISION_PROTOCOL_V331
-            if bundle["request"]["protocol"] == PROTOCOL_V331
-            else REVISION_PROTOCOL,
-            "prompt": "Reconsider this frozen answer using the complete original source and unchanged code-owned literal target. Address the cited review findings; they are fallible model judgments, not additional policy or facts. Correct the answer if supported, including a polarity change or a resolved abstention. Return abstain if the full target remains unsupported. Do not invent missing facts, policy rules or question conditions. Distinguish answer-changing uncertainty from amount/route-only uncertainty. No graph is required. Return exactly one LiteralAnswer schema-root object, without interpretation or bookkeeping.",
+            "protocol": (
+                REVISION_PROTOCOL_V332
+                if bundle["request"]["protocol"] == PROTOCOL_V332
+                else REVISION_PROTOCOL_V331
+                if bundle["request"]["protocol"] == PROTOCOL_V331
+                else REVISION_PROTOCOL
+            ),
+            "prompt": (
+                "Reconsider this frozen answer using the complete original source and unchanged code-owned literal target. Address the cited review findings; they are fallible model judgments, not additional policy or facts. Correct the answer if supported, including a polarity change or a resolved abstention. Return abstain if the full target remains unsupported. Do not invent missing facts, policy rules or question conditions. Distinguish answer-changing uncertainty from amount/route-only uncertainty. No graph is required. Return exactly one LiteralAnswer schema-root object, without interpretation or bookkeeping."
+                + (
+                    " If the frozen target is a conditional route, preserve its explicit antecedent conditions and do not strengthen it into proof of present eligibility; present-eligibility concerns may remain visible without changing the conditional route answer."
+                    if bundle["request"]["protocol"] == PROTOCOL_V332
+                    else ""
+                )
+            ),
             "public": copy.deepcopy(source["public"]),
             "citation_catalog": copy.deepcopy(source["citation_catalog"]),
             "source_snapshot_identity": source["source_snapshot_identity"],
