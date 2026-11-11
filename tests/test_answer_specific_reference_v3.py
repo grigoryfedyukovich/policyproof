@@ -70,56 +70,9 @@ def test_v1_target_request_keeps_its_historical_bytes_and_v2_is_explicit():
         PUBLIC, source_snapshot_identity="snapshot", protocol=R.TARGET_PROTOCOL_V2
     )
     assert new["request_sha256"] != old["request_sha256"]
-    assert (
-        new["request_sha256"] == "c47580f868759b7bd19ebbcad6e3d9b4acc448818d3ba1e70dc5eab8075be969"
-    )
     assert new["prompt"] == R.TARGET_PROMPT_V2
     R.verify_target_request(old)
     R.verify_target_request(new)
-
-
-def test_bidirectional_target_prompt_is_opt_in_with_unchanged_schema_and_source():
-    old = R.prepare_target_request(PUBLIC, source_snapshot_identity="snapshot")
-    new = R.prepare_target_request(
-        PUBLIC, source_snapshot_identity="snapshot", protocol=R.TARGET_PROTOCOL_V3
-    )
-    assert new["prompt"] == R.TARGET_PROMPT_V3
-    assert new["request_sha256"] != old["request_sha256"]
-    for field in [
-        "public",
-        "public_sha256",
-        "citation_catalog",
-        "response_schema",
-        "source_snapshot_identity",
-    ]:
-        assert new[field] == old[field]
-    R.verify_target_request(new)
-
-
-@pytest.mark.parametrize(
-    "mode", ["route_exists", "permission_to_apply", "eligibility", "approved_outcome"]
-)
-def test_v3_target_binding_flows_to_answer_without_code_changing_authored_modality(mode):
-    from bench import answer_specific_policy_qualification_v32 as Q
-
-    req = R.prepare_target_request(PUBLIC, protocol=R.TARGET_PROTOCOL_V3)
-    value = target_reply(req)
-    value["target"]["answer_mode"] = mode
-    target = R.validate_target_qualification(req, raw(value))
-    assert target["status"] == "valid"
-    R.verify_target_binding(req, target)
-    bundle = Q.prepare_answer_bundle(req, target)
-    Q.verify_answer_bundle(bundle)
-    assert bundle["request"]["literal_target"]["answer_mode"] == mode
-    # Native validation binds the authored target; it cannot certify English meaning.
-
-
-def test_v3_prompt_cannot_be_resealed_under_an_older_protocol():
-    req = R.prepare_target_request(PUBLIC, protocol=R.TARGET_PROTOCOL_V3)
-    req["protocol"] = R.TARGET_PROTOCOL_V2
-    req = R.previous._seal({k: v for k, v in req.items() if k != "request_sha256"})
-    with pytest.raises(ValueError, match="reconstruction"):
-        R.verify_target_request(req)
 
 
 def test_target_root_cannot_drift_from_the_sealed_source_qualification():

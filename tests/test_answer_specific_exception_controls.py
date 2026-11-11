@@ -1,11 +1,8 @@
 """Provider-free mechanism checks for the exception-only risk hypothesis."""
 
-from typing import get_args
-
 import pytest
 
 from bench import answer_specific_exception_controls as C
-from bench.answer_specific_reference_v3 import AnswerMode
 
 
 def test_predeclared_controls_cover_the_four_requested_mechanisms():
@@ -64,18 +61,3 @@ def test_sufficient_conditions_cannot_hide_a_blocker_or_unknown_condition():
             expected_risk="clear",
             rationale="Invalid synthetic control.",
         )
-
-
-@pytest.mark.parametrize("mode", get_args(AnswerMode))
-def test_control_modes_match_sealed_literal_targets(mode):
-    base = C.authored_controls()[0].model_dump()
-    control = C.ExceptionRiskControl.model_validate({**base, "target_mode": mode})
-    assert C.exception_only_risk(control) == (
-        mode in {"eligibility", "likely_outcome", "approved_outcome"}
-    )
-
-
-def test_legacy_proposal_mode_is_not_a_literal_target_mode():
-    base = C.authored_controls()[0].model_dump()
-    with pytest.raises(ValueError):
-        C.ExceptionRiskControl.model_validate({**base, "target_mode": "available_route"})

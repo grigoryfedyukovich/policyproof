@@ -12,10 +12,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from bench.answer_specific_reference_v3 import AnswerMode
-
 Prediction = Literal["yes", "no", "abstain"]
-TargetMode = AnswerMode
+TargetMode = Literal[
+    "permission",
+    "obligation",
+    "eligibility",
+    "available_route",
+    "likely_outcome",
+    "approved_outcome",
+    "guidance",
+    "fact",
+]
 ExpectedRisk = Literal["flag", "clear"]
 
 
