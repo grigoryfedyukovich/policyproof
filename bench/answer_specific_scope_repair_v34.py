@@ -90,7 +90,6 @@ def _authorization(review_bundle: dict[str, Any], review_result: dict[str, Any])
     request = review_bundle["request"]
     parsed = review_result["review"]
     parent = request["frozen_answer"]
-    commitments = request["commitment_catalog"]
 
     narrowed = {
         key: copy.deepcopy(value)
@@ -115,14 +114,13 @@ def _authorization(review_bundle: dict[str, Any], review_result: dict[str, Any])
         ground_id
         for ground_id in implicated
         if ground_map[ground_id]["kind"] != "observed_fact"
+        and parsed["commitment_fidelity"][ground_id]["status"] != "supported"
     )
     if len(editable) > 2:
         raise ValueError("selective repair exceeds its two-ground local edit bound")
 
     rationale_editable = bool(narrowed) or "rationale" in unsupported
-    unsupported_editable = sorted(
-        key for key in unsupported if key in editable
-    )
+    unsupported_editable = sorted(key for key in unsupported if key in editable)
     concrete = bool(narrowed or unsupported)
     if not concrete:
         raise ValueError("selective repair requires a concrete scope/source defect")
@@ -210,6 +208,13 @@ def _candidate(bundle: dict[str, Any], reply: SelectiveRepairResponse) -> dict[s
         raise ValueError("repair edits a ground outside the audit-authorized local scope")
     if not set(authorization["required_ground_repairs"]) <= set(repairs):
         raise ValueError("repair leaves an unsupported editable commitment unchanged")
+    ground_map = {ground["component_id"]: ground for ground in parent["grounds"]}
+    for ground_id, edit in repairs.items():
+        original = ground_map[ground_id]
+        if edit.claim == original["claim"] and set(edit.evidence_ids) == set(
+            original["evidence_ids"]
+        ):
+            raise ValueError("repair must change the claim or citation set of each listed ground")
     if reply.rationale != parent["rationale"] and not authorization["rationale_editable"]:
         raise ValueError("repair edits a rationale without an authorized scope defect")
     if authorization["rationale_editable"] and reply.rationale == parent["rationale"]:
@@ -249,9 +254,7 @@ def _candidate(bundle: dict[str, Any], reply: SelectiveRepairResponse) -> dict[s
     native = review.AnswerProposalV3.model_validate(
         {**parsed.model_dump(mode="json"), "interpretation": interpretation}
     )
-    review._validate_proposal_semantics(
-        bundle["answer_bundle"]["base_proposal_request"], native
-    )
+    review._validate_proposal_semantics(bundle["answer_bundle"]["base_proposal_request"], native)
     return {
         "wire_answer": parsed.model_dump(mode="json"),
         "native_parent": {
@@ -319,7 +322,7 @@ def compare_repairs(
     if any(value not in {"yes", "no"} for value in references.values()):
         raise ValueError("repair comparison requires explicit binary references")
 
-    transitions = {
+    transitions: dict[str, list[str]] = {
         key: []
         for key in (
             "correct_recovery",

@@ -4,10 +4,10 @@ import copy
 import json
 
 import pytest
+from test_answer_specific_prediction import clear_audit, fixture, raw
 
 from bench import answer_specific_revalidation_v33 as V
 from bench import answer_specific_scope_repair_v34 as S
-from test_answer_specific_prediction import clear_audit, fixture, raw
 
 
 def parents(*, parent_answer="no", with_uncertainty=False):
@@ -27,9 +27,7 @@ def parents(*, parent_answer="no", with_uncertainty=False):
                 "evidence_ids": ids["scenario"],
             }
         ]
-    review_bundle = V.prepare_review_bundle(
-        answer_bundle, raw(answer), protocol=V.PROTOCOL_V331
-    )
+    review_bundle = V.prepare_review_bundle(answer_bundle, raw(answer), protocol=V.PROTOCOL_V331)
     audit = clear_audit(review_bundle, ids)
     audit["target_coverage"]["scope"] = {
         "status": "narrowed",
@@ -112,6 +110,38 @@ def test_supported_and_observed_grounds_are_frozen_by_code():
     assert "outside the audit-authorized" in result["error"]
 
 
+def test_narrowing_links_do_not_authorize_edits_to_supported_rules():
+    answer_bundle, answer, ids, _, audit = parents()
+    audit["target_coverage"]["scope"]["ground_ids"] = ["g000", "g001", "g002"]
+    bundle = S.prepare_repair_bundle(answer_bundle, raw(answer), raw(audit))
+    assert bundle["request"]["authorized_findings"]["editable_ground_ids"] == ["g002"]
+    bad = repair_reply(ids)
+    bad["ground_repairs"][0]["component_id"] = "g000"
+    assert S.validate_repair(bundle, raw(bad))["status"] == "invalid"
+
+
+def test_narrowed_unresolved_inference_is_editable_without_rewriting_supported_rules():
+    answer_bundle, answer, ids, _, audit = parents()
+    audit["target_coverage"]["scope"]["ground_ids"] = ["g000", "g001", "g002"]
+    audit["commitment_fidelity"]["g002"]["status"] = "unresolved"
+    bundle = S.prepare_repair_bundle(answer_bundle, raw(answer), raw(audit))
+    assert bundle["request"]["authorized_findings"]["editable_ground_ids"] == ["g002"]
+    assert bundle["request"]["authorized_findings"]["required_ground_repairs"] == []
+    assert S.validate_repair(bundle, raw(repair_reply(ids)))["status"] == "valid"
+
+
+def test_identity_ground_edit_cannot_authorize_a_polarity_change():
+    answer_bundle, answer, ids, _, audit = parents()
+    bundle = S.prepare_repair_bundle(answer_bundle, raw(answer), raw(audit))
+    bad = repair_reply(ids)
+    original = bundle["request"]["frozen_answer"]["grounds"][2]
+    bad["ground_repairs"][0]["claim"] = original["claim"]
+    bad["ground_repairs"][0]["evidence_ids"] = list(reversed(original["evidence_ids"]))
+    result = S.validate_repair(bundle, raw(bad))
+    assert result["status"] == "invalid"
+    assert "must change" in result["error"]
+
+
 def test_polarity_change_requires_a_concrete_ground_edit():
     answer_bundle, answer, ids, _, audit = parents()
     bundle = S.prepare_repair_bundle(answer_bundle, raw(answer), raw(audit))
@@ -136,9 +166,7 @@ def test_plain_abstention_or_unresolved_review_does_not_open_selective_repair():
     answer = copy.deepcopy(answer)
     answer["answer"] = "abstain"
     answer["decisive_ground_indices"] = []
-    review_bundle = V.prepare_review_bundle(
-        answer_bundle, raw(answer), protocol=V.PROTOCOL_V331
-    )
+    review_bundle = V.prepare_review_bundle(answer_bundle, raw(answer), protocol=V.PROTOCOL_V331)
     audit = clear_audit(review_bundle, ids)
     for field in V.TARGET_FIELDS:
         audit["target_coverage"][field] = {
@@ -153,9 +181,7 @@ def test_plain_abstention_or_unresolved_review_does_not_open_selective_repair():
 
 def test_observed_fact_defect_alone_has_no_model_edit_surface():
     answer_bundle, answer, ids = fixture()
-    review_bundle = V.prepare_review_bundle(
-        answer_bundle, raw(answer), protocol=V.PROTOCOL_V331
-    )
+    review_bundle = V.prepare_review_bundle(answer_bundle, raw(answer), protocol=V.PROTOCOL_V331)
     audit = clear_audit(review_bundle, ids)
     audit["commitment_fidelity"]["g001"] = {
         "status": "unsupported",
