@@ -1,5 +1,8 @@
 """V3.4.6 atomic source conditions and predicate-specific exception activation."""
 
+import copy
+
+import pytest
 from test_answer_specific_original_target_v343 import (
     answer_payload,
     bind_interpretation,
@@ -15,7 +18,7 @@ from bench import answer_specific_original_target_v345 as V345
 from bench import answer_specific_original_target_v346 as P
 
 
-def atomic_bundle(*, answer_mode="permission_to_apply"):
+def atomic_bundle(*, answer_mode="permission_to_apply", exact_interpretation_missing=False):
     target_request, bound = freeze(
         {
             "id": "v346-atomic-exception",
@@ -29,23 +32,36 @@ def atomic_bundle(*, answer_mode="permission_to_apply"):
         },
         mode=answer_mode,
     )
+    rows = [
+        reading(
+            target_request,
+            fit="plausible_alternative",
+            scope="The exact worker-pay question.",
+            mode=answer_mode,
+        ),
+        reading(
+            target_request,
+            fit="plausible_alternative",
+            scope="A separate future payment-outcome reading.",
+            mode="approved_outcome",
+        ),
+    ]
+    if exact_interpretation_missing:
+        rows[0]["proposition"] = copy.deepcopy(bound["target"])
+        rows[0]["support_status"] = "unresolved"
+        rows[0]["missing_facts"] = [
+            {
+                "description": "A distinct ordinary prerequisite remains unreported.",
+                "effect": "unresolved",
+                "reason": "Its relevance requires independent review.",
+                "evidence_ids": citations(target_request, "question")
+                + citations(target_request, "policy_text"),
+            }
+        ]
     interp_request, interp_binding = bind_interpretation(
         target_request,
         bound,
-        [
-            reading(
-                target_request,
-                fit="plausible_alternative",
-                scope="The exact worker-pay question.",
-                mode=answer_mode,
-            ),
-            reading(
-                target_request,
-                fit="plausible_alternative",
-                scope="A separate future payment-outcome reading.",
-                mode="approved_outcome",
-            ),
-        ],
+        rows,
         ambiguous=True,
     )
     app_request = A.prepare_applicability_request(target_request, bound)
@@ -98,8 +114,8 @@ def atomic_bundle(*, answer_mode="permission_to_apply"):
     return bundle, app_binding
 
 
-def prepare(*, answer="yes", uncertainty=None):
-    bundle, binding = atomic_bundle()
+def prepare(*, answer="yes", uncertainty=None, exact_interpretation_missing=False):
+    bundle, binding = atomic_bundle(exact_interpretation_missing=exact_interpretation_missing)
     proposal = P.validate_proposal(
         bundle,
         "original",
@@ -297,3 +313,71 @@ def test_v345_protocol_remains_distinct_and_unchanged():
     assert V345.REVIEW_PROTOCOL == "answer-specific-defeasible-exception-revalidation-v3.4.5"
     assert P.REVIEW_PROTOCOL != V345.REVIEW_PROTOCOL
     assert P.MATERIALITY_POLICY == "atomic-exception-activation-v2"
+
+
+def test_false_conjunct_makes_other_unknown_activations_nonblocking():
+    bundle, _, _, request = prepare()
+    reply = review_reply(request)
+    reply["fact_assessments"]["a000"]["status"] = "established_false"
+    reply["exception_assessments"]["e000"]["activation_evidence"]["a000"]["status"] = (
+        "predicate_specific_false"
+    )
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid" and result["released_answer"] == "yes"
+
+
+def test_duplicate_override_shares_only_the_inactive_exceptions_nonmateriality():
+    bundle, _, _, request = prepare(uncertainty="Whether this is separately contracted paid work.")
+    reply = review_reply(request)
+    reply["fact_assessments"]["u000"].update(
+        source_fact_id="a002",
+        correspondence={
+            "status": "supported",
+            "reason": "Both name the same separately contracted-work predicate.",
+            "evidence_ids": citations(request, "policy_text") + citations(request, "scenario"),
+        },
+    )
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid" and result["released_answer"] == "yes"
+    for fid in ["a000", "a001"]:
+        reply["fact_assessments"][fid]["status"] = "established_true"
+        reply["exception_assessments"]["e000"]["activation_evidence"][fid]["status"] = (
+            "predicate_specific_true"
+        )
+    assert P.validate_review(bundle, request, raw(reply))["status"] == "invalid"
+    reply["decision"] = "reject"
+    assert P.validate_review(bundle, request, raw(reply))["status"] == "valid"
+
+
+def test_interpretation_only_unknown_cannot_borrow_a_source_exception():
+    bundle, _, _, request = prepare(exact_interpretation_missing=True)
+    reply = review_reply(request)
+    reply["fact_assessments"]["i_r000_m000"].update(
+        status="unknown", effect="answer_changes", role="exception_activation", exception_id="e000"
+    )
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid" and "interpretation missing fact" in result["error"]
+
+
+@pytest.mark.parametrize("field", ["prompt", "stage", "response_schema", "target_raw_sha256"])
+def test_atomic_source_request_reconstruction_rejects_resealed_changes(field):
+    bundle, _ = atomic_bundle()
+    req = copy.deepcopy(bundle["applicability_request"])
+    req[field] = {} if field == "response_schema" else "changed"
+    req.pop("request_sha256")
+    req = P.legacy._seal(req)
+    with pytest.raises(ValueError):
+        A.verify_applicability_request(req)
+
+
+def test_published_review_schema_fixes_source_roles_and_exception_domains():
+    _, _, _, request = prepare()
+    schema = request["response_schema"]
+    role = schema["properties"]["fact_assessments"]["properties"]["a000"]["allOf"][1]["properties"]
+    assert role["role"] == {"const": "exception_activation"}
+    assert role["exception_id"] == {"const": "e000"}
+    e = schema["properties"]["exception_assessments"]["properties"]["e000"]["allOf"][1][
+        "properties"
+    ]
+    assert e["activation_fact_ids"]["items"]["enum"] == ["a000", "a001"]
+    assert e["activation_evidence"]["required"] == ["a000", "a001"]

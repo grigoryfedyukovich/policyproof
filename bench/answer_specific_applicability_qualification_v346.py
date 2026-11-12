@@ -29,12 +29,22 @@ PROMPT = """Read only the complete frozen policy, literal question, literal scen
 already-bound literal_target. Before any candidate answer exists, qualify the applicability
 frame of that exact target. Do not answer the question and do not infer a preferred polarity.
 
-Choose claim_layer using the same distinctions as the prior source-applicability protocol.
+Choose claim_layer: conditional_route for a rule/route under stated antecedents;
+present_eligibility for this instance satisfying substantive eligibility requirements;
+rule_or_type for a general rule/category rather than an individual completed outcome; and
+actual_outcome for an actual approval, payment, decision or other completed/current outcome.
+Do not weaken an individual outcome into a general rule or strengthen a conditional route into
+present eligibility. Cite the overall layer to both question and policy. Conditional-route
+qualification must include source antecedents.
 Represent source conditions atomically. One atomic condition must express one independently
 assessable predicate. Do not combine an ordinary prerequisite, exception membership, exceptional
 time/activity, or a separate override/carry-back in one condition description. If an exception
 requires multiple predicates, list each activation predicate separately. List an override only
 when the source separately defines one.
+Activation predicates within one exception are conjunctive. Do not turn alternative qualifying
+categories into an AND requirement. A single independently assessable membership predicate may
+refer to the source-defined union of named programmes; keep the distinct training-hours predicate
+separate from that membership test.
 
 Return ordinary_conditions for non-exception prerequisites, exceptions for source-defined
 exceptional rules, and other_conditions only for substantive conditions that are neither. For
@@ -110,30 +120,92 @@ def prepare_applicability_request(
             "target_raw_sha256": bound_target["raw_sha256"],
             "target_sha256": bound_target["target_sha256"],
             "literal_target": copy.deepcopy(bound_target["target"]),
-            "response_schema": AtomicSourceApplicabilityQualification.model_json_schema(),
+            "response_schema": _qualification_schema(target_request["citation_catalog"]),
         }
     )
+
+
+def _qualification_schema(catalog: list[dict[str, Any]]) -> dict[str, Any]:
+    schema: dict[str, Any] = AtomicSourceApplicabilityQualification.model_json_schema()
+    policy = [x["citation_id"] for x in catalog if x["source"] == "policy_text"]
+    question = [x["citation_id"] for x in catalog if x["source"] == "question"]
+    context = [x["citation_id"] for x in catalog if x["source"] in {"question", "scenario"}]
+    all_ids = [x["citation_id"] for x in catalog]
+    schema["properties"]["evidence_ids"] = {
+        "type": "array",
+        "minItems": 1,
+        "items": {"enum": all_ids},
+        "allOf": [{"contains": {"enum": question}}, {"contains": {"enum": policy}}],
+    }
+    for name in ["AtomicSourceCondition", "OrdinarySourceCondition"]:
+        schema["$defs"][name]["properties"]["policy_evidence_ids"] = {
+            "type": "array",
+            "minItems": 1,
+            "items": {"enum": policy},
+        }
+        schema["$defs"][name]["properties"]["context_evidence_ids"] = {
+            "type": "array",
+            "items": {"enum": context},
+        }
+    schema["$defs"]["SourceExceptionDefinition"]["properties"]["policy_evidence_ids"] = {
+        "type": "array",
+        "minItems": 1,
+        "items": {"enum": policy},
+    }
+    return schema
 
 
 def verify_applicability_request(request: dict[str, Any]) -> None:
     if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
         raise ValueError("not a V3.4.6 atomic source-applicability request")
-    if legacy.digest(request.get("public")) != request.get("public_sha256"):
-        raise ValueError("public hash changed")
-    if (
-        legacy._catalog_identity(request["public"], request["citation_catalog"])
-        != request.get("citation_catalog_sha256")
-    ):
-        raise ValueError("citation catalog changed")
-    if legacy.digest(request.get("literal_target")) != request.get("target_sha256"):
-        raise ValueError("literal target hash changed")
-    expected = legacy._seal(
-        {
+    try:
+        if legacy.digest(request["public"]) != request["public_sha256"]:
+            raise ValueError("public hash changed")
+        if (
+            legacy._catalog_identity(request["public"], request["citation_catalog"])
+            != request["citation_catalog_sha256"]
+        ):
+            raise ValueError("citation catalog changed")
+        if legacy.digest(request["literal_target"]) != request["target_sha256"]:
+            raise ValueError("literal target hash changed")
+        if (
+            not isinstance(request["source_snapshot_identity"], str)
+            or not request["source_snapshot_identity"]
+        ):
+            raise ValueError("source snapshot missing")
+        for key in ["target_request_sha256", "target_raw_sha256", "target_sha256"]:
+            h = request[key]
+            if (
+                not isinstance(h, str)
+                or len(h) != 64
+                or any(c not in "0123456789abcdef" for c in h)
+            ):
+                raise ValueError("malformed target binding")
+        fields = {
             key: copy.deepcopy(request[key])
-            for key in request
-            if key != "request_sha256"
+            for key in [
+                "public",
+                "public_sha256",
+                "citation_catalog",
+                "citation_catalog_sha256",
+                "source_snapshot_identity",
+                "target_request_sha256",
+                "target_raw_sha256",
+                "target_sha256",
+                "literal_target",
+            ]
         }
-    )
+        expected = legacy._seal(
+            {
+                **fields,
+                "protocol": PROTOCOL,
+                "stage": "atomic_source_applicability_qualification",
+                "prompt": PROMPT,
+                "response_schema": _qualification_schema(request["citation_catalog"]),
+            }
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("atomic applicability request is incomplete or foreign") from error
     if expected != request:
         raise ValueError("V3.4.6 applicability request changed")
 

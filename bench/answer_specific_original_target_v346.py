@@ -170,8 +170,88 @@ def _review_schema(
     schema: dict[str, Any] = AtomicExceptionLiteralTruthRevalidation.model_json_schema()
     schema["properties"]["fact_assessments"] = {
         "type": "object",
-        "properties": {item: {"$ref": "#/$defs/TypedFactAssessment"} for item in fact_ids},
+        "properties": {
+            row["fact_id"]: {
+                "allOf": [
+                    {"$ref": "#/$defs/TypedFactAssessment"},
+                    {
+                        "properties": {
+                            "role": {
+                                "const": row["source_role"]
+                                if row["origin"] == "source_applicability_condition"
+                                else row["origin"]
+                            },
+                            "exception_id": {"const": row.get("source_exception_id")},
+                        }
+                    },
+                ]
+            }
+            for row in facts
+        },
         "required": fact_ids,
+        "additionalProperties": False,
+    }
+    exception_ids = sorted(
+        {row["source_exception_id"] for row in facts if row.get("source_exception_id") is not None}
+    )
+
+    def exact_ids(ids: list[str]) -> dict[str, Any]:
+        return {
+            "type": "array",
+            "minItems": len(ids),
+            "maxItems": len(ids),
+            "uniqueItems": True,
+            **({"items": {"enum": ids}} if ids else {}),
+        }
+
+    exception_properties = {}
+    for eid in exception_ids:
+        activation = [
+            row["fact_id"]
+            for row in facts
+            if row.get("source_exception_id") == eid
+            and row.get("source_role") == "exception_activation"
+        ]
+        overrides = [
+            row["fact_id"]
+            for row in facts
+            if row.get("source_exception_id") == eid
+            and row.get("source_role") == "exception_override"
+        ]
+        exception_properties[eid] = {
+            "allOf": [
+                {"$ref": "#/$defs/ExceptionRuleAssessment"},
+                {
+                    "properties": {
+                        "activation_fact_ids": exact_ids(activation),
+                        "override_fact_ids": exact_ids(overrides),
+                        "activation_evidence": {
+                            "type": "object",
+                            "properties": {
+                                fid: {"$ref": "#/$defs/PredicateActivationEvidence"}
+                                for fid in activation
+                            },
+                            "required": activation,
+                            "additionalProperties": False,
+                        },
+                        "override_status": {
+                            "enum": [
+                                "reported_true",
+                                "reported_false",
+                                "unreported",
+                                "genuinely_ambiguous",
+                            ]
+                            if overrides
+                            else ["not_applicable"]
+                        },
+                    }
+                },
+            ]
+        }
+    schema["properties"]["exception_assessments"] = {
+        "type": "object",
+        "properties": exception_properties,
+        "required": exception_ids,
         "additionalProperties": False,
     }
     all_ids = [item["citation_id"] for item in catalog]
@@ -383,7 +463,9 @@ def _catalog_rows(request: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _activation_state(profile: ExceptionRuleAssessment) -> str:
-    statuses = [profile.activation_evidence[fact_id].status for fact_id in profile.activation_fact_ids]
+    statuses = [
+        profile.activation_evidence[fact_id].status for fact_id in profile.activation_fact_ids
+    ]
     if any(status == "predicate_specific_false" for status in statuses):
         return "reported_false"
     if statuses and all(status == "predicate_specific_true" for status in statuses):
@@ -409,15 +491,19 @@ def _validate_fact_roles(
                 raise ValueError("source condition role/exception identity is code-owned")
         elif origin == "candidate_uncertainty" and item.role != "candidate_uncertainty":
             raise ValueError("candidate uncertainty cannot be retyped as a source exception")
-        elif origin == "interpretation_missing_fact" and item.role == "candidate_uncertainty":
-            raise ValueError("interpretation missing fact cannot be retyped as candidate uncertainty")
+        elif origin == "interpretation_missing_fact" and (
+            item.role != "interpretation_missing_fact" or item.exception_id is not None
+        ):
+            raise ValueError("interpretation missing fact cannot acquire a source-exception role")
 
         if item.source_fact_id is not None:
             if (
                 origin != "candidate_uncertainty"
                 or origins.get(item.source_fact_id) != "source_applicability_condition"
             ):
-                raise ValueError("candidate correspondence must link directly to a source condition")
+                raise ValueError(
+                    "candidate correspondence must link directly to a source condition"
+                )
             assert item.correspondence is not None
             _require_policy(request, item.correspondence.evidence_ids, "fact correspondence")
             _require_context(request, item.correspondence.evidence_ids, "fact correspondence")
@@ -425,7 +511,9 @@ def _validate_fact_roles(
             if item.correspondence.status == "supported" and (
                 item.status != source.status or item.effect != source.effect
             ):
-                raise ValueError("supported fact correspondence has inconsistent status/materiality")
+                raise ValueError(
+                    "supported fact correspondence has inconsistent status/materiality"
+                )
 
     code_exceptions = {
         row["source_exception_id"]
@@ -459,12 +547,18 @@ def _validate_fact_roles(
             if evidence.status == "predicate_specific_true" and fact.status != "established_true":
                 raise ValueError("predicate-specific true evidence requires established-true fact")
             if evidence.status == "predicate_specific_false" and fact.status != "established_false":
-                raise ValueError("predicate-specific false evidence requires established-false fact")
-            if evidence.status in {
-                "no_reported_activation",
-                "positive_partial_nonmatching",
-                "conflicting",
-            } and fact.status != "unknown":
+                raise ValueError(
+                    "predicate-specific false evidence requires established-false fact"
+                )
+            if (
+                evidence.status
+                in {
+                    "no_reported_activation",
+                    "positive_partial_nonmatching",
+                    "conflicting",
+                }
+                and fact.status != "unknown"
+            ):
                 raise ValueError("nondecisive activation evidence requires unknown fact status")
 
         override_statuses = [reply.fact_assessments[fact_id].status for fact_id in override_ids]
@@ -480,6 +574,7 @@ def _validate_fact_roles(
             status == "unknown" for status in override_statuses
         ):
             raise ValueError("unreported/ambiguous override requires an unknown fact")
+
 
 def _exception_structure_blocks(profile: ExceptionRuleAssessment) -> bool:
     return (
@@ -503,7 +598,7 @@ def _fact_blocks(
         and item.effect == "answer_changes"
     ):
         source = facts[item.source_fact_id]
-        if source.role == "exception_activation":
+        if source.role in {"exception_activation", "exception_override"}:
             return _fact_blocks(claim_layer, source, exceptions, facts)
     if (
         item.role == "exception_activation"
@@ -511,9 +606,10 @@ def _fact_blocks(
         and item.effect == "answer_changes"
     ):
         profile = exceptions[item.exception_id]
-        if _activation_state(profile) == "unreported_possible" and not _exception_structure_blocks(
-            profile
-        ):
+        if _activation_state(profile) in {
+            "unreported_possible",
+            "reported_false",
+        } and not _exception_structure_blocks(profile):
             return False
     if item.role == "exception_override" and item.exception_id is not None:
         profile = exceptions[item.exception_id]
@@ -583,7 +679,9 @@ def _validate_review_semantics(
 
     blocked = any(blockers)
     if reply.decision == "retain" and blocked:
-        raise ValueError("retain conflicts with literal truth or atomic exception materiality findings")
+        raise ValueError(
+            "retain conflicts with literal truth or atomic exception materiality findings"
+        )
     if reply.decision == "reject" and not blocked:
         raise ValueError("reject needs at least one answer-material review finding")
 
