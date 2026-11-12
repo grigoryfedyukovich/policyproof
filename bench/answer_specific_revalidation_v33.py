@@ -598,8 +598,8 @@ def prepare_review_bundle(
                 "policy_evidence_ids": copy.deepcopy(condition["policy_evidence_ids"]),
                 "context_evidence_ids": copy.deepcopy(condition["context_evidence_ids"]),
             }
-        legacy._unique(condition_ids, "source applicability condition")
-        legacy._unique(uncertainty_ids, "source applicability uncertainty")
+        legacy._unique(tuple(condition_ids), "source applicability condition")
+        legacy._unique(tuple(uncertainty_ids), "source applicability uncertainty")
         schema["$defs"]["ApplicabilityReviewV333"]["properties"]["claim_layer"] = {
             "type": "string",
             "const": source_applicability_frame["claim_layer"],
@@ -607,8 +607,7 @@ def prepare_review_bundle(
         schema["$defs"]["ApplicabilityReviewV333"]["properties"]["conditions"] = {
             "type": "object",
             "properties": {
-                key: {"$ref": "#/$defs/ConditionAssessmentV333"}
-                for key in condition_catalog
+                key: {"$ref": "#/$defs/ConditionAssessmentV333"} for key in condition_catalog
             },
             "required": list(condition_catalog),
             "additionalProperties": False,
@@ -758,9 +757,7 @@ def _validate_semantics(
                 raise ValueError("conditional-route layer must assess route support")
         elif applicability.target_layer == "present_eligibility":
             if applicability.conditional_route_support != "not_applicable":
-                raise ValueError(
-                    "present-eligibility layer cannot claim conditional-route support"
-                )
+                raise ValueError("present-eligibility layer cannot claim conditional-route support")
             if applicability.present_eligibility == "not_claimed":
                 raise ValueError("present-eligibility layer must assess present eligibility")
         else:
@@ -777,8 +774,7 @@ def _validate_semantics(
             if list(condition.uncertainty_ids) != condition_catalog[key]["uncertainty_ids"]:
                 raise ValueError("review changed the code-owned condition uncertainty links")
             if condition.status != "unknown" and not any(
-                catalog[c]["source"] in {"question", "scenario"}
-                for c in condition.evidence_ids
+                catalog[c]["source"] in {"question", "scenario"} for c in condition.evidence_ids
             ):
                 raise ValueError("established condition status needs observed case evidence")
         if applicability.present_eligibility == "yes" and any(
@@ -815,9 +811,7 @@ def _validate_semantics(
         if not condition_catalog:
             raise ValueError("conditional-route source frame requires antecedent conditions")
         if applicability.present_eligibility == "not_claimed":
-            raise ValueError(
-                "conditional-route review must assess present eligibility separately"
-            )
+            raise ValueError("conditional-route review must assess present eligibility separately")
     elif layer == "present_eligibility":
         if applicability.present_eligibility == "not_claimed":
             raise ValueError("present-eligibility layer must assess present eligibility")
@@ -833,8 +827,10 @@ def _validate_semantics(
         raise ValueError(
             "present eligibility cannot be established with an unestablished condition"
         )
-    if layer == "present_eligibility" and applicability.claim_support == "yes" and any(
-        item.status != "satisfied" for item in applicability.conditions.values()
+    if (
+        layer == "present_eligibility"
+        and applicability.claim_support == "yes"
+        and any(item.status != "satisfied" for item in applicability.conditions.values())
     ):
         raise ValueError("eligibility support requires all source-qualified conditions")
 
@@ -889,9 +885,7 @@ def _assessment(
                 unestablished_conditions.append(key)
                 unestablished_source_uncertainties.append(uncertainty_id)
         exact_layer_result = applicability.claim_support
-        exact_mismatch = (
-            exact_layer_result in {"yes", "no"} and exact_layer_result != parent_answer
-        )
+        exact_mismatch = exact_layer_result in {"yes", "no"} and exact_layer_result != parent_answer
         exact_unresolved = exact_layer_result == "undetermined"
         if (
             parent_answer == "abstain"
@@ -1032,9 +1026,7 @@ def _assessment(
             condition_statuses={key: item.status for key, item in applicability.conditions.items()},
             unestablished_condition_ids=unestablished_conditions,
             source_applicability_uncertainty_ids=source_applicability_uncertainties,
-            unestablished_source_applicability_uncertainty_ids=(
-                unestablished_source_uncertainties
-            ),
+            unestablished_source_applicability_uncertainty_ids=(unestablished_source_uncertainties),
             present_applicability_only=(applicability.claim_layer == "conditional_route"),
         )
     return result

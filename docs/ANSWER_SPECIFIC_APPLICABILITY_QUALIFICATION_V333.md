@@ -33,6 +33,11 @@ After validation, code assigns each condition a stable `condition_id` (`c000`,
 `c001`, ...) and a separate applicability uncertainty identity (`a000`, `a001`,
 ...). The model never authors those IDs. The full frame is SHA-256 bound to the
 source-only request, target bytes, citation catalog, and source snapshot.
+The binding also preserves the exact first reply bytes as `qualification_raw_hex`;
+replay uses those bytes without reserializing whitespace, key order or defaults.
+Validation reconstructs the entire source request from the frozen target binding,
+so public inputs or citation catalogs cannot be substituted under unchanged target
+hashes.
 
 ## Candidate binding
 

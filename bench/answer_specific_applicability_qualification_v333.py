@@ -130,17 +130,22 @@ def verify_applicability_request(request: dict[str, Any]) -> None:
         # hashes and schema reconstruction; it never invents a target response.
         if legacy.digest(request["public"]) != request["public_sha256"]:
             raise ValueError("public hash changed")
-        if legacy._catalog_identity(request["public"], request["citation_catalog"]) != request[
-            "citation_catalog_sha256"
-        ]:
+        if (
+            legacy._catalog_identity(request["public"], request["citation_catalog"])
+            != request["citation_catalog_sha256"]
+        ):
             raise ValueError("citation catalog changed")
         if not request["source_snapshot_identity"]:
             raise ValueError("missing source snapshot")
         if not all(
-            isinstance(request[key], str) and len(request[key]) == 64
+            isinstance(request[key], str)
+            and len(request[key]) == 64
+            and all(char in "0123456789abcdef" for char in request[key])
             for key in ("target_request_sha256", "target_raw_sha256", "target_sha256")
         ):
             raise ValueError("target binding hashes are malformed")
+        if legacy.digest(request["literal_target"]) != request["target_sha256"]:
+            raise ValueError("literal target hash changed")
         expected = legacy._seal(
             {
                 "protocol": PROTOCOL,
@@ -178,13 +183,7 @@ def validate_applicability_qualification(
 
     reference.verify_target_binding(target_request, bound_target)
     verify_applicability_request(request)
-    if (
-        request["target_request_sha256"] != target_request["request_sha256"]
-        or request["target_raw_sha256"] != bound_target["raw_sha256"]
-        or request["target_sha256"] != bound_target["target_sha256"]
-        or request["literal_target"] != bound_target["target"]
-        or request["source_snapshot_identity"] != target_request["source_snapshot_identity"]
-    ):
+    if request != prepare_applicability_request(target_request, bound_target):
         raise ValueError("source-applicability request belongs to a different frozen target")
 
     raw_sha256 = legacy._bytes_digest(raw_bytes) if isinstance(raw_bytes, bytes) else None
@@ -238,6 +237,7 @@ def validate_applicability_qualification(
         "status": "valid",
         "operational_reason": None,
         "qualification": authored,
+        "qualification_raw_hex": raw_bytes.hex(),
         "frame": frame,
         "frame_sha256": legacy.digest(frame),
         "candidate_answer_seen": False,
@@ -271,7 +271,7 @@ def verify_applicability_binding(
             target_request,
             bound_target,
             request,
-            legacy._canonical(bound["qualification"]),
+            bytes.fromhex(bound["qualification_raw_hex"]),
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("source-applicability qualification payload is invalid") from error

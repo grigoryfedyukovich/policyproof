@@ -205,9 +205,7 @@ def review_reply(bundle, cites, *, claim_support="yes", present_eligibility="und
 def test_source_qualification_is_candidate_blind_and_assigns_stable_uncertainty_ids():
     target_request, bound_target, app_request, app_binding, _, _, _ = source_fixture()
     assert app_request["protocol"] == A.PROTOCOL
-    assert not any(
-        key in app_request for key in ("answer", "reference", "score", "selected_stage")
-    )
+    assert not any(key in app_request for key in ("answer", "reference", "score", "selected_stage"))
     assert app_binding["candidate_answer_seen"] is False
     assert app_binding["reference_seen"] is False
     assert [row["condition_id"] for row in app_binding["frame"]["conditions"]] == [
@@ -380,3 +378,43 @@ def test_v333_rejects_legacy_answer_bundle_without_pre_candidate_frame():
     legacy_answer = Q.prepare_answer_bundle(target_request, bound_target)
     with pytest.raises(ValueError, match="bound to source qualification"):
         V.prepare_review_bundle(legacy_answer, raw(answer), protocol=V.PROTOCOL_V333)
+
+
+@pytest.mark.parametrize("omit_defaults", [False, True])
+def test_source_binding_replays_exact_noncanonical_first_bytes(omit_defaults):
+    tr, target, request, binding, _, _, _ = source_fixture()
+    payload = copy.deepcopy(binding["qualification"])
+    if omit_defaults:
+        for condition in payload["conditions"]:
+            condition.pop("context_evidence_ids")
+    first_bytes = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode()
+    bound = A.validate_applicability_qualification(tr, target, request, first_bytes)
+    assert bound["status"] == "valid"
+    A.verify_applicability_binding(tr, target, request, bound)
+    assert bytes.fromhex(bound["qualification_raw_hex"]) == first_bytes
+    framed = Q.prepare_answer_bundle(
+        tr, target, applicability_request=request, applicability_binding=bound
+    )
+    Q.verify_answer_bundle(framed)
+
+
+def test_source_request_cannot_substitute_public_inputs_under_original_target_hashes():
+    tr, target, request, binding, _, _, _ = source_fixture()
+    public = copy.deepcopy(tr["public"])
+    public["scenario"] = "The scheme is unregistered and the contribution does not qualify."
+    other = T.prepare_target_request(public, protocol=tr["protocol"])
+    changed = copy.deepcopy(request)
+    for key in ("public", "public_sha256", "citation_catalog", "citation_catalog_sha256"):
+        changed[key] = other[key]
+    changed.pop("request_sha256")
+    changed = A.legacy._seal(changed)
+    with pytest.raises(ValueError, match="different frozen target"):
+        A.validate_applicability_qualification(tr, target, changed, raw(binding["qualification"]))
+
+
+def test_source_binding_rejects_changed_raw_response_bytes():
+    tr, target, request, binding, _, _, _ = source_fixture()
+    changed = copy.deepcopy(binding)
+    changed["qualification_raw_hex"] = (raw(binding["qualification"]) + b"\n").hex()
+    with pytest.raises(ValueError, match="binding changed"):
+        A.verify_applicability_binding(tr, target, request, changed)

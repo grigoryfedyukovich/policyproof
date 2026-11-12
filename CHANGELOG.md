@@ -1,5 +1,7 @@
 # Unreleased - V3.3.3 source-qualified applicability frame
 
+- Preserve exact source-qualification reply bytes for replay, reject substituted public inputs or citation catalogs under original target hashes, and qualify noncanonical JSON and omitted-default responses.
+
 - Add a candidate-blind source applicability qualification between literal-target binding and answer generation. It binds claim layer, source-substantive conditions, citations, and code-owned stable applicability uncertainty IDs before any candidate answer or review exists.
 - Add an opt-in V3.2.1 literal-answer request that carries the exact qualified frame and frame hash into candidate generation; legacy V3.2 answer requests remain byte-compatible.
 - Add V3.3.3 revalidation that consumes only the pre-candidate source frame, fixes the reviewer-visible claim layer and condition inventory, keeps `conditional_route`, `present_eligibility`, `rule_or_type`, and `actual_outcome` distinct, and rejects categorical claim support that conflicts with an answer-changing unresolved fact.

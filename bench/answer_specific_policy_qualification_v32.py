@@ -129,12 +129,8 @@ def prepare_answer_bundle(
     }
     if framed:
         assert applicability_binding is not None
-        request_body["source_applicability_frame"] = copy.deepcopy(
-            applicability_binding["frame"]
-        )
-        request_body["source_applicability_frame_sha256"] = applicability_binding[
-            "frame_sha256"
-        ]
+        request_body["source_applicability_frame"] = copy.deepcopy(applicability_binding["frame"])
+        request_body["source_applicability_frame_sha256"] = applicability_binding["frame_sha256"]
     model_request = legacy._seal(request_body)
     body: dict[str, Any] = {
         "format": ANSWER_BUNDLE_FORMAT_V321 if framed else ANSWER_BUNDLE_FORMAT,
