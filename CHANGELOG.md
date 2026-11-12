@@ -1,3 +1,15 @@
+# Unreleased - V3.4.5 defeasible exception/default materiality
+
+- Add a separately versioned defeasible-review arm on top of V3.4.4; strict V3.4.4 uncertainty semantics remain unchanged. Type ordinary prerequisites, exception activations, exception overrides, other source conditions, interpretation gaps and candidate uncertainties without allowing candidate-raised uncertainty to be relabelled as a source exception.
+- Require each exception assessment to cite the ordinary/default rule, the source rule defining the exception, activation facts and any override facts. Only an unknown answer-changing exception activation classified as merely unreported may become nonblocking, and only when both default and exception rules are supported. Genuine ambiguity, unknown prerequisites, candidate uncertainty and unknown overrides remain blocking.
+- Add provider-free controls corresponding to ordinary supervised work, explicitly activated exception status, a separately reported override, and genuinely ambiguous exception membership, while preserving positive and negative literal-target controls. No live model calls or historical rescoring are performed.
+
+# Unreleased - V3.4.4 literal-target truth separation
+
+- Keep V3.4.3 proposal scheduling byte-stable and version only the independent review contract. Add a separately cited literal-target truth value and explicit relation to the selected rule/applicability/outcome diagnostic. Candidate retention now compares the unchanged answer only with the exact proposition truth, never directly with rule existence.
+- Preserve target-layer, scope, decisive-rule, fact-materiality and negative-alternative checks. A defective layer still blocks release even when the literal proposition assessment matches the candidate; diagnostic polarity must be internally coherent when declared aligned or reversed.
+- Add provider-free positive/negative controls where a governing rule exists under either literal answer, plus undetermined-truth, wrong-polarity and layer-weakening controls. No live model calls or historical rescoring are performed.
+
 # Unreleased - V3.4.3 original-target-first scheduling and layered applicability
 
 - Preserve missing facts from exact-original interpretation rows in the canonical lane and independently check whether the assigned applicability layer preserves the target before retaining a candidate. Add wrong-polarity, layer-weakening, cross-candidate review and missing-original controls.
