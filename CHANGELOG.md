@@ -1,3 +1,9 @@
+# Unreleased - V3.4.6 atomic source conditions and activation evidence
+
+- Add a candidate-blind V3.4.6 source-applicability frame that separates ordinary prerequisites, atomic exception activators and exception overrides before proposal generation. Code assigns stable condition, predicate, uncertainty and exception identities; the source author no longer returns one composite condition for activation plus override semantics.
+- Add a V3.4.6 review contract that preserves those code-owned source roles and requires per-predicate scenario evidence. Generic related context is recorded separately from predicate-specific activation; conflicting or partly activated exceptions remain blocking, while a wholly unreported exception may use the existing narrow defeasible treatment.
+- Make unknown overrides conditional on exception relevance: an unreported or affirmatively inactive exception does not become blocking solely because its override is unreported, while activated or genuinely ambiguous exceptions retain strict override uncertainty. Preserve V3.4.4/V3.4.5 protocols, frozen results and model-call topology. No broader live evaluation is performed.
+
 # Unreleased - V3.4.5 defeasible exception/default materiality
 
 - Require all activation facts to be unknown for an unreported exception. Preserve candidate uncertainty provenance while permitting a separately cited exact-fact correspondence to an existing source exception to share its materiality treatment; unrelated uncertainties and uncertain correspondences remain blocking.
