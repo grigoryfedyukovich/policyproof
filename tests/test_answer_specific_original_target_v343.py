@@ -8,6 +8,7 @@ import pytest
 from bench import answer_specific_applicability_qualification_v333 as A
 from bench import answer_specific_interpretation_v34 as I
 from bench import answer_specific_original_target_v343 as P
+from bench import answer_specific_reading_proposals_v342 as previous
 from bench import answer_specific_reference_v3 as R
 
 
@@ -76,7 +77,9 @@ def bind_interpretation(request, bound, rows, *, ambiguous=True):
     req = I.prepare_interpretation_request(request, bound, protocol=I.PROTOCOL_V341)
     payload = {
         "preference_status": "ambiguous_no_unique_preference" if ambiguous else "unique_preference",
-        "preference_reason": "The wording permits several contextual readings." if ambiguous else "One reading is preferred.",
+        "preference_reason": "The wording permits several contextual readings."
+        if ambiguous
+        else "One reading is preferred.",
         "preference_evidence_ids": citations(request, "question"),
         "readings": rows,
     }
@@ -119,8 +122,16 @@ def answer_payload(request, answer="yes", *, uncertainty=None):
     result = {
         "answer": answer,
         "grounds": [
-            {"kind": "source_rule", "claim": "The cited source rule governs this lane.", "evidence_ids": policy},
-            {"kind": "observed_fact", "claim": "The scenario fixes the reported context.", "evidence_ids": context},
+            {
+                "kind": "source_rule",
+                "claim": "The cited source rule governs this lane.",
+                "evidence_ids": policy,
+            },
+            {
+                "kind": "observed_fact",
+                "claim": "The scenario fixes the reported context.",
+                "evidence_ids": context,
+            },
         ],
         "decisive_ground_indices": [0, 1],
         "rationale": "The source and reported facts determine the exact lane.",
@@ -161,9 +172,26 @@ def review_payload(
     answer = review_request["frozen_candidate"]["answer"]
     return {
         "decision": decision,
-        "decisive_rule": {"status": "supported", "reason": "The decisive rule is source-supported.", "evidence_ids": policy},
-        "reported_facts": {"status": "supported", "reason": "The reported facts are source-grounded.", "evidence_ids": context},
-        "scope_interpretation": {"status": "supported", "reason": "The candidate preserves the exact lane scope.", "evidence_ids": context},
+        "target_layer": {
+            "status": "supported",
+            "reason": "The fixed layer preserves the exact proposition's scope and modality.",
+            "evidence_ids": policy + context,
+        },
+        "decisive_rule": {
+            "status": "supported",
+            "reason": "The decisive rule is source-supported.",
+            "evidence_ids": policy,
+        },
+        "reported_facts": {
+            "status": "supported",
+            "reason": "The reported facts are source-grounded.",
+            "evidence_ids": context,
+        },
+        "scope_interpretation": {
+            "status": "supported",
+            "reason": "The candidate preserves the exact lane scope.",
+            "evidence_ids": context,
+        },
         "applicability": {
             "claim_layer": layer,
             "rule_existence": rule,
@@ -183,7 +211,9 @@ def review_payload(
         },
         "alternative_bases": {
             "status": "covered" if answer == "no" else "not_applicable",
-            "reason": "Relevant alternatives within the exact scope were checked." if answer == "no" else "Not required for this affirmative candidate.",
+            "reason": "Relevant alternatives within the exact scope were checked."
+            if answer == "no"
+            else "Not required for this affirmative candidate.",
             "evidence_ids": policy,
         },
         "summary": "Independent layered review of the exact frozen candidate.",
@@ -229,7 +259,9 @@ def make_bundle(*, max_proposals=3, layer="present_eligibility", count=2, exact_
 
 
 def validate_and_review(bundle, lane_id, *, answer="yes", review=None):
-    proposal = P.validate_proposal(bundle, lane_id, raw(answer_payload(bundle["requests"][lane_id], answer)))
+    proposal = P.validate_proposal(
+        bundle, lane_id, raw(answer_payload(bundle["requests"][lane_id], answer))
+    )
     assert proposal["status"] == "valid", proposal
     request = P.prepare_review_request(bundle, proposal)
     payload = review or review_payload(request, exact=answer)
@@ -250,7 +282,9 @@ def test_overflow_schedules_original_first_and_preserves_unscheduled_readings():
     bundle = make_bundle(max_proposals=3, count=4)
     assert list(bundle["requests"]) == ["original", "r000", "r001"]
     assert [row["reading_id"] for row in bundle["unscheduled_readings"]] == ["r002", "r003"]
-    assert all(row["reason"] == "proposal_budget_exhausted" for row in bundle["unscheduled_readings"])
+    assert all(
+        row["reason"] == "proposal_budget_exhausted" for row in bundle["unscheduled_readings"]
+    )
     proposals = {}
     reviews = {}
     for lane_id in bundle["requests"]:
@@ -272,7 +306,9 @@ def test_exact_original_reading_is_deduplicated_not_double_dispatched():
 
 def test_general_route_can_retain_with_unknown_individual_applicability_when_only_procedure_changes():
     bundle = make_bundle(layer="conditional_route", count=2)
-    proposal = P.validate_proposal(bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes"))
+    )
     request = P.prepare_review_request(bundle, proposal)
     reply = review_payload(request, exact="yes", individual="undetermined")
     reply["fact_assessments"]["a000"]["status"] = "unknown"
@@ -284,7 +320,9 @@ def test_general_route_can_retain_with_unknown_individual_applicability_when_onl
 
 def test_individual_permission_cannot_retain_when_applicability_is_undetermined_and_answer_material():
     bundle = make_bundle(layer="present_eligibility", count=2)
-    proposal = P.validate_proposal(bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes"))
+    )
     request = P.prepare_review_request(bundle, proposal)
     reply = review_payload(request, decision="retain", exact="undetermined")
     reply["fact_assessments"]["a000"]["status"] = "unknown"
@@ -296,7 +334,9 @@ def test_individual_permission_cannot_retain_when_applicability_is_undetermined_
 
 def test_unknown_date_that_changes_only_procedure_does_not_block_present_permission():
     bundle = make_bundle(layer="present_eligibility", count=2)
-    proposal = P.validate_proposal(bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes"))
+    )
     request = P.prepare_review_request(bundle, proposal)
     reply = review_payload(request, exact="yes")
     reply["fact_assessments"]["a000"]["status"] = "unknown"
@@ -307,7 +347,9 @@ def test_unknown_date_that_changes_only_procedure_does_not_block_present_permiss
 
 def test_future_outcome_uncertainty_is_nonblocking_for_permission_but_blocks_actual_outcome():
     permission = make_bundle(layer="present_eligibility", count=2)
-    proposal = P.validate_proposal(permission, "original", raw(answer_payload(permission["requests"]["original"], "yes")))
+    proposal = P.validate_proposal(
+        permission, "original", raw(answer_payload(permission["requests"]["original"], "yes"))
+    )
     request = P.prepare_review_request(permission, proposal)
     reply = review_payload(request, exact="yes")
     reply["fact_assessments"]["a000"]["status"] = "unknown"
@@ -324,13 +366,21 @@ def test_future_outcome_uncertainty_is_nonblocking_for_permission_but_blocks_act
         mode="approved_outcome",
     )
     rows = [
-        reading(request0, fit="plausible_alternative", scope="A route exists.", mode="route_exists"),
-        reading(request0, fit="plausible_alternative", scope="Approval occurs.", mode="approved_outcome"),
+        reading(
+            request0, fit="plausible_alternative", scope="A route exists.", mode="route_exists"
+        ),
+        reading(
+            request0, fit="plausible_alternative", scope="Approval occurs.", mode="approved_outcome"
+        ),
     ]
     ireq, ibind = bind_interpretation(request0, bound0, rows)
-    areq, abind = bind_applicability(request0, bound0, layer="actual_outcome", conditions=("The future review grants approval.",))
+    areq, abind = bind_applicability(
+        request0, bound0, layer="actual_outcome", conditions=("The future review grants approval.",)
+    )
     outcome = P.prepare_proposal_bundle(request0, bound0, ireq, ibind, areq, abind)
-    proposal = P.validate_proposal(outcome, "original", raw(answer_payload(outcome["requests"]["original"], "yes")))
+    proposal = P.validate_proposal(
+        outcome, "original", raw(answer_payload(outcome["requests"]["original"], "yes"))
+    )
     review_request = P.prepare_review_request(outcome, proposal)
     reply = review_payload(review_request, exact="yes")
     reply["fact_assessments"]["a000"]["status"] = "unknown"
@@ -340,7 +390,9 @@ def test_future_outcome_uncertainty_is_nonblocking_for_permission_but_blocks_act
 
 def test_source_fact_cannot_disappear_when_candidate_omits_uncertainty():
     bundle = make_bundle(count=2)
-    proposal = P.validate_proposal(bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], "yes"))
+    )
     request = P.prepare_review_request(bundle, proposal)
     assert {row["fact_id"] for row in request["fact_catalog"]} == {"a000"}
     reply = review_payload(request, exact="yes")
@@ -350,7 +402,9 @@ def test_source_fact_cannot_disappear_when_candidate_omits_uncertainty():
 
 def test_candidate_uncertainty_joins_same_fact_catalog_and_needs_review():
     bundle = make_bundle(count=2)
-    authored = answer_payload(bundle["requests"]["original"], "yes", uncertainty="A candidate-raised missing fact.")
+    authored = answer_payload(
+        bundle["requests"]["original"], "yes", uncertainty="A candidate-raised missing fact."
+    )
     proposal = P.validate_proposal(bundle, "original", raw(authored))
     request = P.prepare_review_request(bundle, proposal)
     assert {row["fact_id"] for row in request["fact_catalog"]} == {"a000", "u000"}
@@ -366,7 +420,9 @@ def test_original_target_primary_does_not_inherit_scoped_answer_by_implication()
     bundle = make_bundle(count=2)
     proposals = {}
     reviews = {}
-    original = P.validate_proposal(bundle, "original", raw(answer_payload(bundle["requests"]["original"], "abstain")))
+    original = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], "abstain"))
+    )
     proposals["original"] = original
     for lane_id in list(bundle["requests"])[1:]:
         proposal, request, result = validate_and_review(bundle, lane_id)
@@ -379,9 +435,9 @@ def test_original_target_primary_does_not_inherit_scoped_answer_by_implication()
 
 
 def test_v342_protocol_constants_remain_distinct_and_unchanged():
-    assert P.previous.PROTOCOL == "answer-specific-reading-proposal-v3.4.2"
-    assert P.previous.REVIEW_PROTOCOL == "answer-specific-reading-revalidation-v3.4.2"
-    assert P.PROTOCOL != P.previous.PROTOCOL
+    assert previous.PROTOCOL == "answer-specific-reading-proposal-v3.4.2"
+    assert previous.REVIEW_PROTOCOL == "answer-specific-reading-revalidation-v3.4.2"
+    assert P.PROTOCOL != previous.PROTOCOL
 
 
 def test_invalid_proposal_budget_does_not_reinterpret_overflow_as_case_failure():
@@ -398,3 +454,105 @@ def test_invalid_proposal_budget_does_not_reinterpret_overflow_as_case_failure()
             bundle["applicability_binding"],
             max_proposals=0,
         )
+
+
+def test_original_lane_keeps_exact_interpretation_missing_facts_without_materiality_hints():
+    bundle = make_bundle(max_proposals=1, exact_reading=True)
+    request = bundle["requests"]["original"]
+    assert {item["fact_id"] for item in request["source_facts"]} == {"a000", "i_r000_m000"}
+    assert all("effect" not in item and "reason" not in item for item in request["source_facts"])
+    proposal = P.validate_proposal(bundle, "original", raw(answer_payload(request)))
+    review_request = P.prepare_review_request(bundle, proposal)
+    reply = review_payload(review_request)
+    reply["fact_assessments"].pop("i_r000_m000")
+    assert P.validate_review(bundle, review_request, raw(reply))["status"] == "invalid"
+    reply = review_payload(review_request)
+    reply["fact_assessments"]["i_r000_m000"].update(status="unknown", effect="answer_changes")
+    assert P.validate_review(bundle, review_request, raw(reply))["status"] == "invalid"
+    reply["decision"] = "reject"
+    result = P.validate_review(bundle, review_request, raw(reply))
+    assert result["status"] == "valid" and result["released_answer"] == "abstain"
+
+
+@pytest.mark.parametrize("status", ["defective", "unresolved"])
+def test_layer_weakening_cannot_release_a_candidate_even_if_weaker_layer_matches(status):
+    bundle = make_bundle(max_proposals=1, layer="rule_or_type")
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"]))
+    )
+    request = P.prepare_review_request(bundle, proposal)
+    reply = review_payload(request)
+    reply["target_layer"].update(
+        status=status,
+        reason="The question asserts an individual outcome; rule existence weakens that target.",
+    )
+    assert P.validate_review(bundle, request, raw(reply))["status"] == "invalid"
+    reply["decision"] = "reject"
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid" and result["released_answer"] == "abstain"
+    resolved = P.resolve_lanes(bundle, {"original": proposal}, {"original": (request, result)})
+    assert resolved["original_target_primary"]["status"] == "review_rejected"
+
+
+def test_target_layer_requires_an_explicit_check_and_source_and_context_citations():
+    bundle = make_bundle(max_proposals=1)
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"]))
+    )
+    request = P.prepare_review_request(bundle, proposal)
+    reply = review_payload(request)
+    reply.pop("target_layer")
+    assert P.validate_review(bundle, request, raw(reply))["status"] == "invalid"
+    for source in ["question", "policy_text"]:
+        reply = review_payload(request)
+        reply["target_layer"]["evidence_ids"] = citations(request, source)
+        assert P.validate_review(bundle, request, raw(reply))["status"] == "invalid"
+
+
+@pytest.mark.parametrize("candidate,exact", [("yes", "no"), ("no", "yes")])
+def test_wrong_binary_controls_reject_without_replacing_the_candidate(candidate, exact):
+    bundle = make_bundle(max_proposals=1)
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], candidate))
+    )
+    request = P.prepare_review_request(bundle, proposal)
+    reply = review_payload(request, exact=exact)
+    assert P.validate_review(bundle, request, raw(reply))["status"] == "invalid"
+    reply["decision"] = "reject"
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid" and result["released_answer"] == "abstain"
+    assert result["replacement_answer_allowed"] is False
+
+
+def test_review_of_another_candidate_does_not_release_original_lane():
+    bundle = make_bundle(max_proposals=1)
+    yes, _, _ = validate_and_review(bundle, "original", answer="yes")
+    _, request, result = validate_and_review(bundle, "original", answer="no")
+    with pytest.raises(ValueError, match="exact proposal"):
+        P.resolve_lanes(bundle, {"original": yes}, {"original": (request, result)})
+
+
+def test_missing_original_is_operational_failure_despite_retained_scoped_answer():
+    bundle = make_bundle(max_proposals=2)
+    lane = bundle["scheduled_reading_ids"][0]
+    proposal, request, result = validate_and_review(bundle, lane)
+    resolution = P.resolve_lanes(
+        bundle,
+        {"original": P.record_missing_proposal(bundle, "original"), lane: proposal},
+        {lane: (request, result)},
+    )
+    assert resolution["original_target_primary"]["answer"] is None
+    assert resolution["original_target_primary"]["status"] == "operational_failure"
+    assert resolution["validated_binary_scoped_count"] == 1
+
+
+def test_prohibition_no_can_retain_with_an_explicitly_invariant_unknown():
+    bundle = make_bundle(max_proposals=1)
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], "no"))
+    )
+    request = P.prepare_review_request(bundle, proposal)
+    reply = review_payload(request, exact="no")
+    reply["fact_assessments"]["a000"].update(status="unknown", effect="answer_invariant")
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid" and result["released_answer"] == "no"

@@ -25,7 +25,6 @@ from pydantic import Field, model_validator
 from bench import answer_specific_applicability_qualification_v333 as applicability
 from bench import answer_specific_interpretation_v34 as interpretation
 from bench import answer_specific_policy_qualification_v32 as answers
-from bench import answer_specific_reading_proposals_v342 as previous
 from bench import answer_specific_review as legacy
 from bench import answer_specific_review_v3 as review
 from bench.answer_specific_review import Record
@@ -64,6 +63,13 @@ request fixes claim_layer before review.  For conditional_route or rule_or_type,
 is the Boolean layer; for present_eligibility, individual_applicability is the Boolean layer;
 for actual_outcome, successful_outcome is the Boolean layer.  The value at that exact layer must
 match the frozen YES/NO candidate to retain it.
+
+First assess target_layer: does the request's claim_layer faithfully represent the exact
+proposition, including its individual/general scope and temporal conditions? The frame is
+fallible, and scoped-reading layers are only derived from an answer-mode hint. In particular,
+fact does not imply a general rule-existence claim. Mark target_layer defective or unresolved
+and reject if the assigned layer weakens or changes this proposition. Do not substitute a
+different layer or retain merely because a weaker rule exists.
 
 Assess every code-owned fact in fact_catalog, including source-derived applicability conditions,
 interpretation missing facts and candidate-added uncertainties.  Classify unresolved facts as
@@ -118,6 +124,7 @@ class AlternativeBasisCheck(Record):
 
 class LayeredAnswerRevalidation(Record):
     decision: ReviewDecision
+    target_layer: ReviewCheck
     decisive_rule: ReviewCheck
     reported_facts: ReviewCheck
     scope_interpretation: ReviewCheck
@@ -219,6 +226,22 @@ def _original_source_conditions(
     return result
 
 
+def _original_interpretation_facts(frame: dict[str, Any]) -> list[dict[str, Any]]:
+    """Keep missing facts attached to exact-original interpretations, without verdicts."""
+    return [
+        {
+            "fact_id": f"i_{row['reading_id']}_m{index:03d}",
+            "description": item["description"],
+            "origin": "interpretation_missing_fact",
+            "reading_id": row["reading_id"],
+            "evidence_ids": copy.deepcopy(item["evidence_ids"]),
+        }
+        for row in frame["readings"]
+        if _viable(row) and row["matches_original_target"]
+        for index, item in enumerate(row["missing_facts"])
+    ]
+
+
 def _proposal_request(
     *,
     target_request: dict[str, Any],
@@ -301,7 +324,8 @@ def prepare_proposal_bundle(
         target=bound_target["target"],
         claim_layer=original_frame["claim_layer"],
         source_applicability_frame=original_frame,
-        source_facts=_original_source_conditions(target_request, applicability_binding),
+        source_facts=_original_source_conditions(target_request, applicability_binding)
+        + _original_interpretation_facts(frame),
         ranking_metadata={
             "preference_status": frame["preference_status"],
             "preferred_reading_id": frame["preferred_reading_id"],
@@ -498,7 +522,7 @@ def verify_proposal_result(bundle: dict[str, Any], lane_id: str, result: dict[st
 
 
 def _review_facts(request: dict[str, Any], candidate: dict[str, Any]) -> list[dict[str, Any]]:
-    facts = copy.deepcopy(request["source_facts"])
+    facts: list[dict[str, Any]] = copy.deepcopy(request["source_facts"])
     facts.extend(
         {
             "fact_id": f"u{index:03d}",
@@ -540,6 +564,7 @@ def _review_schema(
         }
 
     for field, groups in (
+        ("target_layer", [policy, context]),
         ("decisive_rule", [policy]),
         ("reported_facts", [context]),
         ("scope_interpretation", [context]),
@@ -572,7 +597,9 @@ def _review_schema(
     return schema
 
 
-def prepare_review_request(bundle: dict[str, Any], proposal_result: dict[str, Any]) -> dict[str, Any]:
+def prepare_review_request(
+    bundle: dict[str, Any], proposal_result: dict[str, Any]
+) -> dict[str, Any]:
     lane_id = cast(str, proposal_result.get("lane_id"))
     verify_proposal_result(bundle, lane_id, proposal_result)
     if proposal_result["status"] != "valid":
@@ -703,6 +730,8 @@ def _validate_review_semantics(request: dict[str, Any], reply: LayeredAnswerReva
         raise ValueError("fact review must cover exactly the code-owned fact catalog")
 
     _require_policy(request, reply.decisive_rule.evidence_ids, "decisive rule check")
+    _require_policy(request, reply.target_layer.evidence_ids, "target-layer check")
+    _require_context(request, reply.target_layer.evidence_ids, "target-layer check")
     _require_context(request, reply.reported_facts.evidence_ids, "reported facts check")
     _require_context(request, reply.scope_interpretation.evidence_ids, "scope check")
     _require_policy(request, reply.applicability.evidence_ids, "applicability check")
@@ -719,6 +748,7 @@ def _validate_review_semantics(request: dict[str, Any], reply: LayeredAnswerReva
     candidate = request["frozen_candidate"]["answer"]
     exact = _exact_layer_value(reply.applicability)
     blockers = [
+        reply.target_layer.status != "supported",
         reply.decisive_rule.status != "supported",
         reply.reported_facts.status != "supported",
         reply.scope_interpretation.status != "supported",
@@ -740,7 +770,9 @@ def _validate_review_semantics(request: dict[str, Any], reply: LayeredAnswerReva
         raise ValueError("reject needs at least one answer-material review finding")
 
 
-def validate_review(bundle: dict[str, Any], request: dict[str, Any], raw_bytes: bytes) -> dict[str, Any]:
+def validate_review(
+    bundle: dict[str, Any], request: dict[str, Any], raw_bytes: bytes
+) -> dict[str, Any]:
     verify_review_request(bundle, request)
     base = {
         "format": REVIEW_FORMAT,
@@ -814,7 +846,9 @@ def resolve_lanes(
         request = bundle["requests"][lane_id]
         proposal = proposal_results[lane_id]
         verify_proposal_result(bundle, lane_id, proposal)
-        candidate = proposal.get("wire_answer", {}).get("answer") if proposal["status"] == "valid" else None
+        candidate = (
+            proposal.get("wire_answer", {}).get("answer") if proposal["status"] == "valid" else None
+        )
         if lane_id in review_results:
             if candidate not in {"yes", "no"}:
                 raise ValueError("review supplied for a nonbinary or invalid proposal")

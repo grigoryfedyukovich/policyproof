@@ -1,5 +1,7 @@
 # Unreleased - V3.4.3 original-target-first scheduling and layered applicability
 
+- Preserve missing facts from exact-original interpretation rows in the canonical lane and independently check whether the assigned applicability layer preserves the target before retaining a candidate. Add wrong-polarity, layer-weakening, cross-candidate review and missing-original controls.
+
 - Keep the closed V3.4.2 reading-proposal protocol unchanged and add an additive V3.4.3 path that always reserves one independently reviewed proposal for the exact frozen canonical target, even when interpretation preference is ambiguous.
 - Replace whole-case reading overflow with bounded scheduling: the original target is scheduled first, scoped alternatives consume only the remaining proposal budget, and unscheduled readings remain explicit capacity-limited records rather than operational failures. Exact-original duplicate readings are covered by the canonical lane rather than double-dispatched.
 - Reuse the candidate-blind V3.3.3 source-applicability frame for the original target and apply one layered review contract to every scheduled lane. Rule/route existence, present individual applicability, and successful/granted outcome are separate; code-owned source conditions, interpretation missing facts and candidate uncertainties share one review inventory.
