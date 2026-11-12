@@ -15,6 +15,7 @@ from typing import Any, Literal
 
 from pydantic import Field, StrictBool, StrictInt, model_validator
 
+from bench import answer_specific_applicability_qualification_v333 as applicability
 from bench import answer_specific_counterexample_v32 as facts
 from bench import answer_specific_reference_v3 as reference
 from bench import answer_specific_review as legacy
@@ -23,7 +24,9 @@ from bench.answer_specific_review import Record
 
 FORMAT = "answer-specific-policy-qualification-v3.2"
 ANSWER_PROTOCOL = "answer-specific-literal-answer-v3.2"
+ANSWER_PROTOCOL_V321 = "answer-specific-literal-answer-v3.2.1"
 ANSWER_BUNDLE_FORMAT = "answer-specific-literal-answer-bundle-v3.2"
+ANSWER_BUNDLE_FORMAT_V321 = "answer-specific-literal-answer-bundle-v3.2.1"
 
 
 class ContrastProbe(Record):
@@ -65,26 +68,7 @@ class LiteralAnswer(Record):
     uncertainties: tuple[review.UncertaintyV3, ...] = ()
 
 
-def prepare_answer_bundle(
-    target_request: dict[str, Any], bound_target: dict[str, Any]
-) -> dict[str, Any]:
-    """Fix the literal target without requiring a graph or counterexample authority."""
-
-    reference.verify_target_binding(target_request, bound_target)
-    base = review.prepare_proposal(
-        target_request["public"],
-        source_snapshot_identity=target_request["source_snapshot_identity"],
-    )
-    model_request = legacy._seal(
-        {
-            "protocol": ANSWER_PROTOCOL,
-            "public": copy.deepcopy(target_request["public"]),
-            "citation_catalog": copy.deepcopy(target_request["citation_catalog"]),
-            "source_snapshot_identity": target_request["source_snapshot_identity"],
-            "target_request_sha256": target_request["request_sha256"],
-            "target_raw_sha256": bound_target["raw_sha256"],
-            "literal_target": copy.deepcopy(bound_target["target"]),
-            "prompt": """Read the complete policy, literal question and scenario. Answer the exact
+ANSWER_PROMPT = """Read the complete policy, literal question and scenario. Answer the exact
 frozen literal_target, including its full scope, mode, quantifier, time and conditions.
 Code owns the target; do not return or replace its interpretation. Return a cited YES, NO
 or abstention with grounds, decisive ground indices, rationale and remaining uncertainties.
@@ -94,26 +78,92 @@ citations must be policy text; observed-fact citations must be question/scenario
 may cite any supplied domain. Do not narrow broad relief or obligation to one payment,
 route or legal basis, or turn an actual outcome into mere possibility. The target is an
 empirical source-only interpretation, not proof of either answer. Return exactly one
-LiteralAnswer schema-root JSON object, without interpretation, labels or bookkeeping.""",
-            "response_schema": LiteralAnswer.model_json_schema(),
-        }
+LiteralAnswer schema-root JSON object, without interpretation, labels or bookkeeping."""
+
+ANSWER_PROMPT_V321 = (
+    ANSWER_PROMPT
+    + """
+The source_applicability_frame was independently frozen before this candidate request. It is
+not a proposed answer. Do not change its claim_layer, conditions, condition IDs, citations or
+applicability uncertainty IDs. For a conditional_route target, missing present satisfaction
+of a bound antecedent is a visible applicability concern but does not by itself change the
+conditional proposition. For present_eligibility or actual_outcome, do not assume a missing
+substantive condition. For rule_or_type, do not strengthen the target into successful current
+presentation or present eligibility. Keep any additional uncertainty separate from the
+code-owned source frame."""
+)
+
+
+def prepare_answer_bundle(
+    target_request: dict[str, Any],
+    bound_target: dict[str, Any],
+    *,
+    applicability_request: dict[str, Any] | None = None,
+    applicability_binding: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Fix the literal target and optionally a source-qualified applicability frame."""
+
+    reference.verify_target_binding(target_request, bound_target)
+    if (applicability_request is None) != (applicability_binding is None):
+        raise ValueError("source-framed answer requires both applicability request and binding")
+    framed = applicability_binding is not None
+    if framed:
+        assert applicability_request is not None and applicability_binding is not None
+        applicability.verify_applicability_binding(
+            target_request, bound_target, applicability_request, applicability_binding
+        )
+    base = review.prepare_proposal(
+        target_request["public"],
+        source_snapshot_identity=target_request["source_snapshot_identity"],
     )
-    return legacy._seal(
-        {
-            "format": ANSWER_BUNDLE_FORMAT,
-            "target_request": copy.deepcopy(target_request),
-            "bound_target": copy.deepcopy(bound_target),
-            "base_proposal_request": base,
-            "request": model_request,
-        }
-    )
+    request_body: dict[str, Any] = {
+        "protocol": ANSWER_PROTOCOL_V321 if framed else ANSWER_PROTOCOL,
+        "public": copy.deepcopy(target_request["public"]),
+        "citation_catalog": copy.deepcopy(target_request["citation_catalog"]),
+        "source_snapshot_identity": target_request["source_snapshot_identity"],
+        "target_request_sha256": target_request["request_sha256"],
+        "target_raw_sha256": bound_target["raw_sha256"],
+        "literal_target": copy.deepcopy(bound_target["target"]),
+        "prompt": ANSWER_PROMPT_V321 if framed else ANSWER_PROMPT,
+        "response_schema": LiteralAnswer.model_json_schema(),
+    }
+    if framed:
+        assert applicability_binding is not None
+        request_body["source_applicability_frame"] = copy.deepcopy(
+            applicability_binding["frame"]
+        )
+        request_body["source_applicability_frame_sha256"] = applicability_binding[
+            "frame_sha256"
+        ]
+    model_request = legacy._seal(request_body)
+    body: dict[str, Any] = {
+        "format": ANSWER_BUNDLE_FORMAT_V321 if framed else ANSWER_BUNDLE_FORMAT,
+        "target_request": copy.deepcopy(target_request),
+        "bound_target": copy.deepcopy(bound_target),
+        "base_proposal_request": base,
+        "request": model_request,
+    }
+    if framed:
+        body["applicability_request"] = copy.deepcopy(applicability_request)
+        body["applicability_binding"] = copy.deepcopy(applicability_binding)
+    return legacy._seal(body)
 
 
 def verify_answer_bundle(bundle: dict[str, Any]) -> None:
     try:
-        if bundle.get("format") != ANSWER_BUNDLE_FORMAT:
+        format_name = bundle.get("format")
+        if format_name == ANSWER_BUNDLE_FORMAT:
+            rebuilt = prepare_answer_bundle(bundle["target_request"], bundle["bound_target"])
+        elif format_name == ANSWER_BUNDLE_FORMAT_V321:
+            rebuilt = prepare_answer_bundle(
+                bundle["target_request"],
+                bundle["bound_target"],
+                applicability_request=bundle["applicability_request"],
+                applicability_binding=bundle["applicability_binding"],
+            )
+        else:
             raise ValueError("foreign literal-answer bundle")
-        if prepare_answer_bundle(bundle["target_request"], bundle["bound_target"]) != bundle:
+        if rebuilt != bundle:
             raise ValueError("literal answer target or request changed")
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("literal-answer bundle binding or reconstruction changed") from error

@@ -1,3 +1,11 @@
+# Unreleased - V3.3.3 source-qualified applicability frame
+
+- Add a candidate-blind source applicability qualification between literal-target binding and answer generation. It binds claim layer, source-substantive conditions, citations, and code-owned stable applicability uncertainty IDs before any candidate answer or review exists.
+- Add an opt-in V3.2.1 literal-answer request that carries the exact qualified frame and frame hash into candidate generation; legacy V3.2 answer requests remain byte-compatible.
+- Add V3.3.3 revalidation that consumes only the pre-candidate source frame, fixes the reviewer-visible claim layer and condition inventory, keeps `conditional_route`, `present_eligibility`, `rule_or_type`, and `actual_outcome` distinct, and rejects categorical claim support that conflicts with an answer-changing unresolved fact.
+- Preserve the same source-qualified frame and stable `aNNN` identities through reconsideration and confirmation without rebinding them to a revised candidate uncertainty inventory.
+- Add regressions for candidate blindness, non-copying of target `explicit_conditions`, source citation requirements, stable condition/uncertainty identities, frame-bound candidate requests, reviewer immutability, rule/type versus actual-outcome separation, and confirmation replay. No new empirical TP/TN or abstention-recovery claim is made.
+
 # Unreleased - V3.3.2 conditional-route applicability audit
 
 - Add an opt-in V3.3.2 revalidation contract that separately records support for a frozen conditional route and proof of present eligibility, with an exact code-owned catalog of the target's explicit conditions.
