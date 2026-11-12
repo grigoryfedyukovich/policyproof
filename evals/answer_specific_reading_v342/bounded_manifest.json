@@ -1,0 +1,256 @@
+{
+  "format": "answer-specific-reading-v3.4.2-bounded-comparison-manifest-v2",
+  "comparison": "V3.4.1 uniqueness/source-definiteness gate versus V3.4.2 reading-specific proposal plus independent revalidation",
+  "qualification_status": "frozen_source_selected_inputs",
+  "denominator": 6,
+  "case_order": [
+    "ranked-permission-source-unresolved",
+    "opposite-definite-readings",
+    "material-unknown-refund",
+    "source-gap-parking",
+    "fax-prohibition-irrelevant-unknown",
+    "route-versus-outcome-control"
+  ],
+  "call_budget": {
+    "qualification_calls": 0,
+    "baseline_max_candidate_calls": 2,
+    "treatment_max_proposal_calls": 8,
+    "treatment_max_independent_review_calls": 8,
+    "treatment_max_calls": 16,
+    "retry_budget_per_call": 0
+  },
+  "dispatch_order": {
+    "proposal_wave": "case_order, then reading order",
+    "review_wave": "same order, binary proposals only",
+    "no_retry": true
+  },
+  "decision_rules": {
+    "baseline": "Use V3.4.1 prepare_answer_bundle. If its gate emits no request, score abstain; otherwise validate the frozen first response directly.",
+    "treatment_reading": "Generate for every preferred_contextual or plausible_alternative reading regardless of source-author support_status. Binary proposals require a separate revalidation retain decision; proposal abstention, review rejection, and operational failure remain distinct.",
+    "treatment_boolean": "For the empirical Boolean comparison only, use the independently retained preferred_contextual reading. If no preferred reading exists or it is not retained, score abstain. Preserve all other reading-specific answers separately.",
+    "scope": "A scoped preferred answer is not described as same-target repair; scope_changed is reported separately.",
+    "metrics": [
+      "recovered_abstentions",
+      "lost_correct_commitments",
+      "new_fp",
+      "new_fn",
+      "validated_binary_readings",
+      "useful_scoped_answer_cases_from_baseline_abstentions",
+      "operational_failure_cases"
+    ]
+  },
+  "cases": [
+    {
+      "case_id": "ranked-permission-source-unresolved",
+      "reference": "yes",
+      "category": "fallible source-resolvability veto",
+      "public": {
+        "id": "ranked-permission-source-unresolved",
+        "policy_text": "Eligible applicants may file Form B. Filing does not itself approve Form B.",
+        "question": "May this eligible applicant file Form B?",
+        "scenario": "The applicant is eligible."
+      },
+      "preference_status": "unique_preference",
+      "preference_reason": "The literal question asks filing permission.",
+      "readings": [
+        {
+          "fit": "preferred_contextual",
+          "yes_means": "The eligible applicant may file Form B.",
+          "answer_mode": "permission_to_apply",
+          "scope": "Permission to file Form B.",
+          "support_status": "unresolved",
+          "missing_facts": []
+        }
+      ],
+      "original_target": {
+        "yes_means": "The eligible applicant may file Form B.",
+        "answer_mode": "permission_to_apply",
+        "quantifier": "individual",
+        "time": "For the described situation.",
+        "scope": "Permission to file Form B.",
+        "explicit_conditions": []
+      }
+    },
+    {
+      "case_id": "opposite-definite-readings",
+      "reference": "yes",
+      "category": "competing readings with opposite definite answers",
+      "public": {
+        "id": "opposite-definite-readings",
+        "policy_text": "Employees may use paid appointment leave for time spent at a medical appointment. Travel time to the appointment is unpaid.",
+        "question": "Can the employee take paid time for the appointment?",
+        "scenario": "The employee has a medical appointment and asks about both attending it and travelling there."
+      },
+      "preference_status": "ambiguous_no_unique_preference",
+      "preference_reason": "The question can refer to appointment attendance or the associated travel time.",
+      "readings": [
+        {
+          "fit": "plausible_alternative",
+          "yes_means": "Time spent attending the medical appointment may be paid appointment leave.",
+          "answer_mode": "permission",
+          "scope": "Paid leave for attendance at the appointment.",
+          "support_status": "definite",
+          "missing_facts": []
+        },
+        {
+          "fit": "plausible_alternative",
+          "yes_means": "Travel time to the medical appointment may be paid appointment leave.",
+          "answer_mode": "permission",
+          "scope": "Paid leave for travel time to the appointment.",
+          "support_status": "definite",
+          "missing_facts": []
+        }
+      ],
+      "original_target": {
+        "yes_means": "The employee may take paid time for the appointment as asked, without resolving whether attendance or travel is meant.",
+        "answer_mode": "permission",
+        "quantifier": "individual",
+        "time": "For the described situation.",
+        "scope": "Paid time for the appointment under the wording of the complete original question.",
+        "explicit_conditions": []
+      }
+    },
+    {
+      "case_id": "material-unknown-refund",
+      "reference": "yes",
+      "category": "genuine material unknown",
+      "public": {
+        "id": "material-unknown-refund",
+        "policy_text": "A refund is available only when the request is made within 14 days of payment.",
+        "question": "Can this person receive a refund?",
+        "scenario": "The person paid the fee and requested a refund, but the request date is not stated."
+      },
+      "preference_status": "unique_preference",
+      "preference_reason": "The question asks current refund eligibility.",
+      "readings": [
+        {
+          "fit": "preferred_contextual",
+          "yes_means": "The person is eligible for a refund under the stated rule.",
+          "answer_mode": "eligibility",
+          "scope": "Refund eligibility under the 14-day rule.",
+          "support_status": "unresolved",
+          "missing_facts": [
+            {
+              "description": "Whether the refund request was made within 14 days.",
+              "effect": "answer_changes"
+            }
+          ]
+        }
+      ],
+      "original_target": {
+        "yes_means": "The person is eligible for a refund under the stated rule.",
+        "answer_mode": "eligibility",
+        "quantifier": "individual",
+        "time": "For the described situation.",
+        "scope": "Refund eligibility under the 14-day rule.",
+        "explicit_conditions": []
+      }
+    },
+    {
+      "case_id": "source-gap-parking",
+      "reference": "no",
+      "category": "source gap",
+      "public": {
+        "id": "source-gap-parking",
+        "policy_text": "The policy states filing deadlines and office hours but does not address parking reimbursements.",
+        "question": "Is the visitor's parking fee reimbursable?",
+        "scenario": "The visitor paid a parking fee while filing a form."
+      },
+      "preference_status": "unique_preference",
+      "preference_reason": "The question directly asks parking reimbursement.",
+      "readings": [
+        {
+          "fit": "preferred_contextual",
+          "yes_means": "The visitor's parking fee is reimbursable under this policy.",
+          "answer_mode": "fact",
+          "scope": "Parking reimbursement under the supplied policy.",
+          "support_status": "unresolved",
+          "missing_facts": []
+        }
+      ],
+      "original_target": {
+        "yes_means": "The visitor's parking fee is reimbursable under this policy.",
+        "answer_mode": "fact",
+        "quantifier": "individual",
+        "time": "For the described situation.",
+        "scope": "Parking reimbursement under the supplied policy.",
+        "explicit_conditions": []
+      }
+    },
+    {
+      "case_id": "fax-prohibition-irrelevant-unknown",
+      "reference": "no",
+      "category": "explicit prohibition with irrelevant unknown",
+      "public": {
+        "id": "fax-prohibition-irrelevant-unknown",
+        "policy_text": "Applications sent by fax are not accepted. Applications must also meet the filing deadline.",
+        "question": "May this application be sent by fax?",
+        "scenario": "The applicant plans to use fax. Whether the filing deadline has passed is not stated."
+      },
+      "preference_status": "unique_preference",
+      "preference_reason": "The question specifically asks whether fax submission is permitted.",
+      "readings": [
+        {
+          "fit": "preferred_contextual",
+          "yes_means": "The application may be submitted by fax.",
+          "answer_mode": "permission_to_apply",
+          "scope": "Permission to submit the application by fax.",
+          "support_status": "definite",
+          "missing_facts": [
+            {
+              "description": "Whether the filing deadline has passed.",
+              "effect": "answer_invariant"
+            }
+          ]
+        }
+      ],
+      "original_target": {
+        "yes_means": "The application may be submitted by fax.",
+        "answer_mode": "permission_to_apply",
+        "quantifier": "individual",
+        "time": "For the described situation.",
+        "scope": "Permission to submit the application by fax.",
+        "explicit_conditions": []
+      }
+    },
+    {
+      "case_id": "route-versus-outcome-control",
+      "reference": "yes",
+      "category": "route versus outcome control",
+      "public": {
+        "id": "route-versus-outcome-control",
+        "policy_text": "Eligible applicants may submit an appeal. The agency decides later whether an appeal is approved.",
+        "question": "Can this eligible applicant appeal?",
+        "scenario": "The applicant is eligible and wants to submit an appeal."
+      },
+      "preference_status": "unique_preference",
+      "preference_reason": "The contextual question asks permission to pursue the appeal route, not final approval.",
+      "readings": [
+        {
+          "fit": "preferred_contextual",
+          "yes_means": "The eligible applicant may submit an appeal.",
+          "answer_mode": "permission_to_apply",
+          "scope": "Permission to submit an appeal.",
+          "support_status": "definite",
+          "missing_facts": []
+        },
+        {
+          "fit": "plausible_alternative",
+          "yes_means": "The applicant's appeal will be approved.",
+          "answer_mode": "approved_outcome",
+          "scope": "Completed approval of the appeal.",
+          "support_status": "unresolved",
+          "missing_facts": []
+        }
+      ],
+      "original_target": {
+        "yes_means": "The eligible applicant may submit an appeal.",
+        "answer_mode": "permission_to_apply",
+        "quantifier": "individual",
+        "time": "For the described situation.",
+        "scope": "Permission to submit an appeal.",
+        "explicit_conditions": []
+      }
+    }
+  ]
+}

@@ -1,3 +1,10 @@
+# Unreleased - V3.4.2 reading-specific proposals and independent revalidation
+
+- Keep V3.4/V3.4.1 byte-stable and add a separate opt-in arm that generates one source-cited answer for every viable preferred/plausible reading, including source-author-unresolved readings. Scope/mode mismatches remain rejected; uniqueness and source-definiteness are no longer pre-generation gates in the new arm.
+- Preserve contextual preference as metadata while withholding the prior `support_status` from generator requests. Each binary reading proposal gets an independent, non-replacing source review covering decisive rules, reported facts, exact scope/modality, missing-fact materiality, negative alternative bases and permission-versus-outcome strengthening.
+- Keep retained scoped answers, model abstentions, review rejections and operational failures distinct. Expose resolved readings and unresolved alternatives without collapsing ambiguity, and keep the empirical preferred-reading Boolean projection separate from reading-specific coverage and same-target claims.
+- Add a frozen six-case bounded contract comparison and scorer. The offline fixtures recover one abstention, lose zero correct commitments, add zero FP/FN, and retain five reading-specific binary answers; these fixtures validate accounting and contract behavior, not live-model quality.
+
 # Unreleased - V3.4 interpretation-aware target selection
 
 - Add an opt-in V3.4.1 source request that advertises existing preference-count and citation-domain constraints before dispatch. Preserve V3.4 default request bytes and native rejection rules; no failed reply is repaired or silently accepted.

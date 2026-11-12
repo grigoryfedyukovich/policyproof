@@ -1,0 +1,69 @@
+{
+  "format": "answer-specific-reading-v3.4.2-offline-contract-fixtures-v1",
+  "manifest_sha256": "89c1c4d01c420d4bbe6477738d793023ae87acccb812ceb158a9d5909c918105",
+  "evidence_kind": "offline_contract_fixture_not_live_model",
+  "cases": {
+    "ranked-permission-source-unresolved": {
+      "baseline_answer": null,
+      "treatment": {
+        "r000": {
+          "answer": "yes",
+          "review": "retain"
+        }
+      }
+    },
+    "opposite-definite-readings": {
+      "baseline_answer": null,
+      "treatment": {
+        "r000": {
+          "answer": "yes",
+          "review": "retain"
+        },
+        "r001": {
+          "answer": "no",
+          "review": "retain"
+        }
+      }
+    },
+    "material-unknown-refund": {
+      "baseline_answer": null,
+      "treatment": {
+        "r000": {
+          "answer": "abstain",
+          "review": null
+        }
+      }
+    },
+    "source-gap-parking": {
+      "baseline_answer": null,
+      "treatment": {
+        "r000": {
+          "answer": "abstain",
+          "review": null
+        }
+      }
+    },
+    "fax-prohibition-irrelevant-unknown": {
+      "baseline_answer": "no",
+      "treatment": {
+        "r000": {
+          "answer": "no",
+          "review": "retain"
+        }
+      }
+    },
+    "route-versus-outcome-control": {
+      "baseline_answer": "yes",
+      "treatment": {
+        "r000": {
+          "answer": "yes",
+          "review": "retain"
+        },
+        "r001": {
+          "answer": "abstain",
+          "review": null
+        }
+      }
+    }
+  }
+}

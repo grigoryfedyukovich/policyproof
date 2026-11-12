@@ -8,6 +8,8 @@ compatibility evidence, reproduction commands, and inherited missing utilities.
 
 PolicyProof converts natural-language policy evidence and claims into a **typed PolicyDSL**, then checks logical entailment with **Z3**. The LLM proposes formalizations; deterministic validation and the solver check their types and logical consequences. They do not certify English-source fidelity.
 
+The opt-in [V3.4.2 reading-specific proposal arm](docs/ANSWER_SPECIFIC_READING_PROPOSALS_V342.md) generates and independently revalidates source-cited answers for each viable reading without requiring a unique interpretation before generation. It keeps ambiguous whole-question status separate from useful scoped answers and from the empirical preferred-reading Boolean projection.
+
 Version 0.12.33 adds [solver-first conversion and calibration](docs/SOLVER_FIRST.md).
 Run recorded or newly proposed formulas immediately, before source-approval and
 identity-metadata warnings. Report global and query-component SAT results,
