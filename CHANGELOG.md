@@ -1,5 +1,9 @@
 # Unreleased - V3.4 interpretation-aware target selection
 
+- Add an opt-in V3.4.1 source request that advertises existing preference-count and citation-domain constraints before dispatch. Preserve V3.4 default request bytes and native rejection rules; no failed reply is repaired or silently accepted.
+
+- Reject duplicate readings that differ only in citation provenance, and keep scope/mode mismatches in a separate rejected-reading catalog rather than presenting them as qualified alternatives.
+
 - Keep the V3.3.3 source-applicability frame opt-in and unchanged; no broad applicability rollout is introduced.
 - Add a candidate-blind, polarity-free interpretation qualification before generation. It preserves the frozen original target while separating one contextually preferred reading, plausible alternatives, and scope/mode mismatches as versioned propositions.
 - Record actual missing facts per reading with answer-changing, answer-invariant, or unresolved effect, and allow a reading to be source-definite only when no unresolved fact can change that exact proposition. The interpretation reviewer never returns YES/NO, labels, scores, arms, or candidate answers.

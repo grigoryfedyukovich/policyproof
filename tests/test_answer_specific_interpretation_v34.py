@@ -14,9 +14,7 @@ def raw(value):
 
 
 def citations(request, source):
-    return [
-        row["citation_id"] for row in request["citation_catalog"] if row["source"] == source
-    ]
+    return [row["citation_id"] for row in request["citation_catalog"] if row["source"] == source]
 
 
 def frozen(public):
@@ -73,8 +71,7 @@ def reading(
         "missing_facts": list(missing),
         "support_status": support,
         "support_reason": "The policy and contextual proposition determine whether a binary answer is available without revealing its polarity.",
-        "support_evidence_ids": citations(request, "policy_text")
-        + citations(request, "question"),
+        "support_evidence_ids": citations(request, "policy_text") + citations(request, "question"),
     }
 
 
@@ -147,7 +144,9 @@ def test_preferred_source_definite_reading_authorizes_generation_without_applica
                 mode="approved_outcome",
                 scope="Final approval after submission.",
                 support="unresolved",
-                missing=(missing(request, "The later approval decision is not known.", "answer_changes"),),
+                missing=(
+                    missing(request, "The later approval decision is not known.", "answer_changes"),
+                ),
             ),
         ],
     }
@@ -216,7 +215,13 @@ def test_selected_reading_answer_changing_missing_fact_forces_no_call_abstention
                 scope="Individual paid eligibility of both spouses.",
                 support="unresolved",
                 quantifier="all",
-                missing=(missing(request, "Each spouse's satisfaction of Q is not established.", "answer_changes"),),
+                missing=(
+                    missing(
+                        request,
+                        "Each spouse's satisfaction of Q is not established.",
+                        "answer_changes",
+                    ),
+                ),
             ),
             reading(
                 request,
@@ -441,7 +446,11 @@ def test_answer_invariant_missing_fact_does_not_block_decisive_categorical_answe
                 mode="permission_to_apply",
                 scope="Permission to use postal submission.",
                 support="definite",
-                missing=(missing(request, "Deadline satisfaction is not established.", "answer_invariant"),),
+                missing=(
+                    missing(
+                        request, "Deadline satisfaction is not established.", "answer_invariant"
+                    ),
+                ),
             )
         ],
     }
@@ -507,3 +516,199 @@ def test_true_source_gap_on_preferred_reading_retains_abstention_without_generat
     assert binding["frame"]["abstention_reason"] == "preferred_interpretation_source_unresolved"
     bundle = I.prepare_answer_bundle(request, bound, interpretation_request, binding)
     assert bundle["request"] is None
+
+
+def test_citation_only_differences_cannot_create_distinct_readings():
+    request, bound = frozen(
+        {
+            "id": "citation-variants",
+            "policy_text": "A holder may file Form Y.",
+            "question": "May this holder file Form Y?",
+            "scenario": "The person is a holder.",
+        }
+    )
+    one = reading(
+        request,
+        fit="plausible_alternative",
+        yes_means="The holder may file Form Y.",
+        mode="permission_to_apply",
+        scope="Permission to file Form Y.",
+    )
+    two = copy.deepcopy(one)
+    two["proposition"]["context_evidence_ids"] = []
+    _, binding = qualify(
+        request,
+        bound,
+        {
+            "preference_status": "ambiguous_no_unique_preference",
+            "preference_reason": "Citation variants do not create another meaning.",
+            "preference_evidence_ids": citations(request, "question"),
+            "readings": [one, two],
+        },
+    )
+    assert binding["status"] == "invalid"
+    assert "duplicate one proposition" in binding["error"]
+
+
+def test_scope_mismatches_are_preserved_as_rejected_not_qualified_alternatives():
+    request, bound = frozen(
+        {
+            "id": "rejected-scope",
+            "policy_text": "A holder may file Form Y. Approval is decided separately.",
+            "question": "May this holder file Form Y?",
+            "scenario": "The person is a holder.",
+        }
+    )
+    preferred = reading(
+        request,
+        fit="preferred_contextual",
+        yes_means="The holder may file Form Y.",
+        mode="permission_to_apply",
+        scope="Permission to file Form Y.",
+    )
+    rejected = reading(
+        request,
+        fit="scope_mode_mismatch",
+        yes_means="The application is approved.",
+        mode="approved_outcome",
+        scope="Completed approval.",
+        support="unresolved",
+    )
+    req, binding = qualify(
+        request,
+        bound,
+        {
+            "preference_status": "unique_preference",
+            "preference_reason": "The question asks permission, not completed approval.",
+            "preference_evidence_ids": citations(request, "question"),
+            "readings": [preferred, rejected],
+        },
+    )
+    bundle = I.prepare_answer_bundle(request, bound, req, binding)
+    assert bundle["request"]["qualified_alternative_readings"] == []
+    assert bundle["request"]["rejected_readings"][0]["fit"] == "scope_mode_mismatch"
+    assert bundle["interpretation_binding"]["frame"]["readings"][1]["reading_id"] == "r001"
+
+
+def test_interpretation_binding_preserves_pretty_first_bytes_and_rejects_substituted_context():
+    request, bound = frozen(
+        {
+            "id": "exact-first-bytes",
+            "policy_text": "A holder may file Form Y.",
+            "question": "May this holder file Form Y?",
+            "scenario": "The person is a holder.",
+        }
+    )
+    payload = {
+        "preference_status": "unique_preference",
+        "preference_reason": "The question asks filing permission.",
+        "preference_evidence_ids": citations(request, "question"),
+        "readings": [
+            reading(
+                request,
+                fit="preferred_contextual",
+                yes_means="The holder may file Form Y.",
+                mode="permission_to_apply",
+                scope="Permission to file Form Y.",
+            )
+        ],
+    }
+    req = I.prepare_interpretation_request(request, bound)
+    first = (json.dumps(payload, indent=2) + "\n").encode()
+    binding = I.validate_interpretation_qualification(request, bound, req, first)
+    I.verify_interpretation_binding(request, bound, req, binding)
+    assert bytes.fromhex(binding["qualification_raw_hex"]) == first
+    public = copy.deepcopy(request["public"])
+    public["scenario"] = "Whether the person is a holder is not stated."
+    other = R.prepare_target_request(public, protocol=request["protocol"])
+    changed = copy.deepcopy(req)
+    for key in ("public", "public_sha256", "citation_catalog", "citation_catalog_sha256"):
+        changed[key] = other[key]
+    changed.pop("request_sha256")
+    changed = I.legacy._seal(changed)
+    with pytest.raises(ValueError, match="different frozen target"):
+        I.validate_interpretation_qualification(request, bound, changed, first)
+
+
+def versioned_fixture():
+    request, bound = frozen(
+        {
+            "id": "versioned-interpretation-contract",
+            "policy_text": "A holder may file Form Y. Approval is decided separately.",
+            "question": "May this holder file Form Y?",
+            "scenario": "The person is a holder.",
+        }
+    )
+    payload = {
+        "preference_status": "unique_preference",
+        "preference_reason": "The question concerns filing permission.",
+        "preference_evidence_ids": citations(request, "question"),
+        "readings": [
+            reading(
+                request,
+                fit="preferred_contextual",
+                yes_means="The holder may file Form Y.",
+                mode="permission_to_apply",
+                scope="Filing permission.",
+            )
+        ],
+    }
+    req = I.prepare_interpretation_request(request, bound, protocol=I.PROTOCOL_V341)
+    return request, bound, req, payload
+
+
+def test_v341_advertises_citation_domains_and_preference_consistency_without_changing_default():
+    request, bound, req, _ = versioned_fixture()
+    old = I.prepare_interpretation_request(request, bound)
+    assert old["protocol"] == I.PROTOCOL
+    assert old["prompt"] == I.PROMPT
+    assert old["response_schema"] == I.QuestionInterpretationQualification.model_json_schema()
+    assert req["protocol"] == I.PROTOCOL_V341 and req["request_sha256"] != old["request_sha256"]
+    schema = req["response_schema"]
+    assert schema["$defs"]["LiteralTarget"]["properties"]["question_evidence_ids"]["items"][
+        "enum"
+    ] == citations(request, "question")
+    support = schema["$defs"]["ReadingQualification"]["properties"]["support_evidence_ids"]
+    assert [row["contains"]["enum"] for row in support["allOf"]] == [
+        citations(request, "question"),
+        citations(request, "policy_text"),
+    ]
+    unique, ambiguous = schema["allOf"]
+    assert unique["then"]["properties"]["readings"]["maxContains"] == 1
+    assert ambiguous["then"]["properties"]["readings"]["minContains"] == 2
+    assert (
+        "preferred_contextual"
+        not in ambiguous["then"]["properties"]["readings"]["items"]["properties"]["fit"]["enum"]
+    )
+    I.verify_interpretation_request(req)
+
+
+@pytest.mark.parametrize("defect", ["ambiguous_preferred", "support_without_question"])
+def test_v341_keeps_native_rejections_for_observed_first_response_defects(defect):
+    request, bound, req, payload = versioned_fixture()
+    if defect == "ambiguous_preferred":
+        payload["preference_status"] = "ambiguous_no_unique_preference"
+    else:
+        payload["readings"][0]["support_evidence_ids"] = citations(request, "policy_text")
+    result = I.validate_interpretation_qualification(request, bound, req, raw(payload))
+    assert result["status"] == "invalid"
+    assert (
+        "ambiguous interpretation" if defect == "ambiguous_preferred" else "policy and question"
+    ) in result["error"]
+
+
+def test_v341_preserves_exact_bytes_and_rejects_protocol_relabeling():
+    request, bound, req, payload = versioned_fixture()
+    first = (json.dumps(payload, indent=2) + "\n").encode()
+    binding = I.validate_interpretation_qualification(request, bound, req, first)
+    assert binding["status"] == "valid"
+    I.verify_interpretation_binding(request, bound, req, binding)
+    assert bytes.fromhex(binding["qualification_raw_hex"]) == first
+    I.verify_answer_bundle(I.prepare_answer_bundle(request, bound, req, binding))
+    changed = copy.deepcopy(req)
+    changed["protocol"] = I.PROTOCOL
+    changed.pop("request_sha256")
+    with pytest.raises(ValueError, match="reconstruction changed"):
+        I.verify_interpretation_request(I.legacy._seal(changed))
+    with pytest.raises(ValueError, match="unknown"):
+        I.prepare_interpretation_request(request, bound, protocol="unknown")

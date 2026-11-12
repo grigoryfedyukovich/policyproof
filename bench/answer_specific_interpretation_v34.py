@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import copy
 import json
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
 
@@ -24,6 +24,7 @@ from bench import answer_specific_review_v3 as review
 from bench.answer_specific_review import Record
 
 PROTOCOL = "answer-specific-question-interpretation-v3.4"
+PROTOCOL_V341 = "answer-specific-question-interpretation-v3.4.1"
 FORMAT = "answer-specific-question-interpretation-binding-v3.4"
 ANSWER_PROTOCOL = "answer-specific-interpretation-aware-answer-v3.4"
 ANSWER_BUNDLE_FORMAT = "answer-specific-interpretation-aware-answer-bundle-v3.4"
@@ -64,6 +65,8 @@ target unless it is identical to selected_literal_target, and do not change the 
 
 qualified_alternative_readings are separate propositions kept for auditability.  Uncertainty
 about an alternative reading must not make you abstain from a source-definite selected reading.
+rejected_readings were classified as scope/mode mismatches, not plausible alternatives;
+they remain visible for provenance and must not be substituted for the selected proposition.
 Only uncertainty that changes the selected proposition can block a categorical answer.  Return
 cited YES, NO or abstain with grounds, decisive ground indices, rationale and remaining
 selected-reading uncertainties.  Source-rule citations must be policy text; observed-fact
@@ -78,6 +81,25 @@ ReadingFit = Literal[
 PreferenceStatus = Literal["unique_preference", "ambiguous_no_unique_preference"]
 MissingFactEffect = Literal["answer_changes", "answer_invariant", "unresolved"]
 SupportStatus = Literal["definite", "unresolved"]
+
+PROMPT_V341 = (
+    PROMPT
+    + """
+Per-field citation and preference requirements are explicit in this version:
+- If preference_status is ambiguous_no_unique_preference, no reading may have fit
+  preferred_contextual and at least two must have fit plausible_alternative. A preferred
+  reading is a unique contextual preference, not merely one attractive interpretation.
+- unique_preference requires exactly one preferred_contextual reading.
+- preference_evidence_ids and every interpretation_evidence_ids must include question
+  evidence. Each proposition's question_evidence_ids is question-only; its context IDs
+  may use question/scenario only.
+- Every support_evidence_ids must explicitly include BOTH question and policy citations,
+  even when those passages are cited elsewhere in the same reading.
+- Every missing-fact evidence_ids must explicitly include policy and question/scenario
+  evidence. Do not infer an unstated case fact from policy text.
+These requirements expose the existing native validation rules; they do not change the
+meaning of preference, source definiteness, or a missing fact's effect."""
+)
 
 
 class InterpretationMissingFact(Record):
@@ -123,16 +145,24 @@ class QuestionInterpretationQualification(Record):
         plausible = [item for item in self.readings if item.fit == "plausible_alternative"]
         if self.preference_status == "unique_preference":
             if len(preferred) != 1:
-                raise ValueError("unique preference requires exactly one preferred contextual reading")
+                raise ValueError(
+                    "unique preference requires exactly one preferred contextual reading"
+                )
         else:
             if preferred:
-                raise ValueError("ambiguous interpretation cannot name a preferred contextual reading")
+                raise ValueError(
+                    "ambiguous interpretation cannot name a preferred contextual reading"
+                )
             if len(plausible) < 2:
-                raise ValueError("ambiguous interpretation requires at least two plausible readings")
+                raise ValueError(
+                    "ambiguous interpretation requires at least two plausible readings"
+                )
 
         fingerprints = [
             json.dumps(
-                item.proposition.model_dump(mode="json"),
+                item.proposition.model_dump(
+                    mode="json", exclude={"question_evidence_ids", "context_evidence_ids"}
+                ),
                 ensure_ascii=False,
                 sort_keys=True,
                 separators=(",", ":"),
@@ -170,16 +200,97 @@ def _check_support_grounding(request: dict[str, Any], evidence_ids: tuple[str, .
         raise ValueError("source support status needs policy and question evidence")
 
 
+def _qualification_schema(catalog: list[dict[str, Any]], protocol: str) -> dict[str, Any]:
+    schema: dict[str, Any] = QuestionInterpretationQualification.model_json_schema()
+    if protocol == PROTOCOL:
+        return schema
+    by_source = {
+        source: [row["citation_id"] for row in catalog if row["source"] == source]
+        for source in ("question", "scenario", "policy_text")
+    }
+    all_ids = [row["citation_id"] for row in catalog]
+
+    def evidence(allowed: list[str], *required_groups: list[str]) -> dict[str, Any]:
+        result: dict[str, Any] = {"type": "array", "items": {"enum": allowed}}
+        if required_groups:
+            result["minItems"] = 1
+            result["allOf"] = [
+                {"contains": {"enum": group}, "minContains": 1} for group in required_groups
+            ]
+        return result
+
+    question = by_source["question"]
+    policy = by_source["policy_text"]
+    context = question + by_source["scenario"]
+    schema["properties"]["preference_evidence_ids"] = evidence(all_ids, question)
+    definitions = schema["$defs"]
+    target = definitions["LiteralTarget"]["properties"]
+    target["question_evidence_ids"] = evidence(question, question)
+    target["context_evidence_ids"] = evidence(context)
+    reading = definitions["ReadingQualification"]["properties"]
+    reading["interpretation_evidence_ids"] = evidence(all_ids, question)
+    reading["support_evidence_ids"] = evidence(all_ids, question, policy)
+    definitions["InterpretationMissingFact"]["properties"]["evidence_ids"] = evidence(
+        all_ids, policy, context
+    )
+
+    def fit(value: str) -> dict[str, Any]:
+        return {"properties": {"fit": {"const": value}}, "required": ["fit"]}
+
+    schema["allOf"] = [
+        {
+            "if": {
+                "properties": {"preference_status": {"const": "unique_preference"}},
+                "required": ["preference_status"],
+            },
+            "then": {
+                "properties": {
+                    "readings": {
+                        "contains": fit("preferred_contextual"),
+                        "minContains": 1,
+                        "maxContains": 1,
+                    }
+                }
+            },
+        },
+        {
+            "if": {
+                "properties": {"preference_status": {"const": "ambiguous_no_unique_preference"}},
+                "required": ["preference_status"],
+            },
+            "then": {
+                "properties": {
+                    "readings": {
+                        "contains": fit("plausible_alternative"),
+                        "minContains": 2,
+                        "items": {
+                            "properties": {
+                                "fit": {"enum": ["plausible_alternative", "scope_mode_mismatch"]}
+                            }
+                        },
+                    }
+                }
+            },
+        },
+    ]
+    return schema
+
+
 def prepare_interpretation_request(
-    target_request: dict[str, Any], bound_target: dict[str, Any]
+    target_request: dict[str, Any],
+    bound_target: dict[str, Any],
+    *,
+    protocol: str = PROTOCOL,
 ) -> dict[str, Any]:
     """Prepare one source-only interpretation request for an immutable original target."""
 
     reference.verify_target_binding(target_request, bound_target)
+    if protocol not in {PROTOCOL, PROTOCOL_V341}:
+        raise ValueError("unknown question-interpretation protocol")
     body = {
-        "protocol": PROTOCOL,
+        "protocol": protocol,
         "stage": "question_interpretation_qualification",
-        "prompt": PROMPT,
+        "prompt": PROMPT if protocol == PROTOCOL else PROMPT_V341,
         "public": copy.deepcopy(target_request["public"]),
         "public_sha256": target_request["public_sha256"],
         "citation_catalog": copy.deepcopy(target_request["citation_catalog"]),
@@ -189,13 +300,13 @@ def prepare_interpretation_request(
         "original_target_raw_sha256": bound_target["raw_sha256"],
         "original_target_sha256": bound_target["target_sha256"],
         "original_literal_target": copy.deepcopy(bound_target["target"]),
-        "response_schema": QuestionInterpretationQualification.model_json_schema(),
+        "response_schema": _qualification_schema(target_request["citation_catalog"], protocol),
     }
     return legacy._seal(body)
 
 
 def verify_interpretation_request(request: dict[str, Any]) -> None:
-    if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
+    if not isinstance(request, dict) or request.get("protocol") not in {PROTOCOL, PROTOCOL_V341}:
         raise ValueError("not a V3.4 question-interpretation request")
     try:
         if legacy.digest(request["public"]) != request["public_sha256"]:
@@ -213,17 +324,19 @@ def verify_interpretation_request(request: dict[str, Any]) -> None:
             "original_target_sha256",
         ):
             value = request[key]
-            if not isinstance(value, str) or len(value) != 64 or any(
-                char not in "0123456789abcdef" for char in value
+            if (
+                not isinstance(value, str)
+                or len(value) != 64
+                or any(char not in "0123456789abcdef" for char in value)
             ):
                 raise ValueError("target binding hash is malformed")
         if not request["source_snapshot_identity"]:
             raise ValueError("source snapshot identity is missing")
         expected = legacy._seal(
             {
-                "protocol": PROTOCOL,
+                "protocol": request["protocol"],
                 "stage": "question_interpretation_qualification",
-                "prompt": PROMPT,
+                "prompt": PROMPT if request["protocol"] == PROTOCOL else PROMPT_V341,
                 "public": copy.deepcopy(request["public"]),
                 "public_sha256": request["public_sha256"],
                 "citation_catalog": copy.deepcopy(request["citation_catalog"]),
@@ -233,7 +346,9 @@ def verify_interpretation_request(request: dict[str, Any]) -> None:
                 "original_target_raw_sha256": request["original_target_raw_sha256"],
                 "original_target_sha256": request["original_target_sha256"],
                 "original_literal_target": copy.deepcopy(request["original_literal_target"]),
-                "response_schema": QuestionInterpretationQualification.model_json_schema(),
+                "response_schema": _qualification_schema(
+                    request["citation_catalog"], request["protocol"]
+                ),
             }
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -252,7 +367,9 @@ def validate_interpretation_qualification(
 
     reference.verify_target_binding(target_request, bound_target)
     verify_interpretation_request(request)
-    if request != prepare_interpretation_request(target_request, bound_target):
+    if request != prepare_interpretation_request(
+        target_request, bound_target, protocol=request["protocol"]
+    ):
         raise ValueError("question-interpretation request belongs to a different frozen target")
 
     raw_sha256 = legacy._bytes_digest(raw_bytes) if isinstance(raw_bytes, bytes) else None
@@ -382,7 +499,7 @@ def verify_interpretation_binding(
 def _reading(binding: dict[str, Any], reading_id: str) -> dict[str, Any]:
     for item in binding["frame"]["readings"]:
         if item["reading_id"] == reading_id:
-            return item
+            return cast(dict[str, Any], item)
     raise ValueError("preferred reading is not present in the interpretation frame")
 
 
@@ -440,7 +557,7 @@ def prepare_answer_bundle(
     alternatives = [
         _model_visible_reading(item)
         for item in frame["readings"]
-        if item["reading_id"] != preferred_id
+        if item["fit"] == "plausible_alternative"
     ]
     request = legacy._seal(
         {
@@ -458,6 +575,11 @@ def prepare_answer_bundle(
             "selected_literal_target": copy.deepcopy(selected["proposition"]),
             "selected_missing_facts": copy.deepcopy(selected["missing_facts"]),
             "qualified_alternative_readings": alternatives,
+            "rejected_readings": [
+                _model_visible_reading(item)
+                for item in frame["readings"]
+                if item["fit"] == "scope_mode_mismatch"
+            ],
             "response_schema": answers.LiteralAnswer.model_json_schema(),
         }
     )
@@ -487,7 +609,9 @@ def validate_answer(bundle: dict[str, Any], raw_bytes: bytes) -> dict[str, Any]:
 
     verify_answer_bundle(bundle)
     if bundle["disposition"] != "candidate_generation" or bundle["request"] is None:
-        raise ValueError("this interpretation bundle retains abstention without candidate generation")
+        raise ValueError(
+            "this interpretation bundle retains abstention without candidate generation"
+        )
 
     request = bundle["request"]
     target = request["selected_literal_target"]
@@ -535,6 +659,7 @@ def validate_answer(bundle: dict[str, Any], raw_bytes: bytes) -> dict[str, Any]:
         "native_parent": parent,
         "selected_target_derived_in_code": True,
         "alternative_readings_preserved": copy.deepcopy(request["qualified_alternative_readings"]),
+        "rejected_readings_preserved": copy.deepcopy(request["rejected_readings"]),
         "original_target_preserved": True,
         "same_target_repair": False,
         "semantic_truth_verified": False,
