@@ -1,5 +1,7 @@
 # Unreleased - V3.4.5 defeasible exception/default materiality
 
+- Require all activation facts to be unknown for an unreported exception. Preserve candidate uncertainty provenance while permitting a separately cited exact-fact correspondence to an existing source exception to share its materiality treatment; unrelated uncertainties and uncertain correspondences remain blocking.
+
 - Add a separately versioned defeasible-review arm on top of V3.4.4; strict V3.4.4 uncertainty semantics remain unchanged. Type ordinary prerequisites, exception activations, exception overrides, other source conditions, interpretation gaps and candidate uncertainties without allowing candidate-raised uncertainty to be relabelled as a source exception.
 - Require each exception assessment to cite the ordinary/default rule, the source rule defining the exception, activation facts and any override facts. Only an unknown answer-changing exception activation classified as merely unreported may become nonblocking, and only when both default and exception rules are supported. Genuine ambiguity, unknown prerequisites, candidate uncertainty and unknown overrides remain blocking.
 - Add provider-free controls corresponding to ordinary supervised work, explicitly activated exception status, a separately reported override, and genuinely ambiguous exception membership, while preserving positive and negative literal-target controls. No live model calls or historical rescoring are performed.

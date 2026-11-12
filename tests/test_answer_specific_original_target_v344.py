@@ -2,16 +2,18 @@
 
 import copy
 
-
-from bench import answer_specific_original_target_v343 as V343
-from bench import answer_specific_original_target_v344 as P
 from test_answer_specific_original_target_v343 import (
     answer_payload,
     citations,
     make_bundle,
     raw,
+)
+from test_answer_specific_original_target_v343 import (
     review_payload as previous_review_payload,
 )
+
+from bench import answer_specific_original_target_v343 as V343
+from bench import answer_specific_original_target_v344 as P
 
 
 def review_payload(request, *, decision="retain", truth=None, relation="aligned", diagnostic=None):
@@ -135,3 +137,9 @@ def test_resolution_uses_v344_review_without_falling_back_to_v343_semantics():
     )
     assert resolved["format"] == P.RESOLUTION_FORMAT
     assert resolved["original_target_primary"]["answer"] == "no"
+
+
+def test_selected_diagnostic_must_be_assessed_even_if_truth_is_separate():
+    bundle, _, request = prepare(answer="yes", layer="rule_or_type")
+    reply = review_payload(request, diagnostic="not_required", relation="unresolved")
+    assert P.validate_review(bundle, request, raw(reply))["status"] == "invalid"

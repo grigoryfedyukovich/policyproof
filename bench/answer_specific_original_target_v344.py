@@ -156,6 +156,15 @@ def _review_schema(
     schema["$defs"]["LayeredApplicabilityAssessment"]["properties"]["claim_layer"] = {
         "const": claim_layer
     }
+    selected = {
+        "conditional_route": "rule_existence",
+        "rule_or_type": "rule_existence",
+        "present_eligibility": "individual_applicability",
+        "actual_outcome": "successful_outcome",
+    }[claim_layer]
+    schema["$defs"]["LayeredApplicabilityAssessment"]["properties"][selected] = {
+        "enum": ["yes", "no", "undetermined"]
+    }
     schema["$defs"]["LayeredApplicabilityAssessment"]["properties"]["evidence_ids"] = evidence(
         policy, context
     )
@@ -296,6 +305,8 @@ def _validate_diagnostic_relation(
     truth: LiteralTargetTruthAssessment, diagnostic: LayerValue
 ) -> None:
     relation = truth.relation_to_selected_diagnostic
+    if diagnostic == "not_required":
+        raise ValueError("selected claim-layer diagnostic cannot be not_required")
     if relation in {"aligned", "reversed"}:
         if diagnostic not in {"yes", "no"} or truth.value not in {"yes", "no"}:
             raise ValueError("aligned/reversed diagnostic relation requires two binary values")

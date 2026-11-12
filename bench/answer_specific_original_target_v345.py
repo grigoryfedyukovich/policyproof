@@ -57,6 +57,17 @@ remain blocking under the same strict semantics.  Reported activated exceptions 
 remain explicit diagnostics; literal_target_truth still decides the candidate polarity.  Return
 exactly one DefeasibleLiteralTruthAnswerRevalidation object."""
 
+REVIEW_PROMPT += """
+Candidate uncertainties always retain role candidate_uncertainty. If one repeats the exact
+same fact as an existing source_applicability_condition, you may record source_fact_id and a
+source-and-context-cited correspondence check. Only a supported exact-fact correspondence with
+matching unknown status and answer_changes effect can share that source exception's narrowly
+permitted nonblocking treatment. Unrelated uncertainty, unresolved correspondence, prerequisites
+and overrides remain blocking. Do not use a link to broaden the exception or erase uncertainty.
+unreported_possible requires every activation fact to be unknown, with no established positive
+or negative activation fact. Positive partial evidence requires genuine-ambiguity assessment.
+"""
+
 FactRole = Literal[
     "ordinary_prerequisite",
     "exception_activation",
@@ -88,12 +99,18 @@ LiteralTargetTruthAssessment = previous.LiteralTargetTruthAssessment
 class TypedFactAssessment(previous.FactAssessment):
     role: FactRole
     exception_id: str | None = Field(default=None, pattern=r"^e[0-9]{3}$")
+    source_fact_id: str | None = None
+    correspondence: ReviewCheck | None = None
 
     @model_validator(mode="after")
     def exception_identity_matches_role(self) -> TypedFactAssessment:
         exceptional = self.role in {"exception_activation", "exception_override"}
         if exceptional != (self.exception_id is not None):
             raise ValueError("exception activation/override roles require exactly one exception_id")
+        if (self.source_fact_id is None) != (self.correspondence is None):
+            raise ValueError("source fact links require a correspondence check")
+        if self.source_fact_id is not None and self.role != "candidate_uncertainty":
+            raise ValueError("only candidate uncertainties may link to source facts")
         return self
 
 
@@ -162,8 +179,9 @@ def _review_facts(request: dict[str, Any], candidate: dict[str, Any]) -> list[di
 
 
 def _review_schema(
-    fact_ids: list[str], catalog: list[dict[str, Any]], candidate: str, claim_layer: str
+    facts: list[dict[str, Any]], catalog: list[dict[str, Any]], candidate: str, claim_layer: str
 ) -> dict[str, Any]:
+    fact_ids = [item["fact_id"] for item in facts]
     schema: dict[str, Any] = DefeasibleLiteralTruthAnswerRevalidation.model_json_schema()
     schema["properties"]["fact_assessments"] = {
         "type": "object",
@@ -206,14 +224,36 @@ def _review_schema(
     schema["$defs"]["LayeredApplicabilityAssessment"]["properties"]["claim_layer"] = {
         "const": claim_layer
     }
+    selected = {
+        "conditional_route": "rule_existence",
+        "rule_or_type": "rule_existence",
+        "present_eligibility": "individual_applicability",
+        "actual_outcome": "successful_outcome",
+    }[claim_layer]
+    schema["$defs"]["LayeredApplicabilityAssessment"]["properties"][selected] = {
+        "enum": ["yes", "no", "undetermined"]
+    }
     schema["$defs"]["LayeredApplicabilityAssessment"]["properties"]["evidence_ids"] = evidence(
         policy, context
     )
-    schema["$defs"]["TypedFactAssessment"]["properties"]["evidence_ids"] = evidence(
-        policy, context
-    )
-    schema["$defs"]["ExceptionRuleAssessment"]["properties"]["activation_evidence_ids"] = (
-        evidence(context)
+    schema["$defs"]["TypedFactAssessment"]["properties"]["evidence_ids"] = evidence(policy, context)
+    schema["$defs"]["TypedFactAssessment"]["properties"]["source_fact_id"] = {
+        "enum": [None]
+        + [item["fact_id"] for item in facts if item["origin"] == "source_applicability_condition"]
+    }
+    schema["$defs"]["TypedFactAssessment"]["properties"]["correspondence"] = {
+        "anyOf": [
+            {"type": "null"},
+            {
+                "allOf": [
+                    {"$ref": "#/$defs/ReviewCheck"},
+                    {"properties": {"evidence_ids": evidence(policy, context)}},
+                ]
+            },
+        ]
+    }
+    schema["$defs"]["ExceptionRuleAssessment"]["properties"]["activation_evidence_ids"] = evidence(
+        context
     )
     schema["$defs"]["ExceptionRuleAssessment"]["properties"]["override_evidence_ids"] = evidence(
         policy, context
@@ -275,7 +315,7 @@ def prepare_review_request(
             "fact_catalog": copy.deepcopy(facts),
             "frozen_candidate": copy.deepcopy(candidate),
             "response_schema": _review_schema(
-                [item["fact_id"] for item in facts],
+                facts,
                 proposal_request["citation_catalog"],
                 candidate["answer"],
                 proposal_request["claim_layer"],
@@ -324,7 +364,7 @@ def verify_review_request(bundle: dict[str, Any], request: dict[str, Any]) -> No
             "fact_catalog": copy.deepcopy(facts),
             "frozen_candidate": candidate,
             "response_schema": _review_schema(
-                [item["fact_id"] for item in facts],
+                facts,
                 proposal_request["citation_catalog"],
                 authored.answer,
                 proposal_request["claim_layer"],
@@ -363,8 +403,28 @@ def _validate_fact_roles(
         origin = origins[fact_id]
         if origin == "candidate_uncertainty" and item.role != "candidate_uncertainty":
             raise ValueError("candidate uncertainty cannot be retyped as a source exception")
+        if item.source_fact_id is not None:
+            if (
+                origin != "candidate_uncertainty"
+                or origins.get(item.source_fact_id) != "source_applicability_condition"
+            ):
+                raise ValueError(
+                    "candidate correspondence must link directly to a source condition"
+                )
+            assert item.correspondence is not None
+            _require_policy(request, item.correspondence.evidence_ids, "fact correspondence")
+            _require_context(request, item.correspondence.evidence_ids, "fact correspondence")
+            source = reply.fact_assessments[item.source_fact_id]
+            if item.correspondence.status == "supported" and (
+                item.status != source.status or item.effect != source.effect
+            ):
+                raise ValueError(
+                    "supported fact correspondence has inconsistent status/materiality"
+                )
         if origin == "interpretation_missing_fact" and item.role == "candidate_uncertainty":
-            raise ValueError("interpretation missing fact cannot be retyped as candidate uncertainty")
+            raise ValueError(
+                "interpretation missing fact cannot be retyped as candidate uncertainty"
+            )
         if origin == "source_applicability_condition" and item.role in {
             "candidate_uncertainty",
             "interpretation_missing_fact",
@@ -408,6 +468,15 @@ def _validate_fact_roles(
             status == "unknown" for status in activation_statuses
         ):
             raise ValueError("unreported/ambiguous exception activation requires an unknown fact")
+        if profile.activation_status == "unreported_possible" and any(
+            status != "unknown" for status in activation_statuses
+        ):
+            raise ValueError("unreported exception cannot contain established activation facts")
+        if (
+            profile.activation_status == "genuinely_ambiguous"
+            and "established_false" in activation_statuses
+        ):
+            raise ValueError("false activation fact decides the conjunctive exception")
 
         override_statuses = [reply.fact_assessments[fact_id].status for fact_id in override_ids]
         if profile.override_status == "reported_true" and any(
@@ -425,25 +494,37 @@ def _validate_fact_roles(
 
 
 def _exception_structure_blocks(profile: ExceptionRuleAssessment) -> bool:
-    return profile.default_rule.status != "supported" or profile.exception_rule.status != "supported"
+    return (
+        profile.default_rule.status != "supported" or profile.exception_rule.status != "supported"
+    )
 
 
 def _fact_blocks(
     claim_layer: str,
     item: TypedFactAssessment,
     exceptions: dict[str, ExceptionRuleAssessment],
+    facts: dict[str, TypedFactAssessment],
 ) -> bool:
     if item.status != "unknown":
         return False
+    if (
+        item.role == "candidate_uncertainty"
+        and item.source_fact_id is not None
+        and item.correspondence is not None
+        and item.correspondence.status == "supported"
+        and item.effect == "answer_changes"
+    ):
+        source = facts[item.source_fact_id]
+        if source.role == "exception_activation":
+            return _fact_blocks(claim_layer, source, exceptions, facts)
     if (
         item.role == "exception_activation"
         and item.exception_id is not None
         and item.effect == "answer_changes"
     ):
         profile = exceptions[item.exception_id]
-        if (
-            profile.activation_status == "unreported_possible"
-            and not _exception_structure_blocks(profile)
+        if profile.activation_status == "unreported_possible" and not _exception_structure_blocks(
+            profile
         ):
             return False
     return scheduling._fact_blocks(claim_layer, item)
@@ -493,7 +574,9 @@ def _validate_review_semantics(
         reply.literal_target_truth.value != candidate,
         any(_exception_structure_blocks(item) for item in reply.exception_assessments.values()),
         any(
-            _fact_blocks(request["claim_layer"], item, reply.exception_assessments)
+            _fact_blocks(
+                request["claim_layer"], item, reply.exception_assessments, reply.fact_assessments
+            )
             for item in reply.fact_assessments.values()
         ),
     ]
