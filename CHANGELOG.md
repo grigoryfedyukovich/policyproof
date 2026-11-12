@@ -1,3 +1,11 @@
+# Unreleased - V3.4.3 original-target-first scheduling and layered applicability
+
+- Keep the closed V3.4.2 reading-proposal protocol unchanged and add an additive V3.4.3 path that always reserves one independently reviewed proposal for the exact frozen canonical target, even when interpretation preference is ambiguous.
+- Replace whole-case reading overflow with bounded scheduling: the original target is scheduled first, scoped alternatives consume only the remaining proposal budget, and unscheduled readings remain explicit capacity-limited records rather than operational failures. Exact-original duplicate readings are covered by the canonical lane rather than double-dispatched.
+- Reuse the candidate-blind V3.3.3 source-applicability frame for the original target and apply one layered review contract to every scheduled lane. Rule/route existence, present individual applicability, and successful/granted outcome are separate; code-owned source conditions, interpretation missing facts and candidate uncertainties share one review inventory.
+- Classify unknown facts as Boolean-answer-changing, procedure-only, outcome-only, answer-invariant or unresolved. Candidate omission cannot erase source-derived facts; later-outcome uncertainty does not automatically block a weaker permission/route answer, while actual-outcome targets remain blocked by unresolved outcome-material facts.
+- Add provider-free controls for ambiguous preference with a decidable original target, overflow without original-target loss, duplicate exact readings, individual-vs-general route applicability, procedure-only date uncertainty, permission-vs-future-outcome separation, source-fact omission, and scoped answers that must not become the original primary by implication. No live model calls or historical rescoring are claimed.
+
 # Unreleased - V3.4.2 reading-specific proposals and independent revalidation
 
 - Bind each retained review to the exact candidate response, review candidate-added uncertainties, check route-existence modality, hide prior materiality judgments, and preserve primary operational failures separately from abstention. Keep generated fixture results local and record zero actual model calls for offline replay.
