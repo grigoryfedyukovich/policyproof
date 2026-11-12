@@ -1,3 +1,21 @@
+# Unreleased - V3.4.9 clear diagnostic semantics and blocker reporting
+
+- Separate reviewer-authored semantic comparability from code-derived diagnostic value relation. The reviewer no longer returns aligned/reversed; code derives only equal/opposite/nonbinary after comparability is established, and that mechanical relation is diagnostic rather than a semantic-equivalence claim.
+- Keep unresolved semantic comparability blocking while allowing explicitly non-equivalent or polarity-reversed diagnostics to coexist with an independently supported literal-target truth. Preserve target-layer, scope, branch materiality and compound-correspondence guards.
+- Return stable native blocker IDs and kinds for schema errors, contract defects, semantic/materiality rejections and retain/reject gate inconsistencies. Add controls for equal-NO diagnostics, negated/opposite targets, non-equivalent layers and fact-specific blockers. No live evaluation or historical response adaptation is performed.
+
+# Unreleased - V3.4.8 decisive negative branch materiality
+
+- Add a narrow branch-specific materiality path for NO candidates. Unknown ordinary positive-route prerequisites can become nonblocking only when an independently source-grounded denial branch is established, all exception activators are predicate-specifically true, applicable overrides are false, alternative entitlement bases are covered, and both counterfactual values of the ordinary fact leave the literal NO unchanged.
+- Keep unknown exception activators/overrides, unmatched candidate uncertainties, other substantive conditions and unresolved alternatives blocking. Do not infer a denial from silence or from an unestablished positive-route prerequisite.
+- Add controls for the activated training-hours denial route, unknown overrides, unresolved alternatives, asymmetric counterfactual materiality and YES candidates that cannot borrow the negative-branch mechanism. No broader policy evaluation is performed.
+
+# Unreleased - V3.4.7 typed compound uncertainty correspondence
+
+- Replace legacy candidate-to-single-source links with a typed mapping for every candidate-authored uncertainty. Preserve the candidate uncertainty bytes while representing atomic, conjunctive and disjunctive source correspondence explicitly.
+- Permit exception materiality delegation only for a source-cited supported-complete mapping that names one code-owned exception and exactly matches its activation predicate set and logical structure. Omitted conjuncts, extra predicates, AND/OR substitution, mixed exception IDs, ordinary/override substitution and residual uncertainty remain blocking.
+- Preserve V3.4.6/V3.4.6.1 request/replay semantics and source frames unchanged. Add adversarial controls for complete versus partial compound correspondence without running another live evaluation.
+
 # Unreleased - V3.4.6 atomic source conditions and activation evidence
 
 - Preserve false-conjunct and inactive-override materiality through exact candidate correspondences; prevent interpretation gaps from borrowing source-exception roles. Reconstruct source requests canonically and publish citation, role and exception-ID domains before dispatch.
