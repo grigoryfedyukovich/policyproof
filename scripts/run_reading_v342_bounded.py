@@ -61,7 +61,8 @@ def interpretation_payload(request: dict[str, Any], case: dict[str, Any]) -> dic
                     "description": item["description"],
                     "effect": item["effect"],
                     "reason": "The policy makes this fact relevant to the exact reading and the scenario does not settle it.",
-                    "evidence_ids": citations(request, "policy_text") + citations(request, "scenario"),
+                    "evidence_ids": citations(request, "policy_text")
+                    + citations(request, "scenario"),
                 }
             )
         rows.append(
@@ -82,7 +83,8 @@ def interpretation_payload(request: dict[str, Any], case: dict[str, Any]) -> dic
                 "missing_facts": missing,
                 "support_status": spec["support_status"],
                 "support_reason": "Frozen source-selected resolvability metadata for the comparison input.",
-                "support_evidence_ids": citations(request, "policy_text") + citations(request, "question"),
+                "support_evidence_ids": citations(request, "policy_text")
+                + citations(request, "question"),
             }
         )
     return {
@@ -107,8 +109,16 @@ def answer_payload(request: dict[str, Any], answer: str) -> dict[str, Any]:
     return {
         "answer": answer,
         "grounds": [
-            {"kind": "source_rule", "claim": "The cited policy rule governs the exact scoped reading.", "evidence_ids": policy},
-            {"kind": "observed_fact", "claim": "The cited case text supplies the relevant reported fact.", "evidence_ids": context},
+            {
+                "kind": "source_rule",
+                "claim": "The cited policy rule governs the exact scoped reading.",
+                "evidence_ids": policy,
+            },
+            {
+                "kind": "observed_fact",
+                "claim": "The cited case text supplies the relevant reported fact.",
+                "evidence_ids": context,
+            },
         ],
         "decisive_ground_indices": [0, 1],
         "rationale": "The cited rule and reported fact determine the scoped fixture answer.",
@@ -124,9 +134,21 @@ def review_payload(request: dict[str, Any], decision: str) -> dict[str, Any]:
     mode = request["reading_literal_target"]["answer_mode"]
     return {
         "decision": decision,
-        "decisive_rule": {"status": "supported", "reason": "The decisive source rule supports the exact scoped fixture answer.", "evidence_ids": policy},
-        "reported_facts": {"status": "supported", "reason": "The answer relies only on reported case facts.", "evidence_ids": context},
-        "scope_interpretation": {"status": "supported", "reason": "The candidate stays within the exact reading scope and modality.", "evidence_ids": question},
+        "decisive_rule": {
+            "status": "supported",
+            "reason": "The decisive source rule supports the exact scoped fixture answer.",
+            "evidence_ids": policy,
+        },
+        "reported_facts": {
+            "status": "supported",
+            "reason": "The answer relies only on reported case facts.",
+            "evidence_ids": context,
+        },
+        "scope_interpretation": {
+            "status": "supported",
+            "reason": "The candidate stays within the exact reading scope and modality.",
+            "evidence_ids": question,
+        },
         "missing_fact_assessments": {
             item["missing_fact_id"]: {
                 "effect": "answer_invariant",
@@ -137,12 +159,18 @@ def review_payload(request: dict[str, Any], decision: str) -> dict[str, Any]:
         },
         "alternative_bases": {
             "status": "covered" if candidate == "no" else "not_applicable",
-            "reason": "Relevant alternative bases within the stated negative scope were checked." if candidate == "no" else "Not required for this affirmative fixture answer.",
+            "reason": "Relevant alternative bases within the stated negative scope were checked."
+            if candidate == "no"
+            else "Not required for this affirmative fixture answer.",
             "evidence_ids": policy,
         },
         "permission_outcome": {
-            "status": "preserved" if mode in {"permission", "permission_to_apply"} else "not_applicable",
-            "reason": "Permission remains distinct from completed approval." if mode in {"permission", "permission_to_apply"} else "The reading is not a permission/outcome claim.",
+            "status": "preserved"
+            if mode in {"permission", "permission_to_apply", "route_exists"}
+            else "not_applicable",
+            "reason": "Permission remains distinct from completed approval."
+            if mode in {"permission", "permission_to_apply", "route_exists"}
+            else "The reading is not a permission/outcome claim.",
             "evidence_ids": policy + question,
         },
         "summary": "Independent offline contract-fixture review of the frozen candidate.",
@@ -152,6 +180,8 @@ def review_payload(request: dict[str, Any], decision: str) -> dict[str, Any]:
 def run(manifest_path: Path, fixtures_path: Path) -> dict[str, Any]:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     fixtures = json.loads(fixtures_path.read_text(encoding="utf-8"))
+    if fixtures.get("evidence_kind") != "offline_contract_fixture_not_live_model":
+        raise ValueError("this runner accepts offline contract fixtures only")
     manifest_sha = file_sha(manifest_path)
     if fixtures["manifest_sha256"] != manifest_sha:
         raise ValueError("fixture responses are not bound to the frozen manifest")
@@ -179,6 +209,7 @@ def run(manifest_path: Path, fixtures_path: Path) -> dict[str, Any]:
         )
         if old_bundle["request"] is None:
             baseline_answer = "abstain"
+            baseline_status = "interpretation_abstention"
             if plan["baseline_answer"] is not None:
                 raise ValueError("baseline fixture supplied a call despite the frozen no-call gate")
         else:
@@ -186,11 +217,13 @@ def run(manifest_path: Path, fixtures_path: Path) -> dict[str, Any]:
             if plan["baseline_answer"] not in {"yes", "no", "abstain"}:
                 raise ValueError("missing baseline fixture response")
             baseline = old.validate_answer(
-                old_bundle, canonical(answer_payload(old_bundle["request"], plan["baseline_answer"]))
+                old_bundle,
+                canonical(answer_payload(old_bundle["request"], plan["baseline_answer"])),
             )
             if baseline["status"] != "valid":
                 raise ValueError({case_id: baseline})
             baseline_answer = baseline["wire_answer"]["answer"]
+            baseline_status = "binary" if baseline_answer in {"yes", "no"} else "model_abstention"
 
         bundle = new.prepare_proposal_bundle(
             target_request, bound_target, interp_request, interp_binding
@@ -231,6 +264,8 @@ def run(manifest_path: Path, fixtures_path: Path) -> dict[str, Any]:
             "case_id": case_id,
             "reference": case["reference"],
             "baseline_answer": baseline_answer,
+            "baseline_status": baseline_status,
+            "treatment_status": resolution["empirical_primary"]["status"],
             "treatment_answer": resolution["empirical_primary"]["answer"],
             "validated_binary_reading_count": resolution["validated_binary_reading_count"],
             "scope_changed_primary": resolution["empirical_primary"]["scope_changed"],
@@ -253,11 +288,11 @@ def run(manifest_path: Path, fixtures_path: Path) -> dict[str, Any]:
         )
 
     score = scoring.score_rows(rows)
-    call_counts = {
-        "baseline_candidate_calls": baseline_calls,
-        "treatment_proposal_calls": treatment_proposal_calls,
-        "treatment_independent_review_calls": treatment_review_calls,
-        "treatment_total_calls": treatment_proposal_calls + treatment_review_calls,
+    response_counts = {
+        "baseline_candidates": baseline_calls,
+        "treatment_proposals": treatment_proposal_calls,
+        "treatment_reviews": treatment_review_calls,
+        "treatment_total": treatment_proposal_calls + treatment_review_calls,
     }
     budget = manifest["call_budget"]
     if baseline_calls > budget["baseline_max_candidate_calls"]:
@@ -266,7 +301,7 @@ def run(manifest_path: Path, fixtures_path: Path) -> dict[str, Any]:
         raise ValueError("treatment proposal budget exceeded")
     if treatment_review_calls > budget["treatment_max_independent_review_calls"]:
         raise ValueError("treatment review budget exceeded")
-    if call_counts["treatment_total_calls"] > budget["treatment_max_calls"]:
+    if response_counts["treatment_total"] > budget["treatment_max_calls"]:
         raise ValueError("treatment total call budget exceeded")
     return {
         "format": "answer-specific-reading-v3.4.2-bounded-comparison-result-v1",
@@ -274,7 +309,8 @@ def run(manifest_path: Path, fixtures_path: Path) -> dict[str, Any]:
         "manifest_sha256": manifest_sha,
         "fixture_responses_sha256": file_sha(fixtures_path),
         "score": score,
-        "call_counts": call_counts,
+        "fixture_response_counts": response_counts,
+        "actual_model_calls": 0,
         "rows": rows,
         "details": details,
     }
@@ -287,9 +323,10 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     result = run(args.manifest, args.fixtures)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps(result["score"], sort_keys=True))
-    print(json.dumps(result["call_counts"], sort_keys=True))
+    print(json.dumps(result["fixture_response_counts"], sort_keys=True))
 
 
 if __name__ == "__main__":

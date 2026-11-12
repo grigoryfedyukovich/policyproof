@@ -1,9 +1,11 @@
 # Unreleased - V3.4.2 reading-specific proposals and independent revalidation
 
+- Bind each retained review to the exact candidate response, review candidate-added uncertainties, check route-existence modality, hide prior materiality judgments, and preserve primary operational failures separately from abstention. Keep generated fixture results local and record zero actual model calls for offline replay.
+
 - Keep V3.4/V3.4.1 byte-stable and add a separate opt-in arm that generates one source-cited answer for every viable preferred/plausible reading, including source-author-unresolved readings. Scope/mode mismatches remain rejected; uniqueness and source-definiteness are no longer pre-generation gates in the new arm.
 - Preserve contextual preference as metadata while withholding the prior `support_status` from generator requests. Each binary reading proposal gets an independent, non-replacing source review covering decisive rules, reported facts, exact scope/modality, missing-fact materiality, negative alternative bases and permission-versus-outcome strengthening.
 - Keep retained scoped answers, model abstentions, review rejections and operational failures distinct. Expose resolved readings and unresolved alternatives without collapsing ambiguity, and keep the empirical preferred-reading Boolean projection separate from reading-specific coverage and same-target claims.
-- Add a frozen six-case bounded contract comparison and scorer. The offline fixtures recover one abstention, lose zero correct commitments, add zero FP/FN, and retain five reading-specific binary answers; these fixtures validate accounting and contract behavior, not live-model quality.
+- Add a frozen six-case bounded contract comparison and scorer. The authored offline fixtures exercise accounting and contract behavior; their generated output stays local and is not live-model quality evidence.
 
 # Unreleased - V3.4 interpretation-aware target selection
 

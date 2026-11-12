@@ -18,7 +18,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Literal, cast
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from bench import answer_specific_interpretation_v34 as interpretation
 from bench import answer_specific_policy_qualification_v32 as answers
@@ -53,13 +53,24 @@ choose a different reading, use evaluator labels, or treat contextual preference
 source-resolvability judgment as authority.  Return retain only if this exact YES/NO is supported.
 
 Check the decisive rule, every reported fact used by the answer, the exact scope/modality and
-any interpretation assumption, and every code-owned missing fact.  Reassess each missing fact's
+any interpretation assumption, and every code-owned missing fact. IDs mNNN come from the
+reading; IDs uNNN cover uncertainties newly raised by this candidate. Reassess each missing fact's
 materiality for this exact reading.  For a NO, address relevant alternative bases within the
 stated scope; do not generalize a failure under one provision into NO under every route.  For a
 permission/route reading, confirm the candidate did not strengthen permission into completed
 approval or outcome.  Unresolved or answer-changing material facts block retain; operational or
 schema failures are not model abstentions.  Citations establish provenance, not semantic proof.
 Return exactly one ReadingAnswerRevalidation schema-root JSON object."""
+
+REVIEW_PROMPT += """
+Cite policy for decisive_rule; question/scenario for reported_facts and scope_interpretation;
+and both policy and question/scenario for each missing_fact_assessment. Non-not_applicable
+alternative_bases needs policy, and non-not_applicable permission_outcome needs both policy and
+question/scenario. Use real supplied citation IDs even for not_applicable rows. For a negative
+candidate, alternative_bases cannot be not_applicable. For permission, permission_to_apply or
+route_exists, permission_outcome cannot be not_applicable. A retain decision requires every
+check to support retention, every missing fact to be answer-invariant, and required alternative
+and permission checks to be covered/preserved. A reject decision must identify an actual defect."""
 
 CheckStatus = Literal["supported", "defective", "unresolved"]
 MissingEffect = Literal["answer_changes", "answer_invariant", "unresolved"]
@@ -106,7 +117,7 @@ class ReadingAnswerRevalidation(Record):
 _PERMISSION_MODES = {
     "permission",
     "permission_to_apply",
-    "available_route",
+    "route_exists",
 }
 
 
@@ -137,7 +148,11 @@ def _model_reading(row: dict[str, Any]) -> dict[str, Any]:
         "interpretation_reason": row["interpretation_reason"],
         "interpretation_evidence_ids": copy.deepcopy(row["interpretation_evidence_ids"]),
         "missing_facts": [
-            {"missing_fact_id": f"m{index:03d}", **copy.deepcopy(item)}
+            {
+                "missing_fact_id": f"m{index:03d}",
+                "description": item["description"],
+                "evidence_ids": copy.deepcopy(item["evidence_ids"]),
+            }
             for index, item in enumerate(row["missing_facts"])
         ],
     }
@@ -265,9 +280,7 @@ def _proposal_request_for(bundle: dict[str, Any], reading_id: str) -> dict[str, 
         raise ValueError("reading has no viable proposal request") from error
 
 
-def validate_proposal(
-    bundle: dict[str, Any], reading_id: str, raw_bytes: bytes
-) -> dict[str, Any]:
+def validate_proposal(bundle: dict[str, Any], reading_id: str, raw_bytes: bytes) -> dict[str, Any]:
     """Validate one first-response reading proposal without applying source-support gates."""
 
     request = _proposal_request_for(bundle, reading_id)
@@ -315,10 +328,26 @@ def validate_proposal(
     }
 
 
-def verify_proposal_result(
-    bundle: dict[str, Any], reading_id: str, result: dict[str, Any]
-) -> None:
+def record_missing_proposal(bundle: dict[str, Any], reading_id: str) -> dict[str, Any]:
+    """Represent an absent first response without inventing empty response bytes."""
     request = _proposal_request_for(bundle, reading_id)
+    return {
+        "request_sha256": request["request_sha256"],
+        "reading_id": reading_id,
+        "raw_sha256": None,
+        "raw_hex": None,
+        "selected_target_sha256": legacy.digest(request["reading_literal_target"]),
+        "status": "missing",
+        "operational_reason": "reading_proposal_missing",
+    }
+
+
+def verify_proposal_result(bundle: dict[str, Any], reading_id: str, result: dict[str, Any]) -> None:
+    request = _proposal_request_for(bundle, reading_id)
+    if isinstance(result, dict) and result.get("status") == "missing":
+        if result != record_missing_proposal(bundle, reading_id):
+            raise ValueError("missing proposal result changed")
+        return
     if (
         not isinstance(result, dict)
         or result.get("reading_id") != reading_id
@@ -334,8 +363,10 @@ def verify_proposal_result(
         raise ValueError("reading proposal result changed")
 
 
-def _review_schema(missing_fact_ids: list[str]) -> dict[str, Any]:
-    schema = ReadingAnswerRevalidation.model_json_schema()
+def _review_schema(
+    missing_fact_ids: list[str], catalog: list[dict[str, Any]], answer: str, mode: str
+) -> dict[str, Any]:
+    schema: dict[str, Any] = ReadingAnswerRevalidation.model_json_schema()
     schema["properties"]["missing_fact_assessments"] = {
         "type": "object",
         "properties": {
@@ -344,7 +375,69 @@ def _review_schema(missing_fact_ids: list[str]) -> dict[str, Any]:
         "required": missing_fact_ids,
         "additionalProperties": False,
     }
+    all_ids = [item["citation_id"] for item in catalog]
+    policy = [item["citation_id"] for item in catalog if item["source"] == "policy_text"]
+    context = [
+        item["citation_id"] for item in catalog if item["source"] in {"question", "scenario"}
+    ]
+
+    def evidence(*groups: list[str]) -> dict[str, Any]:
+        return {
+            "type": "array",
+            "minItems": 1,
+            "items": {"enum": all_ids},
+            "allOf": [{"contains": {"enum": group}, "minContains": 1} for group in groups],
+        }
+
+    for field, group in (
+        ("decisive_rule", policy),
+        ("reported_facts", context),
+        ("scope_interpretation", context),
+    ):
+        schema["properties"][field] = {
+            "allOf": [
+                {"$ref": "#/$defs/ReviewCheck"},
+                {"properties": {"evidence_ids": evidence(group)}},
+            ]
+        }
+    schema["$defs"]["MissingFactAssessment"]["properties"]["evidence_ids"] = evidence(
+        policy, context
+    )
+    for name, definition, groups in (
+        ("alternative_bases", "AlternativeBasisCheck", [policy]),
+        ("permission_outcome", "PermissionOutcomeCheck", [policy, context]),
+    ):
+        schema["$defs"][definition]["properties"]["evidence_ids"] = evidence()
+        schema["$defs"][definition]["allOf"] = [
+            {
+                "if": {"properties": {"status": {"not": {"const": "not_applicable"}}}},
+                "then": {"properties": {"evidence_ids": evidence(*groups)}},
+            }
+        ]
+        if (name == "alternative_bases" and answer == "no") or (
+            name == "permission_outcome" and mode in _PERMISSION_MODES
+        ):
+            statuses = schema["$defs"][definition]["properties"]["status"]["enum"]
+            schema["$defs"][definition]["properties"]["status"]["enum"] = [
+                s for s in statuses if s != "not_applicable"
+            ]
     return schema
+
+
+def _review_missing_facts(
+    proposal_request: dict[str, Any], candidate: dict[str, Any]
+) -> list[dict[str, Any]]:
+    source_facts: list[dict[str, Any]] = copy.deepcopy(proposal_request["reading_missing_facts"])
+    return source_facts + [
+        {
+            "missing_fact_id": f"u{index:03d}",
+            "description": item["description"],
+            "evidence_ids": copy.deepcopy(item["evidence_ids"]),
+            "origin": "candidate_uncertainty",
+            "affected_ground_indices": copy.deepcopy(item["affected_ground_indices"]),
+        }
+        for index, item in enumerate(candidate["uncertainties"])
+    ]
 
 
 def prepare_review_request(
@@ -360,7 +453,7 @@ def prepare_review_request(
     if answer not in {"yes", "no"}:
         raise ValueError("model abstention does not receive a binary revalidation call")
     request = _proposal_request_for(bundle, reading_id)
-    missing = request["reading_missing_facts"]
+    missing = _review_missing_facts(request, proposal_result["wire_answer"])
     missing_ids = [item["missing_fact_id"] for item in missing]
     return legacy._seal(
         {
@@ -377,7 +470,12 @@ def prepare_review_request(
             "reading_literal_target": copy.deepcopy(request["reading_literal_target"]),
             "reading_missing_facts": copy.deepcopy(missing),
             "frozen_candidate": copy.deepcopy(proposal_result["wire_answer"]),
-            "response_schema": _review_schema(missing_ids),
+            "response_schema": _review_schema(
+                missing_ids,
+                request["citation_catalog"],
+                answer,
+                request["reading_literal_target"]["answer_mode"],
+            ),
         }
     )
 
@@ -406,7 +504,7 @@ def verify_review_request(bundle: dict[str, Any], request: dict[str, Any]) -> No
         proposal_request["reading_literal_target"]
     ):
         raise ValueError("review target changed")
-    missing = proposal_request["reading_missing_facts"]
+    missing = _review_missing_facts(proposal_request, authored.model_dump(mode="json"))
     expected = legacy._seal(
         {
             "protocol": REVIEW_PROTOCOL,
@@ -422,7 +520,12 @@ def verify_review_request(bundle: dict[str, Any], request: dict[str, Any]) -> No
             "reading_literal_target": copy.deepcopy(proposal_request["reading_literal_target"]),
             "reading_missing_facts": copy.deepcopy(missing),
             "frozen_candidate": authored.model_dump(mode="json"),
-            "response_schema": _review_schema([item["missing_fact_id"] for item in missing]),
+            "response_schema": _review_schema(
+                [item["missing_fact_id"] for item in missing],
+                proposal_request["citation_catalog"],
+                authored.answer,
+                proposal_request["reading_literal_target"]["answer_mode"],
+            ),
         }
     )
     if expected != request:
@@ -446,9 +549,7 @@ def _require_context(request: dict[str, Any], ids: tuple[str, ...], field: str) 
         raise ValueError(field + " requires question/scenario evidence")
 
 
-def _validate_review_semantics(
-    request: dict[str, Any], reply: ReadingAnswerRevalidation
-) -> None:
+def _validate_review_semantics(request: dict[str, Any], reply: ReadingAnswerRevalidation) -> None:
     missing_ids = [item["missing_fact_id"] for item in request["reading_missing_facts"]]
     if set(reply.missing_fact_assessments) != set(missing_ids):
         raise ValueError("missing-fact review must cover exactly the code-owned missing facts")
@@ -456,6 +557,8 @@ def _validate_review_semantics(
     _require_policy(request, reply.decisive_rule.evidence_ids, "decisive rule check")
     _require_context(request, reply.reported_facts.evidence_ids, "reported facts check")
     _require_context(request, reply.scope_interpretation.evidence_ids, "scope check")
+    _sources(request, reply.alternative_bases.evidence_ids)
+    _sources(request, reply.permission_outcome.evidence_ids)
     for item in reply.missing_fact_assessments.values():
         _require_policy(request, item.evidence_ids, "missing-fact assessment")
         _require_context(request, item.evidence_ids, "missing-fact assessment")
@@ -489,7 +592,9 @@ def _validate_review_semantics(
 
     blocked = any(blockers)
     if reply.decision == "retain" and blocked:
-        raise ValueError("retain conflicts with a defective, unresolved, or material review finding")
+        raise ValueError(
+            "retain conflicts with a defective, unresolved, or material review finding"
+        )
     if reply.decision == "reject" and not blocked:
         raise ValueError("reject needs at least one answer-material review finding")
 
@@ -574,6 +679,11 @@ def resolve_readings(
         candidate = None
         if proposal["status"] == "valid":
             candidate = proposal["wire_answer"]["answer"]
+        if reading_id in review_results:
+            if candidate not in {"yes", "no"}:
+                raise ValueError("review supplied for a nonbinary or invalid proposal")
+            if review_results[reading_id][0] != prepare_review_request(bundle, proposal):
+                raise ValueError("review does not belong to the exact proposal response")
         resolution_reason: str
         resolved = "abstain"
         review_state = "not_requested"
@@ -598,7 +708,7 @@ def resolve_readings(
                 resolution_reason = "independent_review_rejected"
                 review_state = "rejected"
             else:
-                resolved = candidate
+                resolved = cast(str, candidate)
                 resolution_reason = "independent_review_retained"
                 review_state = "retained"
         rows.append(
@@ -617,11 +727,12 @@ def resolve_readings(
             }
         )
 
-    preferred_id = bundle["ranking_metadata"]["preferred_reading_id"]
+    preferred_id: str | None = bundle["ranking_metadata"]["preferred_reading_id"]
     primary = next((row for row in rows if row["reading_id"] == preferred_id), None)
     if primary is not None and primary["resolved_answer"] in {"yes", "no"}:
         empirical_primary = {
             "answer": primary["resolved_answer"],
+            "status": "binary",
             "reading_id": primary["reading_id"],
             "scope": primary["proposition"]["scope"],
             "matches_original_target": primary["matches_original_target"],
@@ -630,10 +741,21 @@ def resolve_readings(
         }
     else:
         empirical_primary = {
-            "answer": "abstain",
+            "answer": None if primary is not None and primary["operational_failure"] else "abstain",
+            "status": (
+                "interpretation_abstention"
+                if primary is None
+                else "operational_failure"
+                if primary["operational_failure"]
+                else "model_abstention"
+                if primary["resolution_reason"] == "model_abstention"
+                else "review_rejected"
+            ),
             "reading_id": preferred_id,
             "scope": None if primary is None else primary["proposition"]["scope"],
-            "matches_original_target": False if primary is None else primary["matches_original_target"],
+            "matches_original_target": False
+            if primary is None
+            else primary["matches_original_target"],
             "scope_changed": False if primary is None else not primary["matches_original_target"],
             "reason": (
                 "no_contextually_preferred_reading"
@@ -644,7 +766,9 @@ def resolve_readings(
 
     binary_rows = [row for row in rows if row["resolved_answer"] in {"yes", "no"}]
     unresolved_rows = [row for row in rows if row["resolved_answer"] == "abstain"]
-    ambiguity_visible = len(rows) > 1 or bundle["ranking_metadata"]["preference_status"] != "unique_preference"
+    ambiguity_visible = (
+        len(rows) > 1 or bundle["ranking_metadata"]["preference_status"] != "unique_preference"
+    )
     if binary_rows and ambiguity_visible:
         whole_question = "scoped_answers_with_ambiguity"
     elif len(binary_rows) == 1 and binary_rows[0]["matches_original_target"]:

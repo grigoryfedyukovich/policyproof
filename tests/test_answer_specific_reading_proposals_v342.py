@@ -159,7 +159,9 @@ def review_payload(review_request, *, decision="retain", defect=None):
             "evidence_ids": policy,
         },
         "permission_outcome": {
-            "status": "preserved" if mode in {"permission", "permission_to_apply"} else "not_applicable",
+            "status": "preserved"
+            if mode in {"permission", "permission_to_apply"}
+            else "not_applicable",
             "reason": "Permission remains distinct from completed approval."
             if mode in {"permission", "permission_to_apply"}
             else "This reading is not a permission/outcome claim.",
@@ -172,7 +174,9 @@ def review_payload(review_request, *, decision="retain", defect=None):
         payload["alternative_bases"]["reason"] = "A relevant alternative basis was not addressed."
     elif defect == "permission_strengthening":
         payload["permission_outcome"]["status"] = "strengthened"
-        payload["permission_outcome"]["reason"] = "The answer turned filing permission into approval."
+        payload["permission_outcome"]["reason"] = (
+            "The answer turned filing permission into approval."
+        )
     elif defect == "missing_material":
         key = next(iter(payload["missing_fact_assessments"]))
         payload["missing_fact_assessments"][key]["effect"] = "answer_changes"
@@ -256,7 +260,9 @@ def test_source_unresolved_preferred_reading_is_attempted_without_changing_old_g
         ],
     }
     interpretation_request, binding = bind(request, bound, payload)
-    assert I.prepare_answer_bundle(request, bound, interpretation_request, binding)["request"] is None
+    assert (
+        I.prepare_answer_bundle(request, bound, interpretation_request, binding)["request"] is None
+    )
     bundle = P.prepare_proposal_bundle(request, bound, interpretation_request, binding)
     assert list(bundle["requests"]) == ["r000"]
 
@@ -300,10 +306,15 @@ def test_scope_mode_mismatch_remains_rejected_and_is_never_dispatched():
 
 def test_binary_proposal_is_revalidated_against_exact_reading_before_release():
     _, _, _, _, bundle = make_ambiguous_bundle()
-    proposal = P.validate_proposal(bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes"))
+    )
     assert proposal["status"] == "valid"
     review_request = P.prepare_review_request(bundle, proposal)
-    assert review_request["reading_literal_target"] == bundle["requests"]["r000"]["reading_literal_target"]
+    assert (
+        review_request["reading_literal_target"]
+        == bundle["requests"]["r000"]["reading_literal_target"]
+    )
     retained = P.validate_review(bundle, review_request, raw(review_payload(review_request)))
     assert retained["status"] == "valid"
     assert retained["released_answer"] == "yes"
@@ -322,7 +333,9 @@ def test_model_abstention_is_distinct_and_does_not_get_review_call():
 
 def test_negative_retain_requires_alternative_basis_coverage_within_scope():
     _, _, _, _, bundle = make_ambiguous_bundle()
-    proposal = P.validate_proposal(bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "no")))
+    proposal = P.validate_proposal(
+        bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "no"))
+    )
     review_request = P.prepare_review_request(bundle, proposal)
     good = P.validate_review(bundle, review_request, raw(review_payload(review_request)))
     assert good["status"] == "valid" and good["released_answer"] == "no"
@@ -334,7 +347,9 @@ def test_negative_retain_requires_alternative_basis_coverage_within_scope():
 
 def test_permission_revalidation_blocks_strengthening_into_approval():
     _, _, _, _, bundle = make_ambiguous_bundle()
-    proposal = P.validate_proposal(bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes"))
+    )
     review_request = P.prepare_review_request(bundle, proposal)
     payload = review_payload(review_request, decision="reject", defect="permission_strengthening")
     result = P.validate_review(bundle, review_request, raw(payload))
@@ -370,7 +385,9 @@ def test_answer_changing_missing_fact_blocks_retain_but_can_support_reject():
     }
     interpretation_request, binding = bind(request, bound, payload)
     bundle = P.prepare_proposal_bundle(request, bound, interpretation_request, binding)
-    proposal = P.validate_proposal(bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes"))
+    )
     review_request = P.prepare_review_request(bundle, proposal)
     retain = P.validate_review(
         bundle,
@@ -391,7 +408,9 @@ def test_resolution_keeps_opposite_scoped_answers_and_whole_question_ambiguity_v
     proposals = {}
     reviews = {}
     for reading_id, answer in (("r000", "yes"), ("r001", "no")):
-        proposal = P.validate_proposal(bundle, reading_id, raw(answer_payload(bundle["requests"][reading_id], answer)))
+        proposal = P.validate_proposal(
+            bundle, reading_id, raw(answer_payload(bundle["requests"][reading_id], answer))
+        )
         proposals[reading_id] = proposal
         request = P.prepare_review_request(bundle, proposal)
         result = P.validate_review(bundle, request, raw(review_payload(request)))
@@ -411,7 +430,9 @@ def test_operational_failure_is_not_collapsed_into_model_abstention():
     _, _, _, _, bundle = make_ambiguous_bundle()
     proposals = {
         "r000": P.validate_proposal(bundle, "r000", b"not-json"),
-        "r001": P.validate_proposal(bundle, "r001", raw(answer_payload(bundle["requests"]["r001"], "abstain"))),
+        "r001": P.validate_proposal(
+            bundle, "r001", raw(answer_payload(bundle["requests"]["r001"], "abstain"))
+        ),
     }
     resolution = P.resolve_readings(bundle, proposals, {})
     by_id = {row["reading_id"]: row for row in resolution["readings"]}
@@ -423,7 +444,9 @@ def test_operational_failure_is_not_collapsed_into_model_abstention():
 
 def test_request_and_candidate_binding_cannot_be_relabelled_between_readings():
     _, _, _, _, bundle = make_ambiguous_bundle()
-    proposal = P.validate_proposal(bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes")))
+    proposal = P.validate_proposal(
+        bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes"))
+    )
     request = P.prepare_review_request(bundle, proposal)
     changed = copy.deepcopy(request)
     changed["reading_id"] = "r001"
@@ -431,3 +454,127 @@ def test_request_and_candidate_binding_cannot_be_relabelled_between_readings():
     changed = P.legacy._seal(changed)
     with pytest.raises(ValueError):
         P.verify_review_request(bundle, changed)
+
+
+def preferred_bundle(*, mode="permission_to_apply", with_missing=False):
+    request, bound, interp, binding, _ = make_ambiguous_bundle()
+    payload = copy.deepcopy(binding["qualification"])
+    payload["preference_status"] = "unique_preference"
+    payload["readings"][0]["fit"] = "preferred_contextual"
+    payload["readings"][0]["proposition"]["answer_mode"] = mode
+    if with_missing:
+        payload["readings"][0]["missing_facts"] = [
+            missing(request, "An immaterial fact is unstated.", "answer_invariant")
+        ]
+    binding = I.validate_interpretation_qualification(request, bound, interp, raw(payload))
+    assert binding["status"] == "valid", binding
+    return P.prepare_proposal_bundle(request, bound, interp, binding)
+
+
+@pytest.mark.parametrize("other_reading", [False, True])
+def test_resolution_rejects_review_of_another_exact_response(other_reading):
+    _, _, _, _, bundle = make_ambiguous_bundle()
+    proposals = {
+        "r000": P.validate_proposal(
+            bundle, "r000", raw(answer_payload(bundle["requests"]["r000"], "yes"))
+        ),
+        "r001": P.validate_proposal(
+            bundle, "r001", raw(answer_payload(bundle["requests"]["r001"], "abstain"))
+        ),
+    }
+    rid = "r001" if other_reading else "r000"
+    other = P.validate_proposal(bundle, rid, raw(answer_payload(bundle["requests"][rid], "no")))
+    request = P.prepare_review_request(bundle, other)
+    result = P.validate_review(bundle, request, raw(review_payload(request)))
+    assert result["status"] == "valid"
+    with pytest.raises(ValueError, match="exact proposal"):
+        P.resolve_readings(bundle, proposals, {"r000": (request, result)})
+
+
+def test_route_exists_requires_permission_outcome_check():
+    bundle = preferred_bundle(mode="route_exists")
+    proposal = P.validate_proposal(bundle, "r000", raw(answer_payload(bundle["requests"]["r000"])))
+    request = P.prepare_review_request(bundle, proposal)
+    result = P.validate_review(bundle, request, raw(review_payload(request)))
+    assert result["status"] == "invalid"
+    assert "permission/route" in result["error"]
+
+
+def test_source_materiality_judgments_are_hidden_and_candidate_uncertainties_are_reviewed():
+    bundle = preferred_bundle(with_missing=True)
+    request = bundle["requests"]["r000"]
+    assert set(request["reading_missing_facts"][0]) == {
+        "missing_fact_id",
+        "description",
+        "evidence_ids",
+    }
+    authored = answer_payload(request)
+    authored["uncertainties"] = [
+        {
+            "kind": "missing_fact",
+            "description": "A newly identified requirement is unstated.",
+            "evidence_ids": citations(request, "question"),
+            "affected_ground_indices": [0],
+        }
+    ]
+    proposal = P.validate_proposal(bundle, "r000", raw(authored))
+    review_request = P.prepare_review_request(bundle, proposal)
+    assert {x["missing_fact_id"] for x in review_request["reading_missing_facts"]} == {
+        "m000",
+        "u000",
+    }
+    reply = review_payload(review_request)
+    reply["missing_fact_assessments"].pop("u000")
+    assert P.validate_review(bundle, review_request, raw(reply))["status"] == "invalid"
+    reply = review_payload(review_request)
+    reply["missing_fact_assessments"]["u000"]["effect"] = "answer_changes"
+    assert P.validate_review(bundle, review_request, raw(reply))["status"] == "invalid"
+    reply["decision"] = "reject"
+    assert P.validate_review(bundle, review_request, raw(reply))["status"] == "valid"
+
+
+@pytest.mark.parametrize(
+    "field,rid", [("alternative_bases", "r000"), ("permission_outcome", "r001")]
+)
+def test_not_applicable_checks_still_reject_unknown_citations(field, rid):
+    _, _, _, _, bundle = make_ambiguous_bundle()
+    proposal = P.validate_proposal(bundle, rid, raw(answer_payload(bundle["requests"][rid])))
+    request = P.prepare_review_request(bundle, proposal)
+    reply = review_payload(request)
+    assert reply[field]["status"] == "not_applicable"
+    reply[field]["evidence_ids"] = ["unknown-citation"]
+    assert P.validate_review(bundle, request, raw(reply))["status"] == "invalid"
+
+
+def test_primary_collection_failure_is_not_a_model_abstention():
+    bundle = preferred_bundle()
+    proposals = {rid: P.validate_proposal(bundle, rid, b"not-json") for rid in bundle["requests"]}
+    result = P.resolve_readings(bundle, proposals, {})
+    assert result["empirical_primary"]["status"] == "operational_failure"
+    assert result["empirical_primary"]["answer"] is None
+
+
+def test_review_for_model_abstention_is_not_silently_ignored():
+    _, _, _, _, bundle = make_ambiguous_bundle()
+    binary = P.validate_proposal(bundle, "r000", raw(answer_payload(bundle["requests"]["r000"])))
+    request = P.prepare_review_request(bundle, binary)
+    result = P.validate_review(bundle, request, raw(review_payload(request)))
+    proposals = {
+        rid: P.validate_proposal(
+            bundle, rid, raw(answer_payload(bundle["requests"][rid], "abstain"))
+        )
+        for rid in bundle["requests"]
+    }
+    with pytest.raises(ValueError, match="nonbinary"):
+        P.resolve_readings(bundle, proposals, {"r000": (request, result)})
+
+
+def test_missing_response_is_represented_without_fabricated_bytes():
+    bundle = preferred_bundle()
+    proposals = {rid: P.record_missing_proposal(bundle, rid) for rid in bundle["requests"]}
+    result = P.resolve_readings(bundle, proposals, {})
+    assert result["empirical_primary"]["status"] == "operational_failure"
+    assert all(x["raw_hex"] is None and x["raw_sha256"] is None for x in proposals.values())
+    changed = dict(proposals["r000"], raw_hex="")
+    with pytest.raises(ValueError, match="missing proposal result changed"):
+        P.verify_proposal_result(bundle, "r000", changed)

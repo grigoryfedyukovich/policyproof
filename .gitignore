@@ -29,3 +29,6 @@ __MACOSX/
 /solver-first-public-seeds.json
 /source-program-public-inputs.json
 /september-decision-freeze.json
+
+# Generated offline replay output; keep authored manifests/fixtures tracked.
+/evals/answer_specific_reading_v342/bounded_results.json
