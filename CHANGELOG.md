@@ -1,3 +1,11 @@
+# Unreleased - V3.4 interpretation-aware target selection
+
+- Keep the V3.3.3 source-applicability frame opt-in and unchanged; no broad applicability rollout is introduced.
+- Add a candidate-blind, polarity-free interpretation qualification before generation. It preserves the frozen original target while separating one contextually preferred reading, plausible alternatives, and scope/mode mismatches as versioned propositions.
+- Record actual missing facts per reading with answer-changing, answer-invariant, or unresolved effect, and allow a reading to be source-definite only when no unresolved fact can change that exact proposition. The interpretation reviewer never returns YES/NO, labels, scores, arms, or candidate answers.
+- Add an opt-in interpretation-aware generation bundle. It dispatches only for one source-definite preferred reading, keeps competing readings as separate audit metadata, and retains abstention without a model call when meaning is genuinely ambiguous or the preferred reading remains source-unresolved.
+- Preserve the original target and historical request/replay contracts; a changed selected reading is explicitly a versioned end-to-end treatment, never a same-target repair or recovery. Add controls for route-vs-outcome scope, the exposed adoption-style diagnostic, genuine ambiguity, answer-material missing facts, duplicate-reading rejection, candidate target immutability, and legacy byte stability. No new empirical coverage claim is made.
+
 # Unreleased - V3.3.3 source-qualified applicability frame
 
 - Preserve exact source-qualification reply bytes for replay, reject substituted public inputs or citation catalogs under original target hashes, and qualify noncanonical JSON and omitted-default responses.
