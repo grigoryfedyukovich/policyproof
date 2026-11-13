@@ -8,7 +8,10 @@ from test_answer_specific_original_target_v346 import prepare, review_reply
 from bench import answer_specific_original_target_v347 as P
 
 
-def _mapped(*, uncertainty="Whether the worker is in the formal programme and these are formal training hours."):
+def _mapped(
+    *,
+    uncertainty="Whether the worker is in the formal programme and these are formal training hours.",
+):
     bundle, _, proposal, _ = prepare(uncertainty=uncertainty)
     request = P.prepare_review_request(bundle, proposal)
     reply = review_reply(request)
@@ -17,7 +20,14 @@ def _mapped(*, uncertainty="Whether the worker is in the formal programme and th
     return bundle, proposal, request, reply
 
 
-def _mapping(*, ids=("a000", "a001"), operator="all_of", status="supported_complete", exception_id="e000", residual=None):
+def _mapping(
+    *,
+    ids=("a000", "a001"),
+    operator="all_of",
+    status="supported_complete",
+    exception_id="e000",
+    residual=None,
+):
     return {
         "mapping_kind": "compound" if len(ids) > 1 else "atomic",
         "source_fact_ids": list(ids),
@@ -31,7 +41,11 @@ def _mapping(*, ids=("a000", "a001"), operator="all_of", status="supported_compl
 
 
 def _evidence(request):
-    return [x["citation_id"] for x in request["citation_catalog"] if x["source"] in {"policy_text", "scenario"}]
+    return [
+        x["citation_id"]
+        for x in request["citation_catalog"]
+        if x["source"] in {"policy_text", "scenario"}
+    ]
 
 
 def test_complete_compound_mapping_delegates_unreported_exception_materiality():
@@ -48,7 +62,9 @@ def test_complete_compound_mapping_delegates_unreported_exception_materiality():
 
 def test_partial_mapping_remains_blocking():
     bundle, _, request, reply = _mapped()
-    m = _mapping(ids=("a000",), status="partial", residual="Training-hours predicate remains unmapped.")
+    m = _mapping(
+        ids=("a000",), status="partial", residual="Training-hours predicate remains unmapped."
+    )
     m["evidence_ids"] = _evidence(request)
     reply["candidate_uncertainty_mappings"] = {"u000": m}
     result = P.validate_review(bundle, request, raw(reply))
@@ -125,6 +141,23 @@ def test_no_candidate_uncertainty_requires_empty_mapping_table():
     assert result["status"] == "valid", result
 
 
+def test_unmapped_uncertainty_cannot_hide_unknown_citation_ids():
+    bundle, _, request, reply = _mapped()
+    reply["decision"] = "reject"
+    reply["candidate_uncertainty_mappings"] = {
+        "u000": {
+            "mapping_kind": "unmapped",
+            "status": "unsupported",
+            "reason": "No complete correspondence.",
+            "evidence_ids": ["c999"],
+        }
+    }
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "unknown or foreign citation identity" in result["error"]
+
+
 def test_v3461_protocol_remains_distinct():
     from bench import answer_specific_original_target_v3461 as old
+
     assert P.REVIEW_PROTOCOL != old.REVIEW_PROTOCOL

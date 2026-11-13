@@ -33,7 +33,9 @@ validate_proposal = previous.validate_proposal
 verify_proposal_result = previous.verify_proposal_result
 record_missing_proposal = previous.record_missing_proposal
 
-REVIEW_PROMPT = previous.REVIEW_PROMPT + """
+REVIEW_PROMPT = (
+    previous.REVIEW_PROMPT
+    + """
 Candidate uncertainty correspondence is separately typed in candidate_uncertainty_mappings.
 Do not use source_fact_id/correspondence inside fact_assessments in this version. Preserve the
 candidate uncertainty text and provenance exactly; mapping does not rewrite the candidate.
@@ -48,6 +50,7 @@ substitution, ordinary/override substitution, and unexplained residuals do not i
 materiality and remain blocking when answer-changing. Return exactly one
 CompoundExceptionLiteralTruthRevalidation object.
 """
+)
 
 MappingKind = Literal["unmapped", "atomic", "compound"]
 MappingOperator = Literal["none", "single", "all_of", "any_of"]
@@ -79,7 +82,9 @@ class CandidateUncertaintyMapping(Record):
                 raise ValueError("atomic mapping requires exactly one source fact and single")
         else:
             if len(ids) < 2 or self.operator not in {"all_of", "any_of"}:
-                raise ValueError("compound mapping requires at least two facts and AND/OR structure")
+                raise ValueError(
+                    "compound mapping requires at least two facts and AND/OR structure"
+                )
         if self.status == "supported_complete" and self.residual_uncertainty is not None:
             raise ValueError("complete correspondence cannot retain residual uncertainty")
         if self.status == "partial" and not self.residual_uncertainty:
@@ -116,17 +121,11 @@ def _mapping_schema(
         row["fact_id"] for row in facts if row["origin"] == "source_applicability_condition"
     ]
     exception_ids = sorted(
-        {
-            row["source_exception_id"]
-            for row in facts
-            if row.get("source_exception_id") is not None
-        }
+        {row["source_exception_id"] for row in facts if row.get("source_exception_id") is not None}
     )
     all_ids = [row["citation_id"] for row in catalog]
     policy = [row["citation_id"] for row in catalog if row["source"] == "policy_text"]
-    context = [
-        row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}
-    ]
+    context = [row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}]
     mapping_def = schema["$defs"]["CandidateUncertaintyMapping"]
     mapping_def["properties"]["source_fact_ids"] = {
         "type": "array",
@@ -305,7 +304,9 @@ def _validate_mappings(
         if row["origin"] == "candidate_uncertainty"
     }
     if set(reply.candidate_uncertainty_mappings) != candidates:
-        raise ValueError("candidate uncertainty mappings must cover exactly candidate uncertainties")
+        raise ValueError(
+            "candidate uncertainty mappings must cover exactly candidate uncertainties"
+        )
     rows = _source_rows(request)
     for candidate_id, mapping in reply.candidate_uncertainty_mappings.items():
         item = reply.fact_assessments[candidate_id]
@@ -314,15 +315,16 @@ def _validate_mappings(
         for source_id in mapping.source_fact_ids:
             if source_id not in rows:
                 raise ValueError("compound mapping names a non-source fact")
-        if mapping.source_fact_ids:
-            atomic._require_policy(request, mapping.evidence_ids, "compound correspondence")
-            atomic._require_context(request, mapping.evidence_ids, "compound correspondence")
+        atomic._require_policy(request, mapping.evidence_ids, "compound correspondence")
+        atomic._require_context(request, mapping.evidence_ids, "compound correspondence")
         if mapping.exception_id is not None:
             related = [rows[fid] for fid in mapping.source_fact_ids]
             if any(row.get("source_exception_id") != mapping.exception_id for row in related):
                 raise ValueError("compound mapping mixes exception identities")
             if any(row.get("source_role") != "exception_activation" for row in related):
-                raise ValueError("exception correspondence cannot substitute ordinary/override facts")
+                raise ValueError(
+                    "exception correspondence cannot substitute ordinary/override facts"
+                )
         if mapping.status == "supported_complete":
             if mapping.exception_id is None:
                 raise ValueError("complete exception correspondence requires exception identity")
@@ -386,7 +388,10 @@ def _semantic_blocked(
         else:
             blockers.append(
                 atomic._fact_blocks(
-                    request["claim_layer"], item, reply.exception_assessments, reply.fact_assessments
+                    request["claim_layer"],
+                    item,
+                    reply.exception_assessments,
+                    reply.fact_assessments,
                 )
             )
     if candidate == "no":
@@ -502,7 +507,9 @@ def _resolve_lanes_core(
         request = bundle["requests"][lane_id]
         proposal = proposal_results[lane_id]
         verify_proposal_result(bundle, lane_id, proposal)
-        candidate = proposal.get("wire_answer", {}).get("answer") if proposal["status"] == "valid" else None
+        candidate = (
+            proposal.get("wire_answer", {}).get("answer") if proposal["status"] == "valid" else None
+        )
         if lane_id in review_results:
             if candidate not in {"yes", "no"}:
                 raise ValueError("review supplied for a nonbinary or invalid proposal")
@@ -565,7 +572,11 @@ def _resolve_lanes_core(
     else:
         primary = {
             "answer": None if original["operational_failure"] else "abstain",
-            "status": "operational_failure" if original["operational_failure"] else "model_abstention" if original["resolution_reason"] == "model_abstention" else "review_rejected",
+            "status": "operational_failure"
+            if original["operational_failure"]
+            else "model_abstention"
+            if original["resolution_reason"] == "model_abstention"
+            else "review_rejected",
             "lane_id": ORIGINAL_LANE_ID,
             "scope": original["proposition"]["scope"],
             "matches_original_target": True,
@@ -579,7 +590,13 @@ def _resolve_lanes_core(
         len([row for row in frame["readings"] if atomic.scheduling._viable(row)]) > 1
         or frame["preference_status"] != "unique_preference"
     )
-    whole = "original_target_resolved" if primary["status"] == "binary" else "scoped_answers_with_original_unresolved" if binary_scoped else "unresolved"
+    whole = (
+        "original_target_resolved"
+        if primary["status"] == "binary"
+        else "scoped_answers_with_original_unresolved"
+        if binary_scoped
+        else "unresolved"
+    )
     return legacy._seal(
         {
             "format": resolution_format,
@@ -587,7 +604,11 @@ def _resolve_lanes_core(
             "proposal_bundle_sha256": bundle["request_sha256"],
             "lanes": rows,
             "resolved_scoped_readings": [
-                {"reading_id": row["reading_id"], "answer": row["resolved_answer"], "scope": row["proposition"]["scope"]}
+                {
+                    "reading_id": row["reading_id"],
+                    "answer": row["resolved_answer"],
+                    "scope": row["proposition"]["scope"],
+                }
                 for row in binary_scoped
             ],
             "covered_by_original_target": copy.deepcopy(bundle["covered_by_original_target"]),
@@ -595,7 +616,9 @@ def _resolve_lanes_core(
             "rejected_readings": copy.deepcopy(bundle["rejected_readings"]),
             "original_target_primary": primary,
             "empirical_primary": copy.deepcopy(primary),
-            "validated_binary_lane_count": sum(row["resolved_answer"] in {"yes", "no"} for row in rows),
+            "validated_binary_lane_count": sum(
+                row["resolved_answer"] in {"yes", "no"} for row in rows
+            ),
             "validated_binary_scoped_count": len(binary_scoped),
             "scheduled_lane_count": len(rows),
             "capacity_limited_reading_count": len(bundle["unscheduled_readings"]),

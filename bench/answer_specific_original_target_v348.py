@@ -32,7 +32,9 @@ validate_proposal = previous.validate_proposal
 verify_proposal_result = previous.verify_proposal_result
 record_missing_proposal = previous.record_missing_proposal
 
-REVIEW_PROMPT = previous.REVIEW_PROMPT + """
+REVIEW_PROMPT = (
+    previous.REVIEW_PROMPT
+    + """
 For a NO candidate, separately assess one decisive_negative_branch. It must identify the exact
 source-grounded denial route rather than treating missing positive-route prerequisites as denial.
 Use exception_denial only when every code-owned activation predicate is established true by
@@ -49,6 +51,7 @@ unknown exception activators/overrides, other substantive conditions, candidate 
 ambiguous claimed periods, or unresolved alternative bases. Do not infer NO from silence or from an
 unestablished prerequisite. Return exactly one BranchMaterialityLiteralTruthRevalidation object.
 """
+)
 
 BranchRouteKind = Literal["exception_denial", "direct_denial"]
 BranchStatus = Literal["supported", "defective", "unresolved"]
@@ -111,9 +114,7 @@ def _review_schema(
     ]
     all_ids = [row["citation_id"] for row in catalog]
     policy = [row["citation_id"] for row in catalog if row["source"] == "policy_text"]
-    context = [
-        row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}
-    ]
+    context = [row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}]
     evidence = {
         "type": "array",
         "minItems": 1,
@@ -125,15 +126,31 @@ def _review_schema(
     }
     schema["$defs"]["DecisiveNegativeBranch"]["properties"]["evidence_ids"] = evidence
     schema["$defs"]["BranchFactMateriality"]["properties"]["evidence_ids"] = evidence
+    branch_props = schema["$defs"]["DecisiveNegativeBranch"]["properties"]
+    for field, role in (
+        ("activation_fact_ids", "exception_activation"),
+        ("override_fact_ids", "exception_override"),
+    ):
+        ids = [row["fact_id"] for row in facts if row.get("source_role") == role]
+        branch_props[field] = {
+            "type": "array",
+            "uniqueItems": True,
+            "items": {"enum": ids} if ids else {},
+            **({"maxItems": 0} if not ids else {}),
+        }
+    exception_ids = sorted(
+        {row["source_exception_id"] for row in facts if row.get("source_exception_id")}
+    )
+    branch_props["exception_id"] = {
+        "anyOf": ([{"enum": exception_ids}] if exception_ids else []) + [{"type": "null"}]
+    }
     if candidate == "no":
         schema["properties"]["decisive_negative_branch"] = {
             "$ref": "#/$defs/DecisiveNegativeBranch"
         }
         schema["properties"]["branch_materiality"] = {
             "type": "object",
-            "properties": {
-                fid: {"$ref": "#/$defs/BranchFactMateriality"} for fid in ordinary_ids
-            },
+            "properties": {fid: {"$ref": "#/$defs/BranchFactMateriality"} for fid in ordinary_ids},
             "required": ordinary_ids,
             "additionalProperties": False,
         }
@@ -308,9 +325,17 @@ def _validate_branch_fields(
         return
     if reply.decisive_negative_branch is None:
         raise ValueError("NO review requires a decisive negative branch assessment")
+    atomic._require_policy(
+        request, reply.decisive_negative_branch.evidence_ids, "negative branch assessment"
+    )
+    atomic._require_context(
+        request, reply.decisive_negative_branch.evidence_ids, "negative branch assessment"
+    )
     if set(reply.branch_materiality) != ordinary:
         raise ValueError("branch materiality must cover exactly code-owned ordinary prerequisites")
     for fact_id, assessment in reply.branch_materiality.items():
+        atomic._require_policy(request, assessment.evidence_ids, "branch materiality")
+        atomic._require_context(request, assessment.evidence_ids, "branch materiality")
         fact = reply.fact_assessments[fact_id]
         if fact.status != "unknown" and (
             assessment.if_true != "not_applicable" or assessment.if_false != "not_applicable"
@@ -341,12 +366,13 @@ def _fact_blocks(
         request["frozen_candidate"]["answer"] == "no"
         and fact_id in _ordinary_ids(request)
         and item.status == "unknown"
-        and item.effect in {"answer_changes", "unresolved"}
-        and _branch_established(request, reply)
-        and reply.alternative_bases.status == "covered"
-        and _branch_invariant(request, reply, fact_id)
     ):
-        return False
+        # An explicit counterfactual finding takes precedence over a generic
+        # effect label. An invariant label cannot bypass a could-change branch.
+        if not _branch_invariant(request, reply, fact_id):
+            return True
+        if _branch_established(request, reply) and reply.alternative_bases.status == "covered":
+            return False
     return atomic._fact_blocks(
         request["claim_layer"], item, reply.exception_assessments, reply.fact_assessments
     )

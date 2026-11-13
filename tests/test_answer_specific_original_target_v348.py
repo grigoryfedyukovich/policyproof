@@ -30,7 +30,14 @@ def negative_bundle():
         },
         mode="permission_to_apply",
     )
-    rows = [reading(target_request, fit="preferred_contextual", scope="Exact pay target.", mode="permission_to_apply")]
+    rows = [
+        reading(
+            target_request,
+            fit="preferred_contextual",
+            scope="Exact pay target.",
+            mode="permission_to_apply",
+        )
+    ]
     rows[0]["proposition"] = copy.deepcopy(bound["target"])
     interp_req, interp = bind_interpretation(target_request, bound, rows, ambiguous=False)
     app_req = A.prepare_applicability_request(target_request, bound)
@@ -70,12 +77,17 @@ def negative_bundle():
         ],
         "other_conditions": [],
         "rationale": "Separate ordinary positive prerequisites from the independently activated denial route.",
-        "evidence_ids": citations(target_request, "policy_text") + citations(target_request, "question"),
+        "evidence_ids": citations(target_request, "policy_text")
+        + citations(target_request, "question"),
     }
     app = A.validate_applicability_qualification(target_request, bound, app_req, raw(app_payload))
     assert app["status"] == "valid", app
-    bundle = P.prepare_proposal_bundle(target_request, bound, interp_req, interp, app_req, app, max_proposals=1)
-    proposal = P.validate_proposal(bundle, "original", raw(answer_payload(bundle["requests"]["original"], "no")))
+    bundle = P.prepare_proposal_bundle(
+        target_request, bound, interp_req, interp, app_req, app, max_proposals=1
+    )
+    proposal = P.validate_proposal(
+        bundle, "original", raw(answer_payload(bundle["requests"]["original"], "no"))
+    )
     assert proposal["status"] == "valid"
     request = P.prepare_review_request(bundle, proposal)
     return bundle, proposal, request
@@ -104,17 +116,38 @@ def reply_for(request, *, decision="retain"):
                 correspondence=None,
             )
         else:
-            item.update(role="interpretation_missing_fact", exception_id=None, source_fact_id=None, correspondence=None)
+            item.update(
+                role="interpretation_missing_fact",
+                exception_id=None,
+                source_fact_id=None,
+                correspondence=None,
+            )
     reply["candidate_uncertainty_mappings"] = {}
     reply["exception_assessments"] = {
         "e000": {
             "activation_fact_ids": ["a001", "a002"],
             "override_fact_ids": ["a003"],
-            "default_rule": {"status": "supported", "reason": "Ordinary pay rule exists.", "evidence_ids": policy},
-            "exception_rule": {"status": "supported", "reason": "Training-hours exclusion exists.", "evidence_ids": policy},
+            "default_rule": {
+                "status": "supported",
+                "reason": "Ordinary pay rule exists.",
+                "evidence_ids": policy,
+            },
+            "exception_rule": {
+                "status": "supported",
+                "reason": "Training-hours exclusion exists.",
+                "evidence_ids": policy,
+            },
             "activation_evidence": {
-                "a001": {"status": "predicate_specific_true", "reason": "Programme membership is explicit.", "evidence_ids": context},
-                "a002": {"status": "predicate_specific_true", "reason": "Training hours are explicit.", "evidence_ids": context},
+                "a001": {
+                    "status": "predicate_specific_true",
+                    "reason": "Programme membership is explicit.",
+                    "evidence_ids": context,
+                },
+                "a002": {
+                    "status": "predicate_specific_true",
+                    "reason": "Training hours are explicit.",
+                    "evidence_ids": context,
+                },
             },
             "override_status": "reported_false",
             "override_reason": "Separate-contract override is expressly false.",
@@ -154,7 +187,9 @@ def test_branch_does_not_relax_unestablished_activation():
     bundle, _, request = negative_bundle()
     reply = reply_for(request)
     reply["fact_assessments"]["a002"]["status"] = "unknown"
-    reply["exception_assessments"]["e000"]["activation_evidence"]["a002"]["status"] = "no_reported_activation"
+    reply["exception_assessments"]["e000"]["activation_evidence"]["a002"]["status"] = (
+        "no_reported_activation"
+    )
     result = P.validate_review(bundle, request, raw(reply))
     assert result["status"] == "invalid"
     assert "retain conflicts" in result["error"]
@@ -179,6 +214,25 @@ def test_unknown_override_still_blocks_even_with_branch_claim():
     assert "retain conflicts" in result["error"]
 
 
+def test_generic_invariant_label_cannot_override_counterfactual_change():
+    bundle, _, request = negative_bundle()
+    reply = reply_for(request)
+    reply["fact_assessments"]["a000"]["effect"] = "answer_invariant"
+    reply["branch_materiality"]["a000"]["if_true"] = "could_change"
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "retain conflicts" in result["error"]
+
+
+def test_branch_counterfactual_requires_policy_and_context_evidence():
+    bundle, _, request = negative_bundle()
+    reply = reply_for(request)
+    reply["branch_materiality"]["a000"]["evidence_ids"] = citations(request, "scenario")
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "requires policy evidence" in result["error"]
+
+
 def test_unresolved_alternative_entitlement_still_blocks():
     bundle, _, request = negative_bundle()
     reply = reply_for(request)
@@ -190,6 +244,7 @@ def test_unresolved_alternative_entitlement_still_blocks():
 
 def test_positive_candidate_cannot_use_negative_branch_fields():
     from test_answer_specific_original_target_v346 import prepare, review_reply
+
     bundle, _, proposal, _ = prepare()
     request = P.prepare_review_request(bundle, proposal)
     reply = review_reply(request)
@@ -210,4 +265,13 @@ def test_branch_materiality_must_cover_exact_ordinary_fact_inventory():
 
 def test_v347_protocol_remains_distinct():
     from bench import answer_specific_original_target_v347 as old
+
     assert P.REVIEW_PROTOCOL != old.REVIEW_PROTOCOL
+
+
+def test_schema_advertises_code_owned_branch_predicate_domains():
+    _, _, request = negative_bundle()
+    props = request["response_schema"]["$defs"]["DecisiveNegativeBranch"]["properties"]
+    assert props["activation_fact_ids"]["items"] == {"enum": ["a001", "a002"]}
+    assert props["override_fact_ids"]["items"] == {"enum": ["a003"]}
+    assert props["exception_id"]["anyOf"] == [{"enum": ["e000"]}, {"type": "null"}]

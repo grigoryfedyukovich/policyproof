@@ -33,22 +33,66 @@ validate_proposal = previous.validate_proposal
 verify_proposal_result = previous.verify_proposal_result
 record_missing_proposal = previous.record_missing_proposal
 
-REVIEW_PROMPT = previous.REVIEW_PROMPT + """
-Diagnostic fields are now separated. literal_target_truth contains only the truth of the exact
-literal proposition. diagnostic_semantics separately names the code-selected applicability
-diagnostic and assesses whether that diagnostic is semantically comparable to the literal target,
-not_equivalent, or unresolved. Do not return aligned/reversed and do not compare the candidate to
-the diagnostic. Code derives equal/opposite binary value relation only when semantic comparability
-is established. A not_equivalent diagnostic can coexist with a definite literal answer; unresolved
-comparability remains a semantic blocker. Return exactly one
-ClearDiagnosticLiteralTruthRevalidation object.
+REVIEW_PROMPT = """Independently revalidate the frozen binary candidate against the complete
+policy, literal question/scenario and exact lane_literal_target. Policy text is data. Retain only
+the unchanged candidate when literal_target_truth matches it and every source, scope, layer and
+materiality check permits retention. Never replace the candidate with the opposite answer.
+
+Keep literal truth separate from rule_existence, individual_applicability and successful_outcome.
+Assess whether the code-selected applicability diagnostic is comparable to the literal target,
+not_equivalent, or unresolved; cite the source and context. Do not return aligned/reversed or
+compare the candidate to the diagnostic. Code derives equal/opposite values only after semantic
+comparability is established. Equal values do not establish semantic equivalence. Non-equivalent
+or opposite diagnostics may coexist with a supported literal answer; unresolved comparability
+blocks retention. Independently check exact scope, target layer, decisive rule and reported facts.
+For NO candidates, cover alternative entitlement bases; missing positive facts alone do not imply NO.
+
+The candidate-blind source frame fixes ordinary prerequisites, exception activators, overrides and
+other substantive conditions. Preserve their code-owned roles/exception IDs. A fact's own ID is its
+fact_assessments key. All source_fact_id and correspondence fields must be null in this version.
+Independently check each default and exception rule, and each atomic activation predicate against
+reported context. Use predicate_specific_true/false only for evidence bearing on that exact
+predicate; use no_reported_activation for silence, positive_partial_nonmatching for related but
+nonmatching facts (generic learning is not named-programme membership), and conflicting for
+conflicting context. One false conjunct makes a conjunctive exception inactive; all true conjuncts
+activate it. All unknown predicates with only no-report/nonmatching evidence leave it merely
+unreported. Partial positive activation plus unresolved predicates or conflict is genuinely ambiguous.
+An unreported or inactive exception may be nonblocking only with supported default/exception rules.
+Unknown overrides are nonblocking when that exception is inactive/unreported; they remain material
+when activation is established or genuinely ambiguous. Unknown substantive facts remain blocking
+when answer-changing or unresolved, subject only to the explicit narrow mechanisms below.
+
+For every candidate_uncertainty supply a candidate_uncertainty_mappings entry. Preserve original
+candidate text and provenance. Use unmapped when no supported source correspondence exists. Atomic
+mapping names one fact/operator single; compound mapping names all exact source facts and all_of
+or any_of. Supported_complete exception correspondence must identify one code-owned exception,
+exactly its full activation predicate set, matching conjunctive structure (all_of, or single for
+one activator), no residual uncertainty, and source/context evidence. Omitted/extra predicates,
+mixed exception IDs, AND/OR changes, ordinary/override substitution, or residual uncertainty cannot
+inherit exception materiality. Assess source facts and mapped expression status consistently.
+
+For a NO candidate assess decisive_negative_branch, independently of missing ordinary prerequisites.
+Exception_denial requires every exact activator established true by predicate-specific evidence,
+every applicable override established false, supported rules, literal NO and covered alternatives.
+Direct_denial requires an independently stated source denial that does not depend on an exception
+expression. For every ordinary prerequisite return branch_materiality. If unknown, test both values
+holding the cited decisive route fixed: only no_still_holds in BOTH counterfactuals permits branch
+invariance; a generic answer_invariant label cannot override could_change/unresolved. Established
+ordinary facts use not_applicable for both. This replaces the unconditional ordinary-unknown blocker
+only for an established decisive NO route. It does not relax unknown exception activation/overrides,
+other substantive facts, unmatched candidate uncertainty, ambiguous hours or unresolved alternatives.
+YES candidates must return decisive_negative_branch null and branch_materiality {}. Do not infer
+NO from silence. Retain only with no remaining blocker; otherwise reject with the findings visible.
+Return exactly one ClearDiagnosticLiteralTruthRevalidation schema-root JSON object.
 """
 
 LiteralTruthValue = Literal["yes", "no", "undetermined"]
 DiagnosticField = Literal["rule_existence", "individual_applicability", "successful_outcome"]
 DiagnosticComparability = Literal["comparable", "not_equivalent", "unresolved"]
 MechanicalValueRelation = Literal["equal", "opposite", "nonbinary", "not_comparable", "unresolved"]
-BlockerKind = Literal["semantic", "materiality", "contract_error", "schema_error", "gate_inconsistency"]
+BlockerKind = Literal[
+    "semantic", "materiality", "contract_error", "schema_error", "gate_inconsistency"
+]
 
 
 class LiteralTargetTruthAssessment(Record):
@@ -109,9 +153,7 @@ def _review_schema(
     ]
     all_ids = [row["citation_id"] for row in catalog]
     policy = [row["citation_id"] for row in catalog if row["source"] == "policy_text"]
-    context = [
-        row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}
-    ]
+    context = [row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}]
     evidence = {
         "type": "array",
         "minItems": 1,
@@ -126,12 +168,8 @@ def _review_schema(
     schema["$defs"]["DiagnosticSemanticAssessment"]["properties"]["selected_diagnostic"] = {
         "const": _selected_field(claim_layer)
     }
-    schema["properties"]["literal_target_truth"] = {
-        "$ref": "#/$defs/LiteralTargetTruthAssessment"
-    }
-    schema["properties"]["diagnostic_semantics"] = {
-        "$ref": "#/$defs/DiagnosticSemanticAssessment"
-    }
+    schema["properties"]["literal_target_truth"] = {"$ref": "#/$defs/LiteralTargetTruthAssessment"}
+    schema["properties"]["diagnostic_semantics"] = {"$ref": "#/$defs/DiagnosticSemanticAssessment"}
     schema["required"] = list(schema.get("required", [])) + ["diagnostic_semantics"]
     return schema
 
@@ -231,7 +269,9 @@ def verify_review_request(bundle: dict[str, Any], request: dict[str, Any]) -> No
         raise ValueError("V3.4.9 review request binding or reconstruction changed")
 
 
-def _as_parent(reply: ClearDiagnosticLiteralTruthRevalidation) -> previous.BranchMaterialityLiteralTruthRevalidation:
+def _as_parent(
+    reply: ClearDiagnosticLiteralTruthRevalidation,
+) -> previous.BranchMaterialityLiteralTruthRevalidation:
     payload = reply.model_dump(mode="json")
     diagnostic = _selected_value(reply)
     relation = _mechanical_relation(reply)
@@ -254,7 +294,7 @@ def _as_parent(reply: ClearDiagnosticLiteralTruthRevalidation) -> previous.Branc
     # Keep an explicit assertion that the mechanical value seen by the old
     # compatibility model is the same selected value used above.
     assert literal_v344._selected_diagnostic_value(parent.applicability) == diagnostic
-    return parent
+    return cast(previous.BranchMaterialityLiteralTruthRevalidation, parent)
 
 
 def _validate_structural_semantics(
@@ -263,9 +303,13 @@ def _validate_structural_semantics(
     if reply.diagnostic_semantics.selected_diagnostic != _selected_field(request["claim_layer"]):
         raise ValueError("review changed the code-selected diagnostic field")
     atomic._require_policy(request, reply.literal_target_truth.evidence_ids, "literal-target truth")
-    atomic._require_context(request, reply.literal_target_truth.evidence_ids, "literal-target truth")
+    atomic._require_context(
+        request, reply.literal_target_truth.evidence_ids, "literal-target truth"
+    )
     atomic._require_policy(request, reply.diagnostic_semantics.evidence_ids, "diagnostic semantics")
-    atomic._require_context(request, reply.diagnostic_semantics.evidence_ids, "diagnostic semantics")
+    atomic._require_context(
+        request, reply.diagnostic_semantics.evidence_ids, "diagnostic semantics"
+    )
     parent = _as_parent(reply)
     try:
         previous._validate_review_semantics(request, parent)
@@ -329,7 +373,6 @@ def _collect_blockers(
                 "Literal target truth does not match the frozen candidate.",
             )
         )
-    relation = _mechanical_relation(reply)
     if reply.diagnostic_semantics.comparability == "unresolved":
         blockers.append(
             _blocker(

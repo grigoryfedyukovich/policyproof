@@ -89,7 +89,9 @@ def test_partial_compound_mapping_returns_specific_blocker_id():
     request = P.prepare_review_request(bundle, _proposal_from_request(bundle, request0))
     # Rebuild reply against the V3.4.9 request; common facts/candidate are byte-equivalent.
     reply = review_reply(request, decision="reject")
-    m = _mapping(ids=("a000",), status="partial", residual="Training-hours predicate remains unmapped.")
+    m = _mapping(
+        ids=("a000",), status="partial", residual="Training-hours predicate remains unmapped."
+    )
     m["evidence_ids"] = _evidence(request)
     reply["candidate_uncertainty_mappings"] = {"u000": m}
     reply["decisive_negative_branch"] = None
@@ -119,7 +121,6 @@ def test_branch_materiality_returns_fact_specific_blocker_id():
     assert any(x["blocker_id"] == "a000.branch_materiality" for x in result["blockers"])
 
 
-
 def test_unestablished_exception_activation_reports_fact_and_route_blockers():
     bundle, proposal, _ = negative_bundle()
     request = P.prepare_review_request(bundle, proposal)
@@ -134,6 +135,18 @@ def test_unestablished_exception_activation_reports_fact_and_route_blockers():
     blocker_ids = {x["blocker_id"] for x in result["blockers"]}
     assert "a002.materiality" in blocker_ids
     assert "negative_branch.unestablished" in blocker_ids
+
+
+def test_counterfactual_change_blocks_despite_generic_invariant_label():
+    bundle, proposal, _ = negative_bundle()
+    request = P.prepare_review_request(bundle, proposal)
+    reply = reply_for(request, decision="reject")
+    reply["fact_assessments"]["a000"]["effect"] = "answer_invariant"
+    reply["branch_materiality"]["a000"]["if_false"] = "could_change"
+    result = P.validate_review(bundle, request, raw(_upgrade_reply(request, reply)))
+    assert result["status"] == "valid", result
+    assert any(x["blocker_id"] == "a000.branch_materiality" for x in result["blockers"])
+
 
 def test_retain_with_native_blocker_is_gate_inconsistency_not_schema_error():
     bundle, _, request0, _ = _mapped()
@@ -181,4 +194,5 @@ def test_response_schema_no_longer_requests_aligned_reversed_relation():
 
 def test_v348_protocol_remains_distinct():
     from bench import answer_specific_original_target_v348 as old
+
     assert P.REVIEW_PROTOCOL != old.REVIEW_PROTOCOL
