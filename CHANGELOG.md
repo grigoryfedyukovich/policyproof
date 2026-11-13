@@ -1,3 +1,15 @@
+# Unreleased - V3.5.1 code-owned empty-override metadata
+
+- Remove reviewer-authored override bookkeeping when a code-owned exception contains zero override predicates. The V3.5.1 response contract requires those fields to be omitted and native code derives the exact empty override fact set, `not_applicable` status, reason and policy provenance.
+- Do not require a question/scenario citation for a nonexistent override assessment. Preserve the strict policy-plus-context requirements for every real override predicate and reject attempts to model-author N/A bookkeeping for an empty override set.
+- Keep the V3.5.0 target time/layer anchor and all V3.4.9 request/replay semantics unchanged. Add focused regressions for empty override derivation, model-authored N/A rejection and unchanged real-override validation.
+
+# Unreleased - V3.5.0 target time/layer anchoring
+
+- Add a separately versioned target contract that preserves the frozen literal target while classifying its temporal basis as attended/completed hours, cancelled scheduled hours, or explicitly unspecified. The contract records the exact frozen time text and never rewrites an unspecified target into a narrower period.
+- Derive the applicability claim layer in code from the frozen target answer mode. The source-applicability author no longer chooses claim_layer; the derived layer and frozen temporal basis are published into the source-authoring request and source frame before proposal generation.
+- Bind the original proposal/review lane to the exact target contract while leaving V3.4.9 requests, validation and replay semantics unchanged. Add provider-free controls for layer derivation, all three temporal states, source-frame propagation and tamper rejection.
+
 # Unreleased - V3.4.9 clear diagnostic semantics and blocker reporting
 
 - Separate reviewer-authored semantic comparability from code-derived diagnostic value relation. The reviewer no longer returns aligned/reversed; code derives only equal/opposite/nonbinary after comparability is established, and that mechanical relation is diagnostic rather than a semantic-equivalence claim.
