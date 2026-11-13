@@ -49,14 +49,14 @@ def _derived_claim_layer(bound_target: dict[str, Any]) -> str:
     try:
         return scheduling._claim_layer_for_mode(bound_target["target"]["answer_mode"])
     except (KeyError, TypeError, ValueError) as error:
-        raise ValueError("literal target has no supported code-owned applicability layer") from error
+        raise ValueError(
+            "literal target has no supported code-owned applicability layer"
+        ) from error
 
 
 def _response_schema(catalog: list[dict[str, Any]]) -> dict[str, Any]:
-    schema = TargetTemporalQualification.model_json_schema()
-    context = [
-        row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}
-    ]
+    schema: dict[str, Any] = TargetTemporalQualification.model_json_schema()
+    context = [row["citation_id"] for row in catalog if row["source"] in {"question", "scenario"}]
     question = [row["citation_id"] for row in catalog if row["source"] == "question"]
     schema["properties"]["evidence_ids"] = {
         "type": "array",

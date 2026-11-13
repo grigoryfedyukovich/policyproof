@@ -38,6 +38,9 @@ Represent source conditions atomically. One condition is one independently asses
 predicate. Keep ordinary prerequisites, exception activators and exception overrides
 separate. Activation predicates within one exception are conjunctive. List an override only
 when the source separately defines one. Generic similarity is not activation evidence.
+Source-defined alternatives must remain alternatives: membership in any of several qualifying
+programmes can be one union-category predicate, separate from the training-hours predicate.
+Do not accidentally require membership in every alternative programme at once.
 Cite each predicate to its policy definition and only question/scenario passages bearing on
 that exact predicate. Return exactly one AnchoredAtomicSourceApplicabilityQualification."""
 
@@ -50,7 +53,7 @@ class AnchoredAtomicSourceApplicabilityQualification(Record):
     evidence_ids: tuple[str, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
-    def unique_atoms(self) -> "AnchoredAtomicSourceApplicabilityQualification":
+    def unique_atoms(self) -> AnchoredAtomicSourceApplicabilityQualification:
         atoms = list(self.ordinary_conditions) + list(self.other_conditions)
         atoms += [p for exc in self.exceptions for p in exc.activation_predicates]
         atoms += [p for exc in self.exceptions for p in exc.override_predicates]
@@ -185,7 +188,9 @@ def validate_applicability_qualification(
         "raw_sha256": legacy._bytes_digest(raw_bytes) if isinstance(raw_bytes, bytes) else None,
     }
     try:
-        value = legacy._strict_json_object(raw_bytes, "V3.5.0 anchored source-applicability response")
+        value = legacy._strict_json_object(
+            raw_bytes, "V3.5.0 anchored source-applicability response"
+        )
         qualification = AnchoredAtomicSourceApplicabilityQualification.model_validate(value)
         catalog = legacy._citation_map(request)
         legacy._check_evidence(

@@ -2,6 +2,7 @@
 
 import copy
 
+import pytest
 from test_answer_specific_original_target_v343 import answer_payload, citations, raw
 from test_answer_specific_original_target_v344 import review_payload as literal_review_payload
 from test_answer_specific_original_target_v350 import anchored_bundle
@@ -15,8 +16,9 @@ def prepared(*, with_override=False):
     else:
         # Start from the same anchored target and add one real source override before
         # rebuilding the applicability binding and proposal bundle.
-        from test_answer_specific_original_target_v350 import frozen, qualify
         from test_answer_specific_original_target_v343 import bind_interpretation, reading
+        from test_answer_specific_original_target_v350 import frozen, qualify
+
         from bench import answer_specific_applicability_qualification_v350 as A
         from bench import answer_specific_original_target_v350 as V350
 
@@ -95,8 +97,12 @@ def review_reply(request, *, with_override=False):
     source_rows = [
         row for row in request["fact_catalog"] if row["origin"] == "source_applicability_condition"
     ]
-    activation_ids = [row["fact_id"] for row in source_rows if row["source_role"] == "exception_activation"]
-    override_ids = [row["fact_id"] for row in source_rows if row["source_role"] == "exception_override"]
+    activation_ids = [
+        row["fact_id"] for row in source_rows if row["source_role"] == "exception_activation"
+    ]
+    override_ids = [
+        row["fact_id"] for row in source_rows if row["source_role"] == "exception_override"
+    ]
     for row in source_rows:
         fact = reply["fact_assessments"][row["fact_id"]]
         fact.update(
@@ -153,8 +159,8 @@ def test_zero_override_response_schema_no_longer_requires_authored_na_fields():
     _, _, request = prepared()
     exc = request["response_schema"]["properties"]["exception_assessments"]["properties"]["e000"]
     constraints = exc["allOf"][-1]["properties"]
-    assert constraints["override_status"] == {"type": "null"}
-    assert constraints["override_evidence_ids"] == {"type": "null"}
+    assert constraints["override_status"] is False
+    assert constraints["override_evidence_ids"] is False
 
 
 def test_zero_override_fields_are_derived_and_need_no_scenario_citation():
@@ -209,3 +215,54 @@ def test_v349_protocol_remains_distinct_and_historical_validator_unchanged():
 
     assert P.REVIEW_PROTOCOL != old.REVIEW_PROTOCOL
     assert old.REVIEW_PROTOCOL == "answer-specific-clear-diagnostics-revalidation-v3.4.9"
+
+
+@pytest.mark.parametrize(
+    "field", ["override_fact_ids", "override_status", "override_reason", "override_evidence_ids"]
+)
+def test_explicit_null_is_not_omission(field):
+    bundle, _, request = prepared()
+    reply = review_reply(request)
+    reply["exception_assessments"]["e000"][field] = None
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "must be omitted" in result["error"]
+
+
+@pytest.mark.parametrize(
+    "field,domain",
+    [
+        ("target_layer", "scenario"),
+        ("diagnostic_semantics", "scenario"),
+        ("reported_facts", "policy_text"),
+        ("decisive_rule", "scenario"),
+    ],
+)
+def test_direct_structural_validation_keeps_citation_guards(field, domain):
+    bundle, _, request = prepared()
+    reply = review_reply(request)
+    reply[field]["evidence_ids"] = citations(request, domain)
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "requires" in result["error"]
+
+
+def test_real_override_cannot_lose_context_evidence():
+    bundle, _, request = prepared(with_override=True)
+    reply = review_reply(request, with_override=True)
+    reply["exception_assessments"]["e000"]["override_evidence_ids"] = citations(
+        request, "policy_text"
+    )
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "exception override requires question/scenario evidence" in result["error"]
+
+
+def test_fact_roles_remain_code_owned_with_derived_overrides():
+    bundle, _, request = prepared()
+    reply = review_reply(request)
+    reply["fact_assessments"]["a000"]["role"] = "ordinary_prerequisite"
+    reply["fact_assessments"]["a000"]["exception_id"] = None
+    result = P.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "role/exception identity is code-owned" in result["error"]

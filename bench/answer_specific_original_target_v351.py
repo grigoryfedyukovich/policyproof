@@ -34,13 +34,16 @@ validate_proposal = previous.validate_proposal
 verify_proposal_result = previous.verify_proposal_result
 record_missing_proposal = previous.record_missing_proposal
 
-REVIEW_PROMPT = previous.REVIEW_PROMPT + """
+REVIEW_PROMPT = (
+    previous.REVIEW_PROMPT
+    + """
 For exception assessments, override bookkeeping is code-owned when the source frame
 contains zero override predicates. In that case OMIT override_fact_ids, override_status,
 override_reason and override_evidence_ids entirely; native code derives an exact
 not_applicable state. Do not invent a question/scenario citation for a nonexistent
 override assessment. If real override predicates exist, assess them normally and retain
 all ordinary source/context evidence requirements."""
+)
 
 
 class ReviewerExceptionRuleAssessment(Record):
@@ -54,7 +57,7 @@ class ReviewerExceptionRuleAssessment(Record):
     override_evidence_ids: tuple[str, ...] | None = None
 
     @model_validator(mode="after")
-    def coherent_authored_override(self) -> "ReviewerExceptionRuleAssessment":
+    def coherent_authored_override(self) -> ReviewerExceptionRuleAssessment:
         fields = (self.override_status, self.override_reason, self.override_evidence_ids)
         if self.override_fact_ids is None:
             if any(item is not None for item in fields):
@@ -153,10 +156,13 @@ def _review_schema(
                 if field not in required:
                     required.append(field)
         else:
-            constraints["override_fact_ids"] = {"type": "null"}
-            constraints["override_status"] = {"type": "null"}
-            constraints["override_reason"] = {"type": "null"}
-            constraints["override_evidence_ids"] = {"type": "null"}
+            for field in (
+                "override_fact_ids",
+                "override_status",
+                "override_reason",
+                "override_evidence_ids",
+            ):
+                constraints[field] = False
     return schema
 
 
@@ -261,7 +267,6 @@ def verify_review_request(bundle: dict[str, Any], request: dict[str, Any]) -> No
             raise ValueError("original lane time text differs from target contract")
 
 
-
 def _check_raw_override_ownership(request: dict[str, Any], value: dict[str, Any]) -> None:
     exception_values = value.get("exception_assessments")
     if not isinstance(exception_values, dict):
@@ -292,7 +297,9 @@ def _canonicalize_reply(
         item = authored.model_dump(mode="json", exclude_none=True)
         if override_ids:
             if set(item.get("override_fact_ids", [])) != set(override_ids):
-                raise ValueError("exception override links differ from code-owned atomic predicates")
+                raise ValueError(
+                    "exception override links differ from code-owned atomic predicates"
+                )
         else:
             source = _source_exception(request, exception_id)
             policy_ids = list(source.get("policy_evidence_ids", []))
@@ -312,30 +319,61 @@ def _canonicalize_reply(
     return diagnostic.ClearDiagnosticLiteralTruthRevalidation.model_validate(payload), derived_ids
 
 
-def _legacy_shadow(
-    request: dict[str, Any], reply: diagnostic.ClearDiagnosticLiteralTruthRevalidation
-) -> diagnostic.ClearDiagnosticLiteralTruthRevalidation:
-    payload = reply.model_dump(mode="json")
-    context_ids = [
-        row["citation_id"]
-        for row in request["citation_catalog"]
-        if row["source"] in {"question", "scenario"}
-    ]
-    if not context_ids:
-        raise ValueError("review request has no context citation for legacy compatibility check")
-    for exception_id, item in payload["exception_assessments"].items():
-        if not _override_ids(request, exception_id):
-            item["override_evidence_ids"] = list(item["override_evidence_ids"]) + [context_ids[0]]
-    return diagnostic.ClearDiagnosticLiteralTruthRevalidation.model_validate(payload)
-
-
 def _validate_structural_semantics(
     request: dict[str, Any], reply: diagnostic.ClearDiagnosticLiteralTruthRevalidation
 ) -> None:
-    # Every substantive legacy check still runs.  Only the old requirement for a
-    # scenario citation on a nonexistent override is satisfied in a private
-    # compatibility shadow, never in the V3.5.1 authored or canonical response.
-    diagnostic._validate_structural_semantics(request, _legacy_shadow(request, reply))
+    # Preserve the earlier substantive checks directly. Empty overrides require
+    # only their code-owned source provenance; no artificial citation is added.
+    if set(reply.fact_assessments) != {row["fact_id"] for row in request["fact_catalog"]}:
+        raise ValueError("fact review must cover exactly the code-owned fact catalog")
+    if reply.diagnostic_semantics.selected_diagnostic != diagnostic._selected_field(
+        request["claim_layer"]
+    ):
+        raise ValueError("review changed the code-selected diagnostic field")
+    for label, item, policy, context in (
+        ("literal-target truth", reply.literal_target_truth, True, True),
+        ("diagnostic semantics", reply.diagnostic_semantics, True, True),
+        ("target-layer check", reply.target_layer, True, True),
+        ("decisive rule check", reply.decisive_rule, True, False),
+        ("reported facts check", reply.reported_facts, False, True),
+        ("scope check", reply.scope_interpretation, False, True),
+        ("applicability check", reply.applicability, True, True),
+    ):
+        if policy:
+            atomic._require_policy(request, item.evidence_ids, label)
+        if context:
+            atomic._require_context(request, item.evidence_ids, label)
+    atomic._sources(request, reply.alternative_bases.evidence_ids)
+    if reply.alternative_bases.status != "not_applicable":
+        atomic._require_policy(
+            request, reply.alternative_bases.evidence_ids, "alternative-basis check"
+        )
+    if (
+        request["frozen_candidate"]["answer"] == "no"
+        and reply.alternative_bases.status == "not_applicable"
+    ):
+        raise ValueError("negative review must address relevant alternative bases")
+    for item in reply.fact_assessments.values():
+        atomic._require_policy(request, item.evidence_ids, "fact assessment")
+        atomic._require_context(request, item.evidence_ids, "fact assessment")
+    for exception_id, profile in reply.exception_assessments.items():
+        atomic._require_policy(request, profile.default_rule.evidence_ids, "ordinary/default rule")
+        atomic._require_policy(request, profile.exception_rule.evidence_ids, "exception rule")
+        for evidence in profile.activation_evidence.values():
+            atomic._require_context(
+                request, evidence.evidence_ids, "exception activation predicate"
+            )
+        atomic._require_policy(request, profile.override_evidence_ids, "exception override")
+        if _override_ids(request, exception_id):
+            atomic._require_context(request, profile.override_evidence_ids, "exception override")
+    if reply.applicability.claim_layer != request["claim_layer"]:
+        raise ValueError("review changed the code-owned applicability claim layer")
+    parent = diagnostic._as_parent(reply)
+    atomic.literal_previous._validate_diagnostic_relation(
+        parent.literal_target_truth,
+        atomic.literal_previous._selected_diagnostic_value(parent.applicability),
+    )
+    atomic._validate_fact_roles(request, parent)
     for exception_id, profile in reply.exception_assessments.items():
         override_ids = _override_ids(request, exception_id)
         if override_ids:

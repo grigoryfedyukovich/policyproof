@@ -26,13 +26,9 @@ def anchored_bundle(*, basis="unspecified_temporal_basis", mode="permission_to_a
         )
     ]
     rows[0]["proposition"] = copy.deepcopy(bound["target"])
-    interp_req, interp = bind_interpretation(
-        target_request, bound, rows, ambiguous=False
-    )
+    interp_req, interp = bind_interpretation(target_request, bound, rows, ambiguous=False)
     anchor_req, anchor = qualify(target_request, bound, basis)
-    app_req = A.prepare_applicability_request(
-        target_request, bound, anchor_req, anchor
-    )
+    app_req = A.prepare_applicability_request(target_request, bound, anchor_req, anchor)
     app_payload = {
         "ordinary_conditions": [],
         "exceptions": [

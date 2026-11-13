@@ -32,17 +32,23 @@ MATERIALITY_POLICY = "target-time-layer-anchor-v1"
 DEFAULT_MAX_PROPOSALS = atomic.DEFAULT_MAX_PROPOSALS
 MAX_PROPOSALS = atomic.MAX_PROPOSALS
 
-PROPOSAL_PROMPT = scheduling.PROPOSAL_PROMPT + """
+PROPOSAL_PROMPT = (
+    scheduling.PROPOSAL_PROMPT
+    + """
 For the original target lane, target_contract is code-owned. Preserve its exact
 claim_layer and temporal_basis. Do not reinterpret unspecified temporal basis as
 attended/completed or cancelled scheduled time, and do not swap the two explicit
 bases. The target itself remains unchanged."""
+)
 
-REVIEW_PROMPT = previous.REVIEW_PROMPT + """
+REVIEW_PROMPT = (
+    previous.REVIEW_PROMPT
+    + """
 The original target lane also carries a code-owned target_contract. Preserve the
 exact claim_layer and temporal_basis. A temporal basis marked unspecified remains
 unspecified; do not resolve it by silently selecting attended/completed hours or
 cancelled scheduled hours. Review the frozen candidate against that exact target."""
+)
 
 
 def _original_source_conditions(
