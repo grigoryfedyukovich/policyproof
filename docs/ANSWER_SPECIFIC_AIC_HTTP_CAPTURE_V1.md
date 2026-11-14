@@ -19,6 +19,12 @@ or interrupted output directories remain reserved and cannot silently refetch.
 The collector can be supplied as the exact-asset resolver's fetcher while the
 native observation and review contracts remain separate.
 
+`capture_artwork_page` separately accepts a fixed HTTPS `www.artic.edu` artwork
+page URL and its strict integer object ID. It binds both in the intent and uses
+an HTML Accept header; the API entry point's host restrictions stay unchanged.
+The page entry point records redirects without following them. It captures
+bytes only, without inferring a displayed-image association or label.
+
 The museum documents the listing `fields` parameter and `limit` up to 100 and
 requests project identification via `AIC-User-Agent` in its
 [API documentation](https://api.artic.edu/docs/#authentication). The collector

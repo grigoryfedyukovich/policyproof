@@ -257,3 +257,37 @@ def test_resolver_integration_keeps_capture_and_native_evidence_separate(tmp_pat
     assert len(calls) == 1 and result["fetch_count"] == 1
     assert result["status"] == ("acquired" if status == 200 else "unresolved")
     assert "answer" not in result
+
+
+def test_artwork_page_capture_binds_object_id_and_html_headers(tmp_path):
+    url = "https://www.artic.edu/artworks/456/example-artwork"
+
+    def check(request):
+        assert request.get_header("Accept") == "text/html"
+
+    opener, calls = transport(Response(b"<html>page</html>", url=url), check)
+    root = tmp_path / "page"
+    result = H.capture_artwork_page(root, url, object_id=456, opener=opener)
+    assert result["outcome"] == "ok" and calls == [(url, 15)]
+    assert json.loads((root / "intent.json").read_bytes())["artwork_object_id"] == 456
+    assert H.verify_capture(root) == result
+    # The API entry point remains restricted to API resources.
+    with pytest.raises(ValueError):
+        H.capture_get(tmp_path / "api", url, opener=opener)
+
+
+@pytest.mark.parametrize(
+    "url,object_id",
+    [
+        ("https://www.artic.edu/artworks/456/example-artwork", 123),
+        ("https://www.artic.edu/artworks/456/example-artwork", True),
+        ("https://www.artic.edu/artworks/456/example-artwork?x=1", 456),
+        ("https://www.artic.edu.evil/artworks/456/example-artwork", 456),
+        ("https://www.artic.edu/artworks/456/example-artwork/other", 456),
+    ],
+)
+def test_artwork_page_mismatch_is_rejected_before_a_request(tmp_path, url, object_id):
+    opener, calls = transport(Response(b""))
+    with pytest.raises(ValueError):
+        H.capture_artwork_page(tmp_path / "page", url, object_id=object_id, opener=opener)
+    assert calls == []

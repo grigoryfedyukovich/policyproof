@@ -75,7 +75,75 @@ def capture_get(
     opener: Any = None,
 ) -> dict[str, Any]:
     """Reserve a new capture before issuing one GET, with no alternate request."""
-    _validate_url(url)
+    return _capture_get(
+        root,
+        url,
+        timeout_seconds=timeout_seconds,
+        max_response_bytes=max_response_bytes,
+        max_error_bytes=max_error_bytes,
+        opener=opener,
+        artwork_object_id=None,
+    )
+
+
+def _validate_page_url(url: str, object_id: int) -> None:
+    parsed = urlsplit(url)
+    if (
+        type(object_id) is not int
+        or object_id <= 0
+        or parsed.scheme != "https"
+        or parsed.netloc != "www.artic.edu"
+        or parsed.query
+        or parsed.fragment
+        or re.fullmatch(r"/artworks/" + str(object_id) + r"/[a-z0-9]+(?:-[a-z0-9]+)*", parsed.path)
+        is None
+    ):
+        raise ValueError("exact museum artwork page and object ID required")
+
+
+def _request_headers(page: bool) -> dict[str, str]:
+    headers = dict(asset.HTTP_REQUEST_HEADERS)
+    if page:
+        headers["Accept"] = "text/html"
+    return headers
+
+
+def capture_artwork_page(
+    root: Path,
+    url: str,
+    *,
+    object_id: int,
+    timeout_seconds: int = 15,
+    max_response_bytes: int = MAX_BODY_BYTES,
+    max_error_bytes: int = MAX_ERROR_BYTES,
+    opener: Any = None,
+) -> dict[str, Any]:
+    """Capture one exact object page; a redirect is recorded, never followed."""
+    return _capture_get(
+        root,
+        url,
+        artwork_object_id=object_id,
+        timeout_seconds=timeout_seconds,
+        max_response_bytes=max_response_bytes,
+        max_error_bytes=max_error_bytes,
+        opener=opener,
+    )
+
+
+def _capture_get(
+    root: Path,
+    url: str,
+    *,
+    artwork_object_id: int | None,
+    timeout_seconds: int,
+    max_response_bytes: int,
+    max_error_bytes: int,
+    opener: Any,
+) -> dict[str, Any]:
+    if artwork_object_id is None:
+        _validate_url(url)
+    else:
+        _validate_page_url(url, artwork_object_id)
     asset._validate_bounds(timeout_seconds, max_response_bytes)
     asset._validate_bounds(timeout_seconds, max_error_bytes)
     if max_response_bytes > MAX_BODY_BYTES or max_error_bytes > MAX_ERROR_BYTES:
@@ -84,13 +152,15 @@ def capture_get(
         "protocol": PROTOCOL,
         "url": url,
         "method": "GET",
-        "request_headers": dict(asset.HTTP_REQUEST_HEADERS),
+        "request_headers": _request_headers(artwork_object_id is not None),
         "started_at": datetime.now(UTC).isoformat(),
         "maximum_attempts": 1,
         "timeout_seconds": timeout_seconds,
         "max_response_bytes": max_response_bytes,
         "max_error_bytes": max_error_bytes,
     }
+    if artwork_object_id is not None:
+        intent["artwork_object_id"] = artwork_object_id
     root.mkdir(parents=True, exist_ok=False)
     _write(root / "intent.json", _bytes(intent))
     status: int | None = None
@@ -101,7 +171,9 @@ def capture_get(
     limit = max_response_bytes
     try:
         transport = opener if opener is not None else build_opener(asset._NoRedirect())
-        request = Request(url, headers=dict(asset.HTTP_REQUEST_HEADERS), method="GET")
+        request = Request(
+            url, headers=_request_headers(artwork_object_id is not None), method="GET"
+        )
         try:
             response = transport.open(request, timeout=timeout_seconds)
         except HTTPError as error:
@@ -166,7 +238,11 @@ def verify_capture(root: Path) -> dict[str, Any]:
     receipt = json.loads((root / "receipt.json").read_bytes())
     if not isinstance(intent, dict) or not isinstance(receipt, dict):
         raise ValueError("capture metadata objects required")
-    _validate_url(intent["url"])
+    page = "artwork_object_id" in intent
+    if page:
+        _validate_page_url(intent["url"], intent["artwork_object_id"])
+    else:
+        _validate_url(intent["url"])
     expected_intent_keys = {
         "protocol",
         "url",
@@ -178,6 +254,8 @@ def verify_capture(root: Path) -> dict[str, Any]:
         "max_response_bytes",
         "max_error_bytes",
     }
+    if page:
+        expected_intent_keys.add("artwork_object_id")
     expected_receipt_keys = {
         "protocol",
         "request_sha256",
@@ -205,7 +283,7 @@ def verify_capture(root: Path) -> dict[str, Any]:
     fixed_intent = {
         "protocol": PROTOCOL,
         "method": "GET",
-        "request_headers": dict(asset.HTTP_REQUEST_HEADERS),
+        "request_headers": _request_headers(page),
         "maximum_attempts": 1,
     }
     fixed_receipt = {
