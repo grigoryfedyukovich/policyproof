@@ -176,9 +176,7 @@ def _bind_target_contract(
         "reason": "The synthetic fixture freezes the described case without substituting a narrower time basis.",
         "evidence_ids": _citations(request, "question") + _citations(request, "scenario"),
     }
-    binding = target_contract.validate_target_contract(
-        request, bound, qualified, _raw(payload)
-    )
+    binding = target_contract.validate_target_contract(request, bound, qualified, _raw(payload))
     if binding["status"] != "valid":
         raise ValueError(f"target contract failed: {binding}")
     return qualified, binding
@@ -191,9 +189,7 @@ def _bind_source(
     anchor_request: dict[str, Any],
     anchor: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    qualified = applicability.prepare_applicability_request(
-        request, bound, anchor_request, anchor
-    )
+    qualified = applicability.prepare_applicability_request(request, bound, anchor_request, anchor)
     ordinary_conditions: list[dict[str, Any]] = []
     if case["control"] == "genuine_uncertainty":
         ordinary_conditions = [
@@ -252,9 +248,7 @@ def _proposal_payload(request: dict[str, Any], answer: str) -> dict[str, Any]:
     }
 
 
-def _review_payload(
-    case: dict[str, str], request: dict[str, Any]
-) -> dict[str, Any]:
+def _review_payload(case: dict[str, str], request: dict[str, Any]) -> dict[str, Any]:
     candidate = case["candidate"]
     reference_value = case["reference"]
     decision = "retain" if candidate == reference_value and candidate in {"yes", "no"} else "reject"
@@ -348,9 +342,7 @@ def _run_case(case: dict[str, str]) -> dict[str, Any]:
     target_request, bound = _freeze(case)
     interpretation_request, interpretation_binding = _bind_interpretation(target_request, bound)
     anchor_request, anchor = _bind_target_contract(target_request, bound)
-    source_request, source = _bind_source(
-        case, target_request, bound, anchor_request, anchor
-    )
+    source_request, source = _bind_source(case, target_request, bound, anchor_request, anchor)
     pre_generation = {
         "target_sha256": bound["raw_sha256"],
         "target_contract_sha256": anchor["anchor_sha256"],

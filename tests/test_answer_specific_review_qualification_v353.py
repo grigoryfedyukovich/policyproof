@@ -1,6 +1,5 @@
 """The V3.5.3 six-review harness freezes requests before replies and replies before score."""
 
-import hashlib
 import json
 import subprocess
 import sys
@@ -74,9 +73,7 @@ def test_first_response_capture_is_exclusive_and_all_six_must_freeze_before_scor
     )
     first = manifest["jobs"][0]
     first_dir = root / "jobs" / first["job_id"]
-    subprocess.run(
-        ["sh", str(first_dir / "capture-reply.sh")], input=b'{"first":true}', check=True
-    )
+    subprocess.run(["sh", str(first_dir / "capture-reply.sh")], input=b'{"first":true}', check=True)
     with pytest.raises(ValueError, match="all six"):
         Q.freeze_all_replies(root)
 

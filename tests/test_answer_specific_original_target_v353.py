@@ -2,7 +2,6 @@
 
 import copy
 
-import pytest
 from jsonschema import Draft202012Validator
 from test_answer_specific_original_target_v343 import (
     answer_payload,

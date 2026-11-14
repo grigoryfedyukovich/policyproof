@@ -160,9 +160,7 @@ def _review_schema(
                     "required": ["status"],
                 },
                 "then": {
-                    "properties": {
-                        "residual_uncertainty": {"type": "string", "minLength": 1}
-                    },
+                    "properties": {"residual_uncertainty": {"type": "string", "minLength": 1}},
                     "required": ["residual_uncertainty"],
                 },
             },

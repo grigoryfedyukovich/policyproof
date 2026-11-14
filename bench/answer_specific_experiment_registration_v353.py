@@ -8,18 +8,18 @@ changed by this metadata.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from pydantic import Field
 
 from bench.answer_specific_review import Record
 
-PROTOCOL = "answer-specific-review-development-registration-v3.5.3"
+PROTOCOL: Final = "answer-specific-review-development-registration-v3.5.3"
 SourceExposure = Literal["exposed_development", "locally_unused_source"]
 
 
 class ReviewDevelopmentRegistration(Record):
-    protocol: Literal[PROTOCOL] = PROTOCOL
+    protocol: Literal["answer-specific-review-development-registration-v3.5.3"] = PROTOCOL
     run_id: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
     requested_model: str = Field(min_length=1)
     source_snapshot_identity: str = Field(min_length=1)

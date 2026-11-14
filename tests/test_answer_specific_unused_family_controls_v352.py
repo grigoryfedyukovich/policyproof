@@ -37,7 +37,10 @@ def test_target_time_scope_layer_and_source_references_are_frozen_before_generat
         assert frozen["claim_layer"] == "present_eligibility"
         assert frozen["temporal_basis"] == "unspecified_temporal_basis"
         assert frozen["target_time_text"] == "For the described case at the frozen evaluation time."
-        assert frozen["target_scope"] == "Only the exact eligibility question in this synthetic fixture."
+        assert (
+            frozen["target_scope"]
+            == "Only the exact eligibility question in this synthetic fixture."
+        )
         assert len(frozen["source_reference_ids"]) >= 3
         assert len(frozen["freeze_sha256"]) == 64
 
