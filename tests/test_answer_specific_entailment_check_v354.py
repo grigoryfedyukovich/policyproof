@@ -4,8 +4,7 @@ import copy
 import json
 
 import pytest
-
-from test_answer_specific_original_target_v343 import answer_payload, citations, raw
+from test_answer_specific_original_target_v343 import citations, raw
 from test_answer_specific_original_target_v353 import _custom_bundle
 
 from bench import answer_specific_entailment_check_v354 as E
@@ -167,7 +166,10 @@ def test_request_binds_exact_abstention_basis_observations_and_native_context():
     assert request["frozen_abstention"]["answer"] == "abstain"
     assert request["selected_missing_facts"][0]["uncertainty_id"] == "u000"
     assert request["qualification_fingerprint"]["reuse_mode"] == "exact_native_replay_only"
-    assert request["native_qualification"]["lane_literal_target"] == bundle["requests"]["original"]["lane_literal_target"]
+    assert (
+        request["native_qualification"]["lane_literal_target"]
+        == bundle["requests"]["original"]["lane_literal_target"]
+    )
     assert request["reference_labels_supplied"] is False
 
 
@@ -290,3 +292,22 @@ def test_absent_but_not_necessary_indicator_can_be_binary_but_still_requires_rev
     assert result["status"] == "valid", result
     assert result["review_eligible"] is True
     assert result["released_answer"] == "abstain"
+
+
+def test_external_verification_cannot_be_replaced_by_snapshot_entailment():
+    bundle, frozen, request = setup()
+    basis = {**request["assessment_basis"], "basis": "external_verification"}
+    with pytest.raises(ValueError, match="external verification"):
+        E.prepare_request(bundle, "original", frozen, basis, request["typed_record_observations"])
+
+
+def test_native_handoff_preserves_omitted_fields_in_nested_model_object():
+    bundle, frozen, request = setup()
+    payload = binary_reply(request)
+    del payload["proposal"]["uncertainties"]
+    result = E.validate_reply(bundle, frozen, request, raw(payload))
+    assert result["status"] == "valid", result
+    native_object = json.loads(bytes.fromhex(result["proposal_result"]["raw_hex"]))
+    assert native_object == payload["proposal"]
+    assert "uncertainties" not in native_object
+    assert result["reply"]["proposal"] == payload["proposal"]

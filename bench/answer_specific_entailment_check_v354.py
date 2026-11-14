@@ -127,9 +127,13 @@ class MissingFactAssessment(Record):
                 raise ValueError("derivable missing fact cannot request new evidence")
         elif self.status in {"absent_and_necessary", "unsettled_source_record_correspondence"}:
             if not self.evidence_request:
-                raise ValueError("unresolved necessary/correspondence fact requires evidence request")
+                raise ValueError(
+                    "unresolved necessary/correspondence fact requires evidence request"
+                )
             if self.derivation_ground_indices:
-                raise ValueError("unresolved missing fact cannot claim completed derivation grounds")
+                raise ValueError(
+                    "unresolved missing fact cannot claim completed derivation grounds"
+                )
         else:
             if self.evidence_request is not None:
                 raise ValueError("answer-irrelevant absence cannot request evidence as a blocker")
@@ -141,7 +145,6 @@ class MissingFactAssessment(Record):
 class EntailmentCheckReply(Record):
     missing_fact_assessments: tuple[MissingFactAssessment, ...] = Field(min_length=1)
     proposal: answers.LiteralAnswer
-
 
 
 def _canonical(value: Any) -> bytes:
@@ -245,6 +248,8 @@ def prepare_request(
         raise ValueError("entailment check is only for an already-frozen abstention")
 
     basis = AssessmentBasis.model_validate(assessment_basis)
+    if basis.basis != "supplied_snapshot":
+        raise ValueError("external verification is not implemented by the entailment profile")
     _check_evidence(request, basis.evidence_ids)
     observations = [TypedRecordObservation.model_validate(row) for row in record_observations]
     if not observations:
@@ -253,7 +258,9 @@ def prepare_request(
         raise ValueError("record observation ids must be unique")
     for row in observations:
         _check_evidence(request, row.evidence_ids)
-    if not proposition_guardrails or any(not isinstance(item, str) or not item.strip() for item in proposition_guardrails):
+    if not proposition_guardrails or any(
+        not isinstance(item, str) or not item.strip() for item in proposition_guardrails
+    ):
         raise ValueError("nonempty proposition guardrails are required")
     if len(set(proposition_guardrails)) != len(proposition_guardrails):
         raise ValueError("proposition guardrails must be unique")
@@ -305,9 +312,7 @@ def verify_request(
         raise ValueError("V3.5.4 abstention entailment request binding changed")
 
 
-def _validate_assessment_semantics(
-    request: dict[str, Any], reply: EntailmentCheckReply
-) -> None:
+def _validate_assessment_semantics(request: dict[str, Any], reply: EntailmentCheckReply) -> None:
     expected = [row["uncertainty_id"] for row in request["selected_missing_facts"]]
     actual = [row.uncertainty_id for row in reply.missing_fact_assessments]
     if len(actual) != len(set(actual)) or set(actual) != set(expected):
@@ -318,14 +323,20 @@ def _validate_assessment_semantics(
         _check_evidence(request, assessment.evidence_ids)
         if any(item not in observation_ids for item in assessment.record_observation_ids):
             raise ValueError("missing-fact assessment names a foreign record observation")
-        if any(index < 0 or index >= len(grounds) for index in assessment.derivation_ground_indices):
+        if any(
+            index < 0 or index >= len(grounds) for index in assessment.derivation_ground_indices
+        ):
             raise ValueError("missing-fact derivation ground index is out of range")
         if assessment.status == "derivable_from_supplied_evidence":
             linked = [grounds[index] for index in assessment.derivation_ground_indices]
             if not any(ground.kind == "inference" for ground in linked):
                 raise ValueError("derived proposition must remain explicitly marked as inference")
-            if not any(set(ground.evidence_ids) & set(assessment.evidence_ids) for ground in linked):
-                raise ValueError("derived proposition grounds are not citation-linked to its assessment")
+            if not any(
+                set(ground.evidence_ids) & set(assessment.evidence_ids) for ground in linked
+            ):
+                raise ValueError(
+                    "derived proposition grounds are not citation-linked to its assessment"
+                )
 
     unresolved = {
         "absent_and_necessary",
@@ -336,7 +347,9 @@ def _validate_assessment_semantics(
             raise ValueError("binary proposal cannot bypass a necessary or unsettled missing fact")
     else:
         if not any(item.status in unresolved for item in reply.missing_fact_assessments):
-            raise ValueError("abstention requires a specific unresolved necessary/correspondence fact")
+            raise ValueError(
+                "abstention requires a specific unresolved necessary/correspondence fact"
+            )
         if not reply.proposal.uncertainties:
             raise ValueError("abstention must preserve remaining uncertainty in the proposal")
 
@@ -368,10 +381,10 @@ def validate_reply(
         value = legacy._strict_json_object(raw_bytes, "V3.5.4 abstention entailment response")
         reply = EntailmentCheckReply.model_validate(value)
         _validate_assessment_semantics(request, reply)
-        proposal_raw = _canonical(reply.proposal.model_dump(mode="json"))
-        proposal_result = review_v353.validate_proposal(
-            bundle, request["lane_id"], proposal_raw
-        )
+        # Preserve the actual nested object; typed parsing must not add defaults or
+        # coerce values before the unchanged native validator sees the proposal.
+        proposal_raw = _canonical(value["proposal"])
+        proposal_result = review_v353.validate_proposal(bundle, request["lane_id"], proposal_raw)
         if proposal_result.get("status") != "valid":
             raise ValueError(
                 "nested proposal failed unchanged native validation: "
@@ -393,7 +406,7 @@ def validate_reply(
         **base,
         "status": "valid",
         "operational_reason": None,
-        "reply": reply.model_dump(mode="json"),
+        "reply": {**reply.model_dump(mode="json"), "proposal": copy.deepcopy(value["proposal"])},
         "proposal_result": proposal_result,
         "native_proposal_raw_sha256": proposal_result["raw_sha256"],
         "review_eligible": proposed in {"yes", "no"},

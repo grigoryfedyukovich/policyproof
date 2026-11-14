@@ -6,7 +6,7 @@ import json
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictInt, model_validator
 
 from bench import answer_specific_fact_completion as base
 from bench.answer_specific_review import Record
@@ -28,6 +28,17 @@ class RecordTarget(Record):
 class RecordSpecification(RecordTarget):
     source_url: base.Text
     snapshot_sha256: base.SHA
+    asset_id: str | None = Field(
+        default=None,
+        pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
+        strict=True,
+    )
+
+    @model_validator(mode="after")
+    def asset_namespace(self) -> RecordSpecification:
+        if self.asset_id is not None and self.issuer != "aic":
+            raise ValueError("image-asset selector is supported only for AIC")
+        return self
 
 
 def _record(**body: Any) -> dict[str, Any]:
@@ -37,6 +48,17 @@ def _record(**body: Any) -> dict[str, Any]:
 
 def _valid_url(spec: RecordSpecification) -> bool:
     url = urlsplit(spec.source_url)
+    if spec.asset_id is not None:
+        return (
+            url.scheme == "https"
+            and url.hostname == HOSTS["aic"]
+            and url.username is None
+            and url.password is None
+            and url.port in {None, 443}
+            and not url.fragment
+            and not url.query
+            and url.path == "/api/v1/images/" + spec.asset_id
+        )
     paths = {
         "cma": "/api/artworks/",
         "aic": "/api/v1/artworks/",
@@ -103,7 +125,8 @@ def parse_record(specification: dict[str, Any], raw: bytes) -> dict[str, Any]:
     if not isinstance(raw, bytes):
         raise TypeError("literal document bytes required")
     common = {
-        "specification": spec.model_dump(mode="json"),
+        # Omit the new selector when absent so closed work-records replay exactly.
+        "specification": spec.model_dump(mode="json", exclude_none=True),
         "document_sha256": base._sha(raw),
         "source_authenticity_verified": False,
         "semantic_truth_verified": False,
@@ -133,26 +156,43 @@ def parse_record(specification: dict[str, Any], raw: bytes) -> dict[str, Any]:
             fields = _fields(text, start)
         elif root.get("data") is not None:
             return unresolved("unexpected Met record wrapper")
-        id_key = "objectID" if spec.issuer == "met" else "id"
-        identity = fields[id_key][0]
-        if type(identity) is not int or identity != spec.object_id:
-            return unresolved("record object ID mismatch")
-        flag = {"cma": "share_license_status", "aic": "is_public_domain", "met": "isPublicDomain"}[
-            spec.issuer
-        ]
-        value = fields[flag][0]
-        if spec.issuer == "cma":
-            if type(value) is not str or value not in {"CC0", "Copyrighted", "Other"}:
-                return unresolved("unknown image-status value")
-        elif type(value) is not bool:
-            return unresolved("public-domain status must be a JSON Boolean")
-        keys = [id_key, flag]
-        if spec.issuer in {"aic", "met"}:
-            image_key = "image_id" if spec.issuer == "aic" else "primaryImage"
-            image = fields[image_key][0]
-            if image is not None and type(image) is not str:
-                return unresolved("invalid image identifier type")
-            keys.append(image_key)
+        if spec.asset_id is not None:
+            if fields["id"][0] != spec.asset_id or type(fields["id"][0]) is not str:
+                return unresolved("record asset ID mismatch")
+            works = fields["artwork_ids"][0]
+            if (
+                not isinstance(works, list)
+                or any(type(x) is not int or x <= 0 for x in works)
+                or len(works) != len(set(works))
+                or spec.object_id not in works
+            ):
+                return unresolved("asset does not identify the expected artwork")
+            if type(fields["credit_line"][0]) is not str or not fields["credit_line"][0].strip():
+                return unresolved("asset credit statement absent")
+            keys = ["id", "artwork_ids", "credit_line"]
+        else:
+            id_key = "objectID" if spec.issuer == "met" else "id"
+            identity = fields[id_key][0]
+            if type(identity) is not int or identity != spec.object_id:
+                return unresolved("record object ID mismatch")
+            flag = {
+                "cma": "share_license_status",
+                "aic": "is_public_domain",
+                "met": "isPublicDomain",
+            }[spec.issuer]
+            value = fields[flag][0]
+            if spec.issuer == "cma":
+                if type(value) is not str or value not in {"CC0", "Copyrighted", "Other"}:
+                    return unresolved("unknown image-status value")
+            elif type(value) is not bool:
+                return unresolved("public-domain status must be a JSON Boolean")
+            keys = [id_key, flag]
+            if spec.issuer in {"aic", "met"}:
+                image_key = "image_id" if spec.issuer == "aic" else "primaryImage"
+                image = fields[image_key][0]
+                if image is not None and type(image) is not str:
+                    return unresolved("invalid image identifier type")
+                keys.append(image_key)
         observations = []
         for key in keys:
             value, start, _, end = fields[key]

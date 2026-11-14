@@ -4,7 +4,6 @@ import copy
 import sys
 
 import pytest
-
 from test_answer_specific_entailment_check_v354 import (
     abstain_reply,
     binary_reply,
@@ -82,7 +81,10 @@ def test_registration_freezes_exact_two_jobs_and_four_call_ceiling(tmp_path):
         "image_designation_only",
         "image_designation_and_clearance",
     ]
-    assert all((root / "jobs" / row["job_id"] / "response.json").exists() is False for row in manifest["jobs"])
+    assert all(
+        (root / "jobs" / row["job_id"] / "response.json").exists() is False
+        for row in manifest["jobs"]
+    )
     assert jobs["aic_image_designation_only"]["request"]["reference_labels_supplied"] is False
 
 
@@ -195,7 +197,9 @@ def test_valid_retain_review_releases_binary_and_control_remains_abstain(tmp_pat
     review_dir = root / "reviews" / link["review_job_id"]
     review_request = __import__("json").loads((review_dir / "request.json").read_text())
     review_reply = _review_base(review_request)
-    checked = P.validate_review(jobs["aic_image_designation_only"]["bundle"], review_request, raw(review_reply))
+    checked = P.validate_review(
+        jobs["aic_image_designation_only"]["bundle"], review_request, raw(review_reply)
+    )
     assert checked["status"] == "valid", checked
     assert checked["review_disposition"] == "retain"
     IO.capture_reply(review_dir, link["review_request_byte_sha256"], raw(review_reply))
@@ -209,7 +213,8 @@ def test_valid_retain_review_releases_binary_and_control_remains_abstain(tmp_pat
     assert report["retained_yes"] == 1
     assert report["retained_no"] == 0
     assert report["remaining_abstain"] == 1
-    assert report["unsafe_binaries"] == 0
+    assert report["unsafe_binaries"] is None
+    assert report["safety_scoring"] == "not_assessed_without_evaluator_references"
     assert report["historical_scores_modified"] is False
     assert report["current_run_unused_slots_reassigned"] is False
 
@@ -259,3 +264,54 @@ def test_registration_rejects_extra_or_missing_scope(tmp_path):
             python=__import__("pathlib").Path(sys.executable).absolute(),
             repo_root=__import__("pathlib").Path(__file__).parents[1].absolute(),
         )
+
+
+def test_missing_dispatched_proposal_counts_and_cannot_be_dispatched_again(tmp_path):
+    _, root, manifest = prepare(tmp_path)
+    row = manifest["jobs"][0]
+    D.record_dispatch(root, "proposal", row["job_id"])
+    report = D.evaluate_development(
+        root,
+        python=__import__("pathlib").Path(sys.executable).absolute(),
+        repo_root=__import__("pathlib").Path(__file__).parents[1].absolute(),
+    )
+    assert report["actual_model_calls"] == report["proposal_calls"] == 1
+    assert report["status"] == "partial"
+    assert report["jobs"][0]["proposal_status"] == "missing"
+    with pytest.raises(FileExistsError):
+        D.record_dispatch(root, "proposal", row["job_id"])
+    with pytest.raises(ValueError, match="unscheduled"):
+        D.record_dispatch(root, "proposal", "j-" + "0" * 24)
+
+
+def test_pending_binary_review_stays_partial_and_missing_review_attempt_counts(tmp_path):
+    jobs, root, manifest = prepare(tmp_path)
+    first_dir, first = proposal_dir(root, manifest, "aic_image_designation_only")
+    second_dir, second = proposal_dir(root, manifest, "aic_image_designation_and_clearance")
+    IO.capture_reply(
+        first_dir,
+        first["request_byte_sha256"],
+        raw(binary_reply(jobs[first["job_key"]]["request"])),
+    )
+    reply = abstain_reply(jobs[second["job_key"]]["request"])
+    other = copy.deepcopy(reply["missing_fact_assessments"][0])
+    other.update(uncertainty_id="u001", record_observation_ids=[])
+    reply["missing_fact_assessments"].append(other)
+    IO.capture_reply(second_dir, second["request_byte_sha256"], raw(reply))
+    options = {
+        "python": __import__("pathlib").Path(sys.executable).absolute(),
+        "repo_root": __import__("pathlib").Path(__file__).parents[1].absolute(),
+    }
+    report = D.evaluate_development(root, **options)
+    assert report["status"] == "partial"
+    assert report["actual_model_calls"] == 2
+    assert report["jobs"][0]["review_status"] == "missing"
+    link = __import__("json").loads((first_dir / "review-link.json").read_text())
+    D.record_dispatch(root, "review", link["review_job_id"])
+    report = D.evaluate_development(root, **options)
+    assert report["status"] == "partial"
+    assert report["actual_model_calls"] == 3
+    assert report["jobs"][0]["review_call"] is True
+    assert report["jobs"][0]["released_answer"] == "abstain"
+    with pytest.raises(FileExistsError):
+        D.record_dispatch(root, "review", link["review_job_id"])

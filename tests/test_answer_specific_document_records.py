@@ -190,3 +190,80 @@ def test_specification_is_strict(changes):
     spec.update(changes)
     with pytest.raises(ValueError):
         R.parse_record(spec, raw)
+
+
+ASSET = "12345678-1234-1234-1234-123456789abc"
+
+
+def asset_record(changes=None):
+    body = {
+        "data": {"id": ASSET, "artwork_ids": [456], "credit_line": "CC0 Public Domain Designation"}
+    }
+    body["data"].update(changes or {})
+    raw = json.dumps(body).encode()
+    return {
+        "issuer": "aic",
+        "object_id": 456,
+        "asset_id": ASSET,
+        "source_url": "https://api.artic.edu/api/v1/images/" + ASSET,
+        "snapshot_sha256": hashlib.sha256(raw).hexdigest(),
+    }, raw
+
+
+def test_aic_asset_credit_is_observed_only_with_exact_image_and_work_join():
+    spec, raw = asset_record()
+    result = R.parse_record(spec, raw)
+    assert result["status"] == "parsed", result
+    assert [o["value"] for o in result["observations"]] == [
+        ASSET,
+        [456],
+        "CC0 Public Domain Designation",
+    ]
+    for observation in result["observations"]:
+        citation = observation["citation"]
+        assert raw.decode()[citation["start"] : citation["end"]] == citation["quote"]
+    assert "answer" not in result
+    assert result["source_authenticity_verified"] is result["semantic_truth_verified"] is False
+    R.verify_record(result, raw)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": "87654321-1234-1234-1234-123456789abc"},
+        {"artwork_ids": [999]},
+        {"artwork_ids": [456, 456]},
+        {"artwork_ids": [456, True]},
+        {"artwork_ids": ["456"]},
+        {"credit_line": None},
+        {"credit_line": " "},
+    ],
+)
+def test_wrong_asset_work_relation_and_missing_credit_stay_unresolved(changes):
+    spec, raw = asset_record(changes)
+    assert R.parse_record(spec, raw)["status"] == "unresolved"
+
+
+def test_metadata_license_does_not_substitute_for_asset_credit():
+    spec, _ = asset_record()
+    raw = json.dumps(
+        {"data": {"id": ASSET, "artwork_ids": [456]}, "info": {"license_text": "CC0"}}
+    ).encode()
+    spec["snapshot_sha256"] = hashlib.sha256(raw).hexdigest()
+    assert R.parse_record(spec, raw)["status"] == "unresolved"
+
+
+def test_asset_namespace_and_url_cannot_be_silently_downgraded():
+    spec, raw = asset_record()
+    spec["source_url"] = "https://api.artic.edu/api/v1/artworks/456"
+    assert R.parse_record(spec, raw)["status"] == "unresolved"
+    spec["issuer"] = "cma"
+    with pytest.raises(ValueError):
+        R.parse_record(spec, raw)
+
+
+def test_old_work_record_serialization_has_no_added_null_selector():
+    spec, raw = prepared()
+    result = R.parse_record(spec, raw)
+    assert result["specification"] == spec
+    assert "asset_id" not in result["specification"]

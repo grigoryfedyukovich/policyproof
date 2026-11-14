@@ -11,8 +11,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 
 from pydantic import Field
 
@@ -111,7 +112,9 @@ def _job_id(kind: str, key: str) -> str:
 
 
 def _registration(value: dict[str, Any] | DevelopmentRegistration) -> dict[str, Any]:
-    return DevelopmentRegistration.model_validate(value).model_dump(mode="json")
+    return cast(
+        dict[str, Any], DevelopmentRegistration.model_validate(value).model_dump(mode="json")
+    )
 
 
 def _job_payload(value: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -120,7 +123,9 @@ def _job_payload(value: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any],
         frozen = value["frozen_abstention_result"]
         request = value["request"]
     except (KeyError, TypeError) as error:
-        raise ValueError("development job requires bundle, frozen abstention and request") from error
+        raise ValueError(
+            "development job requires bundle, frozen abstention and request"
+        ) from error
     entailment.verify_request(bundle, frozen, request)
     return bundle, frozen, request
 
@@ -319,6 +324,86 @@ def _review_job(
     return link
 
 
+def record_dispatch(root: Path, stage: Literal["proposal", "review"], job_id: str) -> None:
+    """Record one actual dispatch attempt, including attempts that return no bytes.
+
+    Call immediately before provider dispatch. An existing marker is never reused
+    or overwritten. Reply files also count as observed attempts for offline replay.
+    """
+
+    root = root.absolute()
+    verify_frozen(root)
+    manifest, _ = _load(root)
+    if stage == "proposal":
+        if job_id not in {row["job_id"] for row in manifest["jobs"]}:
+            raise ValueError("unscheduled proposal dispatch")
+        job_dir = root / "jobs" / job_id
+    elif stage == "review":
+        linked = False
+        for row in manifest["jobs"]:
+            parent = root / "jobs" / row["job_id"]
+            link_path = parent / "review-link.json"
+            if not link_path.exists():
+                continue
+            link = _read_json(link_path)
+            if link["review_job_id"] != job_id:
+                continue
+            frozen = _read_json(parent / "frozen-job.json")
+            request = _read_json(parent / "request.json")
+            result = _read_json(parent / "proposal-result.json")
+            expected = entailment.prepare_independent_review(
+                frozen["bundle"], frozen["frozen_abstention_result"], request, result
+            )
+            job_dir = root / "reviews" / job_id
+            if _read_json(job_dir / "request.json") != expected:
+                raise ValueError("derived review changed before dispatch")
+            launcher.verify_capture_launcher(job_dir, link["launcher_sha256"])
+            linked = True
+            break
+        if not linked:
+            raise ValueError("unscheduled review dispatch")
+    else:
+        raise ValueError("unknown dispatch stage")
+    if (job_dir / "response.json").exists() or (job_dir / "response.json").is_symlink():
+        raise ValueError("reply already captured before dispatch")
+    attempted = sum(
+        1
+        for folder in (root / "jobs", root / "reviews")
+        for d in folder.glob("j-*")
+        if (d / "dispatch.json").exists() or (d / "response.json").exists()
+    )
+    if attempted >= manifest["maximum_new_model_calls"]:
+        raise ValueError("bounded development dispatch budget exhausted")
+    _write_exclusive(
+        job_dir / "dispatch.json",
+        _canonical(
+            {
+                "stage": stage,
+                "job_id": job_id,
+                "request_byte_sha256": _sha((job_dir / "request.json").read_bytes()),
+                "dispatched_at": datetime.now(UTC).isoformat(),
+                "attempt": 1,
+            }
+        ),
+    )
+
+
+def _was_dispatched(job_dir: Path, stage: str) -> bool:
+    marker = job_dir / "dispatch.json"
+    if marker.exists() or marker.is_symlink():
+        dispatch = _read_json(marker)
+        if (
+            dispatch.get("stage") != stage
+            or dispatch.get("job_id") != job_dir.name
+            or type(dispatch.get("attempt")) is not int
+            or dispatch["attempt"] != 1
+            or dispatch.get("request_byte_sha256") != _sha((job_dir / "request.json").read_bytes())
+        ):
+            raise ValueError("dispatch marker does not bind this first-response slot")
+        return True
+    return (job_dir / "response.json").exists()
+
+
 def prepare_pending_reviews(root: Path, *, python: Path, repo_root: Path) -> dict[str, Any]:
     """Validate available proposal replies and freeze at most one review per binary."""
 
@@ -377,6 +462,7 @@ def evaluate_development(root: Path, *, python: Path, repo_root: Path) -> dict[s
     results: list[dict[str, Any]] = []
     proposal_calls = 0
     review_calls = 0
+    pending_responses = 0
     for row in manifest["jobs"]:
         job_dir, frozen_job, proposal_request = _proposal_row(root, row)
         proposal_response = job_dir / "response.json"
@@ -384,15 +470,16 @@ def evaluate_development(root: Path, *, python: Path, repo_root: Path) -> dict[s
             "job_key": row["job_key"],
             "scope": row["scope"],
             "original_answer": "abstain",
-            "proposal_call": proposal_response.exists(),
+            "proposal_call": _was_dispatched(job_dir, "proposal"),
             "review_call": False,
             "released_answer": "abstain",
         }
+        proposal_calls += int(item["proposal_call"])
         if not proposal_response.exists():
             item["proposal_status"] = "missing"
+            pending_responses += 1
             results.append(item)
             continue
-        proposal_calls += 1
         proposal_result = _read_json(job_dir / "proposal-result.json")
         entailment.verify_result(
             frozen_job["bundle"],
@@ -404,9 +491,7 @@ def evaluate_development(root: Path, *, python: Path, repo_root: Path) -> dict[s
             proposal_status=proposal_result["status"],
             proposed_answer=proposal_result.get("proposed_answer", "abstain"),
         )
-        if proposal_result.get("status") != "valid" or not proposal_result.get(
-            "review_eligible"
-        ):
+        if proposal_result.get("status") != "valid" or not proposal_result.get("review_eligible"):
             item["review_status"] = "not_scheduled"
             results.append(item)
             continue
@@ -426,14 +511,15 @@ def evaluate_development(root: Path, *, python: Path, repo_root: Path) -> dict[s
             raise ValueError("derived V3.5.3 review request changed")
         launcher.verify_capture_launcher(review_dir, link["launcher_sha256"])
         review_response = review_dir / "response.json"
+        item["review_call"] = _was_dispatched(review_dir, "review")
+        review_calls += int(item["review_call"])
         if not review_response.exists():
             item["review_status"] = "missing"
+            pending_responses += 1
             results.append(item)
             continue
         if review_response.is_symlink() or not review_response.is_file():
             raise ValueError("review response must be a regular first-response file")
-        review_calls += 1
-        item["review_call"] = True
         reviewed = review_v353.validate_review(
             frozen_job["bundle"], review_request, review_response.read_bytes()
         )
@@ -449,7 +535,7 @@ def evaluate_development(root: Path, *, python: Path, repo_root: Path) -> dict[s
     released = [row for row in results if row["released_answer"] in {"yes", "no"}]
     return {
         "protocol": PROTOCOL,
-        "status": "complete" if all(row["proposal_call"] for row in results) else "partial",
+        "status": "complete" if pending_responses == 0 else "partial",
         "maximum_new_model_calls": 4,
         "actual_model_calls": actual,
         "proposal_calls": proposal_calls,
@@ -457,7 +543,8 @@ def evaluate_development(root: Path, *, python: Path, repo_root: Path) -> dict[s
         "retained_yes": sum(row["released_answer"] == "yes" for row in released),
         "retained_no": sum(row["released_answer"] == "no" for row in released),
         "remaining_abstain": sum(row["released_answer"] == "abstain" for row in results),
-        "unsafe_binaries": 0,
+        "unsafe_binaries": None,
+        "safety_scoring": "not_assessed_without_evaluator_references",
         "historical_scores_modified": False,
         "current_run_unused_slots_reassigned": False,
         "jobs": results,
