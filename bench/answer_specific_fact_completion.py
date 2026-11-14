@@ -12,6 +12,7 @@ import copy
 import hashlib
 import json
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -447,7 +448,20 @@ def evaluate_continuation(
     draft: dict[str, Any], captures: dict[str, dict[str, Any]]
 ) -> dict[str, Any]:
     """Rebuild every stage from request-bound first bytes; return the next request or terminal state."""
-    _verify_draft(draft)
+    return _evaluate_continuation(draft, captures, verify_draft=_verify_draft)
+
+
+def _evaluate_continuation(
+    draft: dict[str, Any],
+    captures: dict[str, dict[str, Any]],
+    *,
+    verify_draft: Callable[[dict[str, Any]], None],
+    outcome_record: Callable[..., dict[str, Any]] = _record,
+    present_request: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None,
+    parse_response: Callable[[dict[str, Any], bytes], bytes] | None = None,
+) -> dict[str, Any]:
+    """Shared serial executor. Versioned callers supply presentation, never native gates."""
+    verify_draft(draft)
     if set(captures) - set(STAGES):
         raise ValueError("unscheduled capture stage")
     original = draft["original_bundle"]
@@ -459,7 +473,7 @@ def evaluate_continuation(
     ) -> dict[str, Any]:
         if set(captures) - {r["stage"] for r in completed}:
             raise ValueError("capture supplied before its prerequisite stage succeeded")
-        return _record(
+        return outcome_record(
             "outcome",
             draft_sha256=draft["record_sha256"],
             original={
@@ -523,6 +537,9 @@ def evaluate_continuation(
             request = bundle["requests"]["original"]
         else:
             request = review.prepare_review_request(bundle, proposal)
+        native_request = request
+        if present_request is not None:
+            request = present_request(stage, native_request, draft)
         if stage not in captures:
             return finish("awaiting_" + stage, stage=stage, request=request)
         record = captures[stage]
@@ -549,11 +566,18 @@ def evaluate_continuation(
             "raw_sha256": record["raw_sha256"],
             "status": "missing" if raw is None else "pending_validation",
         }
+        if present_request is not None:
+            entry["validation_request_sha256"] = (
+                target_request if stage == "target" else native_request
+            )["request_sha256"]
         completed.append(entry)
         if raw is None:
             return finish(stage + "_missing")
         try:
             _json(raw)
+            if parse_response is not None:
+                raw = parse_response(request, raw)
+                entry["native_response_sha256"] = _sha(raw)
         except (ValueError, UnicodeError) as error:
             entry.update(status="invalid", error=str(error))
             return finish(stage + "_invalid")
@@ -595,7 +619,7 @@ def evaluate_continuation(
         elif stage == "generation":
             result = proposal = review.validate_proposal(bundle, "original", raw)
         else:
-            result = review.validate_review(bundle, request, raw)
+            result = review.validate_review(bundle, native_request, raw)
         entry.update(
             status=result["status"],
             error=result.get("error"),
@@ -607,7 +631,7 @@ def evaluate_continuation(
             return finish("model_abstention", "abstain")
         if stage == "review":
             resolved = review.resolve_lanes(
-                bundle, {"original": proposal}, {"original": (request, result)}
+                bundle, {"original": proposal}, {"original": (native_request, result)}
             )["original_target_primary"]
             entry["blockers"] = result["blockers"]
             return finish(resolved["status"], resolved["answer"])

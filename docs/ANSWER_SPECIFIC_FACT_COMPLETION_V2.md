@@ -1,0 +1,157 @@
+# Quoted evidence and a frozen assessment basis (V2)
+
+`bench.answer_specific_fact_completion_v2` is an opt-in successor to the V1
+clarification workflow. It addresses evidence that was recorded locally but absent
+from model-visible inputs. V1 public APIs, formats and request/reply contracts
+remain available; old captures are not upgraded or re-scored.
+
+V2 preserves the original native-valid A. A compatible fact creates a new public
+snapshot and follows the same six fresh stages: target, interpretation, temporal
+anchor, source inventory, generation, V3.5.3 review. Binary release still requires
+native-valid retain. Missing, malformed, rejected and failed stages count; no
+retry, repair, cross-lane fallback or provider dispatch is added.
+
+## Evidence presented to every stage
+
+Common V1 plan, evidence, context and first-response records are reused as data
+contracts. `prepare_draft` adds a V2 basis record and optional typed record parse.
+For a source document, the new scenario and each request expose:
+
+- document identity/URL and exact document SHA-256;
+- observation/recording times and declared origin;
+- exact quoted strings and decoded-character spans in the document;
+- typed field observations when a supported record parser is used;
+- explicit limits: byte/quote integrity does not establish issuer authenticity,
+  semantic truth, legal authorization or clearance of other rights.
+
+Document mode does **not** render the query's `true_statement`/`false_statement` as
+an overall answer. Models receive actual quoted fields and derive the answer from
+the policy. User reports retain their declared statement and origin, without
+inheriting document bytes, parser observations or authenticated provenance.
+
+All rendered content belongs to the new public/request hashes and local citation
+catalogue. Any changed bytes, quote, identity, basis or prepared request fails replay.
+Quoted text is data, never an instruction to the operator or model.
+
+## Assessment basis
+
+`prepare_basis(bundle, proposal, plan, specification)` requires a reviewed
+`BasisReview` bound to the exact original public hash and the hash of its literal
+target meaning (`base._meaning(plan["literal_target"])`). It includes question
+citations, reviewer/record identity, reason and timezone-aware timestamp, plus:
+
+- `basis`: `supplied_snapshot` or `external_verification`;
+- `status`: `supported` or `unresolved`;
+- optional `record_target`: institution namespace and exact object ID.
+
+The basis must be reviewed before evidence collection/dispatch in a session and
+stays immutable. Its scope preservation is an explicit reviewed attestation,
+**not** machine proof that an arbitrary question is conditional. A real external
+verification question cannot be changed to snapshot reasoning to obtain an answer.
+An unresolved basis yields `assessment_basis_review_required`. V2 does not
+implement external issuer authentication: `external_verification` yields
+`external_verification_required`, A, and zero model calls, even with a parsed
+document and valid hash. A separate registered verification operation is required.
+
+For `supplied_snapshot`, prompts require truth and uncertainty materiality to use
+that same basis. Authentication uncertainty is not automatically invariant:
+missing fields, wrong identities, conflicting evidence, source gaps and genuinely
+required external verification may remain material. No uncertainty-kind string or
+YES/NO polarity grants an exemption. Native substantive-unknown gates are unchanged.
+
+## Narrow offline record parsers
+
+`bench.answer_specific_document_records.parse_record(specification, raw_bytes)`
+supports these **observations**, without returning eligibility, permission or YES/NO:
+
+| Namespace | Identity | Status field | Image field |
+| --- | --- | --- | --- |
+| `cma` | `data.id` (or one-element `data` array) | `share_license_status`: `CC0`, `Copyrighted`, `Other` | not inferred from metadata licence |
+| `aic` | `data.id` | `is_public_domain`: JSON Boolean | `image_id`: string or null |
+| `met` | `objectID` | `isPublicDomain`: JSON Boolean | `primaryImage`: string or null |
+
+`RecordSpecification` includes institution, strict positive integer object ID,
+exact HTTPS endpoint URL and expected byte SHA-256. Only known endpoint hosts,
+paths and narrowly permitted query parameters are accepted. A syntactically valid
+official URL is not proof of an authenticated fetch; no network request occurs.
+String `"true"`, numeric `1`, unknown enum values, missing fields, duplicate JSON
+keys, nonfinite numbers, foreign IDs and unsupported endpoints remain unresolved.
+Nested decoy IDs and text containing a fake field are not selected. Quote spans
+locate the actual object members, including JSON escaping and whitespace.
+
+Metadata marked CC0 cannot substitute for an image-status field. Parser output
+contains raw values and quotes, never a derived CC0 eligibility verdict. A matched
+record selector is mandatory for recognized institutional documents. Missing or
+mismatched selectors/parses block intake; a user report cannot acquire parser
+provenance. Generic documents still require the existing explicit reviewed
+uncertainty/source link; V2 does not infer semantic correspondence by text matching.
+
+## Defined V2 response envelope
+
+Every model-visible request uses a V2 protocol and this schema-root envelope:
+
+```json
+{
+  "assessment_basis": "supplied_snapshot",
+  "response": {"<native component fields>": "<native component values>"}
+}
+```
+
+The native schema, including its definitions, is embedded in `response`.
+The acknowledgment must match the frozen basis at every stage; extra outer fields,
+duplicate keys and bare native replies fail. The request and outcome contain the
+basis-record hash, and capture binds the exact request. The model does not retype
+a digest. Acknowledgment is not proof that a model's reasoning is correct.
+
+Literal first envelope bytes are preserved unchanged using the common exclusive
+capture record. The contained response object is encoded deterministically and
+passed unchanged to the existing native validator. This is the newly defined V2
+contract, not an adapter that repairs a legacy response. Outcomes distinguish
+model-visible request/raw hashes, native validation-request hash and the derived
+native-response hash. The same unwrapped native request is used for review
+validation and retain-or-abstain resolution. No unknown, kind, disposition or
+polarity is rewritten.
+
+## CLI and library
+
+Run from the repository with its existing dependencies:
+
+```sh
+PYTHONPATH=backend .venv/bin/python -B -m bench.answer_specific_fact_completion_v2 \
+  start --session evidence/my-v2-continuation \
+  --bundle original-bundle.json --proposal original-abstention.json \
+  --spec reviewed-query.json --basis-spec reviewed-basis.json
+```
+
+The basis specification uses the fields above. Institutional record selectors are
+reviewed against the original task, before the observed record can be used to
+choose a convenient object. Export input schemas with
+`BasisReview.model_json_schema()` and `RecordSpecification.model_json_schema()`.
+
+```text
+evidence --session SESSION --spec fact-evidence.json --document document.json \
+         --record-spec institutional-record-spec.json
+context  --session SESSION --spec context-review.json
+draft    --session SESSION
+next     --session SESSION
+capture  --session SESSION --stage target --reply first-envelope.bin \
+         --capture-id unique-job-id --at 2026-11-13T12:00:00-05:00
+status   --session SESSION
+export   --session SESSION --output new-outcome.json
+```
+
+`--record-spec` is omitted for generic documents/user reports. The `next` command
+prepares a request only; `--missing` records a missing first reply. Use a fresh
+registered session with one clarification and at most six stage attempts. All
+artifact writes are exclusive, and the V2 session manifest binds the original V1
+manifest plus the basis. Retain the whole directory for deterministic replay.
+
+Library calls follow the same sequence: common `prepare_plan`, V2 `prepare_basis`,
+common `record_evidence`/`record_context_review`, optional `parse_record`, V2
+`prepare_draft`, then `evaluate_continuation` and common `capture_response`.
+
+Offline controls qualify contracts and data flow, not improved model performance.
+The registered public-record run's lost NO and all original scores remain intact.
+A separately frozen matched live comparison is still required to measure whether
+the clearer evidence presentation changes retention. Keep generated evidence and
+reports under ignored `evidence/`; no Python permissions or dependencies need change.
