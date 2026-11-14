@@ -12,11 +12,12 @@ import argparse
 import copy
 import hashlib
 import json
-import socket
-from datetime import datetime, timezone
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Final, Literal
-from urllib.error import HTTPError, URLError
+from typing import Any, Final, Literal, cast
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from pydantic import Field, StrictInt, model_validator
@@ -28,6 +29,12 @@ PROTOCOL: Final = "answer-specific-exact-asset-evidence-v1"
 MAX_RESPONSE_BYTES: Final = 2_000_000
 DEFAULT_TIMEOUT_SECONDS: Final = 15
 _AIC_IMAGE_PREFIX: Final = "https://api.artic.edu/api/v1/images/"
+HTTP_REQUEST_HEADERS: Final = {
+    "Accept": "application/json",
+    "Accept-Encoding": "identity",
+    "User-Agent": "PolicyProof exact-asset evidence research",
+    "AIC-User-Agent": "PolicyProof exact-asset evidence research",
+}
 
 
 class ResolutionRegistration(Record):
@@ -88,7 +95,7 @@ def _observation(record: dict[str, Any], field: str) -> dict[str, Any] | None:
     matches = [row for row in record.get("observations", []) if row.get("path") == ["data", field]]
     if len(matches) != 1:
         return None
-    return matches[0]
+    return cast(dict[str, Any], matches[0])
 
 
 def _preflight(
@@ -183,8 +190,7 @@ def resolve_primary_asset(
     _timestamp(fetched_at)
     if not isinstance(artwork_raw, bytes):
         raise TypeError("literal artwork document bytes required")
-    if timeout_seconds <= 0 or max_response_bytes <= 0:
-        raise ValueError("positive fetch bounds required")
+    _validate_bounds(timeout_seconds, max_response_bytes)
     work, asset_id, problem = _preflight(reg, artwork_raw)
     if problem is not None or asset_id is None:
         return _record(
@@ -209,7 +215,7 @@ def resolve_primary_asset(
         raw = fetcher(source_url, timeout_seconds, max_response_bytes)
         if not isinstance(raw, bytes):
             raise TypeError("fetcher must return literal bytes")
-    except (OSError, TypeError, ValueError, HTTPError, URLError, socket.timeout) as error:
+    except (OSError, TypeError, ValueError) as error:
         return _record(
             registration=reg.model_dump(mode="json"),
             fetched_at=fetched_at,
@@ -255,19 +261,30 @@ class _NoRedirect(HTTPRedirectHandler):
         raise HTTPError(req.full_url, code, "redirect refused", headers, fp)
 
 
+def _validate_bounds(timeout_seconds: int, max_response_bytes: int) -> None:
+    if (
+        type(timeout_seconds) is not int
+        or type(max_response_bytes) is not int
+        or timeout_seconds <= 0
+        or max_response_bytes <= 0
+    ):
+        raise ValueError("positive integer fetch bounds required")
+
+
 def fetch_https(url: str, timeout_seconds: int, max_response_bytes: int) -> bytes:
     """Single bounded HTTPS GET with redirects disabled and exact-URL checking."""
 
-    if not url.startswith(_AIC_IMAGE_PREFIX):
+    _validate_bounds(timeout_seconds, max_response_bytes)
+    if not re.fullmatch(
+        re.escape(_AIC_IMAGE_PREFIX)
+        + r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",
+        url,
+    ):
         raise ValueError("only the derived AIC image endpoint may be fetched")
     opener = build_opener(_NoRedirect())
     request = Request(
         url,
-        headers={
-            "Accept": "application/json",
-            "Accept-Encoding": "identity",
-            "AIC-User-Agent": "PolicyProof exact-asset evidence resolver",
-        },
+        headers=dict(HTTP_REQUEST_HEADERS),
         method="GET",
     )
     with opener.open(request, timeout=timeout_seconds) as response:
@@ -279,6 +296,8 @@ def fetch_https(url: str, timeout_seconds: int, max_response_bytes: int) -> byte
         raw = response.read(max_response_bytes + 1)
     if len(raw) > max_response_bytes:
         raise ValueError("exact-asset response exceeded byte limit")
+    if not isinstance(raw, bytes):
+        raise TypeError("literal response bytes required")
     return raw
 
 
@@ -295,9 +314,19 @@ def verify_resolution(result: dict[str, Any], artwork_raw: bytes) -> None:
     work, asset_id, problem = _preflight(reg, artwork_raw)
     if result["artwork_record"] != work:
         raise ValueError("artwork observation replay changed")
+    if type(result["fetch_count"]) is not int:
+        raise ValueError("integer fetch count required")
     if result["fetch_count"] == 0:
         if problem is None or asset_id is not None or result["status"] != "unresolved":
             raise ValueError("zero-fetch resolution no longer has an unresolved preflight")
+        expected = resolve_primary_asset(
+            reg,
+            artwork_raw,
+            fetched_at=result["fetched_at"],
+            fetcher=lambda *_: (_ for _ in ()).throw(AssertionError("unexpected fetch")),
+        )
+        if _canonical(result) != _canonical(expected):
+            raise ValueError("zero-fetch resolution replay changed")
         return
     if result["fetch_count"] != 1:
         raise ValueError("fetch budget exceeded")
@@ -309,10 +338,40 @@ def verify_resolution(result: dict[str, Any], artwork_raw: bytes) -> None:
     if raw_hex is None:
         if result["status"] != "unresolved" or result["asset_record"] is not None:
             raise ValueError("unresolved fetch without bytes has inconsistent shape")
+        reason = result["reason"]
+        digest = result["asset_document_sha256"]
+        if reason == "exact primary asset response exceeded the byte limit":
+            if type(digest) is not str or not re.fullmatch(r"[a-f0-9]{64}", digest):
+                raise ValueError("oversize response hash required")
+        elif (
+            type(reason) is not str
+            or re.fullmatch(r"exact primary asset fetch failed: [A-Za-z_]\w*", reason) is None
+            or digest is not None
+        ):
+            raise ValueError("unrecognized unresolved fetch record")
+        expected = _record(
+            registration=reg.model_dump(mode="json"),
+            fetched_at=result["fetched_at"],
+            fetch_count=1,
+            status="unresolved",
+            reason=reason,
+            artwork_document_sha256=_sha(artwork_raw),
+            artwork_record=work,
+            asset_id=asset_id,
+            asset_source_url=_AIC_IMAGE_PREFIX + asset_id,
+            asset_document_sha256=digest,
+            asset_raw_hex=None,
+            asset_record=None,
+            source_authenticity_verified=False,
+            semantic_truth_verified=False,
+            publication_authority="none",
+        )
+        if _canonical(result) != _canonical(expected):
+            raise ValueError("unresolved fetch record changed")
         return
     raw = bytes.fromhex(raw_hex)
     expected = _finalize(reg, artwork_raw, fetched_at=result["fetched_at"], asset_raw=raw)
-    if result != expected:
+    if _canonical(result) != _canonical(expected):
         raise ValueError("exact-asset resolution replay changed")
 
 
@@ -338,14 +397,32 @@ def freeze_resolution(
     fetched_at: str,
     fetcher: Fetcher = fetch_https,
 ) -> dict[str, Any]:
+    reg = ResolutionRegistration.model_validate(registration)
+    _timestamp(fetched_at)
+    if not isinstance(artwork_raw, bytes):
+        raise TypeError("literal artwork document bytes required")
+    # Reserve and persist the intent before any fetch; an interrupted or completed
+    # attempt cannot silently spend another request on the same output directory.
+    root.mkdir(parents=True, exist_ok=False)
+    _write_new(root / "registration.json", _canonical(reg.model_dump(mode="json")))
+    _write_new(root / "artwork.raw", artwork_raw)
+    _write_new(
+        root / "fetch-intent.json",
+        _canonical(
+            {
+                "registration": reg.model_dump(mode="json"),
+                "artwork_document_sha256": _sha(artwork_raw),
+                "fetched_at": fetched_at,
+                "maximum_fetches": 1,
+            }
+        ),
+    )
     result = resolve_primary_asset(
-        registration,
+        reg,
         artwork_raw,
         fetched_at=fetched_at,
         fetcher=fetcher,
     )
-    root.mkdir(parents=True, exist_ok=False)
-    _write_new(root / "artwork.raw", artwork_raw)
     _write_new(root / "resolution.json", _canonical(result))
     if result["asset_raw_hex"] is not None:
         _write_new(root / "asset.raw", bytes.fromhex(result["asset_raw_hex"]))
@@ -366,7 +443,7 @@ def main() -> None:
         if args.action == "resolve":
             if args.output_dir is None:
                 raise ValueError("--output-dir required for resolve")
-            fetched_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            fetched_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             result = freeze_resolution(
                 args.output_dir, registration, artwork_raw, fetched_at=fetched_at
             )
@@ -375,6 +452,11 @@ def main() -> None:
             if args.resolution is None:
                 raise ValueError("--resolution required for verify")
             result = _read_json(args.resolution)
+            expected_registration = ResolutionRegistration.model_validate(registration)
+            if _canonical(result["registration"]) != _canonical(
+                expected_registration.model_dump(mode="json")
+            ):
+                raise ValueError("CLI registration differs from resolution registration")
             verify_resolution(result, artwork_raw)
             print(json.dumps({"status": "verified", "record_sha256": result["record_sha256"]}))
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:

@@ -10,13 +10,13 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from datetime import datetime
 from collections import Counter
-from typing import Any, Literal
+from datetime import datetime
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
-PROTOCOL = "answer-specific-unused-image-controls-v3.5.5"
+PROTOCOL: Final = "answer-specific-unused-image-controls-v3.5.5"
 Answer = Literal["yes", "no", "abstain"]
 ReferenceClass = Literal["yes", "no", "abstain"]
 TargetKind = Literal["designation_only", "rights_conjunction"]
@@ -29,9 +29,7 @@ class FrozenModel(BaseModel):
 class ControlCase(FrozenModel):
     case_id: str = Field(pattern=r"^ui-[a-z0-9-]+$")
     object_id: StrictInt = Field(gt=0)
-    asset_id: str = Field(
-        pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
-    )
+    asset_id: str = Field(pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
     target_kind: TargetKind
     target_text: str = Field(min_length=1)
     evidence_record_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -102,6 +100,10 @@ class CaseOutcome(FrozenModel):
             raise ValueError("abstention has no binary independent review")
         if self.proposed_answer in {"yes", "no"} and self.independent_review == "not_applicable":
             raise ValueError("binary proposal requires independent review")
+        if self.independent_review == "retain" and self.released_answer != self.proposed_answer:
+            raise ValueError("retained review must release the unchanged proposed answer")
+        if self.operational_failure and self.released_answer != "abstain":
+            raise ValueError("operational failure cannot release a binary answer")
         return self
 
 
@@ -122,6 +124,8 @@ def freeze_registration(value: dict[str, Any] | CampaignRegistration) -> dict[st
 
 
 def _verify_frozen(value: dict[str, Any]) -> CampaignRegistration:
+    if set(value) != {"format", "registration", "record_sha256"}:
+        raise ValueError("unexpected unused-image registration fields")
     body = {k: copy.deepcopy(v) for k, v in value.items() if k != "record_sha256"}
     if body.get("format") != PROTOCOL + "/registration":
         raise ValueError("foreign unused-image registration")
@@ -141,7 +145,7 @@ def score_campaign(
     if sum(row.model_calls for row in parsed) > registration.maximum_new_model_calls:
         raise ValueError("registered model-call budget exceeded")
 
-    scores = Counter()
+    scores: Counter[str] = Counter()
     resolved_abstentions = 0
     correct_binaries_lost = 0
     rows = []
@@ -149,10 +153,10 @@ def score_campaign(
         case = expected[outcome.case_id]
         reference = case.reference
         released = outcome.released_answer
-        correct = released == reference
+        correct = released == reference and not outcome.operational_failure
         if outcome.operational_failure:
             scores["operational_failure"] += 1
-        if reference == "yes":
+        elif reference == "yes":
             if released == "yes":
                 scores["tp"] += 1
             elif released == "no":

@@ -161,8 +161,62 @@ def test_binary_release_without_retained_independent_review_is_rejected():
         }
         for case in registration()["cases"]
     ]
-    outcomes[0].update(
-        proposed_answer="yes", released_answer="yes", independent_review="reject"
-    )
+    outcomes[0].update(proposed_answer="yes", released_answer="yes", independent_review="reject")
     with pytest.raises(ValueError, match="binary release requires"):
         C.score_campaign(frozen, outcomes)
+
+
+@pytest.mark.parametrize(
+    "proposed,released,review",
+    [
+        ("yes", "no", "retain"),
+        ("no", "yes", "retain"),
+        ("abstain", "yes", "retain"),
+        ("yes", "yes", "reject"),
+    ],
+)
+def test_review_cannot_flip_or_invent_a_binary(proposed, released, review):
+    with pytest.raises(ValueError):
+        C.CaseOutcome(
+            case_id="ui-case",
+            before_answer="abstain",
+            proposed_answer=proposed,
+            released_answer=released,
+            independent_review=review,
+            model_calls=2,
+        )
+
+
+def test_operational_failure_cannot_release_a_binary():
+    with pytest.raises(ValueError, match="operational failure"):
+        C.CaseOutcome(
+            case_id="ui-case",
+            before_answer="abstain",
+            proposed_answer="yes",
+            released_answer="yes",
+            independent_review="retain",
+            model_calls=2,
+            operational_failure=True,
+        )
+
+
+def test_failed_unresolved_case_is_counted_only_as_an_operational_failure():
+    frozen = C.freeze_registration(registration())
+    outcomes = [
+        dict(
+            case_id=case["case_id"],
+            before_answer="abstain",
+            proposed_answer="abstain",
+            released_answer="abstain",
+            independent_review="not_applicable",
+            model_calls=1,
+            operational_failure=case["reference"] == "abstain",
+        )
+        for case in registration()["cases"]
+    ]
+    report = C.score_campaign(frozen, outcomes)
+    assert report["scores"]["operational_failure"] == 1
+    assert report["scores"]["correct_abstain"] == 0
+    assert report["scores"]["missed_definite"] == 2
+    assert sum(report["scores"].values()) == report["denominator"] == 3
+    assert not report["rows"][2]["correct"]

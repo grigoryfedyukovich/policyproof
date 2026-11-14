@@ -6,4 +6,6 @@ The resolver performs at most one HTTPS GET. Redirects are refused, the exact UR
 
 The result is evidence, not a policy decision. It deliberately contains no eligibility, permission, licensing, designation, or all-rights-clearance verdict. `source_authenticity_verified` and `semantic_truth_verified` remain false. Downstream policy mapping and unchanged independent binary review remain separate stages.
 
-The CLI writes new files only: `artwork.raw`, `resolution.json`, and, after a captured response, `asset.raw`. `verify` replays the frozen work and asset bytes without a new network request.
+Before fetching, the CLI reserves its output directory and writes `registration.json`, `artwork.raw`, and `fetch-intent.json`. An existing directory or failed intent write prevents another request. It then writes `resolution.json` and, after a captured response, `asset.raw`. An interrupted capture keeps the directory reserved rather than retrying silently.
+
+`verify` replays the frozen work and asset bytes without a new network request and checks the CLI registration against the captured registration. Unresolved and zero-fetch records retain the same no-authority constraints as successful captures; extra fields and inconsistent asset fields fail replay. A fetch-failure record preserves the reported failure metadata; it cannot independently prove a past network failure. Oversize bodies are not retained. Request bounds must be positive integers, and the transport accepts only the exact UUID endpoint, without query strings or redirects.
