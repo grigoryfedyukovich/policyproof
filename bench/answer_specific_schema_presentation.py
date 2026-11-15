@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 PROFILE = "json-schema-2020-12-v1"
 CITATION_DOMAINS_PROFILE = "json-schema-2020-12-citation-domains-v1"
@@ -34,7 +34,12 @@ class SchemaDependencyError(RuntimeError):
 def _catalog_domains(citation_catalog: Any) -> dict[str, list[str]]:
     if not isinstance(citation_catalog, list):
         raise ValueError("citation catalog must be an array")
-    domains = {"policy_text": [], "question": [], "scenario": [], "context": []}
+    domains: dict[str, list[str]] = {
+        "policy_text": [],
+        "question": [],
+        "scenario": [],
+        "context": [],
+    }
     public_sources = {"policy_text", "question", "scenario"}
     seen: set[str] = set()
     for entry in citation_catalog:
@@ -76,7 +81,7 @@ def _required_array(
             raise ValueError("target response schema does not require nonempty " + name)
     elif isinstance(required, list) and name in required:
         raise ValueError("target response schema unexpectedly requires " + name)
-    field = properties[name]
+    field = cast(dict[str, Any], properties[name])
     if field.get("type") != "array" or not isinstance(field.get("items"), dict):
         raise ValueError("target response schema has malformed " + name)
     items = field["items"]
@@ -95,9 +100,7 @@ def _bind_array_domain(field: dict[str, Any], allowed_ids: list[str]) -> None:
     field["uniqueItems"] = True
 
 
-def bind_target_citation_domains(
-    schema: dict[str, Any], citation_catalog: list[dict[str, Any]]
-) -> dict[str, Any]:
+def bind_target_citation_domains(schema: dict[str, Any], citation_catalog: Any) -> dict[str, Any]:
     """Bind only V2 target citation arrays to the domains native validation enforces.
 
     The native request, catalog and validators remain unchanged. This function is
@@ -111,9 +114,7 @@ def bind_target_citation_domains(
 
     properties = result.get("properties")
     required = result.get("required")
-    policy = _required_array(
-        properties, required, "policy_evidence_ids", require_nonempty=True
-    )
+    policy = _required_array(properties, required, "policy_evidence_ids", require_nonempty=True)
 
     definitions = result.get("$defs")
     if not isinstance(definitions, dict) or not isinstance(definitions.get("LiteralTarget"), dict):

@@ -38,9 +38,9 @@ class BasisReview(Record):
     review_record_id: base.Text
     reviewed_at: base.Text
     record_target: records.RecordTarget | None = None
-    schema_presentation_profile: Literal[
-        "json-schema-2020-12-v1", "json-schema-2020-12-citation-domains-v1"
-    ] | None = None
+    schema_presentation_profile: (
+        Literal["json-schema-2020-12-v1", "json-schema-2020-12-citation-domains-v1"] | None
+    ) = None
 
 
 class ResponseEnvelope(Record):

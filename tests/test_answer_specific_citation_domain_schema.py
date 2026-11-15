@@ -12,7 +12,6 @@ from bench import answer_specific_fact_completion_v2 as V2
 from bench import answer_specific_reference_v3 as R
 from bench import answer_specific_schema_presentation as S
 
-
 LEGACY_HASHES = {
     None: {
         "basis": "ce90efc08239d7404d77bcf19beeec966a35b90a7c0f129b72a89fc09e2e5cb9",
@@ -42,9 +41,7 @@ def _native_target(draft):
 
 def _ids(request, *sources):
     return [
-        entry["citation_id"]
-        for entry in request["citation_catalog"]
-        if entry["source"] in sources
+        entry["citation_id"] for entry in request["citation_catalog"] if entry["source"] in sources
     ]
 
 
@@ -111,9 +108,10 @@ def test_target_domain_binder_preserves_order_shape_and_inputs():
     assert literal["question_evidence_ids"]["uniqueItems"] is True
     assert literal["context_evidence_ids"]["uniqueItems"] is True
     assert literal["context_evidence_ids"]["default"] == []
-    assert bound["properties"]["unrelated_evidence_ids"] == schema_before["properties"][
-        "unrelated_evidence_ids"
-    ]
+    assert (
+        bound["properties"]["unrelated_evidence_ids"]
+        == schema_before["properties"]["unrelated_evidence_ids"]
+    )
 
     reordered = [catalog[1], catalog[0], *catalog[2:]]
     rebound = S.bind_target_citation_domains(schema, reordered)
@@ -157,9 +155,7 @@ def test_target_domain_binder_rejects_malformed_expected_schema(mutation):
 
 
 def test_target_request_enforces_exact_native_domains_and_duplicate_rules():
-    draft = prepared(
-        basis_changes={"schema_presentation_profile": S.CITATION_DOMAINS_PROFILE}
-    )[-1]
+    draft = prepared(basis_changes={"schema_presentation_profile": S.CITATION_DOMAINS_PROFILE})[-1]
     before = copy.deepcopy(draft)
     request = V2.evaluate_continuation(draft, {})["next_request"]
     assert draft == before
@@ -170,9 +166,7 @@ def test_target_request_enforces_exact_native_domains_and_duplicate_rules():
     literal = request["response_schema"]["$defs"]["LiteralTarget"]["properties"]
     assert response["policy_evidence_ids"]["items"]["enum"] == _ids(request, "policy_text")
     assert literal["question_evidence_ids"]["items"]["enum"] == _ids(request, "question")
-    assert literal["context_evidence_ids"]["items"]["enum"] == _ids(
-        request, "question", "scenario"
-    )
+    assert literal["context_evidence_ids"]["items"]["enum"] == _ids(request, "question", "scenario")
 
     native = _native_target(draft)
     good = envelope("target", request)
@@ -182,7 +176,9 @@ def test_target_request_enforces_exact_native_domains_and_duplicate_rules():
     empty_context = copy.deepcopy(good)
     empty_context["response"]["target"]["context_evidence_ids"] = []
     Draft202012Validator(request["response_schema"]).validate(empty_context)
-    assert R.validate_target_qualification(native, raw(empty_context["response"]))["status"] == "valid"
+    assert (
+        R.validate_target_qualification(native, raw(empty_context["response"]))["status"] == "valid"
+    )
 
     policy, question = _ids(request, "policy_text")[0], _ids(request, "question")[0]
     scenario = _ids(request, "scenario")[0]
@@ -210,9 +206,7 @@ def test_target_request_enforces_exact_native_domains_and_duplicate_rules():
 
 
 def test_wrong_frozen_target_is_rejected_by_schema_and_native_continuation_gate():
-    draft = prepared(
-        basis_changes={"schema_presentation_profile": S.CITATION_DOMAINS_PROFILE}
-    )[-1]
+    draft = prepared(basis_changes={"schema_presentation_profile": S.CITATION_DOMAINS_PROFILE})[-1]
     request = V2.evaluate_continuation(draft, {})["next_request"]
     body = envelope("target", request)
     body["response"]["target"]["yes_means"] = "Changed target meaning."
@@ -227,9 +221,7 @@ def test_wrong_frozen_target_is_rejected_by_schema_and_native_continuation_gate(
 
 
 def test_target_hardening_does_not_mutate_native_request_or_advertise_later_stages():
-    draft = prepared(
-        basis_changes={"schema_presentation_profile": S.CITATION_DOMAINS_PROFILE}
-    )[-1]
+    draft = prepared(basis_changes={"schema_presentation_profile": S.CITATION_DOMAINS_PROFILE})[-1]
     native_target = _native_target(draft)
     rebinding = V1._target_request(draft, native_target)
     before = copy.deepcopy(rebinding)
