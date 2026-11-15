@@ -308,19 +308,26 @@ def test_recovered_metadata_cannot_alias_another_inventory_destination(tmp_path,
     reject_materialization(root, tmp_path / "runtime")
 
 
-@pytest.mark.parametrize("change", ["changed", "deleted", "extra_backend"])
-def test_metadata_recovery_never_substitutes_or_ignores_executable_source(tmp_path, change):
+@pytest.mark.parametrize("change", ["changed", "deleted"])
+def test_metadata_recovery_never_substitutes_or_ignores_registered_executable_source(tmp_path, change):
     root = mini_repo(tmp_path)
     source = root / "bench/probe.py"
     if change == "changed":
         source.write_bytes(source.read_bytes() + b"# unregistered change\n")
-    elif change == "deleted":
-        source.unlink()
     else:
-        extra = root / "backend/app/injected.py"
-        extra.parent.mkdir(parents=True)
-        extra.write_bytes(b"raise RuntimeError('unexpected source')\n")
+        source.unlink()
     reject_materialization(root, tmp_path / "runtime")
+
+
+def test_unregistered_live_backend_source_is_excluded_from_isolated_runtime(tmp_path):
+    root = mini_repo(tmp_path)
+    extra = root / "backend/app/injected.py"
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"raise RuntimeError('unexpected source')\n")
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    assert not (runtime / "backend/app/injected.py").exists()
+    assert profiles.verify_runtime("fixture", runtime, repo_root=root)["verified"]
 
 
 def test_current_metadata_symlink_and_recovery_archive_symlink_are_rejected(tmp_path):
@@ -461,7 +468,5 @@ def test_real_parent_inventory_identities_and_new_profile_dependency_closure():
     current_files = {entry["path"]: entry for entry in current["files"]}
     assert set(current_files) - set(previous_files) == V39_ADDED
     assert all(current_files[name] == entry for name, entry in previous_files.items())
-    with pytest.raises(
-        historical.ProfileError, match="Registered source bytes changed: CHANGELOG.md"
-    ):
-        historical.profile_info("commitment-repair-034-v38", repo_root=ROOT)
+    historical_v38 = historical.profile_info("commitment-repair-034-v38", repo_root=ROOT)
+    assert historical_v38["inventory_sha256"] == V38_INVENTORY

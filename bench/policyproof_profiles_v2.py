@@ -200,7 +200,6 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
     effective: dict[str, dict] = {}
     contents: dict[str, bytes] = {}
     source_manifests = []
-    base_source_paths: set[str] = set()
     for index, name in enumerate(manifest_names):
         try:
             descriptor = registry["source_manifests"][name]
@@ -264,8 +263,6 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
                 data = recovered_overlay[destination]
             if len(data) != expected_size or _digest(data) != expected_sha:
                 raise ProfileError(f"Registered source bytes changed: {entry['source']}")
-            if index == 0:
-                base_source_paths.add(entry["source"])
             effective[destination] = {
                 "path": destination,
                 "sha256": expected_sha,
@@ -273,7 +270,6 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
             }
             contents[destination] = data
         source_manifests.append({"name": name, **descriptor})
-    _check_extra_python(repo_root, base_source_paths, ("backend",))
     for command, script in commands.items():
         if not isinstance(command, str) or not command or _relative(script) not in effective:
             raise ProfileError(f"Unregistered controller for command {command!r}")

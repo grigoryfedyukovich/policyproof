@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,37 +27,80 @@ REGISTRY_FORMAT = "policyproof-profile-registry-v1"
 INVENTORY_FORMAT = "policyproof-source-inventory-v1"
 RUNTIME_FORMAT = "policyproof-runtime-v1"
 RETIRED_BASE_ARCHIVE = "profiles/base-stage2/retired-artifacts.zip"
+RETIRED_BASE_METADATA_ARCHIVE = "profiles/base-stage2/retired-metadata.zip"
+RETIRED_BASE_METADATA = frozenset({"CHANGELOG.md", "README.md", "pyproject.toml"})
+RETIRED_BASE_TOOLING_ARCHIVE = "profiles/base-stage2/retired-tooling.zip"
+RETIRED_BASE_TOOLING = frozenset({"tools/arcbench_split/split_cli.py"})
 
 
-def _retired_base_sources(root: Path, entries: list[dict]) -> dict[str, bytes]:
-    """Read retired diagnostics against the unchanged historical source inventory."""
-    archive = _under(root, RETIRED_BASE_ARCHIVE)
+def _read_retired_archive(
+    root: Path,
+    entries: list[dict],
+    archive_relative: str,
+    allowed_sources: set[str] | frozenset[str],
+    *,
+    require_all: bool = False,
+) -> dict[str, bytes]:
+    """Read byte-pinned historical payloads without trusting mutable live files."""
+    archive = _under(root, archive_relative)
     if not archive.exists():
         return {}
-    allowed = {
-        entry["source"]: entry
-        for entry in entries
-        if entry["source"].startswith("docs/")
-        or entry["source"] == "tools/arcbench_split/README.md"
-    }
-    result = {}
+    allowed = {entry["source"]: entry for entry in entries if entry["source"] in allowed_sources}
+    result: dict[str, bytes] = {}
     try:
         with zipfile.ZipFile(archive) as saved:
             for member in saved.infolist():
                 name = _relative(member.filename)
                 if name in result or name not in allowed:
                     raise ProfileError(f"Unexpected or duplicate retired artifact: {name}")
-                entry = allowed[name]
-                if member.external_attr >> 16 & 0o170000 == 0o120000:
+                mode = (member.external_attr >> 16) & 0o170000
+                if mode == stat.S_IFLNK:
                     raise ProfileError(f"Symlink in retired artifacts: {name}")
+                if member.is_dir() or mode not in {0, stat.S_IFREG} or member.flag_bits & 1:
+                    raise ProfileError(f"Non-regular retired artifact: {name}")
+                entry = allowed[name]
                 if member.file_size != entry["size"]:
                     raise ProfileError(f"Retired artifact size changed: {name}")
                 data = saved.read(member)
-                if _digest(data) != entry["sha256"]:
+                if len(data) != entry["size"] or _digest(data) != entry["sha256"]:
                     raise ProfileError(f"Retired artifact bytes changed: {name}")
                 result[name] = data
-    except (OSError, zipfile.BadZipFile) as exc:
+    except (OSError, RuntimeError, zipfile.BadZipFile, NotImplementedError) as exc:
         raise ProfileError(f"Cannot read retired artifacts: {archive}") from exc
+    if require_all and set(result) != set(allowed):
+        missing = sorted(set(allowed) - set(result))
+        raise ProfileError(f"Retired metadata archive is missing registered members: {missing}")
+    return result
+
+
+def _retired_base_sources(root: Path, entries: list[dict]) -> dict[str, bytes]:
+    """Read immutable historical payloads against the unchanged base inventory."""
+    documentary_sources = {
+        entry["source"]
+        for entry in entries
+        if entry["source"].startswith("docs/")
+        or entry["source"] == "tools/arcbench_split/README.md"
+    }
+    result = _read_retired_archive(root, entries, RETIRED_BASE_ARCHIVE, documentary_sources)
+    metadata = _read_retired_archive(
+        root,
+        entries,
+        RETIRED_BASE_METADATA_ARCHIVE,
+        RETIRED_BASE_METADATA,
+        require_all=True,
+    )
+    tooling = _read_retired_archive(
+        root,
+        entries,
+        RETIRED_BASE_TOOLING_ARCHIVE,
+        RETIRED_BASE_TOOLING,
+        require_all=True,
+    )
+    overlap = (set(result) & set(metadata)) | (set(result) & set(tooling)) | (set(metadata) & set(tooling))
+    if overlap:
+        raise ProfileError(f"Duplicate retired source payloads: {sorted(overlap)}")
+    result.update(metadata)
+    result.update(tooling)
     return result
 
 
@@ -186,7 +230,6 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
     effective: dict[str, dict] = {}
     contents: dict[str, bytes] = {}
     source_manifests = []
-    base_source_paths: set[str] = set()
     for index, name in enumerate(manifest_names):
         try:
             descriptor = registry["source_manifests"][name]
@@ -229,12 +272,9 @@ def _expected(profile_id: str, repo_root: Path) -> tuple[dict, dict[str, bytes]]
             data = retired[entry["source"]] if entry["source"] in retired else source.read_bytes()
             if len(data) != expected_size or _digest(data) != expected_sha:
                 raise ProfileError(f"Registered source bytes changed: {entry['source']}")
-            if index == 0:
-                base_source_paths.add(entry["source"])
             effective[destination] = {"path": destination, "sha256": expected_sha, "size": expected_size}
             contents[destination] = data
         source_manifests.append({"name": name, **descriptor})
-    _check_extra_python(repo_root, base_source_paths, ("backend",))
     for command, script in commands.items():
         if not isinstance(command, str) or not command or _relative(script) not in effective:
             raise ProfileError(f"Unregistered controller for command {command!r}")

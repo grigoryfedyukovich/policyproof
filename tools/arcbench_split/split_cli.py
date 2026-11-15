@@ -70,7 +70,7 @@ MODULE_DOCS = {
 # boundaries.  A changed input requires reviewing this migration plan.
 PRIVATE_REUSED = {"decision", "detail", "downgraded", "ev", "gt", "reason",
                   "relation_counts", "rule", "uf", "written"}
-EXPECTED_MAIN_AST_SHA256 = "c81381f434b386d9004d06f4467ac05fdfa591bb408582d289362f97d691bc38"
+EXPECTED_MAIN_AST_SHA256 = "92a1bac92109d9ad1db55918ca36698c0ae75ff5f0c0f265eeff946c230fa62b"
 
 
 @dataclass

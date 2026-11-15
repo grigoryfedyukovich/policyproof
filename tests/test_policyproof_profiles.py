@@ -199,6 +199,96 @@ def test_retired_archive_rejects_symlink_members(tmp_path):
     assert not (tmp_path / "runtime").exists()
 
 
+def test_retired_arc_split_tooling_preserves_historical_bytes_without_weakening_runtime_sources(tmp_path):
+    root = mini_repo(tmp_path)
+    name = "tools/arcbench_split/split_cli.py"
+    historical = b"EXPECTED_MAIN_AST_SHA256 = 'old'\n"
+    live = b"EXPECTED_MAIN_AST_SHA256 = 'current'\n"
+    manifest_path = root / "profiles/base.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["files"].append(
+        {"path": name, "source": name, "sha256": digest(historical), "size": len(historical)}
+    )
+    write_json(manifest_path, manifest)
+    registry_path = root / "profiles/registry.json"
+    registry = json.loads(registry_path.read_bytes())
+    registry["source_manifests"]["base"]["sha256"] = digest(manifest_path.read_bytes())
+    write_json(registry_path, registry)
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(live)
+    archive = root / profiles.RETIRED_BASE_TOOLING_ARCHIVE
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive, "w") as saved:
+        saved.writestr(name, historical)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    assert (runtime / name).read_bytes() == historical
+    assert profiles.verify_runtime("fixture", runtime, repo_root=root)["verified"]
+    probe = root / "bench/probe.py"
+    probe.write_bytes(probe.read_bytes() + b"# tampered\n")
+    with pytest.raises(profiles.ProfileError, match="Registered source bytes changed"):
+        profiles.materialize("fixture", tmp_path / "tampered", repo_root=root)
+
+
+ROOT_METADATA = {
+    "CHANGELOG.md": b"historical changelog\n",
+    "README.md": b"historical readme\n",
+    "pyproject.toml": b"[project]\nname = \"historical\"\n",
+}
+
+
+def retired_metadata_fixture(tmp_path, members=None):
+    root = mini_repo(tmp_path)
+    manifest_path = root / "profiles/base.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    for name, data in ROOT_METADATA.items():
+        manifest["files"].append(
+            {"path": name, "source": name, "sha256": digest(data), "size": len(data)}
+        )
+        (root / name).write_bytes(b"live development bytes for " + name.encode() + b"\n")
+    write_json(manifest_path, manifest)
+    registry_path = root / "profiles/registry.json"
+    registry = json.loads(registry_path.read_bytes())
+    registry["source_manifests"]["base"]["sha256"] = digest(manifest_path.read_bytes())
+    write_json(registry_path, registry)
+    archive = root / profiles.RETIRED_BASE_METADATA_ARCHIVE
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive, "w") as saved:
+        for member, data in (members if members is not None else ROOT_METADATA.items()):
+            saved.writestr(member, data)
+    return root
+
+
+def test_retired_root_metadata_materializes_exact_pinned_bytes(tmp_path):
+    root = retired_metadata_fixture(tmp_path)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    for name, data in ROOT_METADATA.items():
+        assert (runtime / name).read_bytes() == data
+        assert (root / name).read_bytes() != data
+    assert profiles.verify_runtime("fixture", runtime, repo_root=root)["verified"]
+
+
+@pytest.mark.parametrize("kind", ["extra", "duplicate", "symlink"])
+def test_retired_root_metadata_archive_fails_closed_on_member_shape(tmp_path, kind):
+    members = list(ROOT_METADATA.items())
+    if kind == "extra":
+        members.append(("docs/unexpected.md", b"extra"))
+    elif kind == "duplicate":
+        members.append(("README.md", ROOT_METADATA["README.md"]))
+    else:
+        link = zipfile.ZipInfo("README.md")
+        link.create_system = 3
+        link.external_attr = 0o120777 << 16
+        members = [(name, data) for name, data in members if name != "README.md"]
+        members.append((link, ROOT_METADATA["README.md"]))
+    root = retired_metadata_fixture(tmp_path, members)
+    with pytest.raises(profiles.ProfileError):
+        profiles.materialize("fixture", tmp_path / "runtime", repo_root=root)
+    assert not (tmp_path / "runtime").exists()
+
+
 def test_runtime_changes_cannot_be_hidden_by_editing_its_manifest(tmp_path):
     root = mini_repo(tmp_path)
     runtime = tmp_path / "runtime"
