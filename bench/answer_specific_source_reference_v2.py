@@ -9,7 +9,7 @@ reviewed reports remain supplied-snapshot premises, not authenticated facts.
 from __future__ import annotations
 
 import copy
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_fact_completion as base
@@ -75,16 +75,14 @@ def _check_base_request(base_request: dict[str, Any], draft: dict[str, Any]) -> 
     if base._meaning(target) != base._meaning(draft["plan"]["literal_target"]):
         raise ValueError("source reference literal target differs from the V2 draft")
     catalog = legacy._citation_map(base_request)
-    legacy._check_evidence(
-        catalog, target["question_evidence_ids"], allowed_sources={"question"}
-    )
+    legacy._check_evidence(catalog, target["question_evidence_ids"], allowed_sources={"question"})
     if target["context_evidence_ids"]:
         legacy._check_evidence(
             catalog,
             target["context_evidence_ids"],
             allowed_sources={"question", "scenario"},
         )
-    return target
+    return cast(dict[str, Any], target)
 
 
 def _source_fact_bindings(draft: dict[str, Any]) -> list[dict[str, Any]]:
@@ -151,7 +149,11 @@ def prepare_reference_request(
         raise ValueError("a ready supplied-snapshot V2 draft is required")
     if any(
         key in base_request
-        for key in ("assessment_basis", "reviewed_reported_observation", "base_source_request_sha256")
+        for key in (
+            "assessment_basis",
+            "reviewed_reported_observation",
+            "base_source_request_sha256",
+        )
     ):
         raise ValueError("source reference is already basis-presented")
     _check_base_request(base_request, draft)

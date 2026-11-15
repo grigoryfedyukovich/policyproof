@@ -4,9 +4,7 @@ import copy
 import hashlib
 
 import pytest
-
 from test_answer_specific_fact_completion import (
-    AT,
     context_spec,
     evidence_spec,
     make_original,
