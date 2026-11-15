@@ -267,3 +267,198 @@ def test_old_work_record_serialization_has_no_added_null_selector():
     result = R.parse_record(spec, raw)
     assert result["specification"] == spec
     assert "asset_id" not in result["specification"]
+
+
+PRIMARY_URL = "https://openaccess-cdn.clevelandart.org/2000.1/2000.1_web.jpg"
+
+
+def cma_primary(*, image=None, value="CC0", list_wrapper=False):
+    row = {
+        "id": 123,
+        "title": "An authored unit control, not live benchmark evidence: é",
+        "share_license_status": value,
+        "accession_number": "2000.1",
+        "images": {"web": {"url": PRIMARY_URL, "filename": "2000.1_web.jpg"}},
+    }
+    row.update(image or {})
+    raw = json.dumps({"data": [row] if list_wrapper else row}, ensure_ascii=False).encode()
+    spec, _ = prepared()
+    spec.update(
+        snapshot_sha256=hashlib.sha256(raw).hexdigest(), observation_profile="cma-primary-image-v1"
+    )
+    return spec, raw
+
+
+@pytest.mark.parametrize("list_wrapper", [False, True])
+def test_cma_profile_quotes_literal_image_metadata_without_grant(list_wrapper):
+    spec, raw = cma_primary(list_wrapper=list_wrapper)
+    result = R.parse_record(spec, raw)
+    assert result["status"] == "parsed"
+    assert result["primary_image"]["state"] == "observed"
+    assert result["primary_image"]["association"] == "reported_same_record_only"
+    assert result["primary_image"]["permission_inferred"] is False
+    prefix = ["data", 0] if list_wrapper else ["data"]
+    url = next(x for x in result["observations"] if x["path"] == prefix + ["images", "web", "url"])
+    assert url["value"] == PRIMARY_URL and url["structural_status"] == "observed"
+    assert not {"answer", "permission", "eligible"} & result.keys()
+    for o in result["observations"]:
+        c = o["citation"]
+        assert raw.decode()[c["start"] : c["end"]] == c["quote"]
+    R.verify_record(result, raw)
+
+
+@pytest.mark.parametrize("value", ["CC0", "Copyrighted"])
+@pytest.mark.parametrize(
+    "images,state,path",
+    [
+        ({}, "missing", None),
+        (None, "null", ["images"]),
+        ([], "invalid", ["images"]),
+        ({"web": {}}, "missing", None),
+        ({"web": None}, "null", ["images", "web"]),
+        ({"web": {"url": None}}, "null", ["images", "web", "url"]),
+        ({"web": {"url": 1}}, "invalid", ["images", "web", "url"]),
+    ],
+)
+def test_optional_image_gaps_do_not_erase_literal_status(value, images, state, path):
+    spec, raw = cma_primary(image={"images": images}, value=value)
+    result = R.parse_record(spec, raw)
+    assert result["status"] == "parsed"
+    assert result["observations"][1]["value"] == value
+    assert result["primary_image"]["state"] == state
+    assert result["primary_image"]["missing_diagnostics_are_evaluator_only"]
+    if path is not None:
+        assert any(
+            o["path"] == ["data"] + path and o["structural_status"] == state
+            for o in result["observations"]
+        )
+    else:
+        assert not any(o["path"][-1] == "url" for o in result["observations"])
+    R.verify_record(result, raw)
+
+
+def test_absent_images_has_no_fabricated_quote():
+    spec, raw = prepared()
+    spec["observation_profile"] = "cma-primary-image-v1"
+    result = R.parse_record(spec, raw)
+    assert result["status"] == "parsed" and result["primary_image"]["state"] == "missing"
+    assert [x["path"] for x in result["observations"]] == [
+        ["data", "id"],
+        ["data", "share_license_status"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "http://openaccess-cdn.clevelandart.org/2000.1/2000.1_web.jpg",
+        "https://example.org/2000.1/2000.1_web.jpg",
+        "https://user@openaccess-cdn.clevelandart.org/2000.1/2000.1_web.jpg",
+        PRIMARY_URL + "?license=CC0",
+        PRIMARY_URL + "?",
+        PRIMARY_URL + "#CC0",
+        PRIMARY_URL + "#",
+        PRIMARY_URL + " ",
+        PRIMARY_URL.replace(".org/", ".org:444/"),
+        PRIMARY_URL.replace("2000.1_web", "foreign_web"),
+        PRIMARY_URL.replace("/2000.1/", "/2000.2/"),
+        "https://openaccess-cdn.clevelandart.org/2000.1/\n2000.1_web.jpg",
+        PRIMARY_URL + "\x7f",
+        PRIMARY_URL.replace("2000.1_web", "%2F2000.1_web"),
+    ],
+)
+def test_invalid_or_cross_identity_image_is_observed_without_valid_binding(url):
+    spec, raw = cma_primary(image={"images": {"web": {"url": url, "filename": "2000.1_web.jpg"}}})
+    result = R.parse_record(spec, raw)
+    assert result["primary_image"]["state"] == "invalid"
+    obs = next(o for o in result["observations"] if o["path"][-1] == "url")
+    assert obs["value"] == url and obs["structural_status"] == "invalid"
+    spec["expected_primary_image_url"] = url
+    if url:
+        assert R.parse_record(spec, raw)["status"] == "unresolved"
+    else:
+        with pytest.raises(ValueError):
+            R.parse_record(spec, raw)
+
+
+def test_explicit_selected_image_must_match_without_normalization():
+    spec, raw = cma_primary()
+    spec["expected_primary_image_url"] = PRIMARY_URL
+    assert R.parse_record(spec, raw)["status"] == "parsed"
+    for selected in [PRIMARY_URL.replace("2000.1", "2000.2"), " " + PRIMARY_URL]:
+        spec["expected_primary_image_url"] = selected
+        assert R.parse_record(spec, raw)["status"] == "unresolved"
+    spec, raw = prepared()
+    spec.update(observation_profile="cma-primary-image-v1", expected_primary_image_url=PRIMARY_URL)
+    assert R.parse_record(spec, raw)["status"] == "unresolved"
+
+
+@pytest.mark.parametrize("null_field", ["filename", "accession_number", "both"])
+def test_null_optional_corroboration_is_not_a_new_identity_prerequisite(null_field):
+    changes = {}
+    if null_field in {"filename", "both"}:
+        changes["images"] = {"web": {"url": PRIMARY_URL, "filename": None}}
+    if null_field in {"accession_number", "both"}:
+        changes["accession_number"] = None
+    spec, raw = cma_primary(image=changes)
+    spec["expected_primary_image_url"] = PRIMARY_URL
+    result = R.parse_record(spec, raw)
+    assert result["status"] == "parsed" and result["primary_image"]["state"] == "observed"
+    nulls = [o for o in result["observations"] if o.get("structural_status") == "null"]
+    assert len(nulls) == (2 if null_field == "both" else 1)
+    for observation in nulls:
+        assert observation["value"] is None
+        assert observation["citation"]["quote"].endswith("null")
+
+
+@pytest.mark.parametrize("issuer", ["aic", "met"])
+def test_cma_profile_cannot_apply_to_other_issuer(issuer):
+    spec, raw = prepared(issuer, True)
+    spec["observation_profile"] = "cma-primary-image-v1"
+    with pytest.raises(ValueError):
+        R.parse_record(spec, raw)
+
+
+def test_profile_does_not_skip_original_object_binding_or_coerce_selected_identity():
+    spec, raw = cma_primary()
+    spec["object_id"] = 124
+    assert R.parse_record(spec, raw)["status"] == "unresolved"
+    spec["object_id"] = 123
+    spec["expected_primary_image_url"] = True
+    with pytest.raises(ValueError):
+        R.parse_record(spec, raw)
+
+
+def test_profile_and_expected_image_are_strict_and_do_not_change_legacy_records():
+    spec, raw = cma_primary()
+    old = {k: v for k, v in spec.items() if k != "observation_profile"}
+    legacy = R.parse_record(old, raw)
+    assert "primary_image" not in legacy and legacy["specification"] == old
+    assert len(legacy["observations"]) == 2
+    spec["observation_profile"] = "unknown"
+    with pytest.raises(ValueError):
+        R.parse_record(spec, raw)
+    old["expected_primary_image_url"] = PRIMARY_URL
+    with pytest.raises(ValueError):
+        R.parse_record(old, raw)
+
+
+def test_nested_escape_duplicate_and_tamper_controls():
+    spec, raw = cma_primary()
+    raw = raw.replace(b'"url":', b'"\\u0075rl":')
+    spec["snapshot_sha256"] = hashlib.sha256(raw).hexdigest()
+    result = R.parse_record(spec, raw)
+    assert result["primary_image"]["state"] == "observed"
+    assert "\\u0075rl" in result["observations"][-1]["citation"]["quote"]
+    changed = copy.deepcopy(result)
+    changed["observations"][-1]["value"] = PRIMARY_URL + "?fake"
+    with pytest.raises(ValueError):
+        R.verify_record(changed, raw)
+    changed = copy.deepcopy(result)
+    changed["observations"][-1]["citation"]["start"] += 1
+    with pytest.raises(ValueError):
+        R.verify_record(changed, raw)
+    duplicate = raw.replace(b'"\\u0075rl":', b'"url":"https://example.org/", "url":')
+    spec["snapshot_sha256"] = hashlib.sha256(duplicate).hexdigest()
+    assert R.parse_record(spec, duplicate)["status"] == "unresolved"

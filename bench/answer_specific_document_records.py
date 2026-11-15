@@ -6,7 +6,7 @@ import json
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, StrictInt, StrictStr, model_validator
 
 from bench import answer_specific_fact_completion as base
 from bench.answer_specific_review import Record
@@ -28,6 +28,8 @@ class RecordTarget(Record):
 class RecordSpecification(RecordTarget):
     source_url: base.Text
     snapshot_sha256: base.SHA
+    observation_profile: Literal["cma-primary-image-v1"] | None = None
+    expected_primary_image_url: StrictStr | None = Field(default=None, min_length=1)
     asset_id: str | None = Field(
         default=None,
         pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$",
@@ -38,6 +40,10 @@ class RecordSpecification(RecordTarget):
     def asset_namespace(self) -> RecordSpecification:
         if self.asset_id is not None and self.issuer != "aic":
             raise ValueError("image-asset selector is supported only for AIC")
+        if self.observation_profile is not None and self.issuer != "cma":
+            raise ValueError("primary-image observation profile is supported only for CMA")
+        if self.expected_primary_image_url is not None and self.observation_profile is None:
+            raise ValueError("expected primary image requires the CMA observation profile")
         return self
 
 
@@ -117,6 +123,112 @@ def _fields(text: str, start: int) -> dict[str, tuple[Any, int, int, int]]:
         elif text[pos] != "}":
             raise ValueError("record member delimiter required")
     return fields
+
+
+def _cma_primary_image(
+    text: str,
+    fields: dict[str, tuple[Any, int, int, int]],
+    prefix: list[str | int],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Quote present fields; missing diagnostics never fabricate source observations."""
+    observations: list[dict[str, Any]] = []
+
+    def observe(path: list[str | int], field: tuple[Any, int, int, int], state: str) -> None:
+        value, start, _, end = field
+        observations.append(
+            {
+                "path": path,
+                "value": value,
+                "citation": {"start": start, "end": end, "quote": text[start:end]},
+                "structural_status": state,
+            }
+        )
+
+    def diagnostic(state: str, reason: str) -> dict[str, Any]:
+        return {
+            "state": state,
+            "reason": reason,
+            "association": "reported_same_record_only",
+            "source_authenticity_verified": False,
+            "permission_inferred": False,
+            "missing_diagnostics_are_evaluator_only": True,
+        }
+
+    accession = fields.get("accession_number")
+    if accession is not None:
+        observe(
+            prefix + ["accession_number"],
+            accession,
+            "string"
+            if type(accession[0]) is str
+            else "null"
+            if accession[0] is None
+            else "invalid",
+        )
+    current = fields
+    path = prefix.copy()
+    for key in ("images", "web"):
+        field = current.get(key)
+        if field is None:
+            return observations, diagnostic("missing", ".".join(map(str, path + [key])) + " absent")
+        value, _, start, _ = field
+        path = path + [key]
+        if not isinstance(value, dict):
+            state = "null" if value is None else "invalid"
+            observe(path, field, state)
+            return observations, diagnostic(state, "image container is not an object")
+        current = _fields(text, start)
+    filename = current.get("filename")
+    if filename is not None:
+        observe(
+            path + ["filename"],
+            filename,
+            "string" if type(filename[0]) is str else "null" if filename[0] is None else "invalid",
+        )
+    field = current.get("url")
+    if field is None:
+        return observations, diagnostic("missing", "primary web image URL absent")
+    value = field[0]
+    state = "null" if value is None else "invalid"
+    reason = "primary web image URL is not a nonempty institutional HTTPS URL"
+    if (
+        type(value) is str
+        and value
+        and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)
+        and not any(c in value for c in ("?", "#", "\\", "%"))
+    ):
+        try:
+            url = urlsplit(value)
+            if (
+                url.scheme == "https"
+                and url.hostname == "openaccess-cdn.clevelandart.org"
+                and url.username is None
+                and url.password is None
+                and url.port in {None, 443}
+                and not url.query
+                and not url.fragment
+                and url.path.startswith("/")
+                and len(url.path.split("/")) == 3
+                and all(url.path.split("/")[1:])
+                and not any(part in {".", ".."} for part in url.path.split("/")[1:])
+            ):
+                state, reason = "observed", "literal institutional primary web image URL"
+                if (
+                    filename is not None
+                    and filename[0] is not None
+                    and (type(filename[0]) is not str or filename[0] != url.path.rsplit("/", 1)[-1])
+                ):
+                    state, reason = "invalid", "reported image filename and URL disagree"
+                if (
+                    accession is not None
+                    and accession[0] is not None
+                    and (type(accession[0]) is not str or accession[0] != url.path.split("/")[1])
+                ):
+                    state, reason = "invalid", "reported accession and image URL disagree"
+        except ValueError:
+            pass
+    observe(path + ["url"], field, state)
+    return observations, diagnostic(state, reason)
 
 
 def parse_record(specification: dict[str, Any], raw: bytes) -> dict[str, Any]:
@@ -203,11 +315,29 @@ def parse_record(specification: dict[str, Any], raw: bytes) -> dict[str, Any]:
                     "citation": {"start": start, "end": end, "quote": text[start:end]},
                 }
             )
+        extra: dict[str, Any] = {}
+        if spec.observation_profile is not None:
+            image_observations, image_state = _cma_primary_image(text, fields, prefix)
+            observations.extend(image_observations)
+            if spec.expected_primary_image_url is not None:
+                urls = [
+                    x for x in image_observations if x["path"] == prefix + ["images", "web", "url"]
+                ]
+                if (
+                    image_state["state"] != "observed"
+                    or len(urls) != 1
+                    or urls[0]["value"] != spec.expected_primary_image_url
+                ):
+                    return unresolved(
+                        "expected primary image URL is not established by this record"
+                    )
+            extra["primary_image"] = image_state
         return _record(
             **common,
             status="parsed",
             reason="Typed field observations only; metadata licensing is not image licensing.",
             observations=observations,
+            **extra,
         )
     except (KeyError, IndexError, ValueError, UnicodeError) as error:
         return unresolved("invalid record: " + str(error))

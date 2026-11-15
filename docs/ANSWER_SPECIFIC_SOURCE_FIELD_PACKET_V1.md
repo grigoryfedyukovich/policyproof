@@ -75,3 +75,11 @@ Failed source mapping stays in the experiment's denominator. Rechecking exposed
 cases under this new presentation is a separately registered development test,
 with a new call cap and no retries. Agreement does not establish population
 precision or justify overwriting an old reference disagreement or TP/TN score.
+
+The optional [CMA primary-image observation profile](ANSWER_SPECIFIC_FACT_COMPLETION_V2.md#opt-in-cma-primary-image-observations)
+can supply literal image URL/file observations alongside object status. Packet
+verification replays that explicit parser profile and binds the complete
+observation list to the same V2 public snapshot. Structural annotations on present
+fields remain visible; top-level missing-field diagnostics remain evaluator-only.
+Image observations provide evidence for independent scope assessment, without
+changing a packet's necessary/sufficient direction or declaring a licence grant.

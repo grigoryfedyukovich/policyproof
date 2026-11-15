@@ -192,3 +192,31 @@ The registered public-record run's lost NO and all original scores remain intact
 A separately frozen matched live comparison is still required to measure whether
 the clearer evidence presentation changes retention. Keep generated evidence and
 reports under ignored `evidence/`; no Python permissions or dependencies need change.
+
+## Opt-in CMA primary-image observations
+
+`RecordSpecification.observation_profile="cma-primary-image-v1"` retains the
+ordinary CMA object-ID/status observations and adds literal present
+`accession_number`, `images.web.filename` and `images.web.url` fields. Nested
+paths and decoded-character quote spans bind them to the same supplied record.
+An image URL is structurally accepted only on the institutional HTTPS CDN route;
+present non-null filename/accession values must agree with its path. Optional
+null corroborators are quoted as unknown and do not become new prerequisites.
+This is reported
+association, not independent asset authentication or a licence conclusion.
+
+Present null/malformed fields carry their literal values and `structural_status`
+in observations. An absent field generates no observation or invented citation.
+The top-level `primary_image` diagnostic distinguishes `missing`, `null`,
+`invalid` and `observed`; it remains evaluator-only. V2 and source packets copy
+the actual observations/citations, including their structural annotations. A
+missing optional image does not erase a valid Copyrighted status observation.
+If the original task specifies an exact image URL, callers can bind it with
+`expected_primary_image_url`; missing, invalid or different source identity then
+fails closed. This selector requires the new CMA profile.
+
+The default profile omits both new optional specification keys, preserving legacy
+records and hashes. Using richer observations changes public inputs and requires
+fresh source qualification and a separately registered continuation. Neither a
+CDN URL nor CC0 artwork status automatically grants third-party clearance or
+upgrades a necessary policy relation into a sufficient one.
