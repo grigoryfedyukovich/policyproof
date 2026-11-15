@@ -48,3 +48,51 @@ failure can leave a partial first file; retain it as an operational failure rath
 than replace it. Hash checks bind normal operator use; they do not establish
 semantic truth or protect against a malicious actor changing the request later.
 No Python executable bytes, modes or dependencies are modified.
+
+## Schema and dispatch preflight
+
+New runs can use `bench.answer_specific_dispatch_preflight` after each stage's
+request has been prepared. This additive boundary checks the request seal,
+opaque public identity, structural data separation, complete response schema,
+isolated `fork_turns="none"`, and tool task-name grammar (`[a-z0-9_]+`). It rejects
+uppercase or otherwise invalid task labels; it never renames them silently.
+The supported schema dialect is JSON Schema 2020-12, used when `$schema` is
+omitted as well. The declared `jsonschema` development dependency is required;
+unavailable validation fails closed. Existing `check_model_request` and the raw
+reply writer retain their original contracts.
+
+```python
+from bench.answer_specific_dispatch_preflight import freeze_dispatch, reserve_dispatch
+
+# job_dir already contains the exact frozen request.json. The hash is over the
+# actual file bytes, including whitespace, not its decoded/canonicalized object.
+preflight = freeze_dispatch(job_dir, frozen_request_byte_sha256, {
+    "task_name": "campaign_review_001",
+    "model": registered_model,
+    "fork_turns": "none",
+    "message": frozen_worker_instruction,
+})
+# Freeze the preflight record/hash into the operator's registered wave manifest.
+# Immediately before the single actual tool call:
+arguments = reserve_dispatch(job_dir, preflight["record_sha256"])
+```
+
+`freeze_dispatch` exclusively creates `spawn-arguments.json` and
+`dispatch-preflight.json` only after input checks pass. `reserve_dispatch`
+rechecks the request/argument bytes, schema, task name and trusted preflight
+binding, then exclusively creates `dispatch.json`. It returns the exact frozen
+arguments; **neither function sends a model call**. The marker records
+`reserved_not_sent`, not a successful dispatch or terminal response. The operator
+must perform the actual tool call once and retain its real result/terminal receipt.
+An interrupted reservation cannot be reused automatically. Keep the campaign call
+limit, failure accounting and all-response wave freeze in the operator ledger.
+
+Apply this boundary separately to target, interpretation, anchor, source,
+generation and dynamically prepared binary review, as well as source-only jobs.
+A schema or task-name error is a pre-dispatch operational failure with zero sent
+calls. Correct it in a separately frozen future request; never change a frozen
+request, retry an adjudication, rewrite raw bytes, or omit the failed case.
+The boundary checks schemas without normalization. For new V2 sessions needing
+the versioned schema presentation, select the explicit
+[V2 basis profile](ANSWER_SPECIFIC_FACT_COMPLETION_V2.md#opt-in-json-schema-presentation)
+before any requests are prepared.

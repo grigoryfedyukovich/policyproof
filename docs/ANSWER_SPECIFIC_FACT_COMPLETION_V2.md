@@ -43,6 +43,9 @@ citations, reviewer/record identity, reason and timezone-aware timestamp, plus:
 - `basis`: `supplied_snapshot` or `external_verification`;
 - `status`: `supported` or `unresolved`;
 - optional `record_target`: institution namespace and exact object ID.
+- optional `schema_presentation_profile`: `json-schema-2020-12-v1` for new sessions
+  using the formally checked schema presentation described below. Omit it for
+  historical V2 presentation; it is not added to existing basis records.
 
 The basis must be reviewed before evidence collection/dispatch in a session and
 stays immutable. Its scope preservation is an explicit reviewed attestation,
@@ -111,6 +114,40 @@ model-visible request/raw hashes, native validation-request hash and the derived
 native-response hash. The same unwrapped native request is used for review
 validation and retain-or-abstain resolution. No unknown, kind, disposition or
 polarity is rewritten.
+
+## Opt-in JSON Schema presentation
+
+For a **new** session, include this field in the reviewed basis specification:
+
+```json
+{"schema_presentation_profile": "json-schema-2020-12-v1"}
+```
+
+This is one field of the full basis specification, not a complete specification.
+The profile is bound into the basis/session records and new request hashes. Model
+request protocols become
+`answer-specific-fact-completion-v2/json-schema-2020-12-v1/STAGE`.
+The profile does not change response envelopes, native semantic validators,
+uncertainty materiality, or the requirement for independent binary review.
+
+The presentation removes only empty `allOf` arrays at JSON Schema locations,
+declares the 2020-12 dialect, and checks the resulting complete schema. It does
+not traverse literal values in `const`, `default` or `examples`, delete nonempty
+constraints, repair replies, or reinterpret an old capture as a new request.
+Malformed `anyOf`/`oneOf` still fail. Empty `enum` remains unmodified and is
+explicitly rejected by this dispatch profile as unsatisfiable, although the
+2020-12 metaschema permits it. Other dialects are unsupported by this profile.
+
+Formal checking requires the project's already-declared `jsonschema` development
+dependency. If unavailable, the new profile fails before preparing a send; it
+does not install dependencies or skip validation. Legacy presentation/capture
+remains usable without that dependency. Historical V2 request bytes and hashes,
+including any previously recorded schema defect, remain unchanged.
+
+Before freezing and sending **each** newly prepared stage, use the
+[dispatch preflight boundary](ANSWER_SPECIFIC_EXPERIMENT_IO.md#schema-and-dispatch-preflight).
+This includes the dynamically created review stage. Keep failed preflights in
+the registered denominator as operational failures with zero sent model calls.
 
 ## CLI and library
 
