@@ -1,3 +1,9 @@
+# Unreleased - V2 source-reference assessment-basis alignment
+
+- Add an opt-in independent source-reference presentation that binds the exact reviewed V2 `assessment_basis`, basis-record digest, public input, literal target and citation catalog without changing the source-review response schema or legacy/default request construction.
+- Present supported quote-only evidence as a reviewed, subject-bound reported observation under `supplied_snapshot`, including exact quoted spans and the reviewed statement while retaining empty typed observations, `source_authenticity_verified=false` and `semantic_truth_verified=false`. External-verification, conflicting-evidence, misbound-target/public and quote-integrity controls fail closed.
+- Keep native release/materiality gates, original failed references/raw replies and legacy request hashes unchanged. The source-reference guidance explicitly distinguishes supplied hypothetical premises from authenticated real-applicant facts and supplies no expected YES/NO label.
+
 # Unreleased - V2 target citation-domain schema presentation
 
 - Add an explicit `json-schema-2020-12-citation-domains-v1` profile for V2 fact-completion target requests. It constrains policy citations to `policy_text`, target-question citations to `question`, and optional context citations to `question` or `scenario`, preserving catalogue order and adding schema-level duplicate rejection to match native validation.
