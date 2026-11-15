@@ -11,10 +11,11 @@ from test_answer_specific_fact_completion import (
     query,
     raw,
 )
-from test_answer_specific_fact_completion_v2 import basis_spec, prepared
+from test_answer_specific_fact_completion_v2 import basis_spec, envelope, prepared
 
 from bench import answer_specific_fact_completion_v2 as V2
 from bench import answer_specific_reference_v3 as R
+from bench import answer_specific_reported_premise as P
 from bench import answer_specific_review as L
 from bench import answer_specific_source_reference_v2 as S
 
@@ -98,6 +99,90 @@ def test_opt_in_source_reference_binds_native_basis_without_changing_base_reques
     )
     S.verify_reference_request(presented, base_request, draft)
 
+
+def test_default_source_reference_request_hash_is_unchanged_without_premise_profile():
+    draft = prepared()[-1]
+    base_request = source_request(draft)
+    presented = S.prepare_reference_request(base_request, draft)
+    assert presented["request_sha256"] == (
+        "fa8d7cfa6b7ceab39df89a1086eafc6c85d8afd52b756bba39642e0d94ed2d94"
+    )
+    assert "premise_presentation_profile" not in presented
+    assert "reviewed_subject_bound_premise" not in presented
+
+
+def test_profile_shares_one_subject_bound_premise_across_source_and_every_native_stage():
+    draft = prepared(basis_changes={"premise_presentation_profile": P.PROFILE})[-1]
+    source = S.prepare_reference_request(source_request(draft), draft)
+    shared = source["reviewed_subject_bound_premise"]
+
+    assert source["premise_presentation_profile"] == P.PROFILE
+    assert source["protocol"] == S.PROTOCOL + "/" + P.PROFILE
+    assert shared["profile"] == P.PROFILE
+    assert shared["reviewed_reported_observation"] == source["reviewed_reported_observation"]
+    assert shared["binding"] == {
+        "original_public_sha256": draft["plan"]["original_public_sha256"],
+        "literal_target_sha256": draft["assessment_basis"]["specification"][
+            "literal_target_sha256"
+        ],
+        "plan_sha256": draft["plan"]["record_sha256"],
+        "evidence_sha256": draft["evidence"]["record_sha256"],
+        "context_review_sha256": draft["context_review"]["record_sha256"],
+        "basis_record_sha256": draft["assessment_basis"]["record_sha256"],
+        "new_public_sha256": draft["new_public_sha256"],
+    }
+    assert shared["context_review_provenance"]["review_record_id"] == (
+        draft["context_review"]["specification"]["review_record_id"]
+    )
+    assert shared["clarification_semantics"] == {
+        "reported_value_scope": "clarification_query_only",
+        "source_fact_truth_assigned": False,
+        "policy_predicate_truth_assigned": False,
+        "final_answer_truth_assigned": False,
+    }
+
+    support = shared["subject_value_quote_support"]
+    assert support["available"] is True
+    assert support["document_sha256"] == draft["evidence"]["specification"]["document_sha256"]
+    exact_document = bytes.fromhex(draft["evidence"]["document_raw_hex"]).decode("utf-8")
+    assert support["contexts"][0]["context_quote"] == exact_document
+    assert '"title_id":"title-1"' in support["contexts"][0]["context_quote"]
+    assert '"home_access":true' in support["contexts"][0]["context_quote"]
+    assert support["institutional_parser_claimed"] is False
+
+    captures = {}
+    for stage in V2.STAGES:
+        out = V2.evaluate_continuation(draft, captures)
+        request = out["next_request"]
+        assert request["premise_presentation_profile"] == P.PROFILE
+        assert request["reviewed_subject_bound_premise"] == shared
+        assert P.GUIDANCE in request["prompt"]
+        captures[stage] = V2.capture_response(
+            stage,
+            request,
+            raw(envelope(stage, request)),
+            capture_id="shared-premise-" + stage,
+            captured_at=draft["evidence"]["specification"]["recorded_at"],
+        )
+    assert V2.evaluate_continuation(draft, captures)["continuation"]["answer"] == "yes"
+
+
+def test_profiled_source_request_rejects_tampered_subject_scope_and_quote_context():
+    draft = prepared(basis_changes={"premise_presentation_profile": P.PROFILE})[-1]
+    base_request = source_request(draft)
+    presented = S.prepare_reference_request(base_request, draft)
+    for path in ("subject", "quote"):
+        changed = copy.deepcopy(presented)
+        if path == "subject":
+            changed["reviewed_subject_bound_premise"]["reviewed_subject_scope"][
+                "source_fact_bindings"
+            ][0]["description"] += " wrong subject"
+        else:
+            changed["reviewed_subject_bound_premise"]["subject_value_quote_support"][
+                "contexts"
+            ][0]["context_quote"] += " changed"
+        with pytest.raises(ValueError):
+            S.verify_reference_request(changed, base_request, draft)
 
 def test_generic_quote_only_evidence_is_subject_bound_without_claiming_typed_truth():
     draft = prepared()[-1]

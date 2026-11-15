@@ -15,6 +15,7 @@ from bench import answer_specific_experiment_io as io
 from bench import answer_specific_fact_completion as base
 from bench import answer_specific_fact_completion_v2 as v2
 from bench import answer_specific_reference_v3 as reference
+from bench import answer_specific_reported_premise as premise
 from bench import answer_specific_review as legacy
 
 PROTOCOL: Final = "answer-specific-source-reference-v2"
@@ -86,55 +87,13 @@ def _check_base_request(base_request: dict[str, Any], draft: dict[str, Any]) -> 
 
 
 def _source_fact_bindings(draft: dict[str, Any]) -> list[dict[str, Any]]:
-    rows = []
-    for fact in draft["plan"]["selected_source_facts"]:
-        row = {
-            key: copy.deepcopy(fact[key])
-            for key in (
-                "fact_id",
-                "description",
-                "condition_id",
-                "predicate_id",
-                "source_role",
-                "source_exception_id",
-            )
-            if key in fact
-        }
-        if not row.get("fact_id") or not row.get("description"):
-            raise ValueError("reviewed source fact lacks identity or subject description")
-        rows.append(row)
-    if not rows:
-        raise ValueError("reviewed source fact binding required")
-    return rows
+    """Compatibility wrapper around the shared reviewed subject scope."""
+    return premise.source_fact_bindings(draft)
 
 
 def _reviewed_reported_observation(draft: dict[str, Any]) -> dict[str, Any]:
-    plan = draft["plan"]["specification"]
-    evidence = draft["evidence"]["specification"]
-    value = evidence["value"]
-    if value not in {"true", "false"} or evidence["status"] != "supported":
-        raise ValueError("only a supported explicit reported value can be presented")
-    statement = plan["true_statement"] if value == "true" else plan["false_statement"]
-    quoted = copy.deepcopy(evidence["citations"]) if evidence["origin"] == "source_document" else []
-    return {
-        "status": "reviewed_reported_observation",
-        "reported_value": value,
-        "reported_statement": statement,
-        "source_fact_bindings": _source_fact_bindings(draft),
-        "record_id": evidence["record_id"],
-        "origin": evidence["origin"],
-        "observed_at": evidence["observed_at"],
-        "recorded_at": evidence["recorded_at"],
-        "evidence_status": evidence["status"],
-        "quoted_evidence": quoted,
-        "quote_integrity_verified": evidence["origin"] == "source_document",
-        "reviewed_subject_binding": True,
-        "typed_field_observations_present": bool(draft["evidence_context"]["field_observations"]),
-        "typed_field_verification_required": False,
-        "source_authenticity_verified": False,
-        "semantic_truth_verified": False,
-        "scope": "supplied_snapshot_reported_premise_only",
-    }
+    """Compatibility wrapper preserving the pre-profile source-request bytes."""
+    return premise.reviewed_reported_observation(draft)
 
 
 def prepare_reference_request(
@@ -142,7 +101,8 @@ def prepare_reference_request(
 ) -> dict[str, Any]:
     """Add V2 basis/observation framing without changing the source-review answer contract."""
     v2._verify_draft(draft)
-    basis = draft["assessment_basis"]["specification"]["basis"]
+    basis_spec = draft["assessment_basis"]["specification"]
+    basis = basis_spec["basis"]
     if basis == "external_verification":
         raise ValueError("external verification is required before source-reference presentation")
     if basis != "supplied_snapshot" or draft["status"] != "ready_for_fresh_qualification":
@@ -152,11 +112,27 @@ def prepare_reference_request(
         for key in (
             "assessment_basis",
             "reviewed_reported_observation",
+            "reviewed_subject_bound_premise",
+            "premise_presentation_profile",
             "base_source_request_sha256",
         )
     ):
         raise ValueError("source reference is already basis-presented")
     _check_base_request(base_request, draft)
+
+    premise_profile = basis_spec.get("premise_presentation_profile")
+    extra: dict[str, Any] = {}
+    prompt = base_request["prompt"] + GUIDANCE
+    protocol = PROTOCOL
+    if premise_profile is not None:
+        if premise_profile != premise.PROFILE:
+            raise ValueError("unsupported premise presentation profile")
+        extra = {
+            "premise_presentation_profile": premise_profile,
+            "reviewed_subject_bound_premise": premise.prepare_premise_view(draft),
+        }
+        prompt += premise.GUIDANCE
+        protocol += "/" + premise_profile
 
     result = legacy._seal(
         {
@@ -165,12 +141,13 @@ def prepare_reference_request(
                 for key, value in base_request.items()
                 if key != "request_sha256"
             },
-            "protocol": PROTOCOL,
+            "protocol": protocol,
             "base_source_request_sha256": base_request["request_sha256"],
             "assessment_basis": v2.assessment_basis_view(draft),
             "evidence_context": copy.deepcopy(draft["evidence_context"]),
             "reviewed_reported_observation": _reviewed_reported_observation(draft),
-            "prompt": base_request["prompt"] + GUIDANCE,
+            **extra,
+            "prompt": prompt,
         }
     )
     io.check_model_request(result)

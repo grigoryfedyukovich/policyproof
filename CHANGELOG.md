@@ -1,3 +1,9 @@
+# Unreleased - V2 shared subject-bound premise presentation
+
+- Add an explicit `reviewed-subject-bound-premise-v1` opt-in profile that presents one sealed reviewed premise view to independent source reference and every native V2 continuation stage. The view binds the original public input, literal target, plan, evidence, context review, basis and new public digests while preserving the existing native validators and release gates.
+- Carry the reviewed hypothetical subject scope, reported statement, exact retained source-document quote context and context-review provenance without claiming an institutional parser, authenticated identity or semantic truth. The profile states that the clarification Boolean does not assign truth to source predicates, eligibility thresholds or the final answer.
+- Preserve all default V2 basis and native request hashes, the existing source-reference request hash, schema-presentation profile identities and old capture compatibility when the new profile is absent. Unknown residency and other answer-material uncertainty remain blocking under the existing materiality gates. No live model campaign or historical rescoring is performed.
+
 # Unreleased - V2 source-reference assessment-basis alignment
 
 - Add an opt-in independent source-reference presentation that binds the exact reviewed V2 `assessment_basis`, basis-record digest, public input, literal target and citation catalog without changing the source-review response schema or legacy/default request construction.

@@ -14,6 +14,7 @@ from pydantic import Field
 
 from bench import answer_specific_document_records as records
 from bench import answer_specific_fact_completion as base
+from bench import answer_specific_reported_premise as premise
 from bench import answer_specific_review as legacy
 from bench import answer_specific_schema_presentation as presentation
 from bench.answer_specific_review import Record
@@ -55,6 +56,7 @@ class BasisReview(Record):
     schema_presentation_profile: (
         Literal["json-schema-2020-12-v1", "json-schema-2020-12-citation-domains-v1"] | None
     ) = None
+    premise_presentation_profile: Literal["reviewed-subject-bound-premise-v1"] | None = None
 
 
 class ResponseEnvelope(Record):
@@ -98,9 +100,11 @@ def prepare_basis(
         plan_sha256=plan["record_sha256"],
         specification=spec.model_dump(
             mode="json",
-            exclude={"schema_presentation_profile"}
-            if spec.schema_presentation_profile is None
-            else set(),
+            exclude={
+                name
+                for name in ("schema_presentation_profile", "premise_presentation_profile")
+                if getattr(spec, name) is None
+            },
         ),
         scope_preservation="reviewed_attestation_not_semantic_proof",
         semantic_truth_verified=False,
@@ -264,6 +268,7 @@ def _present_request(stage: str, native: dict[str, Any], draft: dict[str, Any]) 
     mode = basis["specification"]["basis"]
     inner = copy.deepcopy(native["response_schema"])
     selected_profile = basis["specification"].get("schema_presentation_profile")
+    premise_profile = basis["specification"].get("premise_presentation_profile")
     if selected_profile == presentation.CITATION_DOMAINS_PROFILE and stage == "target":
         inner = presentation.bind_target_citation_domains(inner, native.get("citation_catalog"))
     definitions = inner.pop("$defs", None)
@@ -287,6 +292,14 @@ def _present_request(stage: str, native: dict[str, Any], draft: dict[str, Any]) 
         "response_schema": schema,
         "prompt": native["prompt"] + _NATIVE_ENVELOPE_GUIDANCE + ASSESSMENT_BASIS_GUIDANCE,
     }
+    applied_profiles: list[str] = []
+    if premise_profile is not None:
+        if premise_profile != premise.PROFILE:
+            raise ValueError("unsupported premise presentation profile")
+        body["premise_presentation_profile"] = premise_profile
+        body["reviewed_subject_bound_premise"] = premise.prepare_premise_view(draft)
+        body["prompt"] += premise.GUIDANCE
+        applied_profiles.append(premise_profile)
     if selected_profile is not None:
         if selected_profile not in presentation.PROFILES:
             raise ValueError("unsupported schema presentation profile")
@@ -295,9 +308,11 @@ def _present_request(stage: str, native: dict[str, Any], draft: dict[str, Any]) 
             if selected_profile == presentation.CITATION_DOMAINS_PROFILE and stage == "target"
             else presentation.PROFILE
         )
-        body["protocol"] = PROTOCOL + "/" + applied_profile + "/" + stage
         body["schema_presentation_profile"] = applied_profile
         body["response_schema"] = presentation.present_schema(schema)
+        applied_profiles.append(applied_profile)
+    if applied_profiles:
+        body["protocol"] = PROTOCOL + "/" + "/".join([*applied_profiles, stage])
     return legacy._seal(body)
 
 
@@ -350,6 +365,7 @@ def start_session(
 
 def _session_manifest(root: Path, basis: dict[str, Any]) -> dict[str, Any]:
     profile = basis["specification"].get("schema_presentation_profile")
+    premise_profile = basis["specification"].get("premise_presentation_profile")
     return _record(
         "session",
         base_manifest_sha256=base._sha((root / "session.json").read_bytes()),
@@ -359,6 +375,11 @@ def _session_manifest(root: Path, basis: dict[str, Any]) -> dict[str, Any]:
         attempts_per_stage=1,
         provider_dispatch=False,
         **({"schema_presentation_profile": profile} if profile is not None else {}),
+        **(
+            {"premise_presentation_profile": premise_profile}
+            if premise_profile is not None
+            else {}
+        ),
     )
 
 

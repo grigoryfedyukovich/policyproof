@@ -19,6 +19,7 @@ from test_answer_specific_fact_completion import (
 from bench import answer_specific_document_records as R
 from bench import answer_specific_fact_completion as V1
 from bench import answer_specific_fact_completion_v2 as V2
+from bench import answer_specific_reported_premise as P
 from bench import answer_specific_review as L
 
 
@@ -172,6 +173,45 @@ def test_quotes_reach_all_native_stages_and_unknown_authentication_is_not_erased
         assert entry["native_response_sha256"] != entry["raw_sha256"]
         assert entry["validation_request_sha256"] != entry["request_sha256"]
 
+
+def test_subject_bound_premise_profile_is_opt_in_and_default_request_hashes_stay_frozen():
+    expected = {
+        "target": "6d389669a53e73e3b10dbe6a03a06b244fbf0cf2b5a6498b04f96a565f7aa8f1",
+        "interpretation": "260465b585c2c087e7536423522747000f87b56ff99d955a5e9ffa0080bdfea5",
+        "anchor": "a946940abfbfd91a9056242262a9a05287358a212a2bca02c40aed983db96915",
+        "source": "e849ad4e6542d7ac92a69339c654a5cd613fc8afdbb5dfa8ff42f291510e34a8",
+        "generation": "e91f43bd1c8defe56bcfb08c832483082888f2b3ff438a1c3a039efca621c24a",
+        "review": "c0801bc987eed13619de773161c16062c7a22a3617e715ba458fddc878c66be7",
+    }
+    d = prepared()[-1]
+    assert "premise_presentation_profile" not in d["assessment_basis"]["specification"]
+    captures = {}
+    for stage in V2.STAGES:
+        out = V2.evaluate_continuation(d, captures)
+        request = out["next_request"]
+        assert request["request_sha256"] == expected[stage]
+        assert "premise_presentation_profile" not in request
+        assert "reviewed_subject_bound_premise" not in request
+        captures[stage] = V2.capture_response(
+            stage,
+            request,
+            raw(envelope(stage, request)),
+            capture_id="frozen-default-" + stage,
+            captured_at=AT,
+        )
+
+
+def test_subject_bound_premise_profile_keeps_material_unknown_release_gate_closed():
+    d = prepared(basis_changes={"premise_presentation_profile": P.PROFILE})[-1]
+    out = advance(
+        d,
+        {},
+        answer="yes",
+        uncertainty_kind="missing_source",
+        material=True,
+    )
+    assert out["continuation"]["status"] == "review_rejected"
+    assert out["continuation"]["answer"] not in {"yes", "no"}
 
 @pytest.mark.parametrize("answer,value", [("yes", "true"), ("no", "false")])
 @pytest.mark.parametrize("force_retain", [False, True])
