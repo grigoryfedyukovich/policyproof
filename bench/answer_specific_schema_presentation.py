@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from typing import Any
 
 PROFILE = "json-schema-2020-12-v1"
+CITATION_DOMAINS_PROFILE = "json-schema-2020-12-citation-domains-v1"
+PROFILES = frozenset({PROFILE, CITATION_DOMAINS_PROFILE})
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 _MAPS = {"$defs", "definitions", "properties", "patternProperties", "dependentSchemas"}
 _ARRAYS = {"allOf", "anyOf", "oneOf", "prefixItems"}
@@ -27,6 +29,115 @@ _SINGLES = {
 
 class SchemaDependencyError(RuntimeError):
     """Required formal validation is unavailable; no dispatch may proceed."""
+
+
+def _catalog_domains(citation_catalog: Any) -> dict[str, list[str]]:
+    if not isinstance(citation_catalog, list):
+        raise ValueError("citation catalog must be an array")
+    domains = {"policy_text": [], "question": [], "scenario": [], "context": []}
+    public_sources = {"policy_text", "question", "scenario"}
+    seen: set[str] = set()
+    for entry in citation_catalog:
+        if not isinstance(entry, dict):
+            raise ValueError("citation catalog entry must be an object")
+        citation_id = entry.get("citation_id")
+        source = entry.get("source")
+        if not isinstance(citation_id, str) or not citation_id:
+            raise ValueError("citation catalog identity must be nonempty")
+        if citation_id in seen:
+            raise ValueError("duplicate citation catalog identity")
+        seen.add(citation_id)
+        if source not in public_sources:
+            raise ValueError("unsupported citation catalog source")
+        domains[source].append(citation_id)
+        if source in {"question", "scenario"}:
+            domains["context"].append(citation_id)
+    if not domains["policy_text"]:
+        raise ValueError("target citation profile requires policy_text citations")
+    if not domains["question"]:
+        raise ValueError("target citation profile requires question citations")
+    return domains
+
+
+def _required_array(
+    properties: Any,
+    required: Any,
+    name: str,
+    *,
+    require_nonempty: bool,
+) -> dict[str, Any]:
+    if not isinstance(properties, dict) or not isinstance(properties.get(name), dict):
+        raise ValueError("target response schema is missing " + name)
+    if require_nonempty:
+        if not isinstance(required, list) or name not in required:
+            raise ValueError("target response schema does not require " + name)
+        minimum = properties[name].get("minItems")
+        if type(minimum) is not int or minimum < 1:
+            raise ValueError("target response schema does not require nonempty " + name)
+    elif isinstance(required, list) and name in required:
+        raise ValueError("target response schema unexpectedly requires " + name)
+    field = properties[name]
+    if field.get("type") != "array" or not isinstance(field.get("items"), dict):
+        raise ValueError("target response schema has malformed " + name)
+    items = field["items"]
+    if items.get("type") != "string":
+        raise ValueError("target response schema citation items must be strings")
+    return field
+
+
+def _bind_array_domain(field: dict[str, Any], allowed_ids: list[str]) -> None:
+    items = field["items"]
+    if "enum" in items and items["enum"] != allowed_ids:
+        raise ValueError("target response schema already has a different citation domain")
+    if "uniqueItems" in field and not isinstance(field["uniqueItems"], bool):
+        raise ValueError("target response schema has malformed duplicate constraint")
+    items["enum"] = copy.deepcopy(allowed_ids)
+    field["uniqueItems"] = True
+
+
+def bind_target_citation_domains(
+    schema: dict[str, Any], citation_catalog: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Bind only V2 target citation arrays to the domains native validation enforces.
+
+    The native request, catalog and validators remain unchanged. This function is
+    intentionally structural rather than recursive so unrelated evidence arrays in
+    future schemas are never silently rewritten.
+    """
+    if not isinstance(schema, dict):
+        raise ValueError("target response schema must be an object")
+    result = copy.deepcopy(schema)
+    domains = _catalog_domains(citation_catalog)
+
+    properties = result.get("properties")
+    required = result.get("required")
+    policy = _required_array(
+        properties, required, "policy_evidence_ids", require_nonempty=True
+    )
+
+    definitions = result.get("$defs")
+    if not isinstance(definitions, dict) or not isinstance(definitions.get("LiteralTarget"), dict):
+        raise ValueError("target response schema is missing $defs.LiteralTarget")
+    literal = definitions["LiteralTarget"]
+    literal_properties = literal.get("properties")
+    literal_required = literal.get("required")
+    question = _required_array(
+        literal_properties,
+        literal_required,
+        "question_evidence_ids",
+        require_nonempty=True,
+    )
+    context = _required_array(
+        literal_properties,
+        literal_required,
+        "context_evidence_ids",
+        require_nonempty=False,
+    )
+
+    _bind_array_domain(policy, domains["policy_text"])
+    _bind_array_domain(question, domains["question"])
+    _bind_array_domain(context, domains["context"])
+    return result
 
 
 def _schemas(schema: dict[str, Any]) -> Iterator[Any]:

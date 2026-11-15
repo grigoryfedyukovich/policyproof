@@ -1,3 +1,9 @@
+# Unreleased - V2 target citation-domain schema presentation
+
+- Add an explicit `json-schema-2020-12-citation-domains-v1` profile for V2 fact-completion target requests. It constrains policy citations to `policy_text`, target-question citations to `question`, and optional context citations to `question` or `scenario`, preserving catalogue order and adding schema-level duplicate rejection to match native validation.
+- Keep legacy/None and `json-schema-2020-12-v1` request behavior byte-stable. Only the target stage advertises the citation-domain profile; later stages continue to declare the existing JSON Schema presentation profile, and native response parsing and validators remain unchanged.
+- Fail closed on malformed citation catalogues or unexpected target schema shapes before dispatch. Add provider-free controls for wrong-domain, foreign and duplicate IDs, empty optional context, frozen-target preservation, immutable native requests, profile/session binding and exact legacy request hashes. No live model calls or historical rescoring are performed.
+
 # Unreleased - V3.5.1 code-owned empty-override metadata
 
 - Remove reviewer-authored override bookkeeping when a code-owned exception contains zero override predicates. The V3.5.1 response contract requires those fields to be omitted and native code derives the exact empty override fact set, `not_applicable` status, reason and policy provenance.
