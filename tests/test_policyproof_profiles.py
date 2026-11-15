@@ -384,7 +384,27 @@ def test_receipt_cannot_inject_files_into_a_verified_source_tree(tmp_path, desti
 def test_legacy_fingerprints_and_native_cli_behavior_are_preserved(tmp_path):
     runtime = tmp_path / "legacy"
     profiles.materialize("legacy-arc-033", runtime, repo_root=REPO)
-    assert fingerprints(runtime) == fingerprints(REPO)
+    # The live checkout can contain later backend modules that are deliberately
+    # absent from this historical runtime. Its oracle is the pinned inventory.
+    inventory = {
+        entry["path"]: entry["sha256"]
+        for entry in profiles.profile_info("legacy-arc-033", repo_root=REPO)["files"]
+    }
+    backend = {name for name in inventory if name.startswith("backend/app/") and name.endswith(".py")}
+    expected = {}
+    for method, scripts in {
+        "direct": {"bench/direct_measurement.py"},
+        "solver": {
+            "bench/solver_first_measurement.py",
+            "bench/solver_first_score.py",
+            "bench/direct_measurement.py",
+        },
+    }.items():
+        registered = {name: inventory[name] for name in backend | scripts}
+        expected[method] = digest(
+            json.dumps(registered, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        )
+    assert fingerprints(runtime) == expected
     dispatcher = REPO / "bench/policyproof_profiles.py"
     for native_args in (["--help"], ["--unknown-native-option"]):
         direct = subprocess.run(
