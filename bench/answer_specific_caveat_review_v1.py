@@ -89,6 +89,16 @@ class CaveatRoleAssessment(Record):
 
 
 class PredicateSpecificCaveatRevalidation(v353.ReviewerCodeOwnedNARevalidation):
+    """Strict model-authored wire representation."""
+
+    source_caveat_assessments: dict[str, CaveatRoleAssessment]
+
+
+class CanonicalPredicateSpecificCaveatReview(
+    v353.diagnostic.ClearDiagnosticLiteralTruthRevalidation
+):
+    """Native canonical representation after code-owned fields are derived."""
+
     source_caveat_assessments: dict[str, CaveatRoleAssessment]
 
 
@@ -459,7 +469,7 @@ def validate_review(
         **base,
         "status": "valid",
         "operational_reason": None,
-        "review": PredicateSpecificCaveatRevalidation.model_validate(canonical_review).model_dump(
+        "review": CanonicalPredicateSpecificCaveatReview.model_validate(canonical_review).model_dump(
             mode="json"
         ),
         "review_disposition": base_reply.decision,

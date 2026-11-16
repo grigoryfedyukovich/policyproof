@@ -4,7 +4,8 @@ import copy
 
 import pytest
 from jsonschema import Draft202012Validator
-from test_answer_specific_original_target_v343 import raw
+from test_answer_specific_original_target_v343 import citations, raw
+from test_answer_specific_original_target_v351 import review_reply as v351_review_reply
 from test_answer_specific_original_target_v353 import _custom_bundle, _review_base
 
 from bench import answer_specific_caveat_review_v1 as C
@@ -190,3 +191,102 @@ def test_scope_reinterpretation_and_presentation_tampering_fail_before_review():
     changed = legacy._seal({k: v for k, v in changed.items() if k != "request_sha256"})
     with pytest.raises(ValueError):
         C.verify_review_request(bundle, changed)
+
+def _exception_caveat_assessments(request):
+    return {
+        notice["notice_id"]: _assessment(
+            request,
+            notice["notice_id"],
+            "explicit_exception"
+            if notice["compiler_role"] in {"exception_activation", "exception_override"}
+            else "explicit_prerequisite",
+        )
+        for notice in request["source_caveat_presentation"]["notices"]
+    }
+
+
+def _wrapped_exception_case(*, ordinary=0, overrides=0):
+    bundle, proposal, _ = _custom_bundle(
+        ordinary=ordinary, activations=1, overrides=overrides, answer="yes"
+    )
+    request = C.prepare_review_request(bundle, proposal)
+    reply = v351_review_reply(request, with_override=bool(overrides))
+    reply["source_caveat_assessments"] = _exception_caveat_assessments(request)
+    return bundle, proposal, request, reply
+
+
+def test_zero_override_exception_canonicalization_retains_verifies_and_resolves():
+    bundle, proposal, request, reply = _wrapped_exception_case()
+    authored = reply["exception_assessments"]["e000"]
+    assert not any(key.startswith("override_") for key in authored)
+
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid", result
+    assert result["review_disposition"] == "retain"
+    assert result["released_answer"] == "yes"
+    derived = result["review"]["exception_assessments"]["e000"]
+    assert derived["override_fact_ids"] == []
+    assert derived["override_status"] == "not_applicable"
+    assert derived["override_reason"].startswith("No override predicates exist")
+    assert result["diagnostics"]["code_owned_not_applicable_overrides"] == ["e000"]
+
+    C.verify_review_result(bundle, request, result)
+    resolved = C.resolve_lanes(
+        bundle,
+        {"original": proposal},
+        {"original": (request, result)},
+    )
+    assert resolved["original_target_primary"]["status"] == "binary"
+    assert resolved["original_target_primary"]["answer"] == "yes"
+    assert resolved["lanes"][0]["review_state"] == "retained"
+
+
+def test_zero_override_exception_canonicalization_preserves_valid_rejection():
+    bundle, proposal, request, reply = _wrapped_exception_case(ordinary=1)
+    reply["decision"] = "reject"
+    reply["literal_target_truth"]["value"] = "undetermined"
+    reply["applicability"]["individual_applicability"] = "undetermined"
+
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid", result
+    assert result["review_disposition"] == "reject"
+    assert result["released_answer"] == "abstain"
+    assert result["review"]["exception_assessments"]["e000"]["override_status"] == (
+        "not_applicable"
+    )
+    C.verify_review_result(bundle, request, result)
+
+    resolved = C.resolve_lanes(
+        bundle,
+        {"original": proposal},
+        {"original": (request, result)},
+    )
+    assert resolved["original_target_primary"]["status"] == "review_rejected"
+    assert resolved["lanes"][0]["review_state"] == "rejected"
+
+
+def test_zero_override_exception_still_rejects_authored_na_bookkeeping():
+    bundle, _, request, reply = _wrapped_exception_case()
+    reply["exception_assessments"]["e000"].update(
+        override_fact_ids=[],
+        override_status="not_applicable",
+        override_reason="Reviewer supplied N/A bookkeeping.",
+        override_evidence_ids=citations(request, "policy_text"),
+    )
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "must be omitted" in result["error"]
+
+
+def test_real_override_exception_remains_reviewer_authored_and_valid():
+    bundle, _, request, reply = _wrapped_exception_case(overrides=1)
+    authored = reply["exception_assessments"]["e000"]
+    assert authored["override_fact_ids"] == ["a001"]
+    assert authored["override_status"] == "unreported"
+
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid", result
+    assert result["diagnostics"]["code_owned_not_applicable_overrides"] == []
+    assert result["review"]["exception_assessments"]["e000"]["override_fact_ids"] == [
+        "a001"
+    ]
