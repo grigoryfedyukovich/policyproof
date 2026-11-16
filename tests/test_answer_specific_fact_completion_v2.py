@@ -213,6 +213,7 @@ def test_subject_bound_premise_profile_keeps_material_unknown_release_gate_close
     assert out["continuation"]["status"] == "review_rejected"
     assert out["continuation"]["answer"] not in {"yes", "no"}
 
+
 @pytest.mark.parametrize("answer,value", [("yes", "true"), ("no", "false")])
 @pytest.mark.parametrize("force_retain", [False, True])
 def test_material_unknown_blocks_either_polarity_without_a_kind_waiver(answer, value, force_retain):

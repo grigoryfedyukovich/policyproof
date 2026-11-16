@@ -376,9 +376,7 @@ def _session_manifest(root: Path, basis: dict[str, Any]) -> dict[str, Any]:
         provider_dispatch=False,
         **({"schema_presentation_profile": profile} if profile is not None else {}),
         **(
-            {"premise_presentation_profile": premise_profile}
-            if premise_profile is not None
-            else {}
+            {"premise_presentation_profile": premise_profile} if premise_profile is not None else {}
         ),
     )
 

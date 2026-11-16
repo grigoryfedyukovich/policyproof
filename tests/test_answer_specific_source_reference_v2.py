@@ -131,8 +131,9 @@ def test_profile_shares_one_subject_bound_premise_across_source_and_every_native
         "basis_record_sha256": draft["assessment_basis"]["record_sha256"],
         "new_public_sha256": draft["new_public_sha256"],
     }
-    assert shared["context_review_provenance"]["review_record_id"] == (
-        draft["context_review"]["specification"]["review_record_id"]
+    assert (
+        shared["context_review_provenance"]["review_record_id"]
+        == (draft["context_review"]["specification"]["review_record_id"])
     )
     assert shared["clarification_semantics"] == {
         "reported_value_scope": "clarification_query_only",
@@ -178,11 +179,12 @@ def test_profiled_source_request_rejects_tampered_subject_scope_and_quote_contex
                 "source_fact_bindings"
             ][0]["description"] += " wrong subject"
         else:
-            changed["reviewed_subject_bound_premise"]["subject_value_quote_support"][
-                "contexts"
-            ][0]["context_quote"] += " changed"
+            changed["reviewed_subject_bound_premise"]["subject_value_quote_support"]["contexts"][0][
+                "context_quote"
+            ] += " changed"
         with pytest.raises(ValueError):
             S.verify_reference_request(changed, base_request, draft)
+
 
 def test_generic_quote_only_evidence_is_subject_bound_without_claiming_typed_truth():
     draft = prepared()[-1]
