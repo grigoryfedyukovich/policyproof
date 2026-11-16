@@ -2,7 +2,9 @@
 
 import copy
 
+import pytest
 from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 from test_answer_specific_original_target_v343 import (
     answer_payload,
     bind_interpretation,
@@ -17,6 +19,67 @@ from test_answer_specific_original_target_v352 import prepared as v352_prepared
 from bench import answer_specific_applicability_qualification_v350 as A
 from bench import answer_specific_original_target_v352 as V352
 from bench import answer_specific_original_target_v353 as P
+
+
+@pytest.mark.parametrize(
+    "kind,ids,operator,exception,valid",
+    [
+        ("unmapped", [], "none", None, True),
+        ("unmapped", ["a000"], "none", None, False),
+        ("unmapped", [], "single", None, False),
+        ("unmapped", [], "none", "e000", False),
+        ("atomic", ["a000"], "single", None, True),
+        ("atomic", [], "single", None, False),
+        ("atomic", ["a000", "a001"], "single", None, False),
+        ("atomic", ["a000"], "none", None, False),
+        ("compound", ["a000", "a001"], "all_of", None, True),
+        ("compound", ["a000", "a001"], "any_of", None, True),
+        ("compound", ["a000", "a001"], "none", None, False),
+        ("compound", ["a000", "a001"], "single", None, False),
+        ("compound", ["a000"], "all_of", None, False),
+        ("compound", ["a000", "a000"], "all_of", None, False),
+    ],
+)
+def test_noncomplete_mapping_shape_agrees_between_published_schema_and_native_model(
+    kind, ids, operator, exception, valid
+):
+    _, _, request = _custom_bundle(ordinary=3, uncertainty="Several source facts are unreported.")
+    schema = request["response_schema"]["$defs"]["CandidateUncertaintyMapping"]
+    value = {
+        "mapping_kind": kind,
+        "source_fact_ids": ids,
+        "operator": operator,
+        "exception_id": exception,
+        "status": "partial",
+        "residual_uncertainty": "The candidate uncertainty is not fully mapped.",
+        "reason": "Keep non-complete mapping structure explicit.",
+        "evidence_ids": _mapping_evidence(request),
+    }
+    assert (not list(Draft202012Validator(schema).iter_errors(value))) == valid
+    if valid:
+        P.compound.CandidateUncertaintyMapping.model_validate(value)
+    else:
+        with pytest.raises(ValidationError):
+            P.compound.CandidateUncertaintyMapping.model_validate(value)
+
+
+def test_mapping_defaults_remain_valid_only_for_unmapped_uncertainty():
+    _, _, request = _custom_bundle(ordinary=1, uncertainty="One fact is unreported.")
+    schema = request["response_schema"]["$defs"]["CandidateUncertaintyMapping"]
+    validator = Draft202012Validator(schema)
+    value = {
+        "mapping_kind": "unmapped",
+        "status": "unsupported",
+        "reason": "No exact source correspondence is claimed.",
+        "evidence_ids": _mapping_evidence(request),
+    }
+    validator.validate(value)
+    P.compound.CandidateUncertaintyMapping.model_validate(value)
+    for kind in ["atomic", "compound"]:
+        bad = {**value, "mapping_kind": kind}
+        assert list(validator.iter_errors(bad))
+        with pytest.raises(ValidationError):
+            P.compound.CandidateUncertaintyMapping.model_validate(bad)
 
 
 def _custom_bundle(*, ordinary=0, activations=0, overrides=0, answer="yes", uncertainty=None):

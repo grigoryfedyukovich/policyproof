@@ -6,12 +6,30 @@ import pytest
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from test_answer_specific_fact_completion import AT, raw
 from test_answer_specific_fact_completion_v2 import advance, envelope, prepared
-from test_answer_specific_original_target_v353 import _custom_bundle
+from test_answer_specific_original_target_v353 import _custom_bundle, _mapping_evidence
 
 from bench import answer_specific_fact_completion as V1
 from bench import answer_specific_fact_completion_v2 as V2
 from bench import answer_specific_original_target_v353 as P
 from bench import answer_specific_schema_presentation as S
+
+
+def test_presentation_preserves_noncomplete_mapping_shape_constraints():
+    _, _, request = _custom_bundle(ordinary=2, uncertainty="Two predicates remain unreported.")
+    schema = S.present_schema(request["response_schema"])
+    validator = Draft202012Validator(schema["$defs"]["CandidateUncertaintyMapping"])
+    mapping = {
+        "mapping_kind": "compound",
+        "source_fact_ids": ["a000", "a001"],
+        "operator": "none",
+        "status": "partial",
+        "residual_uncertainty": "Neither source predicate has a reported value.",
+        "reason": "Preserve both unknown predicates.",
+        "evidence_ids": _mapping_evidence(request),
+    }
+    assert list(validator.iter_errors(mapping))
+    mapping["operator"] = "all_of"
+    validator.validate(mapping)
 
 
 def test_normalization_visits_schema_locations_and_preserves_all_literal_data():

@@ -140,6 +140,35 @@ def _review_schema(
             }
         )
     mapping = schema["$defs"]["CandidateUncertaintyMapping"]
+    # Mirror the inherited wire model's shape validator even for non-complete
+    # mappings. Defaults remain valid for an unmapped expression only.
+    mapping["oneOf"] = [
+        {
+            "properties": {
+                "mapping_kind": {"const": "unmapped"},
+                "source_fact_ids": {"maxItems": 0},
+                "operator": {"const": "none"},
+                "exception_id": {"type": "null"},
+                "status": {"enum": ["partial", "unsupported", "unresolved"]},
+            },
+        },
+        {
+            "properties": {
+                "mapping_kind": {"const": "atomic"},
+                "source_fact_ids": {"minItems": 1, "maxItems": 1},
+                "operator": {"const": "single"},
+            },
+            "required": ["source_fact_ids", "operator"],
+        },
+        {
+            "properties": {
+                "mapping_kind": {"const": "compound"},
+                "source_fact_ids": {"minItems": 2},
+                "operator": {"enum": ["all_of", "any_of"]},
+            },
+            "required": ["source_fact_ids", "operator"],
+        },
+    ]
     mapping.setdefault("allOf", []).extend(
         [
             {

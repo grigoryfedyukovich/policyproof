@@ -192,6 +192,7 @@ def test_scope_reinterpretation_and_presentation_tampering_fail_before_review():
     with pytest.raises(ValueError):
         C.verify_review_request(bundle, changed)
 
+
 def _exception_caveat_assessments(request):
     return {
         notice["notice_id"]: _assessment(
@@ -287,6 +288,159 @@ def test_real_override_exception_remains_reviewer_authored_and_valid():
     result = C.validate_review(bundle, request, raw(reply))
     assert result["status"] == "valid", result
     assert result["diagnostics"]["code_owned_not_applicable_overrides"] == []
-    assert result["review"]["exception_assessments"]["e000"]["override_fact_ids"] == [
-        "a001"
-    ]
+    assert result["review"]["exception_assessments"]["e000"]["override_fact_ids"] == ["a001"]
+
+
+def _scope_denial_case(*, overrides=1):
+    bundle, proposal, _ = _custom_bundle(
+        ordinary=1, activations=1, overrides=overrides, answer="no"
+    )
+    request = C.prepare_review_request(bundle, proposal)
+    reply = v351_review_reply(request, with_override=bool(overrides))
+    policy = citations(request, "policy_text")
+    evidence = policy + citations(request, "scenario")
+    reply["literal_target_truth"]["value"] = "no"
+    reply["applicability"]["individual_applicability"] = "no"
+    reply["fact_assessments"]["a000"].update(status="unknown", effect="answer_invariant")
+    reply["fact_assessments"]["a001"]["status"] = "established_true"
+    profile = reply["exception_assessments"]["e000"]
+    profile["activation_evidence"]["a001"]["status"] = "predicate_specific_true"
+    if overrides:
+        reply["fact_assessments"]["a002"]["status"] = "established_false"
+        profile["override_status"] = "reported_false"
+    reply["alternative_bases"] = {
+        "status": "covered",
+        "reason": "The independently active restriction denies the exact use under either scope value.",
+        "evidence_ids": evidence,
+    }
+    reply["decisive_negative_branch"] = {
+        "status": "supported",
+        "route_kind": "exception_denial",
+        "reason": "The restriction is active and no override applies.",
+        "evidence_ids": evidence,
+        "exception_id": "e000",
+        "activation_fact_ids": ["a001"],
+        "override_fact_ids": ["a002"] if overrides else [],
+    }
+    reply["branch_materiality"] = {
+        "a000": {
+            "if_true": "no_still_holds",
+            "if_false": "no_still_holds",
+            "reason": "The independent restriction denies the use under both values.",
+            "evidence_ids": evidence,
+        }
+    }
+    reply["source_caveat_assessments"] = _exception_caveat_assessments(request)
+    reply["source_caveat_assessments"]["a000"] = _assessment(
+        request, "a000", "explicit_scope_restriction", invariance=True
+    )
+    return bundle, proposal, request, reply
+
+
+@pytest.mark.parametrize("overrides", [0, 1])
+def test_unknown_ordinary_scope_retains_no_only_under_established_independent_exception(overrides):
+    bundle, proposal, request, reply = _scope_denial_case(overrides=overrides)
+    Draft202012Validator(request["response_schema"]).validate(reply)
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "valid", result
+    assert result["released_answer"] == "no"
+    assert result["blockers"] == []
+    assert result["review"]["fact_assessments"]["a000"]["status"] == "unknown"
+    assert result["review"]["source_caveat_assessments"]["a000"]["role"] == (
+        "explicit_scope_restriction"
+    )
+    C.verify_review_result(bundle, request, result)
+    resolution = C.resolve_lanes(bundle, {"original": proposal}, {"original": (request, result)})
+    assert resolution["original_target_primary"]["answer"] == "no"
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "activation_unknown",
+        "override_unknown",
+        "override_granted",
+        "route_unresolved",
+        "direct_denial",
+        "missing_branch",
+        "counterfactual_changes",
+        "counterfactual_unresolved",
+        "wrong_fact",
+        "missing_basis",
+        "different_basis",
+        "missing_policy_evidence",
+        "alternatives_unresolved",
+        "procedure_only",
+    ],
+)
+def test_scope_invariance_cannot_bypass_an_unestablished_or_incomplete_denial(mutation):
+    bundle, _, request, reply = _scope_denial_case()
+    branch = reply["decisive_negative_branch"]
+    caveat = reply["source_caveat_assessments"]["a000"]
+    profile = reply["exception_assessments"]["e000"]
+    if mutation == "activation_unknown":
+        reply["fact_assessments"]["a001"]["status"] = "unknown"
+        profile["activation_evidence"]["a001"]["status"] = "no_reported_activation"
+    elif mutation in {"override_unknown", "override_granted"}:
+        reply["fact_assessments"]["a002"]["status"] = (
+            "unknown" if mutation == "override_unknown" else "established_true"
+        )
+        profile["override_status"] = (
+            "unreported" if mutation == "override_unknown" else "reported_true"
+        )
+    elif mutation == "route_unresolved":
+        branch["status"] = "unresolved"
+    elif mutation == "direct_denial":
+        branch.update(
+            route_kind="direct_denial",
+            exception_id=None,
+            activation_fact_ids=[],
+            override_fact_ids=[],
+        )
+    elif mutation == "missing_branch":
+        reply["decisive_negative_branch"] = None
+    elif mutation == "counterfactual_changes":
+        reply["branch_materiality"]["a000"]["if_true"] = "could_change"
+    elif mutation == "counterfactual_unresolved":
+        reply["branch_materiality"]["a000"]["if_false"] = "unresolved"
+    elif mutation == "wrong_fact":
+        reply["branch_materiality"]["a001"] = reply["branch_materiality"].pop("a000")
+    elif mutation == "missing_basis":
+        caveat.update(invariance_basis=None, invariance_evidence_ids=[])
+    elif mutation == "different_basis":
+        caveat["invariance_basis"] = "scope_nonapplicability"
+    elif mutation == "missing_policy_evidence":
+        caveat["invariance_evidence_ids"] = citations(request, "scenario")
+    elif mutation == "alternatives_unresolved":
+        reply["alternative_bases"]["status"] = "unresolved"
+    elif mutation == "procedure_only":
+        reply["fact_assessments"]["a000"]["effect"] = "procedure_only"
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid", result
+    assert result.get("released_answer") not in {"yes", "no"}
+
+
+def test_unknown_scope_of_selected_exception_cannot_borrow_ordinary_invariance():
+    bundle, _, request, reply = _scope_denial_case()
+    reply["fact_assessments"]["a001"].update(status="unknown", effect="answer_invariant")
+    reply["exception_assessments"]["e000"]["activation_evidence"]["a001"]["status"] = (
+        "no_reported_activation"
+    )
+    reply["source_caveat_assessments"]["a001"] = _assessment(
+        request, "a001", "explicit_scope_restriction", invariance=True
+    )
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert result.get("released_answer") not in {"yes", "no"}
+
+
+def test_unknown_scope_cannot_use_no_witness_for_yes():
+    bundle, _, _, request = _one_ordinary(answer="yes")
+    reply = _review_base(request)
+    reply["fact_assessments"]["a000"]["effect"] = "answer_invariant"
+    reply["source_caveat_assessments"] = {
+        "a000": _assessment(request, "a000", "explicit_scope_restriction", invariance=True)
+    }
+    result = C.validate_review(bundle, request, raw(reply))
+    assert result["status"] == "invalid"
+    assert "scope restriction" in result["error"]

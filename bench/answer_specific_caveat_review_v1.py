@@ -51,9 +51,16 @@ predicate_link_evidence_ids to an empty array. The notice identity is already
 the source_caveat_assessments key; do not repeat its predicate as a substantive link.
 
 A contextual/procedural warning may not manufacture an answer-changing or
-unresolved prerequisite.  An explicit scope restriction whose applicability is
-unknown remains answer-material or unresolved; do not relabel it invariant merely
-to retain a candidate.  unresolved_source_role must remain an unknown fact with
+unresolved prerequisite. An unknown explicit scope restriction remains answer-material
+or unresolved, except for a code-owned ordinary prerequisite that is invariant under
+an independently established NO exception-denial route. For that narrow case retain
+the scope role and unknown truth, give independent_decisive_branch invariance evidence,
+and show no_still_holds under BOTH values in that fact's branch_materiality. Every
+activator of the selected exception must be established true and every real override
+established false; the unknown cannot be an activator or override of that route.
+This exception does not apply to YES, direct denial, other source-role slots, or an
+unresolved route. Do not relabel a fact merely to retain a candidate.
+unresolved_source_role must remain an unknown fact with
 unresolved effect.  Whenever an unknown fact is claimed answer_invariant, provide
 one positive invariance_basis plus policy-and-context invariance evidence.
 Absence of a contrary rule, absence of a counterexample, or silence is not a
@@ -295,10 +302,42 @@ def _require_policy_context(
         raise ValueError(label + " requires question/scenario evidence")
 
 
+def _independent_scope_denial(
+    request: dict[str, Any],
+    reply: v353.diagnostic.ClearDiagnosticLiteralTruthRevalidation,
+    notice: dict[str, Any],
+    assessment: CaveatRoleAssessment,
+) -> bool:
+    """Recognize the existing native NO witness, only for an ordinary scope fact.
+
+    Structural semantics and branch fields have already been validated. All native
+    blockers still run afterward; this only avoids adding a contradictory caveat gate.
+    """
+    fact_id = notice["notice_id"]
+    branch = reply.decisive_negative_branch
+    counterfactual = reply.branch_materiality.get(fact_id)
+    if (
+        request["frozen_candidate"]["answer"] != "no"
+        or notice["compiler_role"] != "ordinary_prerequisite"
+        or notice["source_exception_id"] is not None
+        or reply.fact_assessments[fact_id].effect != "answer_invariant"
+        or assessment.invariance_basis != "independent_decisive_branch"
+        or branch is None
+        or branch.route_kind != "exception_denial"
+        or fact_id in {*branch.activation_fact_ids, *branch.override_fact_ids}
+        or counterfactual is None
+        or reply.alternative_bases.status != "covered"
+    ):
+        return False
+    return v353.diagnostic.previous._branch_invariant(
+        request, reply, fact_id
+    ) and v353.diagnostic.previous._branch_established(request, reply)
+
+
 def _validate_caveat_semantics(
     request: dict[str, Any],
     reply: PredicateSpecificCaveatRevalidation,
-    base_reply: v353.ReviewerCodeOwnedNARevalidation,
+    base_reply: v353.diagnostic.ClearDiagnosticLiteralTruthRevalidation,
 ) -> None:
     notices = {row["notice_id"]: row for row in request["source_caveat_presentation"]["notices"]}
     if set(reply.source_caveat_assessments) != set(notices):
@@ -344,7 +383,10 @@ def _validate_caveat_semantics(
 
         if assessment.role == "explicit_scope_restriction" and fact.status == "unknown":
             if fact.effect not in {"answer_changes", "unresolved"}:
-                raise ValueError("unknown explicit scope restriction must remain answer-material")
+                if not _independent_scope_denial(request, base_reply, notice, assessment):
+                    raise ValueError(
+                        "unknown explicit scope restriction must remain answer-material"
+                    )
 
         if assessment.role == "unresolved_source_role":
             if fact.status != "unknown" or fact.effect != "unresolved":
@@ -469,9 +511,9 @@ def validate_review(
         **base,
         "status": "valid",
         "operational_reason": None,
-        "review": CanonicalPredicateSpecificCaveatReview.model_validate(canonical_review).model_dump(
-            mode="json"
-        ),
+        "review": CanonicalPredicateSpecificCaveatReview.model_validate(
+            canonical_review
+        ).model_dump(mode="json"),
         "review_disposition": base_reply.decision,
         "released_answer": released,
         "diagnostics": diagnostics,
