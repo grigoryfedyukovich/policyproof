@@ -72,8 +72,14 @@ class SourceCaveatPresentation(Record):
     lane_id: str = Field(min_length=1)
     lane_literal_target_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     notices: tuple[SourceCaveatNotice, ...]
-    guidance: Literal[GUIDANCE] = GUIDANCE
+    guidance: str = GUIDANCE
     presentation_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def exact_guidance(self) -> SourceCaveatPresentation:
+        if self.guidance != GUIDANCE:
+            raise ValueError("source caveat guidance changed")
+        return self
 
 
 def _citation_groups(request: dict[str, Any]) -> tuple[set[str], set[str]]:
@@ -165,9 +171,7 @@ def prepare_presentation(base_request: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def verify_presentation(
-    presentation: dict[str, Any], base_request: dict[str, Any]
-) -> None:
+def verify_presentation(presentation: dict[str, Any], base_request: dict[str, Any]) -> None:
     """Rebuild the presentation and reject role, citation, text, or hash tampering."""
 
     SourceCaveatPresentation.model_validate(presentation)

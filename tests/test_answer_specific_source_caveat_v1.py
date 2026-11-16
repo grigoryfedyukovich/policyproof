@@ -55,9 +55,7 @@ def test_text_role_predicate_citation_and_hash_tampering_are_rejected():
             S.verify_presentation(changed, base)
 
     changed = copy.deepcopy(presentation)
-    changed["notices"][0]["policy_evidence_ids"] = changed["notices"][0][
-        "context_evidence_ids"
-    ]
+    changed["notices"][0]["policy_evidence_ids"] = changed["notices"][0]["context_evidence_ids"]
     with pytest.raises(ValueError):
         S.verify_presentation(changed, base)
 

@@ -96,6 +96,23 @@ def test_contextual_warning_cannot_manufacture_a_substantive_unknown_prerequisit
     assert "cannot manufacture" in result["error"]
 
 
+@pytest.mark.parametrize("role", ["contextual_procedural_note", "unresolved_source_role"])
+@pytest.mark.parametrize("field", ["predicate_id", "predicate_link_evidence_ids"])
+def test_published_schema_rejects_non_substantive_predicate_links(role, field):
+    bundle, _, _, request = _one_ordinary()
+    reply = _review_base(request, decision="reject")
+    assessment = _assessment(request, "a000", role)
+    notice = request["source_caveat_presentation"]["notices"][0]
+    assessment[field] = (
+        notice["code_owned_predicate_id"]
+        if field == "predicate_id"
+        else list(notice["policy_evidence_ids"])
+    )
+    reply["source_caveat_assessments"] = {"a000": assessment}
+    assert list(Draft202012Validator(request["response_schema"]).iter_errors(reply))
+    assert C.validate_review(bundle, request, raw(reply))["status"] == "invalid"
+
+
 def test_explicit_jurisdiction_scope_restriction_with_unknown_applicability_stays_abstain():
     bundle, _, _, request = _one_ordinary(answer="yes")
     reply = _review_base(request, decision="reject")

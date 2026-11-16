@@ -46,6 +46,9 @@ explicit_scope_restriction only when predicate_id exactly equals the notice's
 code_owned_predicate_id and predicate_link_evidence_ids cite both the source
 notice and the question/scenario bearing on that exact predicate.  Otherwise use
 contextual_procedural_note or unresolved_source_role.
+For either of those two roles, set predicate_id to null and
+predicate_link_evidence_ids to an empty array. The notice identity is already
+the source_caveat_assessments key; do not repeat its predicate as a substantive link.
 
 A contextual/procedural warning may not manufacture an answer-changing or
 unresolved prerequisite.  An explicit scope restriction whose applicability is
@@ -78,9 +81,7 @@ class CaveatRoleAssessment(Record):
         }
         if substantive and (self.predicate_id is None or not self.predicate_link_evidence_ids):
             raise ValueError("substantive caveat role requires an exact predicate link")
-        if not substantive and (
-            self.predicate_id is not None or self.predicate_link_evidence_ids
-        ):
+        if not substantive and (self.predicate_id is not None or self.predicate_link_evidence_ids):
             raise ValueError("non-substantive/unresolved caveat role cannot claim a predicate link")
         if (self.invariance_basis is None) != (not self.invariance_evidence_ids):
             raise ValueError("invariance basis and evidence must be supplied together")
@@ -106,7 +107,7 @@ def _evidence_schema(ids: list[str], *required_groups: list[str]) -> dict[str, A
 
 
 def _review_schema(base_request: dict[str, Any], presentation: dict[str, Any]) -> dict[str, Any]:
-    schema = copy.deepcopy(base_request["response_schema"])
+    schema = cast(dict[str, Any], copy.deepcopy(base_request["response_schema"]))
     generated = PredicateSpecificCaveatRevalidation.model_json_schema()
     schema["$defs"]["CaveatRoleAssessment"] = generated["$defs"]["CaveatRoleAssessment"]
     all_ids = [row["citation_id"] for row in base_request["citation_catalog"]]
@@ -114,11 +115,6 @@ def _review_schema(base_request: dict[str, Any], presentation: dict[str, Any]) -
         row["citation_id"]
         for row in base_request["citation_catalog"]
         if row["source"] == "policy_text"
-    ]
-    context = [
-        row["citation_id"]
-        for row in base_request["citation_catalog"]
-        if row["source"] in {"question", "scenario"}
     ]
     role_schema = copy.deepcopy(schema["$defs"]["CaveatRoleAssessment"])
     role_schema["properties"]["role_evidence_ids"] = _evidence_schema(all_ids, policy)
@@ -152,6 +148,12 @@ def _review_schema(base_request: dict[str, Any], presentation: dict[str, Any]) -
                             ),
                         },
                         "required": ["predicate_id", "predicate_link_evidence_ids"],
+                    },
+                    "else": {
+                        "properties": {
+                            "predicate_id": {"type": "null"},
+                            "predicate_link_evidence_ids": {"type": "array", "maxItems": 0},
+                        },
                     },
                 },
             ]
@@ -288,9 +290,7 @@ def _validate_caveat_semantics(
     reply: PredicateSpecificCaveatRevalidation,
     base_reply: v353.ReviewerCodeOwnedNARevalidation,
 ) -> None:
-    notices = {
-        row["notice_id"]: row for row in request["source_caveat_presentation"]["notices"]
-    }
+    notices = {row["notice_id"]: row for row in request["source_caveat_presentation"]["notices"]}
     if set(reply.source_caveat_assessments) != set(notices):
         raise ValueError("source caveat assessments must cover exactly the sealed notices")
     for fact_id, assessment in reply.source_caveat_assessments.items():
@@ -298,8 +298,7 @@ def _validate_caveat_semantics(
         fact = base_reply.fact_assessments[fact_id]
         _require_known_evidence(request, assessment.role_evidence_ids, "source caveat role")
         if not any(
-            value in set(notice["policy_evidence_ids"])
-            for value in assessment.role_evidence_ids
+            value in set(notice["policy_evidence_ids"]) for value in assessment.role_evidence_ids
         ):
             raise ValueError("source caveat role lacks notice-specific source evidence")
 
@@ -316,9 +315,7 @@ def _validate_caveat_semantics(
                 assessment.predicate_link_evidence_ids,
                 "predicate-specific caveat link",
             )
-            if not set(assessment.predicate_link_evidence_ids) & set(
-                notice["policy_evidence_ids"]
-            ):
+            if not set(assessment.predicate_link_evidence_ids) & set(notice["policy_evidence_ids"]):
                 raise ValueError("predicate-specific caveat link lacks notice source evidence")
             if not set(assessment.predicate_link_evidence_ids) & set(
                 notice["context_evidence_ids"]
@@ -331,7 +328,9 @@ def _validate_caveat_semantics(
             "answer_changes",
             "unresolved",
         }:
-            raise ValueError("contextual/procedural notice cannot manufacture a substantive condition")
+            raise ValueError(
+                "contextual/procedural notice cannot manufacture a substantive condition"
+            )
 
         if assessment.role == "explicit_scope_restriction" and fact.status == "unknown":
             if fact.effect not in {"answer_changes", "unresolved"}:
@@ -350,7 +349,9 @@ def _validate_caveat_semantics(
                 "answer-invariance justification",
             )
         elif assessment.invariance_basis is not None or assessment.invariance_evidence_ids:
-            raise ValueError("invariance justification is only valid for unknown answer-invariant facts")
+            raise ValueError(
+                "invariance justification is only valid for unknown answer-invariant facts"
+            )
 
 
 def _base_result(request: dict[str, Any], raw_bytes: bytes) -> dict[str, Any]:
@@ -385,9 +386,7 @@ def validate_review(
             "status": "invalid",
             "operational_reason": "caveat_schema_invalid",
             "error": str(error),
-            "blockers": [
-                v353.diagnostic._blocker("schema.response", "schema_error", str(error))
-            ],
+            "blockers": [v353.diagnostic._blocker("schema.response", "schema_error", str(error))],
         }
     try:
         v353._validate_structural_semantics(base_request, base_reply)
@@ -400,9 +399,7 @@ def validate_review(
             "status": "invalid",
             "operational_reason": "caveat_contract_invalid",
             "error": str(error),
-            "blockers": [
-                v353.diagnostic._blocker("contract.caveat", "contract_error", str(error))
-            ],
+            "blockers": [v353.diagnostic._blocker("contract.caveat", "contract_error", str(error))],
         }
 
     blockers = v353.diagnostic._collect_blockers(base_request, base_reply)
@@ -451,11 +448,12 @@ def validate_review(
             ],
         }
 
-    released = request["frozen_candidate"]["answer"] if base_reply.decision == "retain" else "abstain"
+    released = (
+        request["frozen_candidate"]["answer"] if base_reply.decision == "retain" else "abstain"
+    )
     canonical_review = base_reply.model_dump(mode="json")
     canonical_review["source_caveat_assessments"] = {
-        key: value.model_dump(mode="json")
-        for key, value in reply.source_caveat_assessments.items()
+        key: value.model_dump(mode="json") for key, value in reply.source_caveat_assessments.items()
     }
     return {
         **base,
