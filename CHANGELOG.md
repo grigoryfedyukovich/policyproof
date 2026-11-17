@@ -1,3 +1,9 @@
+# Unreleased - V3 advisory paired-counterproposal scheduling
+
+- Add a separately versioned `answer-specific-abstention-counterproposal-v3` exploration contract. Both structurally valid, target-preserving YES and NO hypotheses are frozen and sent to native and target-bound source-gap review even when the generator marks either slot `unsupported` or endorses `abstain`.
+- Preserve generator slot assessments, assessment reasons and model endorsement as immutable diagnostic metadata only. They have no scheduling or release authority. The response budget remains five total replies per case: one paired generation plus four independent reviews, with the existing first-reply/no-retry capture contract.
+- Keep the native and source-gap validators and final retain-or-abstain gates unchanged. Exactly one independently retained candidate may release; contradictory survivors, no survivors, required unresolved judgments, malformed replies and review-stage failures still abstain. V2 remains byte-stable and no live model campaign or historical rescoring is performed.
+
 # Unreleased - V2 shared subject-bound premise presentation
 
 - Add an explicit `reviewed-subject-bound-premise-v1` opt-in profile that presents one sealed reviewed premise view to independent source reference and every native V2 continuation stage. The view binds the original public input, literal target, plan, evidence, context review, basis and new public digests while preserving the existing native validators and release gates.
