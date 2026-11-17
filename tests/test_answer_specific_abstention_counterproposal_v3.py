@@ -248,7 +248,8 @@ def test_no_independently_retained_hypothesis_still_abstains(tmp_path):
     assert final["empirical_release_authorized"] is False
 
 
-def test_material_unresolved_judgment_still_blocks_an_otherwise_single_survivor(tmp_path):
+@pytest.mark.parametrize("gap_kind", ["unresolved", "material_case_fact", "missing_necessary_rule"])
+def test_material_unresolved_judgment_still_blocks_an_otherwise_single_survivor(tmp_path, gap_kind):
     root, seal, bundle, initial_raw = trial(tmp_path)
     _, state = generate(E, root, seal, bundle, initial_raw)
     final = capture_all_reviews(
@@ -256,13 +257,18 @@ def test_material_unresolved_judgment_still_blocks_an_otherwise_single_survivor(
         root,
         seal,
         state,
-        overrides={"no_gap_review": {"gap_kind": "unresolved"}},
+        overrides={"no_gap_review": {"gap_kind": gap_kind}},
     )
     assert final["candidate_retention"] == {"yes": True, "no": False}
     assert final["unresolved_required_judgment"] is True
     assert final["reason"] == "required_judgment_unresolved"
     assert final["empirical_answer"] == "abstain"
     assert final["empirical_release_authorized"] is False
+    if gap_kind == "material_case_fact":
+        gaps = final["candidate_reviews"]["no"]["gap_review"]["review"]["gaps"]
+        assert all(
+            {c["answer"] for c in gap["completions"]} == {"yes", "no"} for gap in gaps.values()
+        )
 
 
 def test_review_stage_failure_still_blocks_release_and_cannot_retry(tmp_path):
