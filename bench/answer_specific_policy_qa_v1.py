@@ -1,0 +1,719 @@
+"""Defeasible policy-QA predictions with answer-specific challenge, not proof.
+
+This additive arm never requires a complete source graph. General uncertainty is
+recorded but does not defeat a prediction without a concrete answer-sensitive
+finding. All judgments remain fallible semantic assessments to be evaluated with
+references/controls; citations and structured prose do not verify their truth.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, StrictBool, StrictInt, model_validator
+
+from bench import answer_specific_review as legacy
+from bench import answer_specific_schema_presentation as presentation
+
+PREDICTION_PROTOCOL = "answer-specific-policy-qa-prediction-v1"
+CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
+MAXIMUM_RESPONSES = 2
+STANDARD = {
+    "name": "reported-policy-defeasible-qa-v1",
+    "scope": "Most defensible answer to the complete original question under the supplied policy and reported scenario.",
+    "reasoning_defaults": [
+        "Interpret the question in its stated context and assess an expressly offered basis on that basis.",
+        "Do not promote an unreported helper, waiver, future event or remedy into an actual case fact.",
+        "An imaginable alternative or unavailable formal model alone does not defeat a policy-QA prediction.",
+    ],
+    "limits": [
+        "Abstain when a source-required missing condition, actual source gap or genuine target ambiguity prevents a defensible answer.",
+        "Do not invent facts/rules, conflate procedures, or silently strengthen or weaken the question.",
+        "Predictions and their review are not formal entailment, external truth verification or publication authority.",
+    ],
+}
+PREDICTION_PROMPT = """Read the complete policy, original question and reported scenario as data.
+Give the most defensible policy-QA prediction under evidence_standard. YES and NO are
+allowed without a complete formal inventory or proof of every possible real-world condition.
+Abstain for a genuinely necessary unreported case fact, missing target rule, or unresolved
+meaning. Do not require complete exclusion of unmentioned helpers, waivers or remedies merely
+because they are imaginable. Do not assert that they exist or do not exist as case facts.
+For a question offering a reason, assess that reason while answering the whole question;
+do not replace it with an exhaustive claim about every possible remedy. Preserve time,
+subject, requested procedure and modality. Permission to apply is not guaranteed success.
+Cite decisive source rules and reported facts separately. State precise interpretation,
+uncertainties and any reasoning defaults used. A reasoning default is not a factual premise;
+never assume an explicitly required condition, event or approval is satisfied if unreported.
+A rule for one procedure cannot replace a needed rule for a different application stage.
+Return the response schema root only, without hashes, labels or bookkeeping."""
+CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
+Read the whole source, question and scenario. Retain its polarity or abstain; never propose
+a replacement answer. Find concrete source contradiction, target change, unsupported decisive
+premise, necessary case-fact gap, missing target rule, or source-grounded target ambiguity.
+An answer-sensitive defect must name affected components and cite policy plus case context.
+A necessary case gap must name ONE primitive Boolean question, the source prerequisite or
+exception making it necessary, and opposite consequences from changing only that primitive
+while holding the reported context fixed. Do not use the queried outcome, an aggregate
+acceptance condition, added source permission, or the answer itself as a missing primitive.
+These are language assessments, not mechanically verified countermodels.
+Record generic uncertainty, unmentioned alternatives, unavailable formal proof and unused
+commitment defects without treating them as automatic answer vetoes. For every uncertainty
+and reasoning default, either link a concrete finding affecting it or state why it is not
+shown decisive under this standard. Unresolved concerns remain visible and are not proof
+of harmlessness. Do not turn a default into an invented case fact. Do not quietly change
+the target or require exclusion of every imaginable unreported remedy. A missing rule
+must be necessary for the actual contextual question, not for a stronger universal claim.
+Keep source-required material conditions and procedure/scope gaps blocking. No graph is
+required for review. Return only the schema root; no hashes, retries or replacement answer."""
+
+
+class Cited(legacy.Record):
+    reason: str = Field(min_length=1)
+    policy_evidence_ids: tuple[str, ...] = Field(min_length=1)
+    context_evidence_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class ReasoningDefault(Cited):
+    kind: Literal[
+        "stated_basis_scope",
+        "unreported_alternative_not_assumed",
+        "ordinary_language_interpretation",
+    ]
+    description: str = Field(min_length=1)
+    affected_ground_indices: tuple[StrictInt, ...] = Field(min_length=1)
+
+
+class Prediction(legacy.AnswerProposalV2):
+    assumptions: tuple[ReasoningDefault, ...] = ()
+
+    @model_validator(mode="after")
+    def default_indices(self) -> Prediction:
+        for assumption in self.assumptions:
+            indices = assumption.affected_ground_indices
+            if len(set(indices)) != len(indices) or any(
+                i < 0 or i >= len(self.grounds) for i in indices
+            ):
+                raise ValueError("invalid or duplicate reasoning-default ground index")
+        return self
+
+
+class Finding(Cited):
+    finding_id: str = Field(pattern=r"^f[0-9]{3}$")
+    affected_component_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class TargetChange(Finding):
+    kind: Literal["target_change"]
+    change: Literal["strengthened", "weakened", "wrong_subject", "wrong_time", "wrong_procedure"]
+    assessed_proposition: str = Field(min_length=1)
+
+
+class InterpretationOutcome(legacy.Record):
+    proposition: str = Field(min_length=1)
+    answer: Literal["yes", "no"]
+    derivation: str = Field(min_length=1)
+
+
+class TargetAmbiguity(Finding):
+    kind: Literal["target_ambiguity"]
+    interpretations: tuple[InterpretationOutcome, InterpretationOutcome]
+
+    @model_validator(mode="after")
+    def distinct(self) -> TargetAmbiguity:
+        if {i.answer for i in self.interpretations} != {"yes", "no"} or len(
+            {i.proposition.strip().casefold() for i in self.interpretations}
+        ) != 2:
+            raise ValueError(
+                "target ambiguity needs different grounded meanings with opposite answers"
+            )
+        return self
+
+
+class SourceContradiction(Finding):
+    kind: Literal["source_contradiction"]
+    source_rule: str = Field(min_length=1)
+    contradicted_claim: str = Field(min_length=1)
+
+
+class UnsupportedBasis(Finding):
+    kind: Literal["unsupported_basis"]
+    basis: Literal["invented_case_fact", "invented_source_rule", "invalid_inference"]
+    unsupported_proposition: str = Field(min_length=1)
+
+
+class PrimitiveCompletion(legacy.Record):
+    value: StrictBool
+    answer: Literal["yes", "no"]
+    derivation: str = Field(min_length=1)
+    compatibility_reason: str = Field(min_length=1)
+
+
+class MaterialGap(Finding):
+    kind: Literal["material_case_gap"]
+    primitive_question: str = Field(min_length=1)
+    source_dependency: Literal["prerequisite", "exception_activation"]
+    necessity_reason: str = Field(min_length=1)
+    completions: tuple[PrimitiveCompletion, PrimitiveCompletion]
+
+    @model_validator(mode="after")
+    def opposite(self) -> MaterialGap:
+        if {c.value for c in self.completions} != {True, False} or {
+            c.answer for c in self.completions
+        } != {"yes", "no"}:
+            raise ValueError("material gap needs opposite primitive values and answer consequences")
+        return self
+
+
+class MissingRule(Finding):
+    kind: Literal["missing_target_rule"]
+    needed_rule: str = Field(min_length=1)
+    target_dependency: str = Field(min_length=1)
+
+
+Issue = Annotated[
+    TargetChange
+    | TargetAmbiguity
+    | SourceContradiction
+    | UnsupportedBasis
+    | MaterialGap
+    | MissingRule,
+    Field(discriminator="kind"),
+]
+
+
+class ScopeAssessment(Cited):
+    status: Literal["faithful", "changed", "unresolved"]
+    finding_ids: tuple[str, ...] = ()
+
+
+class Assessment(Cited):
+    status: Literal["not_defeated", "unresolved", "linked_defect"]
+    finding_ids: tuple[str, ...] = ()
+
+
+class Diagnostic(Cited):
+    kind: Literal[
+        "unreported_alternative",
+        "formal_entailment_unavailable",
+        "unused_commitment",
+        "nondecisive_uncertainty",
+    ]
+    affected_component_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class Challenge(legacy.Record):
+    target_scope: ScopeAssessment
+    findings: tuple[Issue, ...] = ()
+    uncertainty_assessments: dict[str, Assessment]
+    assumption_assessments: dict[str, Assessment]
+    diagnostics: tuple[Diagnostic, ...] = ()
+    decision: Literal["retain", "abstain"]
+
+
+def _strict(raw: bytes) -> dict[str, Any]:
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+
+    def nonfinite(value: str) -> None:
+        raise ValueError("non-finite JSON value")
+
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=nonfinite)
+    if not isinstance(value, dict):
+        raise ValueError("one JSON object is required")
+    return value
+
+
+def _base(request: dict[str, Any]) -> dict[str, Any]:
+    return legacy.prepare_proposal(
+        request["public"],
+        protocol=legacy.PROPOSAL_PROTOCOL_V2,
+        semantic_target=request.get("semantic_target"),
+        source_snapshot_identity=request["source_snapshot_identity"],
+    )
+
+
+def _domains(schema: dict[str, Any], catalog: list[dict[str, Any]]) -> dict[str, Any]:
+    schema = copy.deepcopy(schema)
+    for definition in schema.get("$defs", {}).values():
+        for name, sources in [
+            ("policy_evidence_ids", {"policy_text"}),
+            ("context_evidence_ids", {"question", "scenario"}),
+        ]:
+            if name in definition.get("properties", {}):
+                definition["properties"][name].update(
+                    items={"enum": [r["citation_id"] for r in catalog if r["source"] in sources]},
+                    uniqueItems=True,
+                )
+        if "evidence_ids" in definition.get("properties", {}):
+            definition["properties"]["evidence_ids"].update(
+                items={"enum": [r["citation_id"] for r in catalog]}, uniqueItems=True
+            )
+        if (
+            "kind" in definition.get("properties", {})
+            and "evidence_ids" in definition.get("properties", {})
+            and definition["properties"]["kind"].get("enum")
+            == ["source_rule", "observed_fact", "inference"]
+        ):
+            definition.setdefault("allOf", []).extend(
+                [
+                    {
+                        "if": {"properties": {"kind": {"const": kind}}, "required": ["kind"]},
+                        "then": {
+                            "properties": {
+                                "evidence_ids": {
+                                    "items": {
+                                        "enum": [
+                                            r["citation_id"]
+                                            for r in catalog
+                                            if r["source"] in sources
+                                        ]
+                                    }
+                                }
+                            }
+                        },
+                    }
+                    for kind, sources in [
+                        ("source_rule", {"policy_text"}),
+                        ("observed_fact", {"question", "scenario"}),
+                    ]
+                ]
+            )
+    return presentation.present_schema(schema)
+
+
+def prepare_prediction(
+    public: dict[str, Any],
+    *,
+    source_snapshot_identity: str | None = None,
+    semantic_target: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    base = legacy.prepare_proposal(
+        public,
+        protocol=legacy.PROPOSAL_PROTOCOL_V2,
+        source_snapshot_identity=source_snapshot_identity,
+        semantic_target=semantic_target,
+    )
+    return legacy._seal(
+        {
+            **{k: v for k, v in base.items() if k != "request_sha256"},
+            "protocol": PREDICTION_PROTOCOL,
+            "stage": "policy_qa_prediction",
+            "prompt": PREDICTION_PROMPT,
+            "evidence_standard": copy.deepcopy(STANDARD),
+            "response_schema": _domains(Prediction.model_json_schema(), base["citation_catalog"]),
+        }
+    )
+
+
+def verify_prediction_request(request: dict[str, Any]) -> None:
+    if request != prepare_prediction(
+        request["public"],
+        source_snapshot_identity=request["source_snapshot_identity"],
+        semantic_target=request.get("semantic_target"),
+    ):
+        raise ValueError("policy-QA prediction request changed")
+
+
+def _cited(request: dict[str, Any], value: Cited) -> None:
+    catalog = legacy._citation_map(request)
+    legacy._check_evidence(catalog, value.policy_evidence_ids, allowed_sources={"policy_text"})
+    legacy._check_evidence(
+        catalog, value.context_evidence_ids, allowed_sources={"question", "scenario"}
+    )
+
+
+def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
+    verify_prediction_request(request)
+    result = {
+        "protocol": PREDICTION_PROTOCOL,
+        "request_sha256": request["request_sha256"],
+        "raw_sha256": legacy._bytes_digest(raw),
+        "raw_hex": raw.hex(),
+    }
+    try:
+        value = Prediction.model_validate(_strict(raw))
+        legacy._validate_proposal_semantics(_base(request), value)
+        for default in value.assumptions:
+            _cited(request, default)
+        if value.answer != "abstain" and not any(
+            value.grounds[i].kind == "source_rule" for i in value.decisive_ground_indices
+        ):
+            raise ValueError("binary policy-QA prediction requires a decisive cited source rule")
+        semantic = legacy._bound_semantic(value)
+        semantic["assumptions"] = [
+            {"default_id": f"d{n:03d}", **a} for n, a in enumerate(semantic["assumptions"])
+        ]
+    except (TypeError, ValueError) as error:
+        return {**result, "status": "invalid", "error": str(error)}
+    return {
+        **result,
+        "status": "valid",
+        "proposal": semantic,
+        "semantic_truth_verified": False,
+        "publication_authority": "none",
+    }
+
+
+def verify_prediction_result(request: dict[str, Any], result: dict[str, Any]) -> None:
+    if validate_prediction(request, bytes.fromhex(result["raw_hex"])) != result:
+        raise ValueError("policy-QA prediction result changed")
+
+
+def _components(prediction: dict[str, Any]) -> dict[str, Any]:
+    result = legacy._component_catalog(prediction)
+    for default in prediction["proposal"]["assumptions"]:
+        result[default["default_id"]] = {"kind": "reasoning_default", **copy.deepcopy(default)}
+    return result
+
+
+def prepare_challenge(request: dict[str, Any], prediction: dict[str, Any]) -> dict[str, Any]:
+    verify_prediction_result(request, prediction)
+    if prediction["status"] != "valid" or prediction["proposal"]["answer"] == "abstain":
+        raise ValueError("challenge requires a valid frozen binary prediction")
+    p = prediction["proposal"]
+    schema = Challenge.model_json_schema()
+    for field, ids in [
+        ("uncertainty_assessments", [u["uncertainty_id"] for u in p["uncertainties"]]),
+        ("assumption_assessments", [d["default_id"] for d in p["assumptions"]]),
+    ]:
+        schema["properties"][field] = {
+            "type": "object",
+            "properties": {i: {"$ref": "#/$defs/Assessment"} for i in ids},
+            "required": ids,
+            "additionalProperties": False,
+        }
+    ids = list(_components(prediction))
+    for definition in schema["$defs"].values():
+        if "affected_component_ids" in definition.get("properties", {}):
+            definition["properties"]["affected_component_ids"].update(
+                items={"enum": ids}, uniqueItems=True
+            )
+    return legacy._seal(
+        {
+            "protocol": CHALLENGE_PROTOCOL,
+            "prompt": CHALLENGE_PROMPT,
+            "evidence_standard": copy.deepcopy(STANDARD),
+            **{
+                k: copy.deepcopy(request[k])
+                for k in [
+                    "public",
+                    "citation_catalog",
+                    "source_snapshot_identity",
+                    "target_input_binding",
+                ]
+            },
+            "prediction_request_sha256": request["request_sha256"],
+            "prediction_raw_sha256": prediction["raw_sha256"],
+            "frozen_proposal": copy.deepcopy(p),
+            "component_catalog": _components(prediction),
+            "response_schema": _domains(schema, request["citation_catalog"]),
+        }
+    )
+
+
+def _dependencies(proposal: dict[str, Any]) -> set[str]:
+    decisive = set(proposal["decisive_ground_indices"])
+    result = {"target", *[proposal["grounds"][i]["component_id"] for i in decisive]}
+    for item, key in [(u, "uncertainty_id") for u in proposal["uncertainties"]] + [
+        (d, "default_id") for d in proposal["assumptions"]
+    ]:
+        if not item["affected_ground_indices"] or decisive & set(item["affected_ground_indices"]):
+            result.add(item[key])
+    return result
+
+
+def validate_challenge(
+    request: dict[str, Any],
+    prediction: dict[str, Any],
+    challenge_request: dict[str, Any],
+    raw: bytes,
+) -> dict[str, Any]:
+    if challenge_request != prepare_challenge(request, prediction):
+        raise ValueError("policy-QA challenge binding changed")
+    result = {
+        "protocol": CHALLENGE_PROTOCOL,
+        "request_sha256": challenge_request["request_sha256"],
+        "prediction_raw_sha256": prediction["raw_sha256"],
+        "raw_sha256": legacy._bytes_digest(raw),
+        "raw_hex": raw.hex(),
+    }
+    try:
+        reply = Challenge.model_validate(_strict(raw))
+        components = set(challenge_request["component_catalog"])
+        issues = {f.finding_id: f for f in reply.findings}
+        if len(issues) != len(reply.findings):
+            raise ValueError("duplicate finding identity")
+        dependencies = _dependencies(prediction["proposal"])
+        for item in [*reply.findings, *reply.diagnostics]:
+            _cited(request, item)
+            if (
+                len(set(item.affected_component_ids)) != len(item.affected_component_ids)
+                or not set(item.affected_component_ids) <= components
+            ):
+                raise ValueError("unknown or duplicate affected component")
+        target_issues = {
+            i for i, f in issues.items() if isinstance(f, (TargetChange, TargetAmbiguity))
+        }
+        for i in target_issues:
+            if "target" not in issues[i].affected_component_ids:
+                raise ValueError("target defect must affect the target component")
+        _cited(request, reply.target_scope)
+        expected_scope = (
+            "changed"
+            if any(isinstance(f, TargetChange) for f in issues.values())
+            else "unresolved"
+            if target_issues
+            else "faithful"
+        )
+        if (
+            reply.target_scope.status != expected_scope
+            or len(set(reply.target_scope.finding_ids)) != len(reply.target_scope.finding_ids)
+            or set(reply.target_scope.finding_ids) != target_issues
+        ):
+            raise ValueError("target scope must link its concrete findings exactly")
+        for field, items, key in [
+            (
+                reply.uncertainty_assessments,
+                prediction["proposal"]["uncertainties"],
+                "uncertainty_id",
+            ),
+            (reply.assumption_assessments, prediction["proposal"]["assumptions"], "default_id"),
+        ]:
+            if set(field) != {i[key] for i in items}:
+                raise ValueError("uncertainty/default coverage is incomplete or foreign")
+            for identity, assessment in field.items():
+                _cited(request, assessment)
+                links = assessment.finding_ids
+                if len(set(links)) != len(links) or not set(links) <= issues.keys():
+                    raise ValueError("invalid assessment finding link")
+                if (assessment.status == "linked_defect") != bool(links):
+                    raise ValueError("blocking assessment needs a concrete finding")
+                if any(identity not in issues[i].affected_component_ids for i in links):
+                    raise ValueError("finding does not affect its linked uncertainty/default")
+        for finding in reply.findings:
+            if isinstance(finding, (MaterialGap, MissingRule)) and not (
+                set(finding.affected_component_ids)
+                & (
+                    {"target"}
+                    | {
+                        g["component_id"]
+                        for n, g in enumerate(prediction["proposal"]["grounds"])
+                        if n in prediction["proposal"]["decisive_ground_indices"]
+                    }
+                )
+            ):
+                raise ValueError("necessary information must affect target or decisive basis")
+            if isinstance(finding, MaterialGap):
+
+                def normalize(value: str) -> str:
+                    return " ".join(value.casefold().split()).rstrip(".?!")
+
+                if normalize(finding.primitive_question) in {
+                    normalize(request["public"]["question"]),
+                    normalize(prediction["proposal"]["interpretation"]["yes_means"]),
+                    "yes",
+                    "no",
+                    "true",
+                    "false",
+                }:
+                    raise ValueError("queried outcome cannot be its own missing primitive")
+        blockers = [i for i, f in issues.items() if dependencies & set(f.affected_component_ids)]
+        if reply.decision != ("abstain" if blockers else "retain"):
+            raise ValueError("challenge decision conflicts with answer-sensitive findings")
+    except (TypeError, ValueError) as error:
+        return {**result, "status": "invalid", "error": str(error)}
+    return {
+        **result,
+        "status": "valid",
+        "challenge": reply.model_dump(mode="json"),
+        "blockers": blockers,
+        "nonblocking_finding_ids": [i for i in issues if i not in blockers],
+        "materiality_mechanically_verified": False,
+        "semantic_truth_verified": False,
+    }
+
+
+def reduce_answers(
+    request: dict[str, Any],
+    prediction: dict[str, Any],
+    challenge: dict[str, Any] | None = None,
+    *,
+    native_attachment: dict[str, Any] | None = None,
+    baseline: tuple[dict[str, Any], bytes] | None = None,
+) -> dict[str, Any]:
+    verify_prediction_result(request, prediction)
+    valid = prediction["status"] == "valid"
+    direct = prediction["proposal"]["answer"] if valid else "abstain"
+    shadow = legacy.adapt_native_evidence(_base(request), native_attachment)
+    strict_answer = (
+        shadow.get("native_answer")
+        if shadow.get("same_target") and shadow.get("formal_authority")
+        else None
+    )
+    baseline_answer = None
+    if baseline is not None:
+        br, raw = baseline
+        if any(
+            br["public"][k] != request["public"][k] for k in ["policy_text", "question", "scenario"]
+        ):
+            raise ValueError("baseline belongs to another public input")
+        b = legacy.validate_proposal(br, raw)
+        if b["status"] != "valid":
+            raise ValueError("invalid frozen baseline")
+        baseline_answer = b["proposal"]["answer"]
+    checked = None
+    if challenge is not None:
+        if not valid or direct == "abstain":
+            raise ValueError("challenge supplied for a nonbinary/invalid prediction")
+        cr = prepare_challenge(request, prediction)
+        checked = validate_challenge(request, prediction, cr, bytes.fromhex(challenge["raw_hex"]))
+        if checked != challenge:
+            raise ValueError("policy-QA challenge result changed")
+    reason = (
+        "prediction_invalid"
+        if not valid
+        else "initial_abstain"
+        if direct == "abstain"
+        else "challenge_missing"
+        if checked is None
+        else "challenge_invalid"
+        if checked["status"] != "valid"
+        else "answer_defect"
+        if checked["blockers"]
+        else "retained_prediction"
+    )
+    if shadow["status"] == "integrity_failed":
+        reason = "strict_shadow_integrity_failure"
+    elif strict_answer in {"yes", "no"} and direct in {"yes", "no"} and strict_answer != direct:
+        reason = "qualified_same_target_native_conflict"
+    answer = direct if reason == "retained_prediction" else "abstain"
+    return {
+        "evidence_standard": STANDARD["name"],
+        "direct_prediction": direct,
+        "challenged_prediction": answer,
+        "reason": reason,
+        "operational_failure": reason
+        in {
+            "prediction_invalid",
+            "challenge_invalid",
+            "challenge_missing",
+            "strict_shadow_integrity_failure",
+        },
+        "direct_operational_failure": not valid,
+        "baseline_answer": baseline_answer,
+        "strict_proof": {
+            "status": shadow["status"],
+            "answer": strict_answer,
+            "evidence_identity": shadow.get("evidence_identity"),
+            "same_target": shadow.get("same_target", False),
+        },
+        "prediction_raw_sha256": prediction["raw_sha256"],
+        "challenge_raw_sha256": None if checked is None else checked["raw_sha256"],
+        "semantic_truth_verified": False,
+        "publication_authority": "none",
+        "prediction_is_formal_proof": False,
+    }
+
+
+def score_comparison(
+    rows: list[dict[str, Any]],
+    *,
+    expected_case_ids: tuple[str, ...],
+    collection_closed: bool = False,
+) -> dict[str, Any]:
+    """Score only after collection is closed; never infer an absent baseline as A."""
+    if not collection_closed:
+        raise ValueError("collection must close before score-only labels are evaluated")
+    if (
+        not rows
+        or len({r["case_id"] for r in rows}) != len(rows)
+        or len(set(expected_case_ids)) != len(expected_case_ids)
+        or {r["case_id"] for r in rows} != set(expected_case_ids)
+    ):
+        raise ValueError("nonempty unique complete case rows required")
+    counts: dict[str, dict[str, int]] = {"direct": {}, "challenged": {}}
+    lost = converted_correct = converted_wrong = baseline_a = controls_released = failures = 0
+    for row in rows:
+        label, outcome = row["label"], row["outcome"]
+        if label not in {"yes", "no", "abstain"}:
+            raise ValueError("invalid score-only label")
+        for key, answer_key in [
+            ("direct", "direct_prediction"),
+            ("challenged", "challenged_prediction"),
+        ]:
+            answer = outcome[answer_key]
+            if answer not in {"yes", "no", "abstain"}:
+                raise ValueError("invalid prediction value")
+            category = (
+                "abstain"
+                if answer == "abstain"
+                else "unsupported_binary"
+                if label == "abstain"
+                else "tp"
+                if answer == label == "yes"
+                else "tn"
+                if answer == label == "no"
+                else "fp"
+                if answer == "yes"
+                else "fn"
+            )
+            if (key == "direct" and outcome["direct_operational_failure"]) or (
+                key == "challenged" and outcome["operational_failure"]
+            ):
+                category = "operational_failure"
+            counts[key][category] = counts[key].get(category, 0) + 1
+        direct, final = outcome["direct_prediction"], outcome["challenged_prediction"]
+        lost += direct == label and label != "abstain" and final != label
+        baseline_a += outcome["baseline_answer"] == "abstain"
+        converted_correct += (
+            outcome["baseline_answer"] == "abstain" and final == label and label != "abstain"
+        )
+        converted_wrong += (
+            outcome["baseline_answer"] == "abstain" and final != "abstain" and final != label
+        )
+        controls_released += bool(row.get("must_abstain_control")) and final != "abstain"
+        failures += outcome["operational_failure"]
+    return {
+        "denominator": len(rows),
+        "counts": counts,
+        "correct_commitments_lost": lost,
+        "verified_baseline_abstains": baseline_a,
+        "baseline_a_to_correct_binary": converted_correct,
+        "baseline_a_to_wrong_binary": converted_wrong,
+        "baseline_missing": sum(r["outcome"]["baseline_answer"] is None for r in rows),
+        "must_abstain_control_releases": controls_released,
+        "operational_failures": failures,
+        "population_precision_established": False,
+    }
+
+
+def assess_error_budget(scores: dict[str, Any], *, maximum_wrong_retained: int) -> dict[str, Any]:
+    if type(maximum_wrong_retained) is not int or maximum_wrong_retained < 0:
+        raise ValueError("a nonnegative preregistered error limit is required")
+    counts = scores["counts"]["challenged"]
+    wrong = sum(counts.get(k, 0) for k in ["fp", "fn", "unsupported_binary"])
+    correct = sum(counts.get(k, 0) for k in ["tp", "tn"])
+    reasons = []
+    if wrong > maximum_wrong_retained:
+        reasons.append("wrong_binary_budget_exceeded")
+    if scores["must_abstain_control_releases"]:
+        reasons.append("unknown_control_released")
+    if not correct:
+        reasons.append("no_correct_binary_commitment")
+    if scores["operational_failures"]:
+        reasons.append("operational_failures_present")
+    return {
+        "ready_to_expand": not reasons,
+        "reasons": reasons,
+        "wrong_retained": wrong,
+        "correct_retained": correct,
+        "maximum_wrong_retained": maximum_wrong_retained,
+        "empirical_retained_accuracy": correct / (correct + wrong) if correct + wrong else None,
+    }

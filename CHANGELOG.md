@@ -1,3 +1,9 @@
+# Unreleased - explicit defeasible policy-QA prediction and challenge
+
+- Add a separately named empirical evidence standard that answers the complete supplied policy question without requiring a source graph. Reasoning defaults and uncertainties remain visible; unreported alternatives and unavailable formal entailment alone do not veto a prediction.
+- Require an independent answer-specific challenge with cited, component-bound findings for contradictions, unsupported decisive premises, target changes, necessary case-fact gaps and missing target rules. Reduction retains the original polarity or abstains; it never substitutes a reviewer answer. These semantic assessments are fallible and do not confer proof or publication authority.
+- Keep replayed native proof status and actual private historical baselines separate. Score direct versus challenged predictions on a complete closed cohort, including wrong conversions, lost correct commitments, operational failures and unknown-control releases; require a frozen error budget before expansion. Existing strict protocols and historical results are unchanged.
+
 # Unreleased - source-bound primitive materiality witnesses
 
 - Add a Boolean materiality witness contract with source-qualified primitive identities, an explicitly registered target-bound rule graph, and an independently retained trusted digest. Two hypothetical completions must preserve reported facts, change only a minimal declared set of unknown primitives, satisfy source constraints, and derive opposite graph outcomes with Z3. Targets, derived rules, new permissions and unregistered outcomes cannot be supplied as completion assignments.
