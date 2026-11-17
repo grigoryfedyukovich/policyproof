@@ -1,3 +1,9 @@
+# Unreleased - source-bound primitive materiality witnesses
+
+- Add a Boolean materiality witness contract with source-qualified primitive identities, an explicitly registered target-bound rule graph, and an independently retained trusted digest. Two hypothetical completions must preserve reported facts, change only a minimal declared set of unknown primitives, satisfy source constraints, and derive opposite graph outcomes with Z3. Targets, derived rules, new permissions and unregistered outcomes cannot be supplied as completion assignments.
+- Add source-gap review V3 and opt-in counterproposal V5 using the shared V4 collection/reduction code. The graph or its explicit absence is frozen before review; model identity is bound by code without asking reviewers to return hashes. Missing or invalid materiality evidence never authorizes a binary answer; scope, native review, overlap and final retain-or-abstain gates remain mandatory. V4 defaults retain their existing contract.
+- Preserve original first-response bytes and expose graph-relative checks separately from semantic truth: source authoring and graph completeness still require independent qualification. No graph is inferred from an applicability list, and no historical response is adapted or rescored. A separate empirical prediction standard is not introduced by this change.
+
 # Unreleased - V4 exact-target source-gap necessity review
 
 - Add `answer-specific-target-bound-source-gap-review-v2`. A `missing_necessary_rule` now requires a structured necessity derivation that ties the alleged rule to the exact frozen target, explains why the supplied source is insufficient, distinguishes the dependency from exhaustive closed-world demands, and fixes its quantifier scope to `exact_frozen_target`.

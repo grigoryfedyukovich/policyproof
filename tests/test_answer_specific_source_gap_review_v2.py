@@ -3,7 +3,7 @@
 import copy
 
 from jsonschema import Draft202012Validator
-from test_answer_specific_original_target_v343 import citations, raw
+from test_answer_specific_original_target_v343 import raw
 from test_answer_specific_original_target_v353 import _custom_bundle
 from test_answer_specific_source_gap_review_v1 import cited, finding
 from test_answer_specific_source_gap_review_v1 import reply as v1_reply

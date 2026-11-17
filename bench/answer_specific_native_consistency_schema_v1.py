@@ -8,7 +8,7 @@ can be rejected by JSON Schema before native semantic validation.
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import Any, cast
 
 from bench import answer_specific_schema_presentation as presentation
 
@@ -34,7 +34,7 @@ def _required_object_property(schema: dict[str, Any], name: str) -> dict[str, An
     value = properties[name]
     if value.get("type") != "object" or not isinstance(value.get("properties"), dict):
         raise ValueError("native consistency schema has malformed " + name)
-    return value
+    return cast(dict[str, Any], value)
 
 
 def bind_same_fact_role_effect(
@@ -47,7 +47,7 @@ def bind_same_fact_role_effect(
     object. The transformation is presentation-only and never mutates the input.
     """
 
-    if not fact_ids or len(set(fact_ids)) != len(fact_ids):
+    if len(set(fact_ids)) != len(fact_ids):
         raise ValueError("native consistency profile requires unique fact identities")
     result = copy.deepcopy(schema)
     facts = _required_object_property(result, "fact_assessments")
@@ -57,9 +57,10 @@ def bind_same_fact_role_effect(
     if any(fid not in fact_properties or fid not in caveat_properties for fid in fact_ids):
         raise ValueError("native consistency profile fact identity is not schema-owned")
 
-    constraints = list(result.get("allOf", []))
-    if not isinstance(constraints, list):
+    existing_constraints = result.get("allOf", [])
+    if not isinstance(existing_constraints, list):
         raise ValueError("native consistency schema has malformed root allOf")
+    constraints = list(existing_constraints)
     for fact_id in fact_ids:
         constraints.append(
             {
@@ -68,9 +69,7 @@ def bind_same_fact_role_effect(
                         "source_caveat_assessments": {
                             "properties": {
                                 fact_id: {
-                                    "properties": {
-                                        "role": {"const": "contextual_procedural_note"}
-                                    },
+                                    "properties": {"role": {"const": "contextual_procedural_note"}},
                                     "required": ["role"],
                                 }
                             },
@@ -86,9 +85,7 @@ def bind_same_fact_role_effect(
                                 fact_id: {
                                     "not": {
                                         "properties": {
-                                            "effect": {
-                                                "enum": list(_FORBIDDEN_CONTEXTUAL_EFFECTS)
-                                            }
+                                            "effect": {"enum": list(_FORBIDDEN_CONTEXTUAL_EFFECTS)}
                                         },
                                         "required": ["effect"],
                                     }

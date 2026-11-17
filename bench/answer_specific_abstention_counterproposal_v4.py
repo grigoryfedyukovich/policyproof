@@ -20,18 +20,20 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import ModuleType
 from typing import Any, cast
 
 from bench import answer_specific_caveat_review_v1 as caveat
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_fact_completion as records
-from bench import answer_specific_original_target_v353 as native
 from bench import answer_specific_native_consistency_schema_v1 as native_consistency
+from bench import answer_specific_original_target_v353 as native
 from bench import answer_specific_review as legacy
 from bench import answer_specific_schema_presentation as presentation
 from bench import answer_specific_source_gap_review_v2 as gaps
 
 PROTOCOL = "answer-specific-abstention-counterproposal-v4"
+WITNESS_PROTOCOL = "answer-specific-abstention-counterproposal-v5"
 MAXIMUM_RESPONSES = 5
 POLARITIES = ("yes", "no")
 COUNTERPROPOSAL_FIELDS = {
@@ -178,12 +180,17 @@ def _counterproposal_schema(request: dict[str, Any]) -> dict[str, Any]:
 def _generation_request(manifest: dict[str, Any]) -> dict[str, Any]:
     initial = _initial(manifest)
     req = manifest["bundle"]["requests"]["original"]
+    guidance = GUIDANCE
+    if manifest["protocol"] == WITNESS_PROTOCOL:
+        guidance = guidance.replace(
+            "V2 exact-target source-gap contract", "V3 primitive-witness source-gap contract"
+        )
     return legacy._seal(
         {
             **{key: copy.deepcopy(value) for key, value in req.items() if key != "request_sha256"},
-            "protocol": PROTOCOL + "/counterproposals",
+            "protocol": manifest["protocol"] + "/counterproposals",
             "native_request_sha256": req["request_sha256"],
-            "prompt": req["prompt"] + "\n" + GUIDANCE,
+            "prompt": req["prompt"] + "\n" + guidance,
             "initial_uncertainties": copy.deepcopy(initial["uncertainties"]),
             "proposed_source_gaps": copy.deepcopy(manifest["findings"]),
             "response_schema": presentation.present_schema(_counterproposal_schema(req)),
@@ -253,7 +260,7 @@ def _preserves_initial_uncertainties(initial: dict[str, Any], candidate: dict[st
 def _validate_counterproposal_reply(manifest: dict[str, Any], raw: bytes) -> dict[str, Any]:
     request = _generation_request(manifest)
     base = {
-        "protocol": PROTOCOL + "/counterproposals",
+        "protocol": manifest["protocol"] + "/counterproposals",
         "request_sha256": request["request_sha256"],
         "raw_hex": raw.hex(),
         "raw_sha256": legacy._bytes_digest(raw),
@@ -324,12 +331,16 @@ def create_trial(
     enabled: bool = False,
     initial_request: dict[str, Any] | None = None,
     source_observations: list[dict[str, Any]] | None = None,
+    use_primitive_witnesses: bool = False,
+    materiality_binding: tuple[dict[str, Any], str] | None = None,
 ) -> str:
     """Freeze one paired trial and return its trusted manifest byte digest."""
     if not enabled:
         raise ValueError("paired counterproposal exploration requires explicit opt-in")
+    if materiality_binding is not None and not use_primitive_witnesses:
+        raise ValueError("primitive models require the separately versioned V5 contract")
     manifest = {
-        "protocol": PROTOCOL,
+        "protocol": WITNESS_PROTOCOL if use_primitive_witnesses else PROTOCOL,
         "maximum_responses": MAXIMUM_RESPONSES,
         "bundle": copy.deepcopy(bundle),
         "initial_request": copy.deepcopy(initial_request or bundle["requests"]["original"]),
@@ -338,6 +349,14 @@ def create_trial(
         "source_observations": copy.deepcopy(source_observations or []),
         "runtime": _runtime(),
     }
+    if use_primitive_witnesses:
+        manifest["materiality_model"] = (
+            copy.deepcopy(materiality_binding[0]) if materiality_binding is not None else None
+        )
+        manifest["materiality_model_sha256"] = (
+            materiality_binding[1] if materiality_binding is not None else None
+        )
+        _gap_configuration(manifest)
     initial = _initial(manifest)
     req = bundle["requests"]["original"]
     policy = [
@@ -368,6 +387,25 @@ def create_trial(
     return io._digest((root / "manifest.json").read_bytes())
 
 
+def _gap_configuration(manifest: dict[str, Any]) -> tuple[ModuleType, dict[str, Any]]:
+    if manifest["protocol"] == WITNESS_PROTOCOL:
+        from bench import answer_specific_source_gap_review_v3 as primitive_gaps
+
+        model, digest = manifest["materiality_model"], manifest["materiality_model_sha256"]
+        if (model is None) != (digest is None):
+            raise ValueError("incomplete trusted primitive registration")
+        binding = None
+        if model is not None:
+            primitive_gaps.primitive.verify_model(manifest["bundle"], model, digest)
+            binding = (model, digest)
+        return primitive_gaps, {"materiality_binding": binding}
+    if manifest["protocol"] != PROTOCOL or any(
+        key in manifest for key in ["materiality_model", "materiality_model_sha256"]
+    ):
+        raise ValueError("invalid gap contract or primitive model in a legacy V4 trial")
+    return gaps, {}
+
+
 def _load(root: Path, expected_manifest_sha256: str) -> dict[str, Any]:
     path = root / "manifest.json"
     if (
@@ -378,13 +416,14 @@ def _load(root: Path, expected_manifest_sha256: str) -> dict[str, Any]:
         raise ValueError("trusted counterproposal manifest changed")
     manifest = records._read(path)
     if (
-        manifest.get("protocol") != PROTOCOL
+        manifest.get("protocol") not in {PROTOCOL, WITNESS_PROTOCOL}
         or manifest.get("maximum_responses") != MAXIMUM_RESPONSES
     ):
         raise ValueError("invalid counterproposal protocol/budget")
     if manifest.get("runtime") != _runtime():
         raise ValueError("frozen counterproposal runtime changed")
     _initial(manifest)
+    _gap_configuration(manifest)
     normalized = gaps.normalize_findings(
         manifest["bundle"]["requests"]["original"], manifest["findings"]
     )
@@ -489,7 +528,7 @@ def _advance(root: Path, expected_manifest_sha256: str) -> dict[str, Any]:
     """Return pending jobs or one terminal empirical answer; never dispatch a model."""
     manifest = _load(root, expected_manifest_sha256)
     base: dict[str, Any] = {
-        "protocol": PROTOCOL,
+        "protocol": manifest["protocol"],
         "denominator": 1,
         "maximum_responses": MAXIMUM_RESPONSES,
         "initial_answer": "abstain",
@@ -544,6 +583,7 @@ def _advance(root: Path, expected_manifest_sha256: str) -> dict[str, Any]:
         base["retired_review_slots"] = 4 - (2 * len(review_eligible))
 
         bundle = manifest["bundle"]
+        gap_contract, gap_kwargs = _gap_configuration(manifest)
         requests: dict[str, dict[str, Any]] = {}
         proposal_by_polarity = {
             polarity: generation["counterproposals"][polarity]["proposal"]
@@ -553,8 +593,8 @@ def _advance(root: Path, expected_manifest_sha256: str) -> dict[str, Any]:
             proposal = proposal_by_polarity[polarity]
             native_stage, gap_stage = REVIEW_STAGES[polarity]
             requests[native_stage] = caveat.prepare_review_request(bundle, proposal)
-            requests[gap_stage] = gaps.prepare_review_request(
-                bundle, proposal, manifest["findings"]
+            requests[gap_stage] = gap_contract.prepare_review_request(
+                bundle, proposal, manifest["findings"], **gap_kwargs
             )
 
         # Freeze ALL review-eligible candidates and BOTH review requests for each candidate
@@ -587,12 +627,13 @@ def _advance(root: Path, expected_manifest_sha256: str) -> dict[str, Any]:
             native_result = caveat.validate_review(
                 bundle, requests[native_stage], native_capture["raw"]
             )
-            gap_result = gaps.validate_review(
+            gap_result = gap_contract.validate_review(
                 bundle,
                 proposal,
                 requests[gap_stage],
                 gap_capture["raw"],
                 native_review=(requests[native_stage], native_result),
+                **gap_kwargs,
             )
             resolution = _native_resolution(bundle, proposal, requests[native_stage], native_result)
             reviews[polarity] = {

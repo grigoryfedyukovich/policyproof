@@ -214,9 +214,7 @@ def prepare_review_request(
     relationship_template = copy.deepcopy(
         schema["properties"]["gap_relationships"]["additionalProperties"]
     )
-    relationship_properties = {
-        key: copy.deepcopy(relationship_template) for key in pair_map
-    }
+    relationship_properties = {key: copy.deepcopy(relationship_template) for key in pair_map}
     schema["properties"]["gap_relationships"] = {
         "type": "object",
         "properties": relationship_properties,
