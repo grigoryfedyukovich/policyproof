@@ -1,3 +1,8 @@
+# Unreleased - explicit unresolved readings in policy-QA challenge
+
+- Opt into `answer-specific-policy-qa-challenge-v2` with `prepare_challenge(..., protocol=CHALLENGE_PROTOCOL_V2)`. A target ambiguity can pair a supported YES or NO with an unresolved reading. Each reading cites the ambiguous question wording and applicable policy. The unresolved reading identifies a missing prerequisite and its effect on answerability.
+- Require distinct readings and different outcomes. The reviewer must preserve explicit scope and use the existing material-gap criteria for a single reading. The shared reducer checks the versioned request and raw reply before retaining the prediction or abstaining. V1 remains the default replay contract.
+
 # Unreleased - explicit defeasible policy-QA prediction and challenge
 
 - Add a separately named empirical evidence standard that answers the complete supplied policy question without requiring a source graph. Reasoning defaults and uncertainties remain visible; unreported alternatives and unavailable formal entailment alone do not veto a prediction.

@@ -19,6 +19,7 @@ from bench import answer_specific_schema_presentation as presentation
 
 PREDICTION_PROTOCOL = "answer-specific-policy-qa-prediction-v1"
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
+CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 MAXIMUM_RESPONSES = 2
 STANDARD = {
     "name": "reported-policy-defeasible-qa-v1",
@@ -67,6 +68,21 @@ the target or require exclusion of every imaginable unreported remedy. A missing
 must be necessary for the actual contextual question, not for a stronger universal claim.
 Keep source-required material conditions and procedure/scope gaps blocking. No graph is
 required for review. Return only the schema root; no hashes, retries or replacement answer."""
+CHALLENGE_PROMPT_V2 = (
+    CHALLENGE_PROMPT
+    + """
+For target_ambiguity, quote the exact ambiguous wording from a question citation. Give two
+distinct readings that preserve the explicit subject, time, procedure, modality and
+conditions. Each reading must cite the quoted question wording and the policy relevant
+to its derivation, plus any reported context it depends on. If the wording or context
+fixes the target, review that target. Do not invent a stronger or weaker reading.
+Use this finding only for opposite binary outcomes or for one definite outcome and one
+unresolved outcome. Equal binary outcomes and two unresolved outcomes do not establish
+an answer-sensitive target ambiguity. For an unresolved reading, name the specific
+missing prerequisite and explain why the cited rule makes it material and why the
+reported case leaves it open. Unresolved eligibility is not a NO. If there is only
+one reading, use the existing material case gap or missing rule criteria as applicable."""
+)
 
 
 class Cited(legacy.Record):
@@ -210,6 +226,89 @@ class Challenge(legacy.Record):
     assumption_assessments: dict[str, Assessment]
     diagnostics: tuple[Diagnostic, ...] = ()
     decision: Literal["retain", "abstain"]
+
+
+class CitedInterpretation(Cited):
+    reason: str = Field(pattern=r"\S")
+    proposition: str = Field(pattern=r"\S")
+    derivation: str = Field(pattern=r"\S")
+
+
+class DefiniteInterpretation(CitedInterpretation):
+    answer: Literal["yes", "no"]
+
+
+class UnresolvedInterpretation(CitedInterpretation):
+    answer: Literal["unresolved"]
+    missing_prerequisite: str = Field(pattern=r"\S")
+    prerequisite_effect: str = Field(pattern=r"\S")
+
+
+CitedOutcome = Annotated[
+    DefiniteInterpretation | UnresolvedInterpretation, Field(discriminator="answer")
+]
+
+
+class TargetAmbiguityV2(Finding):
+    kind: Literal["target_ambiguity"]
+    question_excerpt: str = Field(pattern=r"\S")
+    interpretations: tuple[CitedOutcome, CitedOutcome] = Field(
+        json_schema_extra={
+            "allOf": [
+                {
+                    "contains": {"properties": {"answer": {"const": answer}}},
+                    "minContains": 0,
+                    "maxContains": 1,
+                }
+                for answer in ("yes", "no", "unresolved")
+            ]
+        }
+    )
+
+    @model_validator(mode="after")
+    def distinct(self) -> TargetAmbiguityV2:
+        first, second = self.interpretations
+        if first.answer == second.answer or _normalize(first.proposition) == _normalize(
+            second.proposition
+        ):
+            raise ValueError("target ambiguity needs distinct readings with different outcomes")
+        return self
+
+
+IssueV2 = Annotated[
+    TargetChange
+    | TargetAmbiguityV2
+    | SourceContradiction
+    | UnsupportedBasis
+    | MaterialGap
+    | MissingRule,
+    Field(discriminator="kind"),
+]
+
+
+class ChallengeV2(legacy.Record):
+    target_scope: ScopeAssessment
+    findings: tuple[IssueV2, ...] = ()
+    uncertainty_assessments: dict[str, Assessment]
+    assumption_assessments: dict[str, Assessment]
+    diagnostics: tuple[Diagnostic, ...] = ()
+    decision: Literal["retain", "abstain"]
+
+
+_CHALLENGE_CONTRACTS: dict[str, tuple[type[Challenge | ChallengeV2], str]] = {
+    CHALLENGE_PROTOCOL: (Challenge, CHALLENGE_PROMPT),
+    CHALLENGE_PROTOCOL_V2: (ChallengeV2, CHALLENGE_PROMPT_V2),
+}
+
+
+def _challenge_contract(protocol: object) -> tuple[type[Challenge | ChallengeV2], str]:
+    if not isinstance(protocol, str) or protocol not in _CHALLENGE_CONTRACTS:
+        raise ValueError("unsupported policy-QA challenge protocol")
+    return _CHALLENGE_CONTRACTS[protocol]
+
+
+def _normalize(value: str) -> str:
+    return " ".join(value.casefold().split()).rstrip(".?!")
 
 
 def _strict(raw: bytes) -> dict[str, Any]:
@@ -373,12 +472,18 @@ def _components(prediction: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def prepare_challenge(request: dict[str, Any], prediction: dict[str, Any]) -> dict[str, Any]:
+def prepare_challenge(
+    request: dict[str, Any],
+    prediction: dict[str, Any],
+    *,
+    protocol: str = CHALLENGE_PROTOCOL,
+) -> dict[str, Any]:
+    model, prompt = _challenge_contract(protocol)
     verify_prediction_result(request, prediction)
     if prediction["status"] != "valid" or prediction["proposal"]["answer"] == "abstain":
         raise ValueError("challenge requires a valid frozen binary prediction")
     p = prediction["proposal"]
-    schema = Challenge.model_json_schema()
+    schema = model.model_json_schema()
     for field, ids in [
         ("uncertainty_assessments", [u["uncertainty_id"] for u in p["uncertainties"]]),
         ("assumption_assessments", [d["default_id"] for d in p["assumptions"]]),
@@ -397,8 +502,8 @@ def prepare_challenge(request: dict[str, Any], prediction: dict[str, Any]) -> di
             )
     return legacy._seal(
         {
-            "protocol": CHALLENGE_PROTOCOL,
-            "prompt": CHALLENGE_PROMPT,
+            "protocol": protocol,
+            "prompt": prompt,
             "evidence_standard": copy.deepcopy(STANDARD),
             **{
                 k: copy.deepcopy(request[k])
@@ -429,23 +534,48 @@ def _dependencies(proposal: dict[str, Any]) -> set[str]:
     return result
 
 
+def _validate_ambiguity(
+    request: dict[str, Any], prediction: dict[str, Any], finding: TargetAmbiguityV2
+) -> None:
+    catalog = legacy._citation_map(request)
+    targets = {
+        _normalize(request["public"]["question"]),
+        _normalize(prediction["proposal"]["interpretation"]["yes_means"]),
+        *(_normalize(reading.proposition) for reading in finding.interpretations),
+    }
+    for reading in finding.interpretations:
+        _cited(request, reading)
+        if not any(
+            catalog[c]["source"] == "question" and finding.question_excerpt in catalog[c]["quote"]
+            for c in reading.context_evidence_ids
+        ):
+            raise ValueError("each reading must cite the exact ambiguous question wording")
+        if (
+            isinstance(reading, UnresolvedInterpretation)
+            and _normalize(reading.missing_prerequisite) in targets
+        ):
+            raise ValueError("queried outcome cannot be its own missing prerequisite")
+
+
 def validate_challenge(
     request: dict[str, Any],
     prediction: dict[str, Any],
     challenge_request: dict[str, Any],
     raw: bytes,
 ) -> dict[str, Any]:
-    if challenge_request != prepare_challenge(request, prediction):
+    protocol = challenge_request.get("protocol", "")
+    model, _ = _challenge_contract(protocol)
+    if challenge_request != prepare_challenge(request, prediction, protocol=protocol):
         raise ValueError("policy-QA challenge binding changed")
     result = {
-        "protocol": CHALLENGE_PROTOCOL,
+        "protocol": protocol,
         "request_sha256": challenge_request["request_sha256"],
         "prediction_raw_sha256": prediction["raw_sha256"],
         "raw_sha256": legacy._bytes_digest(raw),
         "raw_hex": raw.hex(),
     }
     try:
-        reply = Challenge.model_validate(_strict(raw))
+        reply = model.model_validate(_strict(raw))
         components = set(challenge_request["component_catalog"])
         issues = {f.finding_id: f for f in reply.findings}
         if len(issues) != len(reply.findings):
@@ -459,7 +589,9 @@ def validate_challenge(
             ):
                 raise ValueError("unknown or duplicate affected component")
         target_issues = {
-            i for i, f in issues.items() if isinstance(f, (TargetChange, TargetAmbiguity))
+            i
+            for i, f in issues.items()
+            if isinstance(f, (TargetChange, TargetAmbiguity, TargetAmbiguityV2))
         }
         for i in target_issues:
             if "target" not in issues[i].affected_component_ids:
@@ -498,6 +630,8 @@ def validate_challenge(
                 if any(identity not in issues[i].affected_component_ids for i in links):
                     raise ValueError("finding does not affect its linked uncertainty/default")
         for finding in reply.findings:
+            if isinstance(finding, TargetAmbiguityV2):
+                _validate_ambiguity(request, prediction, finding)
             if isinstance(finding, (MaterialGap, MissingRule)) and not (
                 set(finding.affected_component_ids)
                 & (
@@ -511,13 +645,9 @@ def validate_challenge(
             ):
                 raise ValueError("necessary information must affect target or decisive basis")
             if isinstance(finding, MaterialGap):
-
-                def normalize(value: str) -> str:
-                    return " ".join(value.casefold().split()).rstrip(".?!")
-
-                if normalize(finding.primitive_question) in {
-                    normalize(request["public"]["question"]),
-                    normalize(prediction["proposal"]["interpretation"]["yes_means"]),
+                if _normalize(finding.primitive_question) in {
+                    _normalize(request["public"]["question"]),
+                    _normalize(prediction["proposal"]["interpretation"]["yes_means"]),
                     "yes",
                     "no",
                     "true",
@@ -572,7 +702,7 @@ def reduce_answers(
     if challenge is not None:
         if not valid or direct == "abstain":
             raise ValueError("challenge supplied for a nonbinary/invalid prediction")
-        cr = prepare_challenge(request, prediction)
+        cr = prepare_challenge(request, prediction, protocol=challenge.get("protocol", ""))
         checked = validate_challenge(request, prediction, cr, bytes.fromhex(challenge["raw_hex"]))
         if checked != challenge:
             raise ValueError("policy-QA challenge result changed")
