@@ -119,7 +119,7 @@ def _initial(manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 def _proposal_schema(request: dict[str, Any], polarity: str) -> dict[str, Any]:
-    schema = copy.deepcopy(request["response_schema"])
+    schema = cast(dict[str, Any], copy.deepcopy(request["response_schema"]))
     schema.pop("$schema", None)
     schema.pop("$defs", None)
     properties = schema.get("properties")
@@ -188,7 +188,11 @@ def _generation_request(manifest: dict[str, Any]) -> dict[str, Any]:
 def _job(root: Path, stage: str, request: dict[str, Any]) -> Path:
     request = legacy._seal(
         {
-            **{key: copy.deepcopy(value) for key, value in request.items() if key != "request_sha256"},
+            **{
+                key: copy.deepcopy(value)
+                for key, value in request.items()
+                if key != "request_sha256"
+            },
             "unpresented_request_sha256": request["request_sha256"],
             "schema_presentation_profile": presentation.PROFILE,
             "response_schema": presentation.present_schema(request["response_schema"]),
@@ -219,17 +223,13 @@ def _uncertainty_identity(uncertainty: dict[str, Any]) -> str:
     )
 
 
-def _preserves_initial_uncertainties(
-    initial: dict[str, Any], candidate: dict[str, Any]
-) -> bool:
+def _preserves_initial_uncertainties(initial: dict[str, Any], candidate: dict[str, Any]) -> bool:
     return Counter(_uncertainty_identity(row) for row in initial["uncertainties"]) <= Counter(
         _uncertainty_identity(row) for row in candidate["uncertainties"]
     )
 
 
-def _validate_counterproposal_reply(
-    manifest: dict[str, Any], raw: bytes
-) -> dict[str, Any]:
+def _validate_counterproposal_reply(manifest: dict[str, Any], raw: bytes) -> dict[str, Any]:
     request = _generation_request(manifest)
     base = {
         "protocol": PROTOCOL + "/counterproposals",
@@ -262,7 +262,9 @@ def _validate_counterproposal_reply(
             if candidate["answer"] != polarity:
                 raise ValueError(polarity + " counterproposal changed polarity")
             if not _preserves_initial_uncertainties(initial, candidate):
-                raise ValueError(polarity + " counterproposal dropped or changed an initial uncertainty")
+                raise ValueError(
+                    polarity + " counterproposal dropped or changed an initial uncertainty"
+                )
             proposals[polarity] = {
                 "assessment": slot["assessment"],
                 "assessment_reason": slot["assessment_reason"],
@@ -316,7 +318,9 @@ def create_trial(
     }
     initial = _initial(manifest)
     req = bundle["requests"]["original"]
-    policy = [row["citation_id"] for row in req["citation_catalog"] if row["source"] == "policy_text"]
+    policy = [
+        row["citation_id"] for row in req["citation_catalog"] if row["source"] == "policy_text"
+    ]
     context = [
         row["citation_id"]
         for row in req["citation_catalog"]
@@ -383,16 +387,16 @@ def _stage_capture(job: Path) -> dict[str, Any] | None:
         return None
     if raw.is_symlink() or receipt.is_symlink() or not raw.is_file() or not receipt.is_file():
         raise ValueError("incomplete immutable stage capture")
-    value = raw.read_bytes()
+    raw_bytes = raw.read_bytes()
     expected = {
         "protocol": "answer-specific-first-reply-bytes-v1",
         "request_sha256": io._digest((job / "request.json").read_bytes()),
-        "raw_sha256": io._digest(value),
-        "raw_bytes": len(value),
+        "raw_sha256": io._digest(raw_bytes),
+        "raw_bytes": len(raw_bytes),
     }
     if records._read(receipt) != expected:
         raise ValueError("stage capture changed")
-    return {"kind": "reply", "raw": value}
+    return {"kind": "reply", "raw": raw_bytes}
 
 
 def _native_resolution(
@@ -422,15 +426,31 @@ def _review_has_unresolved_judgment(
             return True
         if review.get("diagnostic_semantics", {}).get("comparability") == "unresolved":
             return True
-        for fact in review.get("fact_assessments", {}).values():
-            if fact.get("status") == "unknown" and fact.get("effect") in {
-                "answer_changes",
-                "unresolved",
+        # Aggregate exception/branch reasoning can make an atomic unknown or
+        # non-complete mapping irrelevant. Respect the native blocker decision;
+        # do not reintroduce an unconditional unknown/mapping veto here.
+        blockers = native_review.get("blockers", [])
+        blocking_facts = {b.get("fact_id") for b in blockers if b.get("fact_id") is not None}
+        for fact_id, fact in review.get("fact_assessments", {}).items():
+            if fact_id in blocking_facts and fact.get("status") == "unknown":
+                return True
+        for blocker in blockers:
+            if blocker.get("blocker_id") in {
+                "alternative_bases.unresolved",
+                "alternative_bases.missing",
             }:
                 return True
-        for mapping in review.get("candidate_uncertainty_mappings", {}).values():
-            if mapping.get("status") in {"partial", "unsupported", "unresolved"}:
-                return True
+            exception_id = blocker.get("exception_id")
+            if exception_id is not None:
+                profile = review.get("exception_assessments", {}).get(exception_id, {})
+                if any(
+                    profile.get(field, {}).get("status") == "unresolved"
+                    for field in ["default_rule", "exception_rule"]
+                ):
+                    return True
+            if blocker.get("blocker_id") == "negative_branch.unestablished":
+                if (review.get("decisive_negative_branch") or {}).get("status") == "unresolved":
+                    return True
     if gap_review.get("status") == "valid":
         review = gap_review.get("review", {})
         if review.get("scope", {}).get("relation") == "ambiguous":
@@ -558,25 +578,21 @@ def _advance(root: Path, expected_manifest_sha256: str) -> dict[str, Any]:
                 gap_capture["raw"],
                 native_review=(requests[native_stage], native_result),
             )
-            resolution = _native_resolution(
-                bundle, proposal, requests[native_stage], native_result
-            )
+            resolution = _native_resolution(bundle, proposal, requests[native_stage], native_result)
             reviews[polarity] = {
                 "native_review": native_result,
                 "gap_review": gap_result,
                 "native_resolution": resolution,
             }
             if native_result.get("status") != "valid":
-                review_failures[native_stage] = (
-                    "invalid review: " + str(native_result.get("error", "unknown error"))
+                review_failures[native_stage] = "invalid review: " + str(
+                    native_result.get("error", "unknown error")
                 )
             if gap_result.get("status") != "valid":
-                review_failures[gap_stage] = (
-                    "invalid review: " + str(gap_result.get("error", "unknown error"))
+                review_failures[gap_stage] = "invalid review: " + str(
+                    gap_result.get("error", "unknown error")
                 )
-            unresolved = unresolved or _review_has_unresolved_judgment(
-                native_result, gap_result
-            )
+            unresolved = unresolved or _review_has_unresolved_judgment(native_result, gap_result)
             candidate_retention[polarity] = bool(
                 native_result.get("status") == "valid"
                 and gap_result.get("status") == "valid"

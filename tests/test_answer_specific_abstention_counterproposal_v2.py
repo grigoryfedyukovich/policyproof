@@ -13,6 +13,7 @@ from test_answer_specific_source_gap_review_v1 import finding
 from test_answer_specific_source_gap_review_v1 import reply as gap_reply
 
 from bench import answer_specific_abstention_counterproposal_v2 as E
+from bench import answer_specific_caveat_review_v1 as C
 from bench import answer_specific_reference_v3 as R
 from bench import answer_specific_review as L
 
@@ -101,7 +102,9 @@ def generate(root, seal, bundle, initial_raw, **kwargs):
     return payload, E.advance(root, seal)
 
 
-def review_bytes(state, stage, *, reject_native=False, gap_kind="unsupported_alternative", relation="faithful"):
+def review_bytes(
+    state, stage, *, reject_native=False, gap_kind="unsupported_alternative", relation="faithful"
+):
     request = json.loads((Path(state["pending"][stage]) / "request.json").read_text())
     if stage.endswith("native_review"):
         candidate = request["frozen_candidate"]["answer"]
@@ -160,8 +163,18 @@ def test_first_response_is_paired_and_endorsement_is_separate_from_polarity(tmp_
         "model_endorsement",
         "endorsement_reason",
     }
-    assert schema["properties"]["yes_counterproposal"]["properties"]["proposal"]["properties"]["answer"]["const"] == "yes"
-    assert schema["properties"]["no_counterproposal"]["properties"]["proposal"]["properties"]["answer"]["const"] == "no"
+    assert (
+        schema["properties"]["yes_counterproposal"]["properties"]["proposal"]["properties"][
+            "answer"
+        ]["const"]
+        == "yes"
+    )
+    assert (
+        schema["properties"]["no_counterproposal"]["properties"]["proposal"]["properties"][
+            "answer"
+        ]["const"]
+        == "no"
+    )
     _, state = generate(root, seal, bundle, initial_raw, endorsement="abstain")
     assert state["counterproposal_generation"]["model_endorsement"] == "abstain"
     assert set(state["pending"]) == {
@@ -257,6 +270,65 @@ def test_required_unresolved_judgment_blocks_otherwise_asymmetric_retention(tmp_
     assert final["reason"] == "required_judgment_unresolved"
     assert final["empirical_answer"] == "abstain"
     assert final["empirical_release_authorized"] is False
+
+
+def test_inactive_exception_unknown_and_unmapped_atomic_uncertainty_do_not_add_a_new_veto(tmp_path):
+    bundle, prop, req = helpers._custom_bundle(
+        activations=2, uncertainty="Whether the first restriction activator holds."
+    )
+    initial = answer_payload(bundle["requests"]["original"], "abstain")
+    initial["uncertainties"] = copy.deepcopy(prop["wire_answer"]["uncertainties"])
+    initial["uncertainties"][0]["affected_ground_indices"] = []
+    root = tmp_path / "inactive"
+    seal = E.create_trial(root, bundle, raw(initial), source_findings=[finding(req)], enabled=True)
+    _, state = generate(root, seal, bundle, raw(initial), no_assessment="unsupported")
+    nr = json.loads((Path(state["pending"]["yes_native_review"]) / "request.json").read_text())
+    value = helpers._inactive_exception_reply(nr)
+    value["source_caveat_assessments"] = {
+        n["notice_id"]: {
+            "role": "explicit_exception",
+            "predicate_id": n["code_owned_predicate_id"],
+            "predicate_link_evidence_ids": list(n["policy_evidence_ids"])
+            + list(n["context_evidence_ids"]),
+            "role_evidence_ids": n["policy_evidence_ids"],
+            "reason": "Retain the atomic unknown while the separate required conjunct is false.",
+        }
+        for n in nr["source_caveat_presentation"]["notices"]
+    }
+    assert value["fact_assessments"]["a000"]["status"] == "unknown"
+    assert value["candidate_uncertainty_mappings"]["u000"]["status"] == "unsupported"
+    native_req = C.prepare_review_request(
+        bundle,
+        E.advance(root, seal)["counterproposal_generation"]["counterproposals"]["yes"]["proposal"],
+    )
+    result = C.validate_review(bundle, native_req, raw(value))
+    assert result["status"] == "valid" and result["released_answer"] == "yes", result
+    assert result["blockers"] == []
+    E.capture_reply(root, seal, "yes_native_review", raw(value))
+    current = E.advance(root, seal)
+    E.capture_reply(root, seal, "yes_gap_review", review_bytes(current, "yes_gap_review"))
+    final = E.advance(root, seal)
+    assert not final["unresolved_required_judgment"]
+    assert final["empirical_answer"] == "yes"
+
+
+@pytest.mark.parametrize(
+    "blocker,field",
+    [
+        ({"blocker_id": "e000.rule_support", "exception_id": "e000"}, "exception_rule"),
+        ({"blocker_id": "alternative_bases.unresolved"}, "alternative_bases"),
+        ({"blocker_id": "negative_branch.unestablished"}, "decisive_negative_branch"),
+    ],
+)
+def test_other_native_required_unresolved_blockers_still_block(blocker, field):
+    review = {"exception_assessments": {"e000": {"exception_rule": {"status": "supported"}}}}
+    if field == "exception_rule":
+        review["exception_assessments"]["e000"][field]["status"] = "unresolved"
+    else:
+        review[field] = {"status": "unresolved"}
+    assert E._review_has_unresolved_judgment(
+        {"status": "valid", "review": review, "blockers": [blocker]}, {}
+    )
 
 
 def test_two_unsupported_slots_retire_all_reviews_without_forcing_binary(tmp_path):
