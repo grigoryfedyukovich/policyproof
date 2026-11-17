@@ -1,3 +1,15 @@
+# Unreleased - V4 exact-target source-gap necessity review
+
+- Add `answer-specific-target-bound-source-gap-review-v2`. A `missing_necessary_rule` now requires a structured necessity derivation that ties the alleged rule to the exact frozen target, explains why the supplied source is insufficient, distinguishes the dependency from exhaustive closed-world demands, and fixes its quantifier scope to `exact_frozen_target`.
+- Require code-owned pairwise `gap_relationships` for every proposed finding pair. A pair marked `same_dependency` cannot receive inconsistent gap kinds; shared subjects with genuinely distinct dependencies remain representable only with an explicit distinction. This prevents one hypothetical route from being dismissed as nonmaterial and silently reintroduced as a blocking gap.
+- Wire the separately versioned V4 counterproposal exploration to the V2 source-gap contract while preserving V3 scheduling/release gates, native caveat validation, source citations, no-retry capture, original target identity and final abstention behavior. No live model campaign or historical rescoring is performed.
+
+# Unreleased - V4 schema-visible native consistency
+
+- Add the separately versioned `json-schema-2020-12-native-caveat-consistency-v1` presentation profile for V4 native reviews. For each sealed fact/notice identity, `contextual_procedural_note` now excludes `answer_changes` and `unresolved` in the published JSON Schema, matching the existing native runtime guard.
+- Publish the same role/effect rule in request guidance without normalizing, retrying or relabeling replies. Substantive caveat roles keep their existing predicate-specific evidence requirements, and `unresolved_source_role` remains able to represent an unknown unresolved source role.
+- Keep V1/V2/V3 counterproposal contracts, native release gates and source-gap rejection unchanged. Add provider-free schema controls for both observed forbidden effects and coherent allowed role/effect combinations.
+
 # Unreleased - V3 advisory paired-counterproposal scheduling
 
 - Add a separately versioned `answer-specific-abstention-counterproposal-v3` exploration contract. Both structurally valid, target-preserving YES and NO hypotheses are frozen and sent to native and target-bound source-gap review even when the generator marks either slot `unsupported` or endorses `abstain`.
