@@ -25,6 +25,8 @@ PREDICTION_PROTOCOL_V4 = "answer-specific-policy-qa-prediction-v4"
 PREDICTION_PROTOCOL_V5 = "answer-specific-policy-qa-prediction-v5"
 PREDICTION_PROTOCOL_V6 = "answer-specific-policy-qa-prediction-v6"
 PREDICTION_PROTOCOL_V7 = "answer-specific-policy-qa-prediction-v7"
+PREDICTION_PROTOCOL_V8 = "answer-specific-policy-qa-prediction-v8"
+_CAPTURE_BOUND_PREDICTIONS = {PREDICTION_PROTOCOL_V7, PREDICTION_PROTOCOL_V8}
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 MAXIMUM_RESPONSES = 2
@@ -133,6 +135,33 @@ Absence of a report does not establish NO. Permission, eligibility, the
 validity of a reported action, and a policy-defined consequence still require
 a decisive policy rule. Do not relabel such a question as fact. Omit
 reported_fact_quote when the answer is not a directly reported binary fact."""
+)
+PREDICTION_PROMPT_V8 = (
+    PREDICTION_PROMPT_V6
+    + """
+Before committing to YES or NO, and before returning an unresolved answer, check
+whether one short question would resolve an ambiguity in what the user means.
+If the user already identified the subject or decision, answer that question.
+For a vague reference, identify two distinct meanings grounded in the wording
+and scenario. A meaning may identify a named object alone or the larger object
+or situation that includes it. Asking the user which meaning applies does not
+assert either one as a reported fact.
+
+Evaluate what the policy says if the user selects each option exactly as
+described. Hold the reported facts, action, and time fixed. Each option must
+yield a definite policy answer without adding another missing fact. If the
+answers are opposite, use answer "abstain" and provide clarification with the
+exact ambiguous question excerpt and both interpretations. For each, provide a
+short neutral option phrase that fits after "do you mean", its exact affirmative
+proposition, the conditional YES or NO, why the question and scenario support
+that reading, and how the cited policy settles it. Cite the ambiguous question
+wording in each reading's context evidence. Do not combine clarification with a
+settled_subanswer or a reported_fact_quote.
+
+Omit clarification when readings give the same answer, a plausible reading
+still needs a missing fact or rule, or the unknown concerns a clearly identified
+subject rather than which subject or decision the user means. In any such case
+use the existing answer or abstention rules."""
 )
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
@@ -322,6 +351,8 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV4, PREDICTION_PROMPT_V5
     if protocol in (PREDICTION_PROTOCOL_V6, PREDICTION_PROTOCOL_V7):
         return PredictionV6, PREDICTION_PROMPT_V6
+    if protocol == PREDICTION_PROTOCOL_V8:
+        return PredictionV8, PREDICTION_PROMPT_V8
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -446,6 +477,46 @@ class CitedInterpretation(Cited):
 
 class DefiniteInterpretation(CitedInterpretation):
     answer: Literal["yes", "no"]
+
+
+class ClarificationReading(DefiniteInterpretation):
+    option: str = Field(pattern=r"^[^\s?][^?\r\n]*$", max_length=160)
+
+
+class PredictionClarification(legacy.Record):
+    question_excerpt: str = Field(pattern=r"\S")
+    interpretations: tuple[ClarificationReading, ClarificationReading] = Field(
+        json_schema_extra={
+            "contains": {"properties": {"answer": {"const": "yes"}}},
+            "minContains": 1,
+            "maxContains": 1,
+        }
+    )
+
+    @model_validator(mode="after")
+    def distinct(self) -> PredictionClarification:
+        first, second = self.interpretations
+        if (
+            first.answer == second.answer
+            or _normalize(first.proposition) == _normalize(second.proposition)
+            or _normalize(first.option) == _normalize(second.option)
+        ):
+            raise ValueError("clarification needs distinct readings with opposite answers")
+        return self
+
+
+class PredictionV8(PredictionV6):
+    clarification: PredictionClarification | None = None
+
+    @model_validator(mode="after")
+    def exclusive_clarification(self) -> PredictionV8:
+        if self.clarification is not None and (
+            self.answer != "abstain"
+            or self.settled_subanswer is not None
+            or self.reported_fact_quote is not None
+        ):
+            raise ValueError("clarification requires an abstention without another answer")
+        return self
 
 
 class UnresolvedInterpretation(CitedInterpretation):
@@ -611,6 +682,23 @@ def prepare_prediction(
         source_snapshot_identity=source_snapshot_identity,
         semantic_target=semantic_target,
     )
+    schema = model.model_json_schema()
+    if protocol == PREDICTION_PROTOCOL_V8:
+        schema.setdefault("allOf", []).append(
+            {
+                "if": {
+                    "properties": {"clarification": {"type": "object"}},
+                    "required": ["clarification"],
+                },
+                "then": {
+                    "properties": {
+                        "answer": {"const": "abstain"},
+                        "settled_subanswer": {"type": "null"},
+                        "reported_fact_quote": {"type": "null"},
+                    }
+                },
+            }
+        )
     return legacy._seal(
         {
             **{k: v for k, v in base.items() if k != "request_sha256"},
@@ -618,7 +706,7 @@ def prepare_prediction(
             "stage": "policy_qa_prediction",
             "prompt": prompt,
             "evidence_standard": copy.deepcopy(STANDARD),
-            "response_schema": _domains(model.model_json_schema(), base["citation_catalog"]),
+            "response_schema": _domains(schema, base["citation_catalog"]),
         }
     )
 
@@ -667,7 +755,7 @@ def _exception_blockers(request: dict[str, Any], uncertainties: list[dict[str, A
         quoted = (
             _matches_cited_policy_span(request["public"]["policy_text"], clause, policy)
             if request["protocol"]
-            in {PREDICTION_PROTOCOL_V5, PREDICTION_PROTOCOL_V6, PREDICTION_PROTOCOL_V7}
+            in {PREDICTION_PROTOCOL_V5, PREDICTION_PROTOCOL_V6, *_CAPTURE_BOUND_PREDICTIONS}
             else any(clause in c["quote"] for c in policy)
         )
         if not quoted:
@@ -697,7 +785,7 @@ def validate_prediction(
     *,
     trusted_prediction_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate the prediction, with evaluator-side capture binding for V7."""
+    """Validate the prediction, with evaluator-side capture binding for V7 and V8."""
     verify_prediction_request(request)
     protocol = request["protocol"]
     model, _ = _prediction_contract(protocol)
@@ -707,15 +795,16 @@ def validate_prediction(
         "raw_sha256": legacy._bytes_digest(raw),
         "raw_hex": raw.hex(),
     }
-    if protocol == PREDICTION_PROTOCOL_V7:
+    if protocol in _CAPTURE_BOUND_PREDICTIONS:
         if trusted_prediction_receipt is None:
-            raise ValueError("V7 policy-QA prediction requires a trusted capture receipt")
+            version = "V7" if protocol == PREDICTION_PROTOCOL_V7 else "V8"
+            raise ValueError(f"{version} policy-QA prediction requires a trusted capture receipt")
         io.verify_capture_receipt(
             trusted_prediction_receipt, request_bytes=io._canonical(request), reply_bytes=raw
         )
         result["capture_receipt"] = dict(trusted_prediction_receipt)
     elif trusted_prediction_receipt is not None:
-        raise ValueError("policy-QA prediction capture receipt requires V7")
+        raise ValueError("policy-QA prediction capture receipt requires V7 or V8")
     try:
         value = model.model_validate(_strict(raw))
         legacy._validate_proposal_semantics(_base(request), value)
@@ -746,6 +835,16 @@ def validate_prediction(
             }:
                 raise ValueError("settled subanswer must state a distinct narrower proposition")
             _cited(request, subanswer)
+        if isinstance(value, PredictionV8) and (choice := value.clarification) is not None:
+            if result.get("exception_blockers"):
+                raise ValueError("clarification requires that neither reading needs another fact")
+            catalog = legacy._citation_map(request)
+            for reading in choice.interpretations:
+                _check_reading_reference(request, catalog, reading, choice.question_excerpt)
+            first, second = choice.interpretations
+            result["clarification_question"] = (
+                f"By “{choice.question_excerpt}”, do you mean {first.option} or {second.option}?"
+            )
     except (TypeError, ValueError) as error:
         return {**result, "status": "invalid", "error": str(error)}
     return {
@@ -844,6 +943,20 @@ def _dependencies(proposal: dict[str, Any]) -> set[str]:
     return result
 
 
+def _check_reading_reference(
+    request: dict[str, Any],
+    catalog: dict[str, dict[str, Any]],
+    reading: CitedInterpretation,
+    excerpt: str,
+) -> None:
+    _cited(request, reading)
+    if not any(
+        catalog[c]["source"] == "question" and excerpt in catalog[c]["quote"]
+        for c in reading.context_evidence_ids
+    ):
+        raise ValueError("each reading must cite the exact ambiguous question wording")
+
+
 def _validate_ambiguity(
     request: dict[str, Any], prediction: dict[str, Any], finding: TargetAmbiguityV2
 ) -> None:
@@ -854,12 +967,7 @@ def _validate_ambiguity(
         *(_normalize(reading.proposition) for reading in finding.interpretations),
     }
     for reading in finding.interpretations:
-        _cited(request, reading)
-        if not any(
-            catalog[c]["source"] == "question" and finding.question_excerpt in catalog[c]["quote"]
-            for c in reading.context_evidence_ids
-        ):
-            raise ValueError("each reading must cite the exact ambiguous question wording")
+        _check_reading_reference(request, catalog, reading, finding.question_excerpt)
         if (
             isinstance(reading, UnresolvedInterpretation)
             and _normalize(reading.missing_prerequisite) in targets
@@ -1042,6 +1150,8 @@ def reduce_answers(
         if not valid
         else "unresolved_material_exception"
         if prediction.get("exception_blockers")
+        else "clarification_required"
+        if "clarification_question" in prediction
         else "initial_abstain"
         if direct == "abstain"
         else "challenge_missing"
@@ -1068,6 +1178,11 @@ def reduce_answers(
         "challenged_prediction": answer,
         "reason": reason,
         **({"settled_subanswer": copy.deepcopy(subanswer)} if subanswer is not None else {}),
+        **(
+            {"clarification_question": prediction["clarification_question"]}
+            if reason == "clarification_required"
+            else {}
+        ),
         "operational_failure": reason
         in {
             "prediction_invalid",
