@@ -21,7 +21,8 @@ def permit():
                 "The express route can issue permits in two days. "
                 "Express applicants must be in the UK."
             ),
-        }
+        },
+        protocol=qa.PREDICTION_PROTOCOL,
     )
     body = {
         "answer": "yes",
@@ -196,13 +197,15 @@ def test_v2_contract_remains_bound_to_its_request_and_frozen_prediction(permit):
 
 
 def test_v2_preserves_explicit_targets_and_same_target_fact_gate():
-    req = qa.prepare_prediction(PUBLIC)
+    req = qa.prepare_prediction(PUBLIC, protocol=qa.PREDICTION_PROTOCOL)
     parent = prediction(req)
     body = challenge(req, parent)
     result = qa.validate_challenge(req, parent, v2_request(req, parent), raw(body))
     assert qa.reduce_answers(req, parent, result)["challenged_prediction"] == "yes"
 
-    req = qa.prepare_prediction({**PUBLIC, "scenario": "I am a member."})
+    req = qa.prepare_prediction(
+        {**PUBLIC, "scenario": "I am a member."}, protocol=qa.PREDICTION_PROTOCOL
+    )
     parent = prediction(req)
     body = challenge(req, parent)
     case_gap = gap(req)

@@ -596,7 +596,7 @@ def freeze_scoped_control(
 
 
 def prepare_control_prediction(
-    frozen: dict[str, Any], *, trusted_sha256: str, protocol: str = qa.PREDICTION_PROTOCOL
+    frozen: dict[str, Any], *, trusted_sha256: str, protocol: str = qa.PREDICTION_PROTOCOL_V7
 ) -> dict[str, Any]:
     """Build a candidate request only from a verified evaluator-side freeze."""
     if frozen.get("request_sha256") != trusted_sha256:

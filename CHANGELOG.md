@@ -1,3 +1,8 @@
+# Unreleased - capture receipts for policy QA predictions
+
+- New policy QA predictions use V7 with the V6 prompt and response schema. Prediction validation, challenge preparation and validation, and final reduction require the trusted capture receipt for the same request and reply bytes.
+- Explicit V1 through V6 protocols support historical prediction replay.
+
 # Unreleased - capture receipts for negative QA control qualification
 
 - V6 freezes verify the trusted checker receipt against the canonical request bytes and exact reply bytes before qualifying NO and during candidate replay.

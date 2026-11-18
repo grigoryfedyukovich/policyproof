@@ -14,6 +14,7 @@ from typing import Annotated, Any, Literal, get_args
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, model_validator
 
+from bench import answer_specific_experiment_io as io
 from bench import answer_specific_review as legacy
 from bench import answer_specific_schema_presentation as presentation
 
@@ -23,6 +24,7 @@ PREDICTION_PROTOCOL_V3 = "answer-specific-policy-qa-prediction-v3"
 PREDICTION_PROTOCOL_V4 = "answer-specific-policy-qa-prediction-v4"
 PREDICTION_PROTOCOL_V5 = "answer-specific-policy-qa-prediction-v5"
 PREDICTION_PROTOCOL_V6 = "answer-specific-policy-qa-prediction-v6"
+PREDICTION_PROTOCOL_V7 = "answer-specific-policy-qa-prediction-v7"
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 MAXIMUM_RESPONSES = 2
@@ -318,7 +320,7 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV4, PREDICTION_PROMPT_V4
     if protocol == PREDICTION_PROTOCOL_V5:
         return PredictionV4, PREDICTION_PROMPT_V5
-    if protocol == PREDICTION_PROTOCOL_V6:
+    if protocol in (PREDICTION_PROTOCOL_V6, PREDICTION_PROTOCOL_V7):
         return PredictionV6, PREDICTION_PROMPT_V6
     raise ValueError("unsupported policy-QA prediction protocol")
 
@@ -600,7 +602,7 @@ def prepare_prediction(
     *,
     source_snapshot_identity: str | None = None,
     semantic_target: dict[str, Any] | None = None,
-    protocol: str = PREDICTION_PROTOCOL,
+    protocol: str = PREDICTION_PROTOCOL_V7,
 ) -> dict[str, Any]:
     model, prompt = _prediction_contract(protocol)
     base = legacy.prepare_proposal(
@@ -664,7 +666,8 @@ def _exception_blockers(request: dict[str, Any], uncertainties: list[dict[str, A
         policy = [c for c in citations if c["source"] == "policy_text"]
         quoted = (
             _matches_cited_policy_span(request["public"]["policy_text"], clause, policy)
-            if request["protocol"] in {PREDICTION_PROTOCOL_V5, PREDICTION_PROTOCOL_V6}
+            if request["protocol"]
+            in {PREDICTION_PROTOCOL_V5, PREDICTION_PROTOCOL_V6, PREDICTION_PROTOCOL_V7}
             else any(clause in c["quote"] for c in policy)
         )
         if not quoted:
@@ -688,7 +691,13 @@ def _check_reported_fact(request: dict[str, Any], value: PredictionV6, quote: st
         raise ValueError("reported fact must quote a decisive cited scenario observation")
 
 
-def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
+def validate_prediction(
+    request: dict[str, Any],
+    raw: bytes,
+    *,
+    trusted_prediction_receipt: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate the prediction, with evaluator-side capture binding for V7."""
     verify_prediction_request(request)
     protocol = request["protocol"]
     model, _ = _prediction_contract(protocol)
@@ -698,6 +707,15 @@ def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
         "raw_sha256": legacy._bytes_digest(raw),
         "raw_hex": raw.hex(),
     }
+    if protocol == PREDICTION_PROTOCOL_V7:
+        if trusted_prediction_receipt is None:
+            raise ValueError("V7 policy-QA prediction requires a trusted capture receipt")
+        io.verify_capture_receipt(
+            trusted_prediction_receipt, request_bytes=io._canonical(request), reply_bytes=raw
+        )
+        result["capture_receipt"] = dict(trusted_prediction_receipt)
+    elif trusted_prediction_receipt is not None:
+        raise ValueError("policy-QA prediction capture receipt requires V7")
     try:
         value = model.model_validate(_strict(raw))
         legacy._validate_proposal_semantics(_base(request), value)
@@ -739,8 +757,18 @@ def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
     }
 
 
-def verify_prediction_result(request: dict[str, Any], result: dict[str, Any]) -> None:
-    if validate_prediction(request, bytes.fromhex(result["raw_hex"])) != result:
+def verify_prediction_result(
+    request: dict[str, Any],
+    result: dict[str, Any],
+    *,
+    trusted_prediction_receipt: dict[str, Any] | None = None,
+) -> None:
+    replay = validate_prediction(
+        request,
+        bytes.fromhex(result["raw_hex"]),
+        trusted_prediction_receipt=trusted_prediction_receipt,
+    )
+    if replay != result:
         raise ValueError("policy-QA prediction result changed")
 
 
@@ -756,9 +784,12 @@ def prepare_challenge(
     prediction: dict[str, Any],
     *,
     protocol: str = CHALLENGE_PROTOCOL,
+    trusted_prediction_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     model, prompt = _challenge_contract(protocol)
-    verify_prediction_result(request, prediction)
+    verify_prediction_result(
+        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+    )
     if prediction["status"] != "valid" or prediction["proposal"]["answer"] == "abstain":
         raise ValueError("challenge requires a valid frozen binary prediction")
     p = prediction["proposal"]
@@ -841,10 +872,17 @@ def validate_challenge(
     prediction: dict[str, Any],
     challenge_request: dict[str, Any],
     raw: bytes,
+    *,
+    trusted_prediction_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     protocol = challenge_request.get("protocol", "")
     model, _ = _challenge_contract(protocol)
-    if challenge_request != prepare_challenge(request, prediction, protocol=protocol):
+    if challenge_request != prepare_challenge(
+        request,
+        prediction,
+        protocol=protocol,
+        trusted_prediction_receipt=trusted_prediction_receipt,
+    ):
         raise ValueError("policy-QA challenge binding changed")
     result = {
         "protocol": protocol,
@@ -956,8 +994,11 @@ def reduce_answers(
     *,
     native_attachment: dict[str, Any] | None = None,
     baseline: tuple[dict[str, Any], bytes] | None = None,
+    trusted_prediction_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    verify_prediction_result(request, prediction)
+    verify_prediction_result(
+        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+    )
     valid = prediction["status"] == "valid"
     direct = prediction["proposal"]["answer"] if valid else "abstain"
     shadow = legacy.adapt_native_evidence(_base(request), native_attachment)
@@ -981,8 +1022,19 @@ def reduce_answers(
     if challenge is not None:
         if not valid or direct == "abstain":
             raise ValueError("challenge supplied for a nonbinary/invalid prediction")
-        cr = prepare_challenge(request, prediction, protocol=challenge.get("protocol", ""))
-        checked = validate_challenge(request, prediction, cr, bytes.fromhex(challenge["raw_hex"]))
+        cr = prepare_challenge(
+            request,
+            prediction,
+            protocol=challenge.get("protocol", ""),
+            trusted_prediction_receipt=trusted_prediction_receipt,
+        )
+        checked = validate_challenge(
+            request,
+            prediction,
+            cr,
+            bytes.fromhex(challenge["raw_hex"]),
+            trusted_prediction_receipt=trusted_prediction_receipt,
+        )
         if checked != challenge:
             raise ValueError("policy-QA challenge result changed")
     reason = (

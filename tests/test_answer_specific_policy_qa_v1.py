@@ -11,7 +11,7 @@ from tests.test_answer_specific_review import PUBLIC, cite, native_request, prop
 
 
 def request():
-    return qa.prepare_prediction({**PUBLIC, "id": "p-001"})
+    return qa.prepare_prediction({**PUBLIC, "id": "p-001"}, protocol=qa.PREDICTION_PROTOCOL)
 
 
 def prediction(req, *, answer="yes", uncertain=False, default=False, unused=False):
@@ -90,7 +90,8 @@ def test_binary_survives_without_graph_or_native_proof(answer):
     body = proposal(req, answer=answer)
     if answer == "no":
         req = qa.prepare_prediction(
-            {**PUBLIC, "id": "p-001", "scenario": "I am a suspended member."}
+            {**PUBLIC, "id": "p-001", "scenario": "I am a suspended member."},
+            protocol=qa.PREDICTION_PROTOCOL,
         )
         body = proposal(req, answer=answer)
         body["grounds"][0]["claim"] = "Suspended members may not reserve."
@@ -201,7 +202,9 @@ def gap(req):
 
 
 def test_necessary_unknown_blocks_under_relaxed_standard():
-    req = qa.prepare_prediction({**PUBLIC, "id": "p-001", "scenario": "I am a member."})
+    req = qa.prepare_prediction(
+        {**PUBLIC, "id": "p-001", "scenario": "I am a member."}, protocol=qa.PREDICTION_PROTOCOL
+    )
     p = prediction(req)
     body = challenge(req, p)
     body.update(findings=[gap(req)], decision="abstain")
@@ -337,7 +340,7 @@ def test_raw_and_request_bindings_replay_instead_of_trusting_structured_results(
     forged["proposal"]["answer"] = "no"
     with pytest.raises(ValueError):
         qa.reduce_answers(req, forged, c)
-    other = qa.prepare_prediction({**PUBLIC, "id": "p-002"})
+    other = qa.prepare_prediction({**PUBLIC, "id": "p-002"}, protocol=qa.PREDICTION_PROTOCOL)
     with pytest.raises(ValueError):
         qa.reduce_answers(other, p, c)
     forged_c = copy.deepcopy(c)
@@ -373,6 +376,7 @@ def test_real_native_replay_remains_a_separate_shadow(native_answer):
         br["public"],
         semantic_target=br["semantic_target"],
         source_snapshot_identity=br["source_snapshot_identity"],
+        protocol=qa.PREDICTION_PROTOCOL,
     )
     p = prediction(req)
     out = qa.reduce_answers(req, p, checked(req, p), native_attachment=attachment)

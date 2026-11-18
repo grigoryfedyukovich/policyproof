@@ -187,7 +187,7 @@ def test_incomplete_support_is_an_operational_failure(request_v2, defect):
 
 
 def test_new_prediction_replays_and_can_be_challenged(request_v2):
-    old_request = qa.prepare_prediction(PUBLIC)
+    old_request = qa.prepare_prediction(PUBLIC, protocol=qa.PREDICTION_PROTOCOL)
     body = proposal(request_v2)
     new_body = {**body, "support_kind": "reported_satisfied_conditions"}
     old_raw, new_raw = raw(body), raw(new_body)

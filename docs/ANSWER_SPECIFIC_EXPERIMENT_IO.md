@@ -154,3 +154,22 @@ archived source protocol to `prepare_source_review` and use `freeze_control`
 for V1 or `freeze_scoped_control` for V2 and later. Select
 `freeze_protocol=FREEZE_PROTOCOL_V5` when reconstructing a historical V5
 freeze from its source and checker replies.
+
+## Receipt-bound policy QA predictions
+
+New requests from `prepare_prediction` and `prepare_control_prediction`
+default to V7. V7 uses the V6 prediction prompt and response schema. Freeze the
+canonical request bytes and capture the first reply with `capture_reply`.
+Keep the returned receipt in the evaluator's capture record.
+
+Pass the original reply bytes and `trusted_prediction_receipt` to
+`validate_prediction`. V7 verifies both byte streams before interpreting the
+reply. Supply the evaluator's original receipt again when calling
+`verify_prediction_result`, `prepare_challenge`, `validate_challenge`, or
+`reduce_answers`. Replay also checks the copy stored in the validated result.
+The receipt stays evaluator-side.
+
+A missing or mismatched receipt raises a binding error. Keep that case in the
+experiment denominator as an operational failure. A correctly captured
+malformed reply produces a recorded invalid result. For historical V1 through
+V6 request reconstruction, select the archived prediction protocol explicitly.
