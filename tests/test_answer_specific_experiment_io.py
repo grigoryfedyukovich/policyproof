@@ -82,9 +82,27 @@ def test_capture_preserves_exact_bytes_and_refuses_second_response(tmp_path, raw
     assert (d / "response.json").read_bytes() == raw
     assert receipt["raw_sha256"] == hashlib.sha256(raw).hexdigest()
     assert receipt["raw_bytes"] == len(raw)
+    io.verify_capture_receipt(
+        receipt, request_bytes=(d / "request.json").read_bytes(), reply_bytes=raw
+    )
     with pytest.raises(FileExistsError):
         io.capture_reply(d, h, b"replacement")
     assert (d / "response.json").read_bytes() == raw
+
+
+def test_verify_capture_receipt_rejects_different_bytes_and_malformed_receipts(tmp_path):
+    d, h = job(tmp_path)
+    request = (d / "request.json").read_bytes()
+    receipt = io.capture_reply(d, h, b"x")
+    for entry, request_bytes, reply in [
+        (receipt, request + b"\n", b"x"),
+        (receipt, request, b"y"),
+        ({**receipt, "raw_bytes": True}, request, b"x"),
+        ({**receipt, "raw_bytes": 2}, request, b"x"),
+        ({**receipt, "other": None}, request, b"x"),
+    ]:
+        with pytest.raises(ValueError, match="capture receipt does not bind"):
+            io.verify_capture_receipt(entry, request_bytes=request_bytes, reply_bytes=reply)
 
 
 def test_capture_binds_frozen_request_and_rejects_response_symlink(tmp_path):

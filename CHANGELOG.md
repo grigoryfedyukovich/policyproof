@@ -1,3 +1,8 @@
+# Unreleased - capture receipts for negative QA control qualification
+
+- V6 freezes verify the trusted checker receipt against the canonical request bytes and exact reply bytes before qualifying NO and during candidate replay.
+- V5 source and checker requests retain their existing formats. Historical V1 through V5 freezes replay under their recorded protocols.
+
 # Unreleased - independent review of negative QA control evidence
 
 - V5 source qualification requires a blinded second check before a NO can qualify for candidate dispatch. The checker evaluates the cited fact or policy blocker against the full question and considers alternative routes.

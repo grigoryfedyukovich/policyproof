@@ -25,14 +25,16 @@ FREEZE_PROTOCOL_V2 = "answer-specific-control-reference-freeze-v2"
 FREEZE_PROTOCOL_V3 = "answer-specific-control-reference-freeze-v3"
 FREEZE_PROTOCOL_V4 = "answer-specific-control-reference-freeze-v4"
 FREEZE_PROTOCOL_V5 = "answer-specific-control-reference-freeze-v5"
+FREEZE_PROTOCOL_V6 = "answer-specific-control-reference-freeze-v6"
 NEGATIVE_CHECK_PROTOCOL = "answer-specific-control-negative-support-check-v1"
 _SCOPED_FREEZES = {
     REVIEW_PROTOCOL_V2: FREEZE_PROTOCOL_V2,
     REVIEW_PROTOCOL_V3: FREEZE_PROTOCOL_V3,
     REVIEW_PROTOCOL_V4: FREEZE_PROTOCOL_V4,
-    REVIEW_PROTOCOL_V5: FREEZE_PROTOCOL_V5,
+    REVIEW_PROTOCOL_V5: FREEZE_PROTOCOL_V6,
 }
 _FREEZE_REVIEWS = {freeze: review for review, freeze in _SCOPED_FREEZES.items()}
+_FREEZE_REVIEWS[FREEZE_PROTOCOL_V5] = REVIEW_PROTOCOL_V5
 _NEGATIVE_SUPPORT_REVIEWS = {REVIEW_PROTOCOL_V4, REVIEW_PROTOCOL_V5}
 AUTHORED_REFERENCE_PROTOCOL = "answer-specific-authored-control-reference-v1"
 Verdict = Literal["yes", "no", "abstain"]
@@ -550,27 +552,47 @@ def freeze_scoped_control(
     trusted_reference_sha256: str,
     negative_check_raw: bytes | None = None,
     trusted_negative_check_sha256: str | None = None,
+    trusted_negative_check_receipt: dict[str, Any] | None = None,
+    freeze_protocol: str | None = None,
 ) -> dict[str, Any]:
-    """Freeze agreement on scope and verdict, including the independent V5 NO check."""
+    """Qualify the source review and required checker under the selected freeze protocol."""
     checked = _scoped_assessment(
         request,
         raw,
         authored_reference=authored_reference,
         trusted_reference_sha256=trusted_reference_sha256,
     )
-    protocol = request["protocol"]
-    if protocol == REVIEW_PROTOCOL_V5 and checked["expected"] == "no":
+    review_protocol = request["protocol"]
+    if freeze_protocol is None:
+        freeze_protocol = _SCOPED_FREEZES[review_protocol]
+    if _FREEZE_REVIEWS.get(freeze_protocol) != review_protocol:
+        raise ValueError("freeze protocol does not match the source review")
+
+    requires_receipt = freeze_protocol == FREEZE_PROTOCOL_V6 and checked["expected"] == "no"
+    if requires_receipt and trusted_negative_check_receipt is None:
+        raise ValueError("V6 NO requires the trusted negative support capture receipt")
+    if not requires_receipt and trusted_negative_check_receipt is not None:
+        raise ValueError("negative support capture receipt is only allowed for V6 NO")
+
+    if review_protocol == REVIEW_PROTOCOL_V5 and checked["expected"] == "no":
         if negative_check_raw is None or trusted_negative_check_sha256 is None:
             raise ValueError("V5 NO requires an independent negative support check")
         check = _negative_support_request(request, checked)
         if check["request_sha256"] != trusted_negative_check_sha256:
             raise ValueError("negative support check does not match the registered request")
-        checked["negative_support_check"] = _checked_negative_support_reply(
-            check, negative_check_raw
-        )
+        if trusted_negative_check_receipt is not None:
+            io.verify_capture_receipt(
+                trusted_negative_check_receipt,
+                request_bytes=io._canonical(check),
+                reply_bytes=negative_check_raw,
+            )
+        check_result = _checked_negative_support_reply(check, negative_check_raw)
+        if trusted_negative_check_receipt is not None:
+            check_result["receipt"] = trusted_negative_check_receipt
+        checked["negative_support_check"] = check_result
     elif negative_check_raw is not None or trusted_negative_check_sha256 is not None:
         raise ValueError("negative support check is only allowed for V5 NO")
-    return legacy._seal({"protocol": _SCOPED_FREEZES[protocol], **checked})
+    return legacy._seal({"protocol": freeze_protocol, **checked})
 
 
 def prepare_control_prediction(
@@ -596,6 +618,8 @@ def prepare_control_prediction(
             trusted_reference_sha256=reference["request_sha256"],
             negative_check_raw=bytes.fromhex(check["raw_hex"]) if check else None,
             trusted_negative_check_sha256=check["request_sha256"] if check else None,
+            trusted_negative_check_receipt=check.get("receipt") if check else None,
+            freeze_protocol=frozen["protocol"],
         )
     else:
         raise ValueError("unsupported control freeze protocol")

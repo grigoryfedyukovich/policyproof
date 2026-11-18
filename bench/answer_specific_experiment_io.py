@@ -20,6 +20,7 @@ from typing import Any
 CASE_PATTERN = r"c-[a-f0-9]{24}"
 JOB_PATTERN = r"j-[a-f0-9]{24}"
 _SHA_PATTERN = r"[a-f0-9]{64}"
+_CAPTURE_PROTOCOL = "answer-specific-first-reply-bytes-v1"
 _PRIVATE_KEYS = {
     "gold",
     "expected_answer",
@@ -134,6 +135,28 @@ def check_model_request(request: dict[str, Any]) -> None:
             check({key: value})
 
 
+def _capture_receipt(request_sha256: str, raw: bytes) -> dict[str, Any]:
+    return {
+        "protocol": _CAPTURE_PROTOCOL,
+        "request_sha256": request_sha256,
+        "raw_sha256": _digest(raw),
+        "raw_bytes": len(raw),
+    }
+
+
+def verify_capture_receipt(
+    receipt: dict[str, Any], *, request_bytes: bytes, reply_bytes: bytes
+) -> None:
+    """Verify an evaluator-trusted capture receipt against the literal bytes."""
+    expected = _capture_receipt(_digest(request_bytes), reply_bytes)
+    if (
+        not isinstance(receipt, dict)
+        or type(receipt.get("raw_bytes")) is not int
+        or receipt != expected
+    ):
+        raise ValueError("capture receipt does not bind the request and reply bytes")
+
+
 def capture_reply(job_dir: Path, expected_request_sha256: str, raw: bytes) -> dict[str, Any]:
     """Persist exact first bytes to a fixed response path, without JSON decoding.
 
@@ -157,12 +180,7 @@ def capture_reply(job_dir: Path, expected_request_sha256: str, raw: bytes) -> di
         raise TypeError("capture needs literal bytes")
     with (job_dir / "response.json").open("xb") as stream:
         stream.write(raw)
-    return {
-        "protocol": "answer-specific-first-reply-bytes-v1",
-        "request_sha256": expected_request_sha256,
-        "raw_sha256": _digest(raw),
-        "raw_bytes": len(raw),
-    }
+    return _capture_receipt(expected_request_sha256, raw)
 
 
 def capture_command(job_dir: Path, expected_request_sha256: str, *, python: Path) -> str:

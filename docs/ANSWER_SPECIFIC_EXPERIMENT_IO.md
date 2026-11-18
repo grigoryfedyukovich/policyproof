@@ -121,29 +121,36 @@ policy-derived NO requires a verbatim cited rule or a refuted requirement tied
 to a quoted scenario fact. An independent blocker can settle NO while other
 facts remain open. An unreported condition alone leaves the answer unresolved.
 
-V5 is the default for new controls. When a V5 NO agrees with the authored
-reference, call `prepare_negative_support_check` with the source request,
-first reply, and registered reference. Register the returned checker request
-digest before sending it to a fresh session. The checker sees the public inputs
+V5 is the default source review for new controls and produces a V6 freeze.
+When a V5 NO agrees with the authored reference, call
+`prepare_negative_support_check` with the source request, first reply, and
+registered reference. Register the returned checker request ID and freeze its
+canonical `request.json` bytes before sending it to a fresh session.
+The checker sees the public inputs
 and the cited negative claim. It judges whether the evidence settles the exact
 question, including whether an unresolved route or exception could allow YES.
-Keep the authored reference beside the source and checker receipts on the
-evaluator side.
 
-Pass the checker's captured first reply as `negative_check_raw` and its
-registered request digest as `trusted_negative_check_sha256` to
-`freeze_scoped_control`. A V5 NO qualifies only when the check sustains the
-claim and cites the claimed evidence. Missing, rejected, and invalid replies
-leave the case out of candidate dispatch. Keep their captured bytes and
-dispositions in the experiment record. V5 YES and abstain use source
+Capture the checker's first reply with `capture_reply`. Keep the receipt it
+returns in the evaluator's capture record alongside the raw reply. Pass the
+reply as `negative_check_raw`, the registered request ID as
+`trusted_negative_check_sha256`, and the stored receipt as
+`trusted_negative_check_receipt` to `freeze_scoped_control`. The receipt's
+request hash covers the complete canonical request bytes, including the
+request ID. The operator supplies the receipt emitted at capture time.
+
+A V6 NO qualifies only when the receipt matches both byte streams and the
+checker sustains the claim with the required citation. Missing, rejected, and
+invalid replies leave the case out of candidate dispatch. Keep their captured
+bytes and dispositions in the experiment record. YES and abstain use source
 qualification alone.
 
 Register the returned freeze digest evaluator-side and pass it as
 `trusted_sha256` to `prepare_control_prediction`. It replays the source and
 required checker replies and binds the candidate request to the reviewed
-question, policy and scenario. The runtime checks scope, claim type, citation
-links, and the registered request binding. Entailment remains a reviewer
-judgment. Historical V1 through V4 freezes use their original protocols. For
-direct request replay,
-pass the archived protocol explicitly to `prepare_source_review` and use
-`freeze_control` for V1 or `freeze_scoped_control` for V2 and later.
+question, policy and scenario. The runtime rechecks the V6 receipt during
+replay. Entailment remains a reviewer judgment. Historical V1 through V5
+freezes use their recorded protocols. For direct reconstruction, pass the
+archived source protocol to `prepare_source_review` and use `freeze_control`
+for V1 or `freeze_scoped_control` for V2 and later. Select
+`freeze_protocol=FREEZE_PROTOCOL_V5` when reconstructing a historical V5
+freeze from its source and checker replies.

@@ -6,6 +6,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from bench import answer_specific_control_preflight as control
+from bench import answer_specific_experiment_io as io
 from bench import answer_specific_policy_qa_v1 as qa
 from tests.test_answer_specific_review import cite, raw
 
@@ -535,7 +536,7 @@ def test_v5_no_requires_a_blinded_check_and_replays_both_replies(checked_no):
     Draft202012Validator.check_schema(check["response_schema"])
     Draft202012Validator(check["response_schema"]).validate(reply)
     with pytest.raises(ValueError, match="requires an independent negative support check"):
-        admit(request, review, reference)
+        admit(request, review, reference, freeze_protocol=control.FREEZE_PROTOCOL_V5)
 
     frozen = admit(
         request,
@@ -543,8 +544,10 @@ def test_v5_no_requires_a_blinded_check_and_replays_both_replies(checked_no):
         reference,
         negative_check_raw=raw(reply),
         trusted_negative_check_sha256=check["request_sha256"],
+        freeze_protocol=control.FREEZE_PROTOCOL_V5,
     )
     assert frozen["protocol"] == control.FREEZE_PROTOCOL_V5
+    assert "receipt" not in frozen["negative_support_check"]
     assert bytes.fromhex(frozen["raw_hex"]) == raw(review)
     assert bytes.fromhex(frozen["negative_support_check"]["raw_hex"]) == raw(reply)
     assert control.prepare_control_prediction(
@@ -573,6 +576,7 @@ def test_v5_dissent_blocks_no_even_with_authored_agreement(checked_no, finding):
             reference,
             negative_check_raw=raw(reply),
             trusted_negative_check_sha256=check["request_sha256"],
+            freeze_protocol=control.FREEZE_PROTOCOL_V5,
         )
 
 
@@ -586,6 +590,7 @@ def test_v5_check_is_bound_to_exact_source_bytes_and_claimed_evidence(checked_no
             trusted_reference_sha256=reference["request_sha256"],
             negative_check_raw=raw(reply),
             trusted_negative_check_sha256=check["request_sha256"],
+            freeze_protocol=control.FREEZE_PROTOCOL_V5,
         )
     for citation, error in [
         (cite(request, "policy_text"), "must cite the claimed negative evidence"),
@@ -598,6 +603,7 @@ def test_v5_check_is_bound_to_exact_source_bytes_and_claimed_evidence(checked_no
                 reference,
                 negative_check_raw=raw({**reply, "evidence_ids": [citation]}),
                 trusted_negative_check_sha256=check["request_sha256"],
+                freeze_protocol=control.FREEZE_PROTOCOL_V5,
             )
     with pytest.raises(ValueError, match="Extra inputs"):
         admit(
@@ -606,6 +612,7 @@ def test_v5_check_is_bound_to_exact_source_bytes_and_claimed_evidence(checked_no
             reference,
             negative_check_raw=raw({**reply, "other": "metadata"}),
             trusted_negative_check_sha256=check["request_sha256"],
+            freeze_protocol=control.FREEZE_PROTOCOL_V5,
         )
 
 
@@ -658,6 +665,7 @@ def test_v5_check_must_cite_the_quoted_rule_instead_of_an_incidental_policy_bloc
             reference,
             negative_check_raw=raw(reply),
             trusted_negative_check_sha256=check["request_sha256"],
+            freeze_protocol=control.FREEZE_PROTOCOL_V5,
         )
     reply["evidence_ids"][0] = policy_ids[1]
     frozen = admit(
@@ -666,6 +674,7 @@ def test_v5_check_must_cite_the_quoted_rule_instead_of_an_incidental_policy_bloc
         reference,
         negative_check_raw=raw(reply),
         trusted_negative_check_sha256=check["request_sha256"],
+        freeze_protocol=control.FREEZE_PROTOCOL_V5,
     )
     assert frozen["expected"] == "no"
 
@@ -689,3 +698,71 @@ def test_v5_nonnegative_source_qualification_has_no_check(answer):
         )
     with pytest.raises(ValueError, match="only allowed for V5 NO"):
         admit(request, review, reference, negative_check_raw=b"{}")
+    with pytest.raises(ValueError, match="receipt is only allowed for V6 NO"):
+        admit(request, review, reference, trusted_negative_check_receipt={})
+
+
+def capture_check(tmp_path, check, reply):
+    data = io._canonical(check)
+    digest = io._digest(data)
+    job = tmp_path / ("j-" + digest[:24])
+    job.mkdir()
+    (job / "request.json").write_bytes(data)
+    return io.capture_reply(job, digest, reply)
+
+
+def test_v6_no_requires_trusted_receipt_and_replays_it(checked_no, tmp_path):
+    request, reference, review, check, reply = checked_no
+    reply_bytes = raw(reply)
+    check_inputs = {
+        "negative_check_raw": reply_bytes,
+        "trusted_negative_check_sha256": check["request_sha256"],
+    }
+    with pytest.raises(ValueError, match="requires the trusted negative support capture receipt"):
+        admit(request, review, reference, **check_inputs)
+    receipt = capture_check(tmp_path, check, reply_bytes)
+    frozen = admit(
+        request, review, reference, trusted_negative_check_receipt=receipt, **check_inputs
+    )
+    assert frozen["protocol"] == control.FREEZE_PROTOCOL_V6
+    assert frozen["negative_support_check"]["receipt"] == receipt
+    assert control.prepare_control_prediction(
+        frozen, trusted_sha256=frozen["request_sha256"]
+    ) == qa.prepare_prediction(request["public"])
+
+    tampered = copy.deepcopy(frozen)
+    tampered["negative_support_check"]["raw_hex"] = (reply_bytes + b"\n").hex()
+    with pytest.raises(ValueError, match="capture receipt does not bind"):
+        control.prepare_control_prediction(tampered, trusted_sha256=frozen["request_sha256"])
+    del tampered["negative_support_check"]["receipt"]
+    with pytest.raises(ValueError, match="requires the trusted negative support capture receipt"):
+        control.prepare_control_prediction(tampered, trusted_sha256=frozen["request_sha256"])
+
+
+def test_v6_rejects_swapped_checker_bytes_or_a_foreign_capture(checked_no, tmp_path):
+    request, reference, review, check, reply = checked_no
+    reply_bytes = raw(reply)
+    receipt = capture_check(tmp_path, check, reply_bytes)
+    other = control.prepare_source_review({**request["public"], "id": "c-" + "2" * 24})
+    other_ref = scoped_reference(other, expected="no")
+    other_check = control.prepare_negative_support_check(
+        other,
+        raw(review),
+        authored_reference=other_ref,
+        trusted_reference_sha256=other_ref["request_sha256"],
+    )
+    other_bytes = raw({**reply, "reason": "This response was captured for a different case."})
+    other_receipt = capture_check(tmp_path, other_check, other_bytes)
+    for supplied_bytes, supplied_receipt in [
+        (other_bytes, receipt),
+        (other_bytes, other_receipt),
+    ]:
+        with pytest.raises(ValueError, match="capture receipt does not bind"):
+            admit(
+                request,
+                review,
+                reference,
+                negative_check_raw=supplied_bytes,
+                trusted_negative_check_sha256=check["request_sha256"],
+                trusted_negative_check_receipt=supplied_receipt,
+            )
