@@ -1,3 +1,27 @@
+# Unreleased - scope binding for authored policy-QA control references
+
+- Register a private authored reference before dispatching the V2 source review. Require agreement on question clause, answer mode and approval dependency before comparing the authored and reviewed verdicts. A YES about prerequisites therefore cannot qualify a control about permission that depends on approval.
+- Replay the scoped reference and independent first response before candidate preparation. Historical V1 review requests and freezes remain replayable.
+
+# Unreleased - source-only preflight for authored QA controls
+
+- Review the exact question, policy and reported facts in a fresh source-only session before freezing a control. Keep the authored label private. Require affirmative controls to establish each decisive prerequisite and separately establish any discretionary approval on which the answer depends.
+- Seal the independent first reply with the evaluator reference. Replay that freeze before preparing a candidate request. Reviewers still judge whether the criteria and evidence cover the full question.
+
+# Unreleased - contiguous exception quotes in direct policy QA
+
+- Opt into `answer-specific-policy-qa-prediction-v5` for verbatim exception quotes spanning adjacent cited policy blocks. Validation uses the original source offsets and whitespace. A quote cannot bridge uncited policy text. V3 and V4 retain their original replay behavior.
+
+# Unreleased - settled subanswers alongside policy-QA abstentions
+
+- Opt into `answer-specific-policy-qa-prediction-v4` with `prepare_prediction(..., protocol=PREDICTION_PROTOCOL_V4)`. A full-question abstention may carry one narrower YES or NO with its proposition, reason, policy citations and case citations. The prompt ties that result to a settled issue that holds despite the unresolved fact.
+- Check citations, require an effective full-question abstention and reject repeated whole-question wording. Whole-question reduction and scoring use the full-question verdict. Both the full result and cited subanswer replay from the first response.
+
+# Unreleased - unresolved source exceptions in direct policy QA
+
+- Opt into `answer-specific-policy-qa-prediction-v3` with `prepare_prediction(..., protocol=PREDICTION_PROTOCOL_V3)`. The V1-based prompt checks whether an explicitly stated exception has an unreported trigger that can change the exact answer. It records the exception as an optional quoted clause on the existing missing-fact uncertainty.
+- Validate the quote and case citation. A reported material exception yields a semantic abstention, including when the model submits YES or NO alongside it. The original reply remains replayable. The model still judges the effect of the exception on the question.
+
 # Unreleased - affirmative source support in direct policy QA
 
 - Opt into `answer-specific-policy-qa-prediction-v2` with `prepare_prediction(..., protocol=PREDICTION_PROTOCOL_V2)`. A single response chooses YES, NO or abstain and cites decisive grounds for the exact question. NO requires an applicable negative rule, a reported failed prerequisite or explicit exhaustive exclusion. Missing facts, examples and source silence call for abstention when material.

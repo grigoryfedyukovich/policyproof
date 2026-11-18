@@ -96,3 +96,26 @@ The boundary checks schemas without normalization. For new V2 sessions needing
 the versioned schema presentation, select the explicit
 [V2 basis profile](ANSWER_SPECIFIC_FACT_COMPLETION_V2.md#opt-in-json-schema-presentation)
 before any requests are prepared.
+
+## Authored QA control references
+
+Pass the blinded public control to
+`answer_specific_control_preflight.prepare_source_review`. Before dispatch,
+use `prepare_authored_reference` to seal the private answer, answer mode, verbatim
+question clause, and approval dependency. Register its digest evaluator-side.
+Send the source-only request to a fresh reviewer and collect its first response
+with the byte writer above.
+
+Pass the reply, authored reference, and registered reference digest to
+`freeze_scoped_control`. The reviewer independently cites the same question
+clause and classifies the mode and approval dependency. A scope or verdict
+mismatch blocks enrollment. A YES also requires support for every declared
+prerequisite and any required discretionary decision.
+
+Register the returned freeze digest evaluator-side and pass it as
+`trusted_sha256` to `prepare_control_prediction`. This replays the first reply
+and binds the candidate request to the reviewed question, policy and scenario.
+The runtime checks structured scope agreement. Whether the propositions and
+cited evidence match in meaning remains a source judgment. Historical V1 freezes
+replay through `prepare_control_prediction`. For direct V1 request replay, pass
+`protocol=REVIEW_PROTOCOL` to `prepare_source_review` and use `freeze_control`.

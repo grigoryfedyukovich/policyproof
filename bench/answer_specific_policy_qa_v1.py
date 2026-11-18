@@ -19,6 +19,9 @@ from bench import answer_specific_schema_presentation as presentation
 
 PREDICTION_PROTOCOL = "answer-specific-policy-qa-prediction-v1"
 PREDICTION_PROTOCOL_V2 = "answer-specific-policy-qa-prediction-v2"
+PREDICTION_PROTOCOL_V3 = "answer-specific-policy-qa-prediction-v3"
+PREDICTION_PROTOCOL_V4 = "answer-specific-policy-qa-prediction-v4"
+PREDICTION_PROTOCOL_V5 = "answer-specific-policy-qa-prediction-v5"
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 MAXIMUM_RESPONSES = 2
@@ -78,6 +81,43 @@ approval. A rule about direct transfer does not settle a court-appointed transfe
 If the material support for either answer is missing, choose abstain with
 support_kind null and identify the dependency. Do not turn uncertainty about one
 polarity into support for the other."""
+)
+PREDICTION_PROMPT_V3 = (
+    PREDICTION_PROMPT
+    + """
+Before committing to YES or NO, check whether the source states an exception or
+override that could change the answer. Keep the subject, time, procedure, and
+modality fixed when considering whether the trigger is present. If the
+trigger is unreported and the exception is material, abstain. In uncertainties
+record a missing_fact, quote the exact exception text from a policy citation in
+unresolved_exception_clause, and cite the question or scenario as well. In the
+description name the missing trigger fact and explain what the exception changes
+for this question. For example, an unreported suspension that would prohibit lab
+access leaves actual permission unresolved under a default grant. The existence
+of a route for a qualifying applicant may still be settled.
+Omit unresolved_exception_clause for an already resolved exception, a merely
+imaginable exception, a different procedure, or an uncertainty that would leave
+the actual answer unchanged. Do not treat an unreported trigger as false."""
+)
+PREDICTION_PROMPT_V4 = (
+    PREDICTION_PROMPT_V3
+    + """
+When the full question remains unresolved, use answer "abstain" and explain what
+remains open in rationale. If the policy and reported facts independently settle
+a useful prerequisite or narrower issue within that question, you may return one
+settled_subanswer. State its exact affirmative proposition in yes_means, give the
+YES or NO for that proposition, and explain the decisive policy and case facts with
+their own citations. Keep the original subject and time. For example, a completed
+first-offer requirement can be settled while the choice of buyer remains unresolved.
+The subanswer must hold without assuming a value for the missing fact or rewriting
+the whole question. Omit settled_subanswer if no such issue is settled, or if you
+can answer the full question. The main answer always addresses the full question."""
+)
+PREDICTION_PROMPT_V5 = (
+    PREDICTION_PROMPT_V4
+    + """
+An exception quote may span adjacent policy citations. Cite every block it
+touches and copy the intervening whitespace and line breaks from policy_text."""
 )
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
@@ -185,11 +225,82 @@ class PredictionV2(Prediction):
         return self
 
 
+class ExceptionAwareUncertainty(legacy.Uncertainty):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "if": {
+                "properties": {"unresolved_exception_clause": {"type": "string"}},
+                "required": ["unresolved_exception_clause"],
+            },
+            "then": {"properties": {"kind": {"const": "missing_fact"}}},
+        }
+    )
+
+    unresolved_exception_clause: str | None = Field(
+        default=None,
+        pattern=r"\S",
+        description="Verbatim cited policy exception with an unresolved trigger that can change the exact answer.",
+    )
+
+    @model_validator(mode="after")
+    def exception_requires_missing_fact(self) -> ExceptionAwareUncertainty:
+        if self.unresolved_exception_clause is not None and self.kind != "missing_fact":
+            raise ValueError("an unresolved exception must identify a missing trigger fact")
+        return self
+
+
+class PredictionV3(Prediction):
+    uncertainties: tuple[ExceptionAwareUncertainty, ...] = ()
+
+
+class SettledSubanswer(Cited):
+    yes_means: str = Field(pattern=r"\S")
+    answer: Literal["yes", "no"]
+    reason: str = Field(pattern=r"\S")
+
+
+class PredictionV4(PredictionV3):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "if": {
+                "properties": {"settled_subanswer": {"type": "object"}},
+                "required": ["settled_subanswer"],
+            },
+            "then": {
+                "anyOf": [
+                    {"properties": {"answer": {"const": "abstain"}}},
+                    {
+                        "properties": {
+                            "uncertainties": {
+                                "contains": {
+                                    "properties": {
+                                        "unresolved_exception_clause": {"type": "string"}
+                                    },
+                                    "required": ["unresolved_exception_clause"],
+                                },
+                            },
+                        },
+                        "required": ["uncertainties"],
+                    },
+                ],
+            },
+        }
+    )
+
+    settled_subanswer: SettledSubanswer | None = None
+
+
 def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
     if protocol == PREDICTION_PROTOCOL:
         return Prediction, PREDICTION_PROMPT
     if protocol == PREDICTION_PROTOCOL_V2:
         return PredictionV2, PREDICTION_PROMPT_V2
+    if protocol == PREDICTION_PROTOCOL_V3:
+        return PredictionV3, PREDICTION_PROMPT_V3
+    if protocol == PREDICTION_PROTOCOL_V4:
+        return PredictionV4, PREDICTION_PROMPT_V4
+    if protocol == PREDICTION_PROTOCOL_V5:
+        return PredictionV4, PREDICTION_PROMPT_V5
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -509,11 +620,47 @@ def _cited(request: dict[str, Any], value: Cited) -> None:
     )
 
 
+def _matches_cited_policy_span(text: str, clause: str, citations: list[dict[str, Any]]) -> bool:
+    spans = sorted((c["start"], c["end"]) for c in citations)
+    if not spans:
+        return False
+    run_start, run_end = spans[0]
+    for start, end in spans[1:]:
+        if text[run_end:start].strip():
+            if clause in text[run_start:run_end]:
+                return True
+            run_start = start
+        run_end = max(run_end, end)
+    return clause in text[run_start:run_end]
+
+
+def _exception_blockers(request: dict[str, Any], uncertainties: list[dict[str, Any]]) -> list[str]:
+    catalog = legacy._citation_map(request)
+    blockers = []
+    for item in uncertainties:
+        clause = item.get("unresolved_exception_clause")
+        if clause is None:
+            continue
+        citations = [catalog[c] for c in item["evidence_ids"]]
+        policy = [c for c in citations if c["source"] == "policy_text"]
+        quoted = (
+            _matches_cited_policy_span(request["public"]["policy_text"], clause, policy)
+            if request["protocol"] == PREDICTION_PROTOCOL_V5
+            else any(clause in c["quote"] for c in policy)
+        )
+        if not quoted:
+            raise ValueError("unresolved exception must quote a cited policy clause")
+        if not any(c["source"] in {"question", "scenario"} for c in citations):
+            raise ValueError("unresolved exception needs a question or scenario citation")
+        blockers.append(item["uncertainty_id"])
+    return blockers
+
+
 def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
     verify_prediction_request(request)
     protocol = request["protocol"]
     model, _ = _prediction_contract(protocol)
-    result = {
+    result: dict[str, Any] = {
         "protocol": protocol,
         "request_sha256": request["request_sha256"],
         "raw_sha256": legacy._bytes_digest(raw),
@@ -532,6 +679,21 @@ def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
         semantic["assumptions"] = [
             {"default_id": f"d{n:03d}", **a} for n, a in enumerate(semantic["assumptions"])
         ]
+        if isinstance(value, PredictionV3):
+            blockers = _exception_blockers(request, semantic["uncertainties"])
+            if blockers:
+                result["exception_blockers"] = blockers
+                result["submitted_answer"] = value.answer
+                semantic["answer"] = "abstain"
+        if isinstance(value, PredictionV4) and (subanswer := value.settled_subanswer) is not None:
+            if semantic["answer"] != "abstain":
+                raise ValueError("settled subanswer requires a full-question abstention")
+            if _normalize(subanswer.yes_means) in {
+                _normalize(request["public"]["question"]),
+                _normalize(value.interpretation.yes_means),
+            }:
+                raise ValueError("settled subanswer must state a distinct narrower proposition")
+            _cited(request, subanswer)
     except (TypeError, ValueError) as error:
         return {**result, "status": "invalid", "error": str(error)}
     return {
@@ -792,6 +954,8 @@ def reduce_answers(
     reason = (
         "prediction_invalid"
         if not valid
+        else "unresolved_material_exception"
+        if prediction.get("exception_blockers")
         else "initial_abstain"
         if direct == "abstain"
         else "challenge_missing"
@@ -807,11 +971,17 @@ def reduce_answers(
     elif strict_answer in {"yes", "no"} and direct in {"yes", "no"} and strict_answer != direct:
         reason = "qualified_same_target_native_conflict"
     answer = direct if reason == "retained_prediction" else "abstain"
+    subanswer = (
+        prediction["proposal"].get("settled_subanswer")
+        if reason in {"initial_abstain", "unresolved_material_exception"}
+        else None
+    )
     return {
         "evidence_standard": STANDARD["name"],
         "direct_prediction": direct,
         "challenged_prediction": answer,
         "reason": reason,
+        **({"settled_subanswer": copy.deepcopy(subanswer)} if subanswer is not None else {}),
         "operational_failure": reason
         in {
             "prediction_invalid",
