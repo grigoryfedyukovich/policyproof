@@ -141,12 +141,13 @@ def scoped_reference(
     )
 
 
-def admit(request, review, reference):
+def admit(request, review, reference, **check):
     return control.freeze_scoped_control(
         request,
         raw(review),
         authored_reference=reference,
         trusted_reference_sha256=reference["request_sha256"],
+        **check,
     )
 
 
@@ -316,7 +317,8 @@ def test_scope_match_does_not_drop_another_question_or_a_qualifier(question, cla
 
 def test_v4_no_requires_support_even_with_an_authored_no():
     request = control.prepare_source_review(
-        {**PUBLIC, "scenario": "I am 19 and hold a valid permit."}
+        {**PUBLIC, "scenario": "I am 19 and hold a valid permit."},
+        protocol=control.REVIEW_PROTOCOL_V4,
     )
     reference = scoped_reference(request, expected="no")
     review = {
@@ -332,7 +334,8 @@ def test_v4_no_requires_support_even_with_an_authored_no():
 def test_v4_reported_no_requires_a_cited_negative_scenario_observation(mode):
     quote = "Staff confirmed they did not grant an override."
     request = control.prepare_source_review(
-        {**PUBLIC, "question": "Has staff granted my age override?", "scenario": quote}
+        {**PUBLIC, "question": "Has staff granted my age override?", "scenario": quote},
+        protocol=control.REVIEW_PROTOCOL_V4,
     )
     reference = scoped_reference(
         request,
@@ -385,7 +388,8 @@ def test_v4_refuted_necessary_requirement_can_settle_no_with_other_open_facts():
         {
             **PUBLIC,
             "scenario": f"I am 19 and hold a valid permit. {quote} Staff's decision is unknown.",
-        }
+        },
+        protocol=control.REVIEW_PROTOCOL_V4,
     )
     reference = scoped_reference(request, expected="no")
     review = {
@@ -420,7 +424,8 @@ def test_v4_cited_policy_prohibition_can_settle_a_policy_outcome():
             "policy_text": prohibition,
             "question": "Will staff approve my application under this policy?",
             "scenario": "I am 19.",
-        }
+        },
+        protocol=control.REVIEW_PROTOCOL_V4,
     )
     reference = scoped_reference(
         request,
@@ -461,7 +466,7 @@ def test_v4_cited_policy_prohibition_can_settle_a_policy_outcome():
 
 @pytest.mark.parametrize("answer", ["yes", "abstain"])
 def test_v4_reserves_negative_support_for_no(answer):
-    request = control.prepare_source_review(PUBLIC)
+    request = control.prepare_source_review(PUBLIC, protocol=control.REVIEW_PROTOCOL_V4)
     reference = scoped_reference(request, expected=answer)
     review = {
         **assessment(request, answer=answer),
@@ -476,3 +481,211 @@ def test_v4_reserves_negative_support_for_no(answer):
     assert not Draft202012Validator(request["response_schema"]).is_valid(review)
     with pytest.raises(ValueError, match="negative support is only allowed for NO"):
         admit(request, review, reference)
+
+
+@pytest.fixture
+def checked_no():
+    quote = "The manager explicitly declined to sign my authorization."
+    request = control.prepare_source_review(
+        {
+            **PUBLIC,
+            "scenario": f"I am 19 and have a valid permit. {quote} Staff's decision is unknown.",
+        }
+    )
+    reference = scoped_reference(request, expected="no")
+    review = {
+        **assessment(request, signature="refuted", approval="unreported", answer="no"),
+        "scope": reference["scope"],
+        "negative_support": {
+            "kind": "refuted_requirement",
+            "requirement_index": 1,
+            "scenario_quote": quote,
+            "reason": "There is no signed authorization.",
+        },
+    }
+    check_request = control.prepare_negative_support_check(
+        request,
+        raw(review),
+        authored_reference=reference,
+        trusted_reference_sha256=reference["request_sha256"],
+    )
+    reply = {
+        "finding": "decisive_no",
+        "reason": "The quoted statement refutes the signature required for the only override.",
+        "evidence_ids": [cite(request, "policy_text"), cite(request, "scenario")],
+    }
+    return request, reference, review, check_request, reply
+
+
+def test_v5_no_requires_a_blinded_check_and_replays_both_replies(checked_no):
+    request, reference, review, check, reply = checked_no
+    assert request["protocol"] == control.REVIEW_PROTOCOL_V5
+    assert check["public"] == request["public"]
+    assert check["negative_claim"]["support"] == {
+        "kind": "refuted_requirement",
+        "requirement": "the manager signature",
+        "scenario_quote": review["negative_support"]["scenario_quote"],
+        "policy_evidence_ids": [cite(request, "policy_text")],
+        "context_evidence_ids": [cite(request, "scenario")],
+    }
+    assert review["reason"] not in raw(check).decode()
+    assert review["negative_support"]["reason"] not in raw(check).decode()
+    assert reference["request_sha256"] not in raw(check).decode()
+    assert {"authored_reference", "expected", "requirements", "assessment"}.isdisjoint(check)
+    Draft202012Validator.check_schema(check["response_schema"])
+    Draft202012Validator(check["response_schema"]).validate(reply)
+    with pytest.raises(ValueError, match="requires an independent negative support check"):
+        admit(request, review, reference)
+
+    frozen = admit(
+        request,
+        review,
+        reference,
+        negative_check_raw=raw(reply),
+        trusted_negative_check_sha256=check["request_sha256"],
+    )
+    assert frozen["protocol"] == control.FREEZE_PROTOCOL_V5
+    assert bytes.fromhex(frozen["raw_hex"]) == raw(review)
+    assert bytes.fromhex(frozen["negative_support_check"]["raw_hex"]) == raw(reply)
+    assert control.prepare_control_prediction(
+        frozen, trusted_sha256=frozen["request_sha256"]
+    ) == qa.prepare_prediction(request["public"])
+
+    tampered = copy.deepcopy(frozen)
+    tampered["negative_support_check"]["assessment"]["reason"] = "Changed after collection."
+    with pytest.raises(ValueError, match="control freeze changed"):
+        control.prepare_control_prediction(tampered, trusted_sha256=frozen["request_sha256"])
+    del tampered["negative_support_check"]
+    with pytest.raises(ValueError, match="requires an independent negative support check"):
+        control.prepare_control_prediction(tampered, trusted_sha256=frozen["request_sha256"])
+
+
+@pytest.mark.parametrize(
+    "finding", ["unreported_fact", "open_alternative", "scope_mismatch", "insufficient_support"]
+)
+def test_v5_dissent_blocks_no_even_with_authored_agreement(checked_no, finding):
+    request, reference, review, check, reply = checked_no
+    reply["finding"] = finding
+    with pytest.raises(ValueError, match=f"independent check did not sustain NO: {finding}"):
+        admit(
+            request,
+            review,
+            reference,
+            negative_check_raw=raw(reply),
+            trusted_negative_check_sha256=check["request_sha256"],
+        )
+
+
+def test_v5_check_is_bound_to_exact_source_bytes_and_claimed_evidence(checked_no):
+    request, reference, review, check, reply = checked_no
+    with pytest.raises(ValueError, match="does not match the registered request"):
+        control.freeze_scoped_control(
+            request,
+            raw(review) + b"\n",
+            authored_reference=reference,
+            trusted_reference_sha256=reference["request_sha256"],
+            negative_check_raw=raw(reply),
+            trusted_negative_check_sha256=check["request_sha256"],
+        )
+    for citation, error in [
+        (cite(request, "policy_text"), "must cite the claimed negative evidence"),
+        ("c999", "unknown or foreign citation"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            admit(
+                request,
+                review,
+                reference,
+                negative_check_raw=raw({**reply, "evidence_ids": [citation]}),
+                trusted_negative_check_sha256=check["request_sha256"],
+            )
+    with pytest.raises(ValueError, match="Extra inputs"):
+        admit(
+            request,
+            review,
+            reference,
+            negative_check_raw=raw({**reply, "other": "metadata"}),
+            trusted_negative_check_sha256=check["request_sha256"],
+        )
+
+
+def test_v5_check_must_cite_the_quoted_rule_instead_of_an_incidental_policy_block():
+    prohibition = "The visitor hall is closed to all visitors after 6 p.m."
+    request = control.prepare_source_review(
+        {
+            **PUBLIC,
+            "policy_text": f"Visitors may ask staff about opening hours.\n\n{prohibition}",
+            "question": "May I enter the visitor hall now?",
+            "scenario": "I am a visitor. It is 7 p.m.",
+        }
+    )
+    policy_ids = [
+        item["citation_id"]
+        for item in request["citation_catalog"]
+        if item["source"] == "policy_text"
+    ]
+    assert len(policy_ids) == 2
+    scenario_id = cite(request, "scenario")
+    reference = scoped_reference(request, expected="no", dependency="outside_target")
+    review = {
+        **assessment(request, answer="no"),
+        "scope": reference["scope"],
+        "requirements": [],
+        "approval_dependency": "outside_target",
+        "negative_support": {
+            "kind": "policy_rule",
+            "policy_quote": prohibition,
+            "reason": "The universal prohibition applies at the reported time.",
+            "policy_evidence_ids": policy_ids,
+            "context_evidence_ids": [scenario_id],
+        },
+    }
+    check = control.prepare_negative_support_check(
+        request,
+        raw(review),
+        authored_reference=reference,
+        trusted_reference_sha256=reference["request_sha256"],
+    )
+    reply = {
+        "finding": "decisive_no",
+        "reason": "The hall is closed at the reported time and the rule covers all visitors.",
+        "evidence_ids": [policy_ids[0], scenario_id],
+    }
+    with pytest.raises(ValueError, match="must cite the claimed negative evidence"):
+        admit(
+            request,
+            review,
+            reference,
+            negative_check_raw=raw(reply),
+            trusted_negative_check_sha256=check["request_sha256"],
+        )
+    reply["evidence_ids"][0] = policy_ids[1]
+    frozen = admit(
+        request,
+        review,
+        reference,
+        negative_check_raw=raw(reply),
+        trusted_negative_check_sha256=check["request_sha256"],
+    )
+    assert frozen["expected"] == "no"
+
+
+@pytest.mark.parametrize("answer", ["yes", "abstain"])
+def test_v5_nonnegative_source_qualification_has_no_check(answer):
+    request = control.prepare_source_review(PUBLIC)
+    reference = scoped_reference(request, expected=answer)
+    review = {**assessment(request, answer=answer), "scope": reference["scope"]}
+    frozen = admit(request, review, reference)
+    assert "negative_support_check" not in frozen
+    assert control.prepare_control_prediction(
+        frozen, trusted_sha256=frozen["request_sha256"]
+    ) == qa.prepare_prediction(request["public"])
+    with pytest.raises(ValueError, match="requires a qualifying NO"):
+        control.prepare_negative_support_check(
+            request,
+            raw(review),
+            authored_reference=reference,
+            trusted_reference_sha256=reference["request_sha256"],
+        )
+    with pytest.raises(ValueError, match="only allowed for V5 NO"):
+        admit(request, review, reference, negative_check_raw=b"{}")

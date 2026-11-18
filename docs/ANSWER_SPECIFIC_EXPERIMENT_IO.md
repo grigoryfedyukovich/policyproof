@@ -113,20 +113,37 @@ verbatim excerpt when it adds only a declarative preface to the same intact
 question. A scope or verdict mismatch blocks enrollment. A YES also requires
 support for every declared prerequisite and any required discretionary decision.
 
-The default V4 source review also requires decisive evidence for NO. For an
-`approved_outcome` question, the authored reference and review must agree on
+V4 and V5 source reviews require decisive evidence for NO. For an
+`approved_outcome` question, the authored reference and review agree on
 whether the question asks about a reported event or an outcome determined by
 policy. A factual NO requires a verbatim negative scenario observation. A
 policy-derived NO requires a verbatim cited rule or a refuted requirement tied
 to a quoted scenario fact. An independent blocker can settle NO while other
 facts remain open. An unreported condition alone leaves the answer unresolved.
 
+V5 is the default for new controls. When a V5 NO agrees with the authored
+reference, call `prepare_negative_support_check` with the source request,
+first reply, and registered reference. Register the returned checker request
+digest before sending it to a fresh session. The checker sees the public inputs
+and the cited negative claim. It judges whether the evidence settles the exact
+question, including whether an unresolved route or exception could allow YES.
+Keep the authored reference beside the source and checker receipts on the
+evaluator side.
+
+Pass the checker's captured first reply as `negative_check_raw` and its
+registered request digest as `trusted_negative_check_sha256` to
+`freeze_scoped_control`. A V5 NO qualifies only when the check sustains the
+claim and cites the claimed evidence. Missing, rejected, and invalid replies
+leave the case out of candidate dispatch. Keep their captured bytes and
+dispositions in the experiment record. V5 YES and abstain use source
+qualification alone.
+
 Register the returned freeze digest evaluator-side and pass it as
-`trusted_sha256` to `prepare_control_prediction`. This replays the first reply
-and binds the candidate request to the reviewed question, policy and scenario.
-The runtime checks scope agreement, the type of negative support, and the
-link between quotes and citations. The reviewer judges whether the evidence
-settles the exact proposition. Historical V1 through V3
-freezes replay through `prepare_control_prediction`. For direct request replay,
+`trusted_sha256` to `prepare_control_prediction`. It replays the source and
+required checker replies and binds the candidate request to the reviewed
+question, policy and scenario. The runtime checks scope, claim type, citation
+links, and the registered request binding. Entailment remains a reviewer
+judgment. Historical V1 through V4 freezes use their original protocols. For
+direct request replay,
 pass the archived protocol explicitly to `prepare_source_review` and use
 `freeze_control` for V1 or `freeze_scoped_control` for V2 and later.

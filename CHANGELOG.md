@@ -1,3 +1,8 @@
+# Unreleased - independent review of negative QA control evidence
+
+- V5 source qualification requires a blinded second check before a NO can qualify for candidate dispatch. The checker evaluates the cited fact or policy blocker against the full question and considers alternative routes.
+- Bind the check to the exact first source reply and replay both replies before candidate preparation. V1 through V4 freezes retain their original replay rules.
+
 # Unreleased - decisive evidence for negative QA controls
 
 - V4 source qualification requires a cited negative scenario observation for factual NO. Policy-derived NO requires a cited rule or a refuted requirement tied to a scenario quote. A decisive blocker can settle the answer despite other open facts.

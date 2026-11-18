@@ -19,16 +19,21 @@ REVIEW_PROTOCOL = "answer-specific-control-source-review-v1"
 REVIEW_PROTOCOL_V2 = "answer-specific-control-source-review-v2"
 REVIEW_PROTOCOL_V3 = "answer-specific-control-source-review-v3"
 REVIEW_PROTOCOL_V4 = "answer-specific-control-source-review-v4"
+REVIEW_PROTOCOL_V5 = "answer-specific-control-source-review-v5"
 FREEZE_PROTOCOL = "answer-specific-control-reference-freeze-v1"
 FREEZE_PROTOCOL_V2 = "answer-specific-control-reference-freeze-v2"
 FREEZE_PROTOCOL_V3 = "answer-specific-control-reference-freeze-v3"
 FREEZE_PROTOCOL_V4 = "answer-specific-control-reference-freeze-v4"
+FREEZE_PROTOCOL_V5 = "answer-specific-control-reference-freeze-v5"
+NEGATIVE_CHECK_PROTOCOL = "answer-specific-control-negative-support-check-v1"
 _SCOPED_FREEZES = {
     REVIEW_PROTOCOL_V2: FREEZE_PROTOCOL_V2,
     REVIEW_PROTOCOL_V3: FREEZE_PROTOCOL_V3,
     REVIEW_PROTOCOL_V4: FREEZE_PROTOCOL_V4,
+    REVIEW_PROTOCOL_V5: FREEZE_PROTOCOL_V5,
 }
 _FREEZE_REVIEWS = {freeze: review for review, freeze in _SCOPED_FREEZES.items()}
+_NEGATIVE_SUPPORT_REVIEWS = {REVIEW_PROTOCOL_V4, REVIEW_PROTOCOL_V5}
 AUTHORED_REFERENCE_PROTOCOL = "answer-specific-authored-control-reference-v1"
 Verdict = Literal["yes", "no", "abstain"]
 ApprovalDependency = Literal["required", "outside_target"]
@@ -93,6 +98,27 @@ Explain why the rule or failed requirement settles NO even with any remaining
 open facts or alternative routes. A requirement that is merely unreported
 cannot be the basis for NO. Choose abstain when decisive support is missing."""
 )
+NEGATIVE_CHECK_PROMPT = """Determine whether the complete question can be
+answered NO from the supplied public inputs. Work out what the question asks
+and what would make YES possible before evaluating the proposed NO claim.
+The claim is unverified. Use only the supplied policy, scenario and question.
+
+Return decisive_no only if the cited claim establishes NO for the exact
+proposition on the reported facts. For an observed event or state, the scenario
+must establish the negative answer. A statement that an event is unreported or
+unknown is not an observation that it did not occur.
+
+For a policy-derived NO, check whether the cited rule applies and whether its
+blocking facts are established. A necessary condition can rule out a route
+only when that condition is known to fail. Look for other routes or exceptions
+in the full policy. Return open_alternative if another route could still make
+YES possible. Return unreported_fact if a fact needed for the claimed blocker
+is unknown. An unknown fact unrelated to a decisive blocker need not prevent
+NO. Do not rescue the claim using different evidence when its cited basis
+fails. Use scope_mismatch when the claim addresses a different question and
+insufficient_support for any other failure. Give the reason and cite the
+relevant public evidence, including the decisive quoted evidence when retaining
+NO. Return just the schema root."""
 _QUESTION_STARTERS = frozenset(
     "am are can could did do does had has have how is may might must shall should was were "
     "what when where which who whom whose why will would".split()
@@ -195,12 +221,24 @@ class AuthoredReferenceV4(AuthoredReference):
     scope: ControlScopeV4
 
 
+class NegativeSupportCheck(legacy.Record):
+    finding: Literal[
+        "decisive_no",
+        "unreported_fact",
+        "open_alternative",
+        "scope_mismatch",
+        "insufficient_support",
+    ]
+    reason: str = Field(pattern=r"\S")
+    evidence_ids: tuple[str, ...] = Field(min_length=1)
+
+
 def prepare_source_review(
-    public: dict[str, Any], *, protocol: str = REVIEW_PROTOCOL_V4
+    public: dict[str, Any], *, protocol: str = REVIEW_PROTOCOL_V5
 ) -> dict[str, Any]:
     """Return a sealed request on a blinded control without an expected label."""
     model: type[SourceReview]
-    if protocol == REVIEW_PROTOCOL_V4:
+    if protocol in _NEGATIVE_SUPPORT_REVIEWS:
         model, prompt = ScopedSourceReviewV4, PROMPT_V4
     elif protocol == REVIEW_PROTOCOL_V3:
         model, prompt = ScopedSourceReview, PROMPT_V3
@@ -241,7 +279,7 @@ def _check_scope(request: dict[str, Any], scope: ControlScope, answer: Verdict) 
 def _matching_clause(authored: str, reviewed: str, protocol: str) -> bool:
     if authored == reviewed:
         return True
-    if protocol not in {REVIEW_PROTOCOL_V3, REVIEW_PROTOCOL_V4}:
+    if protocol not in {REVIEW_PROTOCOL_V3, REVIEW_PROTOCOL_V4, REVIEW_PROTOCOL_V5}:
         return False
     shorter, longer = sorted((authored, reviewed), key=len)
     if not longer.endswith(shorter) or shorter.count("?") != 1 or not shorter.endswith("?"):
@@ -268,7 +306,7 @@ def prepare_authored_reference(
     if not isinstance(protocol, str) or protocol not in _SCOPED_FREEZES:
         raise ValueError("scoped authored reference requires a scoped source-review protocol")
     _verify_request(request, protocol)
-    model = AuthoredReferenceV4 if protocol == REVIEW_PROTOCOL_V4 else AuthoredReference
+    model = AuthoredReferenceV4 if protocol in _NEGATIVE_SUPPORT_REVIEWS else AuthoredReference
     value = model.model_validate(
         {
             "expected": expected,
@@ -372,14 +410,13 @@ def _check_negative_support(request: dict[str, Any], review: ScopedSourceReviewV
         raise ValueError("NO requires a verbatim quote from the cited negative scenario evidence")
 
 
-def freeze_scoped_control(
+def _scoped_assessment(
     request: dict[str, Any],
     raw: bytes,
     *,
     authored_reference: dict[str, Any],
     trusted_reference_sha256: str,
 ) -> dict[str, Any]:
-    """Freeze a scoped reference after agreement on scope and verdict."""
     if authored_reference.get("request_sha256") != trusted_reference_sha256:
         raise ValueError("authored reference does not match the registered digest")
     expected = authored_reference["expected"]
@@ -392,7 +429,7 @@ def freeze_scoped_control(
     if rebuilt != authored_reference:
         raise ValueError("authored reference changed or belongs to a different control")
     protocol = request["protocol"]
-    model = ScopedSourceReviewV4 if protocol == REVIEW_PROTOCOL_V4 else ScopedSourceReview
+    model = ScopedSourceReviewV4 if protocol in _NEGATIVE_SUPPORT_REVIEWS else ScopedSourceReview
     review = model.model_validate(qa._strict(raw))
     _check_scope(request, review.scope, review.answer)
     scope = rebuilt["scope"]
@@ -409,13 +446,131 @@ def freeze_scoped_control(
     checked = _checked_assessment(request, raw, review, expected)
     if isinstance(review, ScopedSourceReviewV4):
         _check_negative_support(request, review)
-    return legacy._seal(
+    return {"authored_reference": rebuilt, **checked}
+
+
+def _negative_support_request(request: dict[str, Any], checked: dict[str, Any]) -> dict[str, Any]:
+    assessment = checked["assessment"]
+    review_support = assessment["negative_support"]
+    support = {
+        key: value
+        for key, value in review_support.items()
+        if key not in {"reason", "requirement_index"}
+    }
+    if support["kind"] == "refuted_requirement":
+        requirement = assessment["requirements"][review_support["requirement_index"]]
+        support["requirement"] = requirement["condition"]
+        support["policy_evidence_ids"] = requirement["policy_evidence_ids"]
+        support["context_evidence_ids"] = requirement["context_evidence_ids"]
+    catalog = request["citation_catalog"]
+    schema = NegativeSupportCheck.model_json_schema()
+    schema["properties"]["evidence_ids"].update(
+        items={"enum": [item["citation_id"] for item in catalog]}, uniqueItems=True
+    )
+    check = legacy._seal(
         {
-            "protocol": _SCOPED_FREEZES[protocol],
-            "authored_reference": rebuilt,
-            **checked,
+            "protocol": NEGATIVE_CHECK_PROTOCOL,
+            "stage": "control_negative_support_check",
+            "prompt": NEGATIVE_CHECK_PROMPT,
+            "public": request["public"],
+            "citation_catalog": catalog,
+            "source_review_request_sha256": request["request_sha256"],
+            "source_review_raw_sha256": checked["raw_sha256"],
+            "negative_claim": {
+                "scope": assessment["scope"],
+                "yes_means": assessment["yes_means"],
+                "support": support,
+            },
+            "response_schema": schema,
         }
     )
+    io.check_model_request(check)
+    return check
+
+
+def prepare_negative_support_check(
+    request: dict[str, Any],
+    raw: bytes,
+    *,
+    authored_reference: dict[str, Any],
+    trusted_reference_sha256: str,
+) -> dict[str, Any]:
+    """Build the blinded checker request for a V5 NO that passed source validation."""
+    if request.get("protocol") != REVIEW_PROTOCOL_V5:
+        raise ValueError("negative support check requires a V5 source review")
+    checked = _scoped_assessment(
+        request,
+        raw,
+        authored_reference=authored_reference,
+        trusted_reference_sha256=trusted_reference_sha256,
+    )
+    if checked["expected"] != "no":
+        raise ValueError("negative support check requires a qualifying NO")
+    return _negative_support_request(request, checked)
+
+
+def _checked_negative_support_reply(check: dict[str, Any], raw: bytes) -> dict[str, Any]:
+    reply = NegativeSupportCheck.model_validate(qa._strict(raw))
+    catalog = legacy._citation_map(check)
+    legacy._check_evidence(catalog, reply.evidence_ids)
+    if reply.finding != "decisive_no":
+        raise ValueError(f"independent check did not sustain NO: {reply.finding}")
+
+    support = check["negative_claim"]["support"]
+    cited = set(reply.evidence_ids)
+    if support["kind"] == "policy_rule":
+        cites_claim = qa._matches_cited_policy_span(
+            check["public"]["policy_text"],
+            support["policy_quote"],
+            [catalog[c] for c in support["policy_evidence_ids"] if c in cited],
+        )
+    else:
+        ids = support.get("evidence_ids", support.get("context_evidence_ids", ()))
+        cites_claim = any(
+            c in cited
+            and catalog[c]["source"] == "scenario"
+            and support["scenario_quote"] in catalog[c]["quote"]
+            for c in ids
+        )
+    if not cites_claim:
+        raise ValueError("independent check must cite the claimed negative evidence")
+    return {
+        "request_sha256": check["request_sha256"],
+        "raw_sha256": legacy._bytes_digest(raw),
+        "raw_hex": raw.hex(),
+        "assessment": reply.model_dump(mode="json"),
+    }
+
+
+def freeze_scoped_control(
+    request: dict[str, Any],
+    raw: bytes,
+    *,
+    authored_reference: dict[str, Any],
+    trusted_reference_sha256: str,
+    negative_check_raw: bytes | None = None,
+    trusted_negative_check_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Freeze agreement on scope and verdict, including the independent V5 NO check."""
+    checked = _scoped_assessment(
+        request,
+        raw,
+        authored_reference=authored_reference,
+        trusted_reference_sha256=trusted_reference_sha256,
+    )
+    protocol = request["protocol"]
+    if protocol == REVIEW_PROTOCOL_V5 and checked["expected"] == "no":
+        if negative_check_raw is None or trusted_negative_check_sha256 is None:
+            raise ValueError("V5 NO requires an independent negative support check")
+        check = _negative_support_request(request, checked)
+        if check["request_sha256"] != trusted_negative_check_sha256:
+            raise ValueError("negative support check does not match the registered request")
+        checked["negative_support_check"] = _checked_negative_support_reply(
+            check, negative_check_raw
+        )
+    elif negative_check_raw is not None or trusted_negative_check_sha256 is not None:
+        raise ValueError("negative support check is only allowed for V5 NO")
+    return legacy._seal({"protocol": _SCOPED_FREEZES[protocol], **checked})
 
 
 def prepare_control_prediction(
@@ -433,11 +588,14 @@ def prepare_control_prediction(
             frozen["public"], protocol=_FREEZE_REVIEWS[frozen["protocol"]]
         )
         reference = frozen["authored_reference"]
+        check = frozen.get("negative_support_check")
         replayed = freeze_scoped_control(
             request,
             raw,
             authored_reference=reference,
             trusted_reference_sha256=reference["request_sha256"],
+            negative_check_raw=bytes.fromhex(check["raw_hex"]) if check else None,
+            trusted_negative_check_sha256=check["request_sha256"] if check else None,
         )
     else:
         raise ValueError("unsupported control freeze protocol")
