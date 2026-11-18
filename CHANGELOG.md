@@ -1,3 +1,8 @@
+# Unreleased - decisive evidence for negative QA controls
+
+- V4 source qualification requires a cited negative scenario observation for factual NO. Policy-derived NO requires a cited rule or a refuted requirement tied to a scenario quote. A decisive blocker can settle the answer despite other open facts.
+- Bind approval questions to an observed decision or a policy-determined outcome in both the private reference and the independent review. V1 through V3 keep their original replay contracts.
+
 # Unreleased - scoped review prefaces and directly reported QA facts
 
 - V3 source review matches the same intact interrogative clause with either choice of a verbatim declarative preface. Mode, approval dependency and qualifier matching are required. V1 and V2 source reviews retain their original replay rules.

@@ -127,11 +127,16 @@ def test_foreign_citations_and_changed_freezes_fail_closed():
         control.freeze_control(request, raw(review), expected="yes")
 
 
-def scoped_reference(request, *, mode="permission", dependency="required", expected="yes"):
+def scoped_reference(
+    request, *, mode="permission", dependency="required", expected="yes", approval_target=None
+):
+    scope = {"answer_mode": mode, "question_excerpt": request["public"]["question"]}
+    if approval_target is not None:
+        scope["approval_target"] = approval_target
     return control.prepare_authored_reference(
         request,
         expected=expected,
-        scope={"answer_mode": mode, "question_excerpt": request["public"]["question"]},
+        scope=scope,
         approval_dependency=dependency,
     )
 
@@ -244,7 +249,9 @@ def test_preflight_rejects_a_binary_reference_with_unresolved_scope():
 def test_same_question_with_declarative_preface_qualifies(longer_side):
     clause = PUBLIC["question"]
     question = "I am asking only about this proposed hire. " + clause
-    request = control.prepare_source_review({**PUBLIC, "question": question})
+    request = control.prepare_source_review(
+        {**PUBLIC, "question": question}, protocol=control.REVIEW_PROTOCOL_V3
+    )
     reference = control.prepare_authored_reference(
         request,
         expected="yes",
@@ -304,4 +311,168 @@ def test_scope_match_does_not_drop_another_question_or_a_qualifier(question, cla
         "scope": {"answer_mode": "permission", "question_excerpt": question},
     }
     with pytest.raises(ValueError, match="authored control scope"):
+        admit(request, review, reference)
+
+
+def test_v4_no_requires_support_even_with_an_authored_no():
+    request = control.prepare_source_review(
+        {**PUBLIC, "scenario": "I am 19 and hold a valid permit."}
+    )
+    reference = scoped_reference(request, expected="no")
+    review = {
+        **assessment(request, signature="unreported", approval="unreported", answer="no"),
+        "scope": reference["scope"],
+    }
+    assert not Draft202012Validator(request["response_schema"]).is_valid(review)
+    with pytest.raises(ValueError, match="NO requires decisive negative support"):
+        admit(request, review, reference)
+
+
+@pytest.mark.parametrize("mode", ["fact", "approved_outcome"])
+def test_v4_reported_no_requires_a_cited_negative_scenario_observation(mode):
+    quote = "Staff confirmed they did not grant an override."
+    request = control.prepare_source_review(
+        {**PUBLIC, "question": "Has staff granted my age override?", "scenario": quote}
+    )
+    reference = scoped_reference(
+        request,
+        mode=mode,
+        expected="no",
+        approval_target="reported_event" if mode == "approved_outcome" else None,
+    )
+    observation = {
+        "kind": "reported_nonoccurrence",
+        "scenario_quote": quote,
+        "reason": "Staff explicitly confirmed the override did not occur.",
+        "evidence_ids": [cite(request, "scenario")],
+    }
+    review = {
+        **assessment(request, signature="unreported", approval="refuted", answer="no"),
+        "scope": reference["scope"],
+        "negative_support": observation,
+    }
+    Draft202012Validator(request["response_schema"]).validate(review)
+    frozen = admit(request, review, reference)
+    assert frozen["assessment"]["negative_support"] == observation
+    assert frozen["protocol"] == control.FREEZE_PROTOCOL_V4
+    assert (
+        control.prepare_control_prediction(frozen, trusted_sha256=frozen["request_sha256"])[
+            "public"
+        ]
+        == request["public"]
+    )
+
+    observation["scenario_quote"] = "Staff denied all future requests."
+    with pytest.raises(ValueError, match="verbatim quote"):
+        admit(request, review, reference)
+    observation["scenario_quote"] = quote
+    observation["evidence_ids"] = [cite(request, "question")]
+    with pytest.raises(ValueError, match="wrong public-input domain"):
+        admit(request, review, reference)
+    review["negative_support"] = {
+        "kind": "refuted_requirement",
+        "requirement_index": 2,
+        "scenario_quote": quote,
+        "reason": "No staff override.",
+    }
+    with pytest.raises(ValueError, match="requires explicit non-occurrence evidence"):
+        admit(request, review, reference)
+
+
+def test_v4_refuted_necessary_requirement_can_settle_no_with_other_open_facts():
+    quote = "The manager explicitly declined to sign my authorization."
+    request = control.prepare_source_review(
+        {
+            **PUBLIC,
+            "scenario": f"I am 19 and hold a valid permit. {quote} Staff's decision is unknown.",
+        }
+    )
+    reference = scoped_reference(request, expected="no")
+    review = {
+        **assessment(request, signature="refuted", approval="unreported", answer="no"),
+        "scope": reference["scope"],
+        "negative_support": {
+            "kind": "refuted_requirement",
+            "requirement_index": 1,
+            "scenario_quote": quote,
+            "reason": "The policy requires the refused signature for the only available override.",
+        },
+    }
+    Draft202012Validator(request["response_schema"]).validate(review)
+    assert admit(request, review, reference)["expected"] == "no"
+    review["negative_support"]["requirement_index"] = 2
+    with pytest.raises(ValueError, match="requires a refuted requirement"):
+        admit(request, review, reference)
+    review["negative_support"]["requirement_index"] = 3
+    with pytest.raises(ValueError, match="unknown requirement"):
+        admit(request, review, reference)
+    review["negative_support"]["requirement_index"] = 1
+    review["requirements"][1]["context_evidence_ids"] = [cite(request, "question")]
+    with pytest.raises(ValueError, match="verbatim quote"):
+        admit(request, review, reference)
+
+
+def test_v4_cited_policy_prohibition_can_settle_a_policy_outcome():
+    prohibition = "Staff must reject all van hire applications from people under 21."
+    request = control.prepare_source_review(
+        {
+            **PUBLIC,
+            "policy_text": prohibition,
+            "question": "Will staff approve my application under this policy?",
+            "scenario": "I am 19.",
+        }
+    )
+    reference = scoped_reference(
+        request,
+        mode="approved_outcome",
+        dependency="outside_target",
+        expected="no",
+        approval_target="policy_outcome",
+    )
+    review = {
+        **assessment(request, answer="no"),
+        "scope": reference["scope"].copy(),
+        "approval_dependency": "outside_target",
+        "requirements": [],
+        "negative_support": {
+            "kind": "policy_rule",
+            "policy_quote": prohibition,
+            "reason": "The reported age triggers mandatory rejection.",
+            "policy_evidence_ids": [cite(request, "policy_text")],
+            "context_evidence_ids": [cite(request, "scenario")],
+        },
+    }
+    schema = Draft202012Validator(request["response_schema"])
+    schema.validate(review)
+    assert admit(request, review, reference)["expected"] == "no"
+    review["negative_support"]["policy_quote"] = "Staff may approve applicants under 21."
+    with pytest.raises(ValueError, match="must quote the cited policy rule"):
+        admit(request, review, reference)
+    review["scope"]["approval_target"] = "reported_event"
+    with pytest.raises(ValueError, match="authored control scope"):
+        admit(request, review, reference)
+    del review["scope"]["approval_target"]
+    assert not schema.is_valid(review)
+    with pytest.raises(ValueError, match="approval target classification"):
+        admit(request, review, reference)
+    with pytest.raises(ValueError, match="approval target classification"):
+        scoped_reference(request, mode="approved_outcome", expected="no")
+
+
+@pytest.mark.parametrize("answer", ["yes", "abstain"])
+def test_v4_reserves_negative_support_for_no(answer):
+    request = control.prepare_source_review(PUBLIC)
+    reference = scoped_reference(request, expected=answer)
+    review = {
+        **assessment(request, answer=answer),
+        "scope": reference["scope"],
+        "negative_support": {
+            "kind": "reported_nonoccurrence",
+            "scenario_quote": "Staff did not grant the override.",
+            "reason": "An explicit denial would support NO.",
+            "evidence_ids": [cite(request, "scenario")],
+        },
+    }
+    assert not Draft202012Validator(request["response_schema"]).is_valid(review)
+    with pytest.raises(ValueError, match="negative support is only allowed for NO"):
         admit(request, review, reference)

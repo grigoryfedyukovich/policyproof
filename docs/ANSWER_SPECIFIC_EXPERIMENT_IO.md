@@ -113,11 +113,20 @@ verbatim excerpt when it adds only a declarative preface to the same intact
 question. A scope or verdict mismatch blocks enrollment. A YES also requires
 support for every declared prerequisite and any required discretionary decision.
 
+The default V4 source review also requires decisive evidence for NO. For an
+`approved_outcome` question, the authored reference and review must agree on
+whether the question asks about a reported event or an outcome determined by
+policy. A factual NO requires a verbatim negative scenario observation. A
+policy-derived NO requires a verbatim cited rule or a refuted requirement tied
+to a quoted scenario fact. An independent blocker can settle NO while other
+facts remain open. An unreported condition alone leaves the answer unresolved.
+
 Register the returned freeze digest evaluator-side and pass it as
 `trusted_sha256` to `prepare_control_prediction`. This replays the first reply
 and binds the candidate request to the reviewed question, policy and scenario.
-The runtime checks structured scope agreement. Whether the propositions and
-cited evidence match in meaning remains a source judgment. Historical V1 and V2
+The runtime checks scope agreement, the type of negative support, and the
+link between quotes and citations. The reviewer judges whether the evidence
+settles the exact proposition. Historical V1 through V3
 freezes replay through `prepare_control_prediction`. For direct request replay,
 pass the archived protocol explicitly to `prepare_source_review` and use
-`freeze_control` for V1 or `freeze_scoped_control` for V2.
+`freeze_control` for V1 or `freeze_scoped_control` for V2 and later.

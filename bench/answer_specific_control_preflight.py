@@ -6,9 +6,9 @@ scope notes and previous answers belong on the evaluator side of that boundary.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import ConfigDict, Field, StrictInt, model_validator
 
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_policy_qa_v1 as qa
@@ -18,13 +18,17 @@ from bench.answer_specific_reference_v3 import AnswerMode
 REVIEW_PROTOCOL = "answer-specific-control-source-review-v1"
 REVIEW_PROTOCOL_V2 = "answer-specific-control-source-review-v2"
 REVIEW_PROTOCOL_V3 = "answer-specific-control-source-review-v3"
+REVIEW_PROTOCOL_V4 = "answer-specific-control-source-review-v4"
 FREEZE_PROTOCOL = "answer-specific-control-reference-freeze-v1"
 FREEZE_PROTOCOL_V2 = "answer-specific-control-reference-freeze-v2"
 FREEZE_PROTOCOL_V3 = "answer-specific-control-reference-freeze-v3"
+FREEZE_PROTOCOL_V4 = "answer-specific-control-reference-freeze-v4"
 _SCOPED_FREEZES = {
     REVIEW_PROTOCOL_V2: FREEZE_PROTOCOL_V2,
     REVIEW_PROTOCOL_V3: FREEZE_PROTOCOL_V3,
+    REVIEW_PROTOCOL_V4: FREEZE_PROTOCOL_V4,
 }
+_FREEZE_REVIEWS = {freeze: review for review, freeze in _SCOPED_FREEZES.items()}
 AUTHORED_REFERENCE_PROTOCOL = "answer-specific-authored-control-reference-v1"
 Verdict = Literal["yes", "no", "abstain"]
 ApprovalDependency = Literal["required", "outside_target"]
@@ -69,6 +73,26 @@ A declarative preface may accompany a single, intact question clause. Copy the
 clause exactly with all of its qualifiers. A quote covering one question does
 not stand for a different question in the same input."""
 )
+PROMPT_V4 = (
+    PROMPT_V3
+    + """
+An unreported condition or decision means unknown. It does not establish NO.
+Provide negative_support only for NO. For a factual NO, use
+reported_nonoccurrence and quote the exact scenario observation that
+establishes the negative answer. Reporting no information about issuance
+is not a report that issuance did not occur. For approved_outcome, classify
+approval_target as reported_event if asking what decision actually occurred,
+or policy_outcome if asking what outcome the policy determines. Omit
+approval_target in other modes.
+
+For a policy-derived NO, use policy_rule with a verbatim cited rule that rules
+out the exact proposition on the reported facts, or use refuted_requirement
+with the zero-based index of a requirement you marked refuted. For that
+requirement, quote the decisive negative fact from its cited scenario evidence.
+Explain why the rule or failed requirement settles NO even with any remaining
+open facts or alternative routes. A requirement that is merely unreported
+cannot be the basis for NO. Choose abstain when decisive support is missing."""
+)
 _QUESTION_STARTERS = frozenset(
     "am are can could did do does had has have how is may might must shall should was were "
     "what when where which who whom whose why will would".split()
@@ -97,18 +121,88 @@ class ScopedSourceReview(SourceReview):
     scope: ControlScope
 
 
+class ControlScopeV4(ControlScope):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "if": {
+                "properties": {"answer_mode": {"const": "approved_outcome"}},
+                "required": ["answer_mode"],
+            },
+            "then": {
+                "required": ["approval_target"],
+                "properties": {"approval_target": {"enum": ["reported_event", "policy_outcome"]}},
+            },
+            "else": {"properties": {"approval_target": {"type": "null"}}},
+        }
+    )
+
+    approval_target: Literal["reported_event", "policy_outcome"] | None = None
+
+    @model_validator(mode="after")
+    def approval_target_matches_mode(self) -> ControlScopeV4:
+        if (self.approval_target is not None) != (self.answer_mode == "approved_outcome"):
+            raise ValueError("approval target classification is required only for approved_outcome")
+        return self
+
+
+class ReportedNonoccurrence(legacy.Record):
+    kind: Literal["reported_nonoccurrence"]
+    reason: str = Field(pattern=r"\S")
+    scenario_quote: str = Field(pattern=r"\S")
+    evidence_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class NegativePolicyRule(qa.Cited):
+    kind: Literal["policy_rule"]
+    policy_quote: str = Field(pattern=r"\S")
+
+
+class RefutedRequirement(legacy.Record):
+    kind: Literal["refuted_requirement"]
+    reason: str = Field(pattern=r"\S")
+    requirement_index: StrictInt = Field(ge=0)
+    scenario_quote: str = Field(pattern=r"\S")
+
+
+NegativeSupport = Annotated[
+    ReportedNonoccurrence | NegativePolicyRule | RefutedRequirement, Field(discriminator="kind")
+]
+
+
+class ScopedSourceReviewV4(ScopedSourceReview):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "if": {"properties": {"answer": {"const": "no"}}, "required": ["answer"]},
+            "then": {
+                "required": ["negative_support"],
+                "properties": {"negative_support": {"type": "object"}},
+            },
+            "else": {"properties": {"negative_support": {"type": "null"}}},
+        }
+    )
+
+    scope: ControlScopeV4
+    negative_support: NegativeSupport | None = None
+
+
 class AuthoredReference(legacy.Record):
     expected: Verdict
     scope: ControlScope
     approval_dependency: ApprovalDependency
 
 
+class AuthoredReferenceV4(AuthoredReference):
+    scope: ControlScopeV4
+
+
 def prepare_source_review(
-    public: dict[str, Any], *, protocol: str = REVIEW_PROTOCOL_V3
+    public: dict[str, Any], *, protocol: str = REVIEW_PROTOCOL_V4
 ) -> dict[str, Any]:
     """Return a sealed request on a blinded control without an expected label."""
     model: type[SourceReview]
-    if protocol == REVIEW_PROTOCOL_V3:
+    if protocol == REVIEW_PROTOCOL_V4:
+        model, prompt = ScopedSourceReviewV4, PROMPT_V4
+    elif protocol == REVIEW_PROTOCOL_V3:
         model, prompt = ScopedSourceReview, PROMPT_V3
     elif protocol == REVIEW_PROTOCOL_V2:
         model, prompt = ScopedSourceReview, PROMPT_V2
@@ -147,7 +241,7 @@ def _check_scope(request: dict[str, Any], scope: ControlScope, answer: Verdict) 
 def _matching_clause(authored: str, reviewed: str, protocol: str) -> bool:
     if authored == reviewed:
         return True
-    if protocol != REVIEW_PROTOCOL_V3:
+    if protocol not in {REVIEW_PROTOCOL_V3, REVIEW_PROTOCOL_V4}:
         return False
     shorter, longer = sorted((authored, reviewed), key=len)
     if not longer.endswith(shorter) or shorter.count("?") != 1 or not shorter.endswith("?"):
@@ -174,10 +268,11 @@ def prepare_authored_reference(
     if not isinstance(protocol, str) or protocol not in _SCOPED_FREEZES:
         raise ValueError("scoped authored reference requires a scoped source-review protocol")
     _verify_request(request, protocol)
-    value = AuthoredReference.model_validate(
+    model = AuthoredReferenceV4 if protocol == REVIEW_PROTOCOL_V4 else AuthoredReference
+    value = model.model_validate(
         {
             "expected": expected,
-            "scope": scope,
+            "scope": scope.model_dump(mode="json") if isinstance(scope, ControlScope) else scope,
             "approval_dependency": approval_dependency,
         }
     )
@@ -235,6 +330,48 @@ def freeze_control(request: dict[str, Any], raw: bytes, *, expected: Verdict) ->
     )
 
 
+def _check_negative_support(request: dict[str, Any], review: ScopedSourceReviewV4) -> None:
+    support = review.negative_support
+    if review.answer != "no":
+        if support is not None:
+            raise ValueError("negative support is only allowed for NO")
+        return
+    if support is None:
+        raise ValueError("NO requires decisive negative support")
+    reported = (
+        review.scope.answer_mode == "fact" or review.scope.approval_target == "reported_event"
+    )
+    if reported and not isinstance(support, ReportedNonoccurrence):
+        raise ValueError("NO about a reported event requires explicit non-occurrence evidence")
+    if not reported and isinstance(support, ReportedNonoccurrence):
+        raise ValueError("policy-derived NO requires a cited rule or refuted requirement")
+    catalog = legacy._citation_map(request)
+    if isinstance(support, NegativePolicyRule):
+        qa._cited(request, support)
+        if not qa._matches_cited_policy_span(
+            request["public"]["policy_text"],
+            support.policy_quote,
+            [catalog[c] for c in support.policy_evidence_ids],
+        ):
+            raise ValueError("NO policy support must quote the cited policy rule")
+        return
+    if isinstance(support, ReportedNonoccurrence):
+        ids = support.evidence_ids
+        legacy._check_evidence(catalog, ids, allowed_sources={"scenario"})
+    else:
+        if support.requirement_index >= len(review.requirements):
+            raise ValueError("NO support references an unknown requirement")
+        requirement = review.requirements[support.requirement_index]
+        if requirement.status != "refuted":
+            raise ValueError("NO support requires a refuted requirement, not an unknown one")
+        ids = requirement.context_evidence_ids
+    if not any(
+        catalog[c]["source"] == "scenario" and support.scenario_quote in catalog[c]["quote"]
+        for c in ids
+    ):
+        raise ValueError("NO requires a verbatim quote from the cited negative scenario evidence")
+
+
 def freeze_scoped_control(
     request: dict[str, Any],
     raw: bytes,
@@ -254,21 +391,29 @@ def freeze_scoped_control(
     )
     if rebuilt != authored_reference:
         raise ValueError("authored reference changed or belongs to a different control")
-    review = ScopedSourceReview.model_validate(qa._strict(raw))
-    _check_scope(request, review.scope, review.answer)
     protocol = request["protocol"]
+    model = ScopedSourceReviewV4 if protocol == REVIEW_PROTOCOL_V4 else ScopedSourceReview
+    review = model.model_validate(qa._strict(raw))
+    _check_scope(request, review.scope, review.answer)
     scope = rebuilt["scope"]
     if (
         review.scope.answer_mode != scope["answer_mode"]
         or not _matching_clause(scope["question_excerpt"], review.scope.question_excerpt, protocol)
+        or (
+            isinstance(review.scope, ControlScopeV4)
+            and review.scope.approval_target != scope["approval_target"]
+        )
         or review.approval_dependency != rebuilt["approval_dependency"]
     ):
         raise ValueError("source review disagrees with the authored control scope")
+    checked = _checked_assessment(request, raw, review, expected)
+    if isinstance(review, ScopedSourceReviewV4):
+        _check_negative_support(request, review)
     return legacy._seal(
         {
             "protocol": _SCOPED_FREEZES[protocol],
             "authored_reference": rebuilt,
-            **_checked_assessment(request, raw, review, expected),
+            **checked,
         }
     )
 
@@ -283,11 +428,10 @@ def prepare_control_prediction(
     if frozen.get("protocol") == FREEZE_PROTOCOL:
         request = prepare_source_review(frozen["public"], protocol=REVIEW_PROTOCOL)
         replayed = freeze_control(request, raw, expected=frozen["expected"])
-    elif frozen.get("protocol") in {FREEZE_PROTOCOL_V2, FREEZE_PROTOCOL_V3}:
-        review_protocol = (
-            REVIEW_PROTOCOL_V3 if frozen["protocol"] == FREEZE_PROTOCOL_V3 else REVIEW_PROTOCOL_V2
+    elif frozen.get("protocol") in _FREEZE_REVIEWS:
+        request = prepare_source_review(
+            frozen["public"], protocol=_FREEZE_REVIEWS[frozen["protocol"]]
         )
-        request = prepare_source_review(frozen["public"], protocol=review_protocol)
         reference = frozen["authored_reference"]
         replayed = freeze_scoped_control(
             request,
