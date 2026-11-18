@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import copy
 import json
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
-from pydantic import Field, StrictBool, StrictInt, model_validator
+from pydantic import ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from bench import answer_specific_review as legacy
 from bench import answer_specific_schema_presentation as presentation
 
 PREDICTION_PROTOCOL = "answer-specific-policy-qa-prediction-v1"
+PREDICTION_PROTOCOL_V2 = "answer-specific-policy-qa-prediction-v2"
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 MAXIMUM_RESPONSES = 2
@@ -49,6 +50,35 @@ uncertainties and any reasoning defaults used. A reasoning default is not a fact
 never assume an explicitly required condition, event or approval is satisfied if unreported.
 A rule for one procedure cannot replace a needed rule for a different application stage.
 Return the response schema root only, without hashes, labels or bookkeeping."""
+PREDICTION_PROMPT_V2 = (
+    PREDICTION_PROMPT
+    + """
+Before choosing an answer, ask what the cited source and reported facts establish
+for the exact YES proposition. Put the applicable rule and any reported facts it
+depends on in the decisive grounds. Explain their connection to the answer in
+rationale. Choose support_kind as follows:
+
+- explicit_positive_rule: the source expressly supports YES at the question's scope.
+- reported_satisfied_conditions: the source authorizes this outcome under conditions
+  that the reported facts establish as sufficient.
+- explicit_negative_rule: an applicable prohibition or exception establishes NO.
+- reported_failed_prerequisite: a source-required condition for this exact outcome
+  affirmatively fails on the reported facts.
+- explicit_exhaustive_exclusion: the source expressly limits the relevant set of
+  alternatives and excludes this case from it.
+
+Use a decisive observed_fact ground for a reported_satisfied_conditions or
+reported_failed_prerequisite claim. A reported fact can come from the scenario or
+from a premise stated in the question. The absence of a reported fact or approval,
+an illustrative list, a silent source, or the failure to establish a sufficient route
+does not supply a negative rule. The excerpt's boundaries do not make an options
+list exhaustive. Check any source-stated exception or alternative that could
+change the answer at the question's scope. A rule about application does not settle
+approval. A rule about direct transfer does not settle a court-appointed transfer.
+If the material support for either answer is missing, choose abstain with
+support_kind null and identify the dependency. Do not turn uncertainty about one
+polarity into support for the other."""
+)
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
 a replacement answer. Find concrete source contradiction, target change, unsupported decisive
@@ -113,6 +143,54 @@ class Prediction(legacy.AnswerProposalV2):
             ):
                 raise ValueError("invalid or duplicate reasoning-default ground index")
         return self
+
+
+PositiveSupport = Literal["explicit_positive_rule", "reported_satisfied_conditions"]
+NegativeSupport = Literal[
+    "explicit_negative_rule", "reported_failed_prerequisite", "explicit_exhaustive_exclusion"
+]
+_SUPPORT_BY_ANSWER = {
+    "yes": get_args(PositiveSupport),
+    "no": get_args(NegativeSupport),
+    "abstain": (None,),
+}
+
+
+class PredictionV2(Prediction):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "allOf": [
+                {
+                    "if": {"properties": {"answer": {"const": answer}}, "required": ["answer"]},
+                    "then": {"properties": {"support_kind": {"enum": list(kinds)}}},
+                }
+                for answer, kinds in _SUPPORT_BY_ANSWER.items()
+            ]
+        }
+    )
+
+    support_kind: PositiveSupport | NegativeSupport | None
+    rationale: str = Field(pattern=r"\S")
+
+    @model_validator(mode="after")
+    def support_matches_answer(self) -> PredictionV2:
+        if self.support_kind not in _SUPPORT_BY_ANSWER[self.answer]:
+            raise ValueError("support kind must match the answer polarity")
+        if self.support_kind in {"reported_satisfied_conditions", "reported_failed_prerequisite"}:
+            if not any(
+                self.grounds[i].kind == "observed_fact" and self.grounds[i].claim.strip()
+                for i in self.decisive_ground_indices
+            ):
+                raise ValueError("reported conditions require a decisive cited observed fact")
+        return self
+
+
+def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
+    if protocol == PREDICTION_PROTOCOL:
+        return Prediction, PREDICTION_PROMPT
+    if protocol == PREDICTION_PROTOCOL_V2:
+        return PredictionV2, PREDICTION_PROMPT_V2
+    raise ValueError("unsupported policy-QA prediction protocol")
 
 
 class Finding(Cited):
@@ -392,7 +470,9 @@ def prepare_prediction(
     *,
     source_snapshot_identity: str | None = None,
     semantic_target: dict[str, Any] | None = None,
+    protocol: str = PREDICTION_PROTOCOL,
 ) -> dict[str, Any]:
+    model, prompt = _prediction_contract(protocol)
     base = legacy.prepare_proposal(
         public,
         protocol=legacy.PROPOSAL_PROTOCOL_V2,
@@ -402,11 +482,11 @@ def prepare_prediction(
     return legacy._seal(
         {
             **{k: v for k, v in base.items() if k != "request_sha256"},
-            "protocol": PREDICTION_PROTOCOL,
+            "protocol": protocol,
             "stage": "policy_qa_prediction",
-            "prompt": PREDICTION_PROMPT,
+            "prompt": prompt,
             "evidence_standard": copy.deepcopy(STANDARD),
-            "response_schema": _domains(Prediction.model_json_schema(), base["citation_catalog"]),
+            "response_schema": _domains(model.model_json_schema(), base["citation_catalog"]),
         }
     )
 
@@ -416,6 +496,7 @@ def verify_prediction_request(request: dict[str, Any]) -> None:
         request["public"],
         source_snapshot_identity=request["source_snapshot_identity"],
         semantic_target=request.get("semantic_target"),
+        protocol=request.get("protocol", ""),
     ):
         raise ValueError("policy-QA prediction request changed")
 
@@ -430,14 +511,16 @@ def _cited(request: dict[str, Any], value: Cited) -> None:
 
 def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
     verify_prediction_request(request)
+    protocol = request["protocol"]
+    model, _ = _prediction_contract(protocol)
     result = {
-        "protocol": PREDICTION_PROTOCOL,
+        "protocol": protocol,
         "request_sha256": request["request_sha256"],
         "raw_sha256": legacy._bytes_digest(raw),
         "raw_hex": raw.hex(),
     }
     try:
-        value = Prediction.model_validate(_strict(raw))
+        value = model.model_validate(_strict(raw))
         legacy._validate_proposal_semantics(_base(request), value)
         for default in value.assumptions:
             _cited(request, default)

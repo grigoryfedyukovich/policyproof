@@ -1,3 +1,8 @@
+# Unreleased - affirmative source support in direct policy QA
+
+- Opt into `answer-specific-policy-qa-prediction-v2` with `prepare_prediction(..., protocol=PREDICTION_PROTOCOL_V2)`. A single response chooses YES, NO or abstain and cites decisive grounds for the exact question. NO requires an applicable negative rule, a reported failed prerequisite or explicit exhaustive exclusion. Missing facts, examples and source silence call for abstention when material.
+- Validate answer and support-kind compatibility, source-rule citations and the decisive observed fact required for reported-condition claims. These checks validate the evidence structure. Semantic support remains a model judgment. V1 remains the default, and existing challenge contracts can replay V2 predictions.
+
 # Unreleased - explicit unresolved readings in policy-QA challenge
 
 - Opt into `answer-specific-policy-qa-challenge-v2` with `prepare_challenge(..., protocol=CHALLENGE_PROTOCOL_V2)`. A target ambiguity can pair a supported YES or NO with an unresolved reading. Each reading cites the ambiguous question wording and applicable policy. The unresolved reading identifies a missing prerequisite and its effect on answerability.
