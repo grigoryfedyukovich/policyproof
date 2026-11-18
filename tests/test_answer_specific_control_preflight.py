@@ -238,3 +238,70 @@ def test_preflight_rejects_a_binary_reference_with_unresolved_scope():
     request = control.prepare_source_review(PUBLIC)
     with pytest.raises(ValueError, match="unresolved control scope requires abstention"):
         scoped_reference(request, mode="unresolved")
+
+
+@pytest.mark.parametrize("longer_side", ["authored", "reviewed"])
+def test_same_question_with_declarative_preface_qualifies(longer_side):
+    clause = PUBLIC["question"]
+    question = "I am asking only about this proposed hire. " + clause
+    request = control.prepare_source_review({**PUBLIC, "question": question})
+    reference = control.prepare_authored_reference(
+        request,
+        expected="yes",
+        scope={
+            "answer_mode": "permission",
+            "question_excerpt": question if longer_side == "authored" else clause,
+        },
+        approval_dependency="required",
+    )
+    review = {
+        **assessment(request),
+        "scope": {
+            "answer_mode": "permission",
+            "question_excerpt": question if longer_side == "reviewed" else clause,
+        },
+    }
+    frozen = admit(request, review, reference)
+    assert frozen["assessment"]["scope"] == review["scope"]
+    assert frozen["protocol"] == control.FREEZE_PROTOCOL_V3
+    request_for_prediction = control.prepare_control_prediction(
+        frozen,
+        trusted_sha256=frozen["request_sha256"],
+    )
+    assert request_for_prediction["public"]["question"] == question
+
+
+@pytest.mark.parametrize(
+    ("question", "clause", "protocol"),
+    [
+        (
+            "I am asking about hiring. May I hire the van now?",
+            "May I hire the van now?",
+            control.REVIEW_PROTOCOL_V2,
+        ),
+        (
+            "May I book the van tomorrow? May I hire it today?",
+            "May I hire it today?",
+            control.REVIEW_PROTOCOL_V3,
+        ),
+        (
+            "Given my written authorization, may I hire the van?",
+            "may I hire the van?",
+            control.REVIEW_PROTOCOL_V3,
+        ),
+    ],
+)
+def test_scope_match_does_not_drop_another_question_or_a_qualifier(question, clause, protocol):
+    request = control.prepare_source_review({**PUBLIC, "question": question}, protocol=protocol)
+    reference = control.prepare_authored_reference(
+        request,
+        expected="yes",
+        scope={"answer_mode": "permission", "question_excerpt": clause},
+        approval_dependency="required",
+    )
+    review = {
+        **assessment(request),
+        "scope": {"answer_mode": "permission", "question_excerpt": question},
+    }
+    with pytest.raises(ValueError, match="authored control scope"):
+        admit(request, review, reference)

@@ -22,6 +22,7 @@ PREDICTION_PROTOCOL_V2 = "answer-specific-policy-qa-prediction-v2"
 PREDICTION_PROTOCOL_V3 = "answer-specific-policy-qa-prediction-v3"
 PREDICTION_PROTOCOL_V4 = "answer-specific-policy-qa-prediction-v4"
 PREDICTION_PROTOCOL_V5 = "answer-specific-policy-qa-prediction-v5"
+PREDICTION_PROTOCOL_V6 = "answer-specific-policy-qa-prediction-v6"
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 MAXIMUM_RESPONSES = 2
@@ -118,6 +119,18 @@ PREDICTION_PROMPT_V5 = (
     + """
 An exception quote may span adjacent policy citations. Cite every block it
 touches and copy the intervening whitespace and line breaks from policy_text."""
+)
+PREDICTION_PROMPT_V6 = (
+    PREDICTION_PROMPT_V5
+    + """
+For a question asking whether a fact or event is directly reported in the
+scenario, use interpretation.mode fact. A decisive observed_fact may settle
+that answer on its own. In reported_fact_quote, copy the verbatim scenario
+words that establish YES or NO and cite them in the decisive observed_fact.
+Absence of a report does not establish NO. Permission, eligibility, the
+validity of a reported action, and a policy-defined consequence still require
+a decisive policy rule. Do not relabel such a question as fact. Omit
+reported_fact_quote when the answer is not a directly reported binary fact."""
 )
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
@@ -290,6 +303,10 @@ class PredictionV4(PredictionV3):
     settled_subanswer: SettledSubanswer | None = None
 
 
+class PredictionV6(PredictionV4):
+    reported_fact_quote: str | None = Field(default=None, pattern=r"\S")
+
+
 def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
     if protocol == PREDICTION_PROTOCOL:
         return Prediction, PREDICTION_PROMPT
@@ -301,6 +318,8 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV4, PREDICTION_PROMPT_V4
     if protocol == PREDICTION_PROTOCOL_V5:
         return PredictionV4, PREDICTION_PROMPT_V5
+    if protocol == PREDICTION_PROTOCOL_V6:
+        return PredictionV6, PREDICTION_PROMPT_V6
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -645,7 +664,7 @@ def _exception_blockers(request: dict[str, Any], uncertainties: list[dict[str, A
         policy = [c for c in citations if c["source"] == "policy_text"]
         quoted = (
             _matches_cited_policy_span(request["public"]["policy_text"], clause, policy)
-            if request["protocol"] == PREDICTION_PROTOCOL_V5
+            if request["protocol"] in {PREDICTION_PROTOCOL_V5, PREDICTION_PROTOCOL_V6}
             else any(clause in c["quote"] for c in policy)
         )
         if not quoted:
@@ -654,6 +673,19 @@ def _exception_blockers(request: dict[str, Any], uncertainties: list[dict[str, A
             raise ValueError("unresolved exception needs a question or scenario citation")
         blockers.append(item["uncertainty_id"])
     return blockers
+
+
+def _check_reported_fact(request: dict[str, Any], value: PredictionV6, quote: str) -> None:
+    if value.answer == "abstain" or value.interpretation.mode != "fact":
+        raise ValueError("reported fact quote requires a binary factual answer")
+    catalog = legacy._citation_map(request)
+    if not any(
+        catalog[c]["source"] == "scenario" and quote in catalog[c]["quote"]
+        for i in value.decisive_ground_indices
+        if value.grounds[i].kind == "observed_fact"
+        for c in value.grounds[i].evidence_ids
+    ):
+        raise ValueError("reported fact must quote a decisive cited scenario observation")
 
 
 def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
@@ -671,7 +703,9 @@ def validate_prediction(request: dict[str, Any], raw: bytes) -> dict[str, Any]:
         legacy._validate_proposal_semantics(_base(request), value)
         for default in value.assumptions:
             _cited(request, default)
-        if value.answer != "abstain" and not any(
+        if isinstance(value, PredictionV6) and (quote := value.reported_fact_quote) is not None:
+            _check_reported_fact(request, value, quote)
+        elif value.answer != "abstain" and not any(
             value.grounds[i].kind == "source_rule" for i in value.decisive_ground_indices
         ):
             raise ValueError("binary policy-QA prediction requires a decisive cited source rule")

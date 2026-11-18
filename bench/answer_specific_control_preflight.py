@@ -17,8 +17,14 @@ from bench.answer_specific_reference_v3 import AnswerMode
 
 REVIEW_PROTOCOL = "answer-specific-control-source-review-v1"
 REVIEW_PROTOCOL_V2 = "answer-specific-control-source-review-v2"
+REVIEW_PROTOCOL_V3 = "answer-specific-control-source-review-v3"
 FREEZE_PROTOCOL = "answer-specific-control-reference-freeze-v1"
 FREEZE_PROTOCOL_V2 = "answer-specific-control-reference-freeze-v2"
+FREEZE_PROTOCOL_V3 = "answer-specific-control-reference-freeze-v3"
+_SCOPED_FREEZES = {
+    REVIEW_PROTOCOL_V2: FREEZE_PROTOCOL_V2,
+    REVIEW_PROTOCOL_V3: FREEZE_PROTOCOL_V3,
+}
 AUTHORED_REFERENCE_PROTOCOL = "answer-specific-authored-control-reference-v1"
 Verdict = Literal["yes", "no", "abstain"]
 ApprovalDependency = Literal["required", "outside_target"]
@@ -56,6 +62,17 @@ For example, meeting the criteria for a temporary pass is eligibility, while
 permission to enter a room with that pass is permission. Choose unresolved
 and abstain when materially different readings leave the intended scope open."""
 )
+PROMPT_V3 = (
+    PROMPT_V2
+    + """
+A declarative preface may accompany a single, intact question clause. Copy the
+clause exactly with all of its qualifiers. A quote covering one question does
+not stand for a different question in the same input."""
+)
+_QUESTION_STARTERS = frozenset(
+    "am are can could did do does had has have how is may might must shall should was were "
+    "what when where which who whom whose why will would".split()
+)
 
 
 class Requirement(qa.Cited):
@@ -87,11 +104,13 @@ class AuthoredReference(legacy.Record):
 
 
 def prepare_source_review(
-    public: dict[str, Any], *, protocol: str = REVIEW_PROTOCOL_V2
+    public: dict[str, Any], *, protocol: str = REVIEW_PROTOCOL_V3
 ) -> dict[str, Any]:
     """Return a sealed request on a blinded control without an expected label."""
     model: type[SourceReview]
-    if protocol == REVIEW_PROTOCOL_V2:
+    if protocol == REVIEW_PROTOCOL_V3:
+        model, prompt = ScopedSourceReview, PROMPT_V3
+    elif protocol == REVIEW_PROTOCOL_V2:
         model, prompt = ScopedSourceReview, PROMPT_V2
     elif protocol == REVIEW_PROTOCOL:
         model, prompt = SourceReview, PROMPT
@@ -125,6 +144,24 @@ def _check_scope(request: dict[str, Any], scope: ControlScope, answer: Verdict) 
         raise ValueError("unresolved control scope requires abstention")
 
 
+def _matching_clause(authored: str, reviewed: str, protocol: str) -> bool:
+    if authored == reviewed:
+        return True
+    if protocol != REVIEW_PROTOCOL_V3:
+        return False
+    shorter, longer = sorted((authored, reviewed), key=len)
+    if not longer.endswith(shorter) or shorter.count("?") != 1 or not shorter.endswith("?"):
+        return False
+    # Both excerpts have already been checked against the same original question.
+    preface = longer[: -len(shorter)]
+    return (
+        preface[-1:].isspace()
+        and preface.rstrip().endswith(".")
+        and "?" not in preface
+        and shorter.split(maxsplit=1)[0].casefold() in _QUESTION_STARTERS
+    )
+
+
 def prepare_authored_reference(
     request: dict[str, Any],
     *,
@@ -133,7 +170,10 @@ def prepare_authored_reference(
     approval_dependency: ApprovalDependency,
 ) -> dict[str, Any]:
     """Seal the private reference for registration before dispatching source review."""
-    _verify_request(request, REVIEW_PROTOCOL_V2)
+    protocol = request.get("protocol")
+    if not isinstance(protocol, str) or protocol not in _SCOPED_FREEZES:
+        raise ValueError("scoped authored reference requires a scoped source-review protocol")
+    _verify_request(request, protocol)
     value = AuthoredReference.model_validate(
         {
             "expected": expected,
@@ -202,7 +242,7 @@ def freeze_scoped_control(
     authored_reference: dict[str, Any],
     trusted_reference_sha256: str,
 ) -> dict[str, Any]:
-    """Freeze a V2 reference after agreement on scope and verdict."""
+    """Freeze a scoped reference after agreement on scope and verdict."""
     if authored_reference.get("request_sha256") != trusted_reference_sha256:
         raise ValueError("authored reference does not match the registered digest")
     expected = authored_reference["expected"]
@@ -216,14 +256,17 @@ def freeze_scoped_control(
         raise ValueError("authored reference changed or belongs to a different control")
     review = ScopedSourceReview.model_validate(qa._strict(raw))
     _check_scope(request, review.scope, review.answer)
+    protocol = request["protocol"]
+    scope = rebuilt["scope"]
     if (
-        review.scope.model_dump(mode="json") != rebuilt["scope"]
+        review.scope.answer_mode != scope["answer_mode"]
+        or not _matching_clause(scope["question_excerpt"], review.scope.question_excerpt, protocol)
         or review.approval_dependency != rebuilt["approval_dependency"]
     ):
         raise ValueError("source review disagrees with the authored control scope")
     return legacy._seal(
         {
-            "protocol": FREEZE_PROTOCOL_V2,
+            "protocol": _SCOPED_FREEZES[protocol],
             "authored_reference": rebuilt,
             **_checked_assessment(request, raw, review, expected),
         }
@@ -240,8 +283,11 @@ def prepare_control_prediction(
     if frozen.get("protocol") == FREEZE_PROTOCOL:
         request = prepare_source_review(frozen["public"], protocol=REVIEW_PROTOCOL)
         replayed = freeze_control(request, raw, expected=frozen["expected"])
-    elif frozen.get("protocol") == FREEZE_PROTOCOL_V2:
-        request = prepare_source_review(frozen["public"])
+    elif frozen.get("protocol") in {FREEZE_PROTOCOL_V2, FREEZE_PROTOCOL_V3}:
+        review_protocol = (
+            REVIEW_PROTOCOL_V3 if frozen["protocol"] == FREEZE_PROTOCOL_V3 else REVIEW_PROTOCOL_V2
+        )
+        request = prepare_source_review(frozen["public"], protocol=review_protocol)
         reference = frozen["authored_reference"]
         replayed = freeze_scoped_control(
             request,

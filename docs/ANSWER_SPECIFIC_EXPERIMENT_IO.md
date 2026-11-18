@@ -108,14 +108,16 @@ with the byte writer above.
 
 Pass the reply, authored reference, and registered reference digest to
 `freeze_scoped_control`. The reviewer independently cites the same question
-clause and classifies the mode and approval dependency. A scope or verdict
-mismatch blocks enrollment. A YES also requires support for every declared
-prerequisite and any required discretionary decision.
+clause and classifies the mode and approval dependency. This accepts a longer
+verbatim excerpt when it adds only a declarative preface to the same intact
+question. A scope or verdict mismatch blocks enrollment. A YES also requires
+support for every declared prerequisite and any required discretionary decision.
 
 Register the returned freeze digest evaluator-side and pass it as
 `trusted_sha256` to `prepare_control_prediction`. This replays the first reply
 and binds the candidate request to the reviewed question, policy and scenario.
 The runtime checks structured scope agreement. Whether the propositions and
-cited evidence match in meaning remains a source judgment. Historical V1 freezes
-replay through `prepare_control_prediction`. For direct V1 request replay, pass
-`protocol=REVIEW_PROTOCOL` to `prepare_source_review` and use `freeze_control`.
+cited evidence match in meaning remains a source judgment. Historical V1 and V2
+freezes replay through `prepare_control_prediction`. For direct request replay,
+pass the archived protocol explicitly to `prepare_source_review` and use
+`freeze_control` for V1 or `freeze_scoped_control` for V2.

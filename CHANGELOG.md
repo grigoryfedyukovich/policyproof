@@ -1,3 +1,8 @@
+# Unreleased - scoped review prefaces and directly reported QA facts
+
+- V3 source review matches the same intact interrogative clause with either choice of a verbatim declarative preface. Mode, approval dependency and qualifier matching are required. V1 and V2 source reviews retain their original replay rules.
+- Opt into `answer-specific-policy-qa-prediction-v6` for a factual YES or NO grounded in a verbatim quote from a decisive scenario observation. Policy-derived permission, eligibility and consequences still require a decisive cited policy rule. Factual classification and entailment remain model judgments.
+
 # Unreleased - scope binding for authored policy-QA control references
 
 - Register a private authored reference before dispatching the V2 source review. Require agreement on question clause, answer mode and approval dependency before comparing the authored and reviewed verdicts. A YES about prerequisites therefore cannot qualify a control about permission that depends on approval.

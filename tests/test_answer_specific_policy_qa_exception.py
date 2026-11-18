@@ -194,6 +194,7 @@ MULTILINE_EXCEPTION = "\n".join(QUOTE_BLOCKS)
     ("protocol", "variation", "expected"),
     [
         (qa.PREDICTION_PROTOCOL_V5, "exact", "valid"),
+        (qa.PREDICTION_PROTOCOL_V6, "exact", "valid"),
         (qa.PREDICTION_PROTOCOL_V5, "single_block", "valid"),
         (qa.PREDICTION_PROTOCOL_V5, "missing_citation", "invalid"),
         (qa.PREDICTION_PROTOCOL_V5, "skipped_text", "invalid"),
