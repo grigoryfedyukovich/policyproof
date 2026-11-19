@@ -50,15 +50,21 @@ def _save(path: Path, raw: bytes) -> None:
         stream.write(raw)
 
 
-def _save_terminal(slot: Path, terminal: dict[str, Any]) -> None:
-    with tempfile.NamedTemporaryFile(dir=slot, prefix=".terminal-", delete=False) as stream:
+def _publish(path: Path, raw: bytes) -> None:
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=f".{path.name}-", delete=False
+    ) as stream:
         staged = Path(stream.name)
         try:
-            stream.write(io._canonical(terminal))
+            stream.write(raw)
             stream.close()
-            os.link(staged, slot / "terminal.json")
+            os.link(staged, path)
         finally:
             staged.unlink(missing_ok=True)
+
+
+def _save_terminal(slot: Path, terminal: dict[str, Any]) -> None:
+    _publish(slot / "terminal.json", io._canonical(terminal))
 
 
 @contextmanager
@@ -105,7 +111,7 @@ def _slot_lock(slot: Path, binding: bytes, *, first_attempt: bool = False) -> It
 
 
 def _close_existing_slot(
-    slot: Path, *, request_sha256: str, original_terminal_sha256: str
+    slot: Path, request: dict[str, Any], binding: dict[str, Any]
 ) -> dict[str, Any]:
     if slot.is_symlink() or not slot.is_dir():
         raise ValueError("regular recovery slot required")
@@ -115,50 +121,52 @@ def _close_existing_slot(
         terminal = qa._strict(raw)
         if terminal.get("status") == "recovered":
             replay_recovered_prediction(
-                slot, request_sha256=request_sha256, terminal_sha256=io._digest(raw)
+                slot, request_sha256=binding["request_sha256"], terminal_sha256=io._digest(raw)
             )
         elif terminal.get("status") == "interrupted":
-            if terminal.get("original_terminal_sha256") != original_terminal_sha256:
+            if terminal.get("original_terminal_sha256") != binding["terminal_sha256"]:
                 raise ValueError("interruption belongs to a different original attempt")
-            for name, digest in terminal["recorded_files"].items():
-                if name not in _ATTEMPT_FILES:
-                    raise ValueError("unexpected interrupted evidence filename")
-                _checked(slot / name, digest)
+            _verify_interruption(slot, terminal)
         elif terminal.get("status") == "failure":
-            _checked(slot / "events.jsonl", terminal["event_sha256"])
-            _checked(slot / "stderr.log", terminal["stderr_sha256"])
+            _check_terminal_logs(slot, terminal)
             if "receipt" in terminal:
                 io.verify_capture_receipt(
                     terminal["receipt"],
-                    request_bytes=_checked(slot / "request.json", request_sha256),
+                    request_bytes=_checked(slot / "request.json", binding["request_sha256"]),
                     reply_bytes=_read(slot / "response.json"),
                 )
         else:
             raise ValueError("unknown recovery terminal status")
         return terminal
-    terminal = {
-        "status": "interrupted",
-        "error": "recovery_interrupted",
-        "finished_at_epoch": time.time(),
-        "original_terminal_sha256": original_terminal_sha256,
-        "recorded_files": {
-            name: io._digest(_read(slot / name))
-            for name in _ATTEMPT_FILES
-            if os.path.lexists(slot / name)
-        },
-    }
-    _save_terminal(slot, terminal)
-    return terminal
+    return _finish_abandoned_attempt(slot, request, binding)
 
 
-_ATTEMPT_FILES = (
-    "request.json",
-    "stdin.txt",
+_PROCESS_FILES = (
     "attempt.json",
+    "completion.json",
     "response.json",
     "events.jsonl",
     "stderr.log",
 )
+_ATTEMPT_FILES = ("request.json", "stdin.txt", *_PROCESS_FILES)
+_COMPLETION_PROTOCOL = "policy-qa-process-completion-v1"
+_ATTEMPT_BINDING_FIELDS = ("argv", "cwd", "timeout_seconds", "request_sha256", "stdin_sha256")
+
+
+def _verify_interruption(slot: Path, terminal: dict[str, Any]) -> None:
+    for name, digest in terminal["recorded_files"].items():
+        if name not in _ATTEMPT_FILES:
+            raise ValueError("unexpected interrupted evidence filename")
+        _checked(slot / name, digest)
+
+
+def _check_terminal_logs(slot: Path, terminal: dict[str, Any]) -> bytes:
+    events = _checked(slot / "events.jsonl", terminal["event_sha256"])
+    _checked(slot / "stderr.log", terminal["stderr_sha256"])
+    if "completion_sha256" in terminal:
+        completion = qa._strict(_checked(slot / "completion.json", terminal["completion_sha256"]))
+        _checked(slot / "attempt.json", completion["attempt_sha256"])
+    return events
 
 
 def _events(raw: bytes) -> list[dict[str, Any]]:
@@ -202,7 +210,8 @@ def recover_prediction(
     recovery root across restarts. An interrupted or existing slot is consumed.
     The original attempt, including its timeout, stays available for scoring.
     With resume enabled, report live ownership, replay completed slots or seal
-    abandoned slots as interrupted. Only untouched slots can launch.
+    abandoned slots from their completed process records when available. Only
+    untouched slots can launch.
     """
     if (
         original.is_symlink()
@@ -219,8 +228,7 @@ def recover_prediction(
     first = qa._strict(_checked(original / "terminal.json", terminal_sha256))
     if first.get("status") == "interrupted":
         return {"status": "ineligible"}
-    events = _checked(original / "events.jsonl", first["event_sha256"])
-    _checked(original / "stderr.log", first["stderr_sha256"])
+    events = _check_terminal_logs(original, first)
     if qa._strict(_read(original / "attempt.json")).get("argv") != argv:
         raise ValueError("recovery command differs from the first attempt")
     try:
@@ -242,102 +250,47 @@ def recover_prediction(
     request = qa._strict(request_bytes)
     qa.verify_prediction_request(request)
     slot = recovery_root / original.name
-    binding = io._canonical(
-        {
-            "request_sha256": request_sha256,
-            "stdin_sha256": stdin_sha256,
-            "terminal_sha256": terminal_sha256,
-            "argv": argv,
-            "cwd": str(cwd),
-            "timeout_seconds": timeout_seconds,
-        }
-    )
-    with _slot_lock(slot, binding) as owned:
+    binding = {
+        "request_sha256": request_sha256,
+        "stdin_sha256": stdin_sha256,
+        "terminal_sha256": terminal_sha256,
+        "argv": argv,
+        "cwd": str(cwd),
+        "timeout_seconds": timeout_seconds,
+    }
+    with _slot_lock(slot, io._canonical(binding)) as owned:
         if not owned:
             if resume:
                 return {"status": "active"}
             raise FileExistsError(slot)
         if resume and os.path.lexists(slot):
-            return _close_existing_slot(
-                slot, request_sha256=request_sha256, original_terminal_sha256=terminal_sha256
-            )
+            return _close_existing_slot(slot, request, binding)
         slot.mkdir()  # An interrupted claim is never reused for dispatch.
-        return _run_recovery(
-            slot,
-            request,
-            request_bytes,
-            payload,
-            request_sha256,
-            stdin_sha256,
-            terminal_sha256,
-            argv,
-            cwd,
-            timeout_seconds,
-        )
-
-
-def _run_recovery(
-    slot: Path,
-    request: dict[str, Any],
-    request_bytes: bytes,
-    payload: bytes,
-    request_sha256: str,
-    stdin_sha256: str,
-    terminal_sha256: str,
-    argv: list[str],
-    cwd: Path,
-    timeout_seconds: float,
-) -> dict[str, Any]:
-    _save(slot / "request.json", request_bytes)
-    _save(slot / "stdin.txt", payload)
-    return _run_attempt(
-        slot,
-        request,
-        request_bytes,
-        payload,
-        request_sha256,
-        stdin_sha256,
-        argv,
-        cwd,
-        timeout_seconds,
-        original_terminal_sha256=terminal_sha256,
-    )
+        _save(slot / "request.json", request_bytes)
+        _save(slot / "stdin.txt", payload)
+        return _run_attempt(slot, request, payload, binding)
 
 
 def _run_attempt(
     slot: Path,
     request: dict[str, Any],
-    request_bytes: bytes,
     payload: bytes,
-    request_sha256: str,
-    stdin_sha256: str,
-    argv: list[str],
-    cwd: Path,
-    timeout_seconds: float,
-    *,
-    original_terminal_sha256: str | None = None,
+    binding: dict[str, Any],
 ) -> dict[str, Any]:
-    _save(
-        slot / "attempt.json",
-        io._canonical(
-            {
-                "argv": argv,
-                "started_at_epoch": time.time(),
-                "timeout_seconds": timeout_seconds,
-                **(
-                    {"original_terminal_sha256": original_terminal_sha256}
-                    if original_terminal_sha256 is not None
-                    else {}
-                ),
-                "request_sha256": request_sha256,
-                "stdin_sha256": stdin_sha256,
-            }
-        ),
-    )
+    attempt = {name: binding[name] for name in _ATTEMPT_BINDING_FIELDS}
+    attempt["started_at_epoch"] = time.time()
+    if "terminal_sha256" in binding:
+        attempt["original_terminal_sha256"] = binding["terminal_sha256"]
+    attempt_bytes = io._canonical(attempt)
+    _save(slot / "attempt.json", attempt_bytes)
     launch_error = None
     try:
         child = subprocess.run(
-            argv, cwd=cwd, input=payload, capture_output=True, timeout=timeout_seconds
+            binding["argv"],
+            cwd=binding["cwd"],
+            input=payload,
+            capture_output=True,
+            timeout=binding["timeout_seconds"],
         )
         code, stdout, stderr = child.returncode, child.stdout, child.stderr
     except subprocess.TimeoutExpired as error:
@@ -347,14 +300,53 @@ def _run_attempt(
         launch_error = str(error)
     _save(slot / "events.jsonl", stdout)
     _save(slot / "stderr.log", stderr)
-    terminal: dict[str, Any] = {
+    completion = {
+        "protocol": _COMPLETION_PROTOCOL,
+        "attempt_sha256": io._digest(attempt_bytes),
         "exit_code": code,
+        "launch_error": launch_error,
         "finished_at_epoch": time.time(),
         "event_sha256": io._digest(stdout),
         "stderr_sha256": io._digest(stderr),
+    }
+    _publish(slot / "completion.json", io._canonical(completion))
+    return _finish_attempt(slot, request, binding)
+
+
+def _finish_attempt(slot: Path, request: dict[str, Any], binding: dict[str, Any]) -> dict[str, Any]:
+    completion_bytes = _read(slot / "completion.json")
+    completion = qa._strict(completion_bytes)
+    code = completion["exit_code"]
+    launch_error = completion["launch_error"]
+    finished_at = completion["finished_at_epoch"]
+    if (
+        completion["protocol"] != _COMPLETION_PROTOCOL
+        or (code is not None and type(code) is not int)
+        or (launch_error is not None and (code is not None or not isinstance(launch_error, str)))
+        or type(finished_at) is not float
+        or not math.isfinite(finished_at)
+    ):
+        raise ValueError("invalid process completion record")
+    attempt = qa._strict(_checked(slot / "attempt.json", completion["attempt_sha256"]))
+    if any(attempt.get(name) != binding[name] for name in _ATTEMPT_BINDING_FIELDS) or attempt.get(
+        "original_terminal_sha256"
+    ) != binding.get("terminal_sha256"):
+        raise ValueError("process completion does not bind the frozen attempt")
+    request_sha256 = binding["request_sha256"]
+    request_bytes = _checked(slot / "request.json", request_sha256)
+    _checked(slot / "stdin.txt", binding["stdin_sha256"])
+    stdout = _checked(slot / "events.jsonl", completion["event_sha256"])
+    stderr = _checked(slot / "stderr.log", completion["stderr_sha256"])
+    terminal: dict[str, Any] = {
+        "exit_code": code,
+        "finished_at_epoch": finished_at,
+        "completion_sha256": io._digest(completion_bytes),
+        "event_sha256": completion["event_sha256"],
+        "stderr_sha256": completion["stderr_sha256"],
         "status": "failure",
     }
-    first_attempt = original_terminal_sha256 is None
+    first_attempt = "terminal_sha256" not in binding
+    reply_path = slot / "response.json"
     if first_attempt:
         tail = (stdout[-6000:] + stderr[-6000:]).lower()
         terminal.update(
@@ -385,7 +377,14 @@ def _run_attempt(
         ]
         if messages:
             raw = messages[0].encode()
-            terminal["receipt"] = io.capture_reply(slot, request_sha256, raw)
+            if os.path.lexists(reply_path):
+                if _read(reply_path) != raw:
+                    raise ValueError("saved reply differs from the completed event stream")
+            else:
+                # The slot is locked and the request has been checked above.
+                # Publish the literal first message atomically, without replacing it.
+                _publish(reply_path, raw)
+            terminal["receipt"] = io._capture_receipt(request_sha256, raw)
         if first_attempt:
             terminal["tool_activity"] = sorted(
                 {
@@ -417,6 +416,42 @@ def _run_attempt(
         terminal["answer"] = checked["proposal"]["answer"]
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         terminal["error"] = str(error)
+    if "receipt" not in terminal and os.path.lexists(reply_path):
+        raise ValueError("saved reply does not bind to the completed event stream")
+    _save_terminal(slot, terminal)
+    return terminal
+
+
+def _finish_abandoned_attempt(
+    slot: Path, request: dict[str, Any], binding: dict[str, Any]
+) -> dict[str, Any]:
+    if os.path.lexists(slot / "completion.json"):
+        try:
+            return _finish_attempt(slot, request, binding)
+        except (KeyError, ValueError):
+            # Preserve inconsistent or incomplete evidence without crediting a reply.
+            pass
+    terminal: dict[str, Any] = {
+        "status": "interrupted",
+        "finished_at_epoch": time.time(),
+        "recorded_files": {
+            name: io._digest(_read(slot / name))
+            for name in _ATTEMPT_FILES
+            if os.path.lexists(slot / name)
+        },
+    }
+    if "terminal_sha256" in binding:
+        terminal.update(
+            error="recovery_interrupted", original_terminal_sha256=binding["terminal_sha256"]
+        )
+    else:
+        terminal.update(
+            error="prediction_interrupted",
+            exit_code=None,
+            accepted_transport=False,
+            tool_activity=[],
+            quota=False,
+        )
     _save_terminal(slot, terminal)
     return terminal
 
@@ -431,8 +466,7 @@ def replay_recovered_prediction(
     if terminal.get("status") != "recovered" or terminal.get("exit_code") != 0:
         raise ValueError("recovery did not produce a valid reply")
     request_bytes = _checked(slot / "request.json", request_sha256)
-    _checked(slot / "events.jsonl", terminal["event_sha256"])
-    _checked(slot / "stderr.log", terminal["stderr_sha256"])
+    _check_terminal_logs(slot, terminal)
     checked = _validate(
         qa._strict(request_bytes), _read(slot / "response.json"), terminal["receipt"], request_bytes
     )
@@ -485,10 +519,7 @@ class PredictionJob:
 
 
 def _first_attempt_started(slot: Path) -> bool:
-    return any(
-        os.path.lexists(slot / name)
-        for name in ("attempt.json", "terminal.json", "response.json", "events.jsonl", "stderr.log")
-    )
+    return any(os.path.lexists(slot / name) for name in ("terminal.json", *_PROCESS_FILES))
 
 
 def _first_slot(
@@ -509,64 +540,32 @@ def _first_slot(
     request = qa._strict(request_bytes)
     qa.verify_prediction_request(request)
     io.check_model_request(request)
-    binding = io._canonical(
-        {
-            "stage": "prediction",
-            "request_sha256": job.request_sha256,
-            "stdin_sha256": job.stdin_sha256,
-            "argv": argv,
-            "cwd": str(cwd),
-            "timeout_seconds": timeout_seconds,
-        }
-    )
+    binding = {
+        "stage": "prediction",
+        "request_sha256": job.request_sha256,
+        "stdin_sha256": job.stdin_sha256,
+        "argv": argv,
+        "cwd": str(cwd),
+        "timeout_seconds": timeout_seconds,
+    }
     try:
-        with _slot_lock(slot, binding, first_attempt=True) as owned:
+        with _slot_lock(slot, io._canonical(binding), first_attempt=True) as owned:
             if not owned:
                 return {"status": "active"}
             terminal_path = slot / "terminal.json"
             if not os.path.lexists(terminal_path):
                 if _first_attempt_started(slot):
-                    _save_terminal(
-                        slot,
-                        {
-                            "status": "interrupted",
-                            "exit_code": None,
-                            "accepted_transport": False,
-                            "tool_activity": [],
-                            "quota": False,
-                            "error": "prediction_interrupted",
-                            "finished_at_epoch": time.time(),
-                            "recorded_files": {
-                                name: io._digest(_read(slot / name))
-                                for name in _ATTEMPT_FILES
-                                if os.path.lexists(slot / name)
-                            },
-                        },
-                    )
+                    _finish_abandoned_attempt(slot, request, binding)
                 elif not dispatch:
                     return {"status": "untouched"}
                 else:
-                    _run_attempt(
-                        slot,
-                        request,
-                        request_bytes,
-                        payload,
-                        job.request_sha256,
-                        job.stdin_sha256,
-                        argv,
-                        cwd,
-                        timeout_seconds,
-                    )
+                    _run_attempt(slot, request, payload, binding)
             raw = _read(terminal_path)
             terminal = qa._strict(raw)
             if terminal.get("status") == "interrupted":
-                for name, digest in terminal["recorded_files"].items():
-                    if name not in _ATTEMPT_FILES:
-                        raise ValueError("unexpected interrupted evidence filename")
-                    _checked(slot / name, digest)
+                _verify_interruption(slot, terminal)
             else:
-                _checked(slot / "events.jsonl", terminal["event_sha256"])
-                _checked(slot / "stderr.log", terminal["stderr_sha256"])
+                _check_terminal_logs(slot, terminal)
                 if "receipt" in terminal:
                     io.verify_capture_receipt(
                         terminal["receipt"],

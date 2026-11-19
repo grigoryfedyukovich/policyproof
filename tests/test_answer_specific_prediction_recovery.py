@@ -247,6 +247,113 @@ def first_batch_fixture(tmp_path):
     return slots, dispatch
 
 
+@pytest.fixture(params=["prediction", "recovery"])
+def resumable_attempt(tmp_path, request):
+    if request.param == "prediction":
+        jobs, dispatch = first_batch_fixture(tmp_path)
+        job = jobs[0]
+
+        def predict():
+            result = recovery.resume_first_attempt_batch([job], **dispatch)
+            assert result["complete"]
+            return result["slots"][job.original.name]
+
+        return job.original, predict, "completed"
+
+    original, root, opts = prepare(tmp_path, protocol=qa.PREDICTION_PROTOCOL_V8)
+
+    def retry():
+        return recovery.recover_prediction(original, root, resume=True, **opts)
+
+    return root / original.name, retry, "recovered"
+
+
+def interrupt_before(monkeypatch, attempt, filename):
+    publish = recovery._publish
+    with monkeypatch.context() as patch:
+
+        def interrupt(path, content):
+            if path.name == filename:
+                raise KeyboardInterrupt
+            publish(path, content)
+
+        patch.setattr(recovery, "_publish", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            attempt()
+
+
+def forbid_dispatch(*args, **kwargs):
+    raise AssertionError("reopened slot dispatched another response")
+
+
+@pytest.mark.parametrize("boundary", ["response.json", "terminal.json"])
+def test_resume_publishes_verified_completion(resumable_attempt, monkeypatch, boundary):
+    slot, attempt, accepted_status = resumable_attempt
+    interrupt_before(monkeypatch, attempt, boundary)
+    assert not (slot / "terminal.json").exists()
+    completion = (slot / "completion.json").read_bytes()
+    reply_path = slot / "response.json"
+    assert reply_path.exists() == (boundary == "terminal.json")
+    expected_reply = raw(proposal(qa._strict((slot / "request.json").read_bytes())))
+    if reply_path.exists():
+        assert reply_path.read_bytes() == expected_reply
+    original_files = {p.name: p.read_bytes() for p in slot.iterdir()}
+
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    result = attempt()
+    terminal = qa._strict((slot / "terminal.json").read_bytes())
+    assert result["status"] == accepted_status == terminal["status"]
+    assert terminal["answer"] == "yes"
+    assert terminal["completion_sha256"] == io._digest(completion)
+    assert terminal["finished_at_epoch"] == qa._strict(completion)["finished_at_epoch"]
+    assert reply_path.read_bytes() == expected_reply
+    assert all((slot / name).read_bytes() == value for name, value in original_files.items())
+    assert attempt() == result
+    (slot / "completion.json").write_bytes(completion + b"\n")
+    with pytest.raises(ValueError, match="frozen bytes changed: completion.json"):
+        attempt()
+
+
+@pytest.mark.parametrize("changed", [None, "completion.json", "events.jsonl", "response.json"])
+def test_resume_refuses_unverified_completion(resumable_attempt, monkeypatch, changed):
+    slot, attempt, _ = resumable_attempt
+    interrupt_before(
+        monkeypatch, attempt, "completion.json" if changed is None else "terminal.json"
+    )
+    if changed is not None:
+        (slot / changed).write_bytes(b"changed")
+    original_files = {p.name: p.read_bytes() for p in slot.iterdir()}
+
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    result = attempt()
+    terminal = qa._strict((slot / "terminal.json").read_bytes())
+    assert result["status"] == terminal["status"] == "interrupted"
+    assert "answer" not in terminal
+    assert terminal["recorded_files"] == {n: io._digest(raw) for n, raw in original_files.items()}
+    assert all((slot / name).read_bytes() == value for name, value in original_files.items())
+    assert attempt() == result
+
+
+def test_resume_preserves_failed_exit_with_valid_reply(resumable_attempt, monkeypatch):
+    slot, attempt, _ = resumable_attempt
+    spawn = subprocess.run
+
+    def fail(*args, **kwargs):
+        child = spawn(*args, **kwargs)
+        child.returncode = 1
+        return child
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery.subprocess, "run", fail)
+        interrupt_before(patch, attempt, "terminal.json")
+
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    assert attempt()["status"] == "failure"
+    terminal = qa._strict((slot / "terminal.json").read_bytes())
+    assert terminal["exit_code"] == 1 and "answer" not in terminal
+    assert "receipt" in terminal
+
+
 def test_first_batch_resumes_after_interruption_without_redispatch(tmp_path, monkeypatch):
     slots, dispatch = first_batch_fixture(tmp_path)
     completed, abandoned, untouched = slots
