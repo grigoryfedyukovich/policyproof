@@ -137,3 +137,187 @@ def test_tampered_event_log_is_not_eligible(tmp_path):
     with pytest.raises(ValueError, match="frozen bytes changed"):
         recovery.recover_prediction(original, root, **opts)
     assert not list(root.iterdir())
+
+
+def test_resume_counts_interruption_and_continues_with_untouched_job(tmp_path, monkeypatch):
+    original, root, opts = prepare(tmp_path)
+    other = tmp_path / ("j-" + "2" * 24)
+    other.mkdir()
+    for path in original.iterdir():
+        (other / path.name).write_bytes(path.read_bytes())
+    with monkeypatch.context() as patch:
+
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        patch.setattr(recovery.subprocess, "run", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            recovery.recover_prediction(original, root, resume=True, **opts)
+    slot = root / original.name
+    # An interruption after a capture must also leave those bytes intact.
+    (slot / "response.json").write_bytes(b"preserved partial capture")
+    before = {p.name: p.read_bytes() for p in slot.iterdir()}
+    hashes = {field: opts[field] for field in ("request_sha256", "stdin_sha256", "terminal_sha256")}
+    jobs = [recovery.RecoveryJob(path, **hashes) for path in (original, other)]
+    dispatch = {field: opts[field] for field in ("argv", "cwd", "timeout_seconds")}
+    result = recovery.resume_recovery_batch(jobs, root, **dispatch)
+    terminal = result["slots"][original.name]
+    assert result["complete"]
+    assert terminal["status"] == "interrupted"
+    assert terminal["recorded_files"] == {n: io._digest(raw) for n, raw in before.items()}
+    assert all((slot / name).read_bytes() == value for name, value in before.items())
+    assert result["slots"][other.name]["status"] == "recovered"
+    with monkeypatch.context() as patch:
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("completed or interrupted slot was dispatched")
+
+        patch.setattr(recovery.subprocess, "run", forbidden)
+        assert recovery.recover_prediction(original, root, resume=True, **opts) == terminal
+        assert (
+            recovery.recover_prediction(other, root, resume=True, **opts)["status"] == "recovered"
+        )
+    assert len(list(root.glob("*/terminal.json"))) == 2
+
+
+def test_resume_leaves_active_owner_in_control(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    original, root, opts = prepare(tmp_path)
+    running, release = Event(), Event()
+    spawn = subprocess.run
+
+    def blocked(*args, **kwargs):
+        running.set()
+        assert release.wait(5)
+        return spawn(*args, **kwargs)
+
+    monkeypatch.setattr(recovery.subprocess, "run", blocked)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        future = worker.submit(recovery.recover_prediction, original, root, resume=True, **opts)
+        try:
+            assert running.wait(5)
+            assert recovery.recover_prediction(original, root, resume=True, **opts) == {
+                "status": "active"
+            }
+            assert not (root / original.name / "terminal.json").exists()
+        finally:
+            release.set()
+        assert future.result(timeout=10)["status"] == "recovered"
+
+
+def test_resume_refuses_to_finalize_unowned_legacy_slot(tmp_path):
+    original, root, opts = prepare(tmp_path)
+    slot = root / original.name
+    slot.mkdir()
+    with pytest.raises(ValueError, match="ownership could not be verified"):
+        recovery.recover_prediction(original, root, resume=True, **opts)
+    assert not (slot / "terminal.json").exists()
+    hashes = {field: opts[field] for field in ("request_sha256", "stdin_sha256", "terminal_sha256")}
+    dispatch = {field: opts[field] for field in ("argv", "cwd", "timeout_seconds")}
+    assert recovery.resume_recovery_batch(
+        [recovery.RecoveryJob(original, **hashes)], root, **dispatch
+    ) == {
+        "complete": False,
+        "slots": {original.name: {"status": "ownership_unverified"}},
+    }
+
+
+def test_completed_legacy_slot_remains_readable(tmp_path):
+    original, root, opts = prepare(tmp_path)
+    terminal = recovery.recover_prediction(original, root, **opts)
+    (root / original.name).with_suffix(".lock").unlink()
+    assert recovery.recover_prediction(original, root, resume=True, **opts) == terminal
+    assert recovery.recover_prediction(original, root, resume=True, **opts) == terminal
+    with pytest.raises(ValueError, match="frozen inputs"):
+        recovery.recover_prediction(original, root, resume=True, **{**opts, "timeout_seconds": 11})
+
+
+def first_batch_fixture(tmp_path):
+    original, _, opts = prepare(tmp_path)
+    slots = []
+    for digit in "234":
+        path = tmp_path / ("j-" + digit * 24)
+        path.mkdir()
+        for filename in ("request.json", "stdin.txt"):
+            (path / filename).write_bytes((original / filename).read_bytes())
+        slots.append(recovery.PredictionJob(path, opts["request_sha256"], opts["stdin_sha256"]))
+    dispatch = {key: opts[key] for key in ("argv", "cwd", "timeout_seconds")}
+    return slots, dispatch
+
+
+def test_first_batch_resumes_after_interruption_without_redispatch(tmp_path, monkeypatch):
+    slots, dispatch = first_batch_fixture(tmp_path)
+    completed, abandoned, untouched = slots
+    recovery.resume_first_attempt_batch([completed], **dispatch)
+    original_terminal = (completed.original / "terminal.json").read_bytes()
+    with monkeypatch.context() as patch:
+
+        def interrupt(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        patch.setattr(recovery.subprocess, "run", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            recovery.resume_first_attempt_batch([abandoned], **dispatch)
+    result = recovery.resume_first_attempt_batch(slots, **dispatch)
+    assert result["complete"]
+    assert [row["status"] for row in result["slots"].values()] == [
+        "completed",
+        "interrupted",
+        "completed",
+    ]
+    assert (completed.original / "terminal.json").read_bytes() == original_terminal
+    assert not (abandoned.original / "response.json").exists()
+    retry = recovery.RecoveryJob(
+        abandoned.original,
+        abandoned.request_sha256,
+        abandoned.stdin_sha256,
+        result["slots"][abandoned.original.name]["terminal_sha256"],
+    )
+    assert recovery.resume_recovery_batch([retry], tmp_path / "recoveries", **dispatch) == {
+        "complete": True,
+        "slots": {abandoned.original.name: {"status": "ineligible"}},
+    }
+    assert recovery.resume_first_attempt_batch(slots, **dispatch) == result
+
+
+def test_first_batch_timeout_feeds_existing_recovery(tmp_path, monkeypatch):
+    slots, dispatch = first_batch_fixture(tmp_path)
+    job = slots[0]
+    with monkeypatch.context() as patch:
+
+        def timeout(*args, **kwargs):
+            raise subprocess.TimeoutExpired(dispatch["argv"], 10, output=START)
+
+        patch.setattr(recovery.subprocess, "run", timeout)
+        result = recovery.resume_first_attempt_batch([job], **dispatch)
+    failed = result["slots"][job.original.name]
+    assert result["complete"] and failed["status"] == "failure"
+    root = tmp_path / "recoveries"
+    again = recovery.RecoveryJob(
+        job.original, job.request_sha256, job.stdin_sha256, failed["terminal_sha256"]
+    )
+    end = recovery.resume_recovery_batch([again], root, **dispatch)
+    assert end["complete"] and end["slots"][job.original.name]["status"] == "recovered"
+
+
+def test_first_batch_respects_archived_quota_before_dispatch(tmp_path, monkeypatch):
+    slots, dispatch = first_batch_fixture(tmp_path)
+    quota = slots[-1]
+    with monkeypatch.context() as patch:
+
+        def limited(*args, **kwargs):
+            return subprocess.CompletedProcess(dispatch["argv"], 1, b"", b"quota exceeded")
+
+        patch.setattr(recovery.subprocess, "run", limited)
+        result = recovery.resume_first_attempt_batch([quota], **dispatch)
+    assert result["quota"]
+    result = recovery.resume_first_attempt_batch(slots, **dispatch)
+    assert result["quota"] and not result["complete"]
+    assert [row["status"] for row in result["slots"].values()] == [
+        "untouched",
+        "untouched",
+        "failure",
+    ]
+    assert not any((job.original / "attempt.json").exists() for job in slots[:-1])
