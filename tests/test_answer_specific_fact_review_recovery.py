@@ -10,6 +10,7 @@ from bench import answer_specific_experiment_io as io
 from bench import answer_specific_policy_qa_v1 as qa
 from bench import answer_specific_prediction_recovery as runner
 from tests.test_answer_specific_policy_qa_fact_clarification import scope_reply
+from tests.test_answer_specific_policy_qa_one_sided_fact import one_sided_review
 from tests.test_answer_specific_policy_qa_provisional_fact import with_review
 from tests.test_answer_specific_policy_qa_unknown_fact import alternate_review, initial, resume
 from tests.test_answer_specific_prediction_recovery import START, forbid_dispatch, stream
@@ -17,6 +18,9 @@ from tests.test_answer_specific_review import raw
 
 
 def review_inputs(tmp_path, phase):
+    if phase == "one-sided":
+        args, captured, request, review = one_sided_review(tmp_path)
+        return runner.FirstFactReviewInputs(*args, **captured), request, review
     args, captured = initial(tmp_path)
     if phase == "scope":
         args = (*args[:2], "no")
@@ -61,7 +65,7 @@ def seal_job(tmp_path, parents, request, review):
     return job, {"argv": argv, "cwd": tmp_path, "timeout_seconds": 10}
 
 
-@pytest.mark.parametrize("phase", ["scope", "alternate", "final"])
+@pytest.mark.parametrize("phase", ["scope", "alternate", "final", "one-sided"])
 def test_native_first_review_capture_rebuilds_request_and_replays(tmp_path, monkeypatch, phase):
     parents, request, review = review_inputs(tmp_path, phase)
     job, launch = seal_job(tmp_path, parents, request, review)
@@ -98,7 +102,7 @@ def test_native_review_rejects_even_a_resealed_changed_request(tmp_path, monkeyp
     assert not job.original.with_suffix(".lock").exists()
 
 
-@pytest.mark.parametrize("phase", ["scope", "alternate"])
+@pytest.mark.parametrize("phase", ["scope", "alternate", "one-sided"])
 def test_native_review_recovers_only_once_after_pre_response_timeout(tmp_path, monkeypatch, phase):
     parents, request, review = review_inputs(tmp_path, phase)
     job, launch = seal_job(tmp_path, parents, request, review)
@@ -128,7 +132,12 @@ def test_native_review_recovers_only_once_after_pre_response_timeout(tmp_path, m
     assert runner.recover_fact_review(job, root, **opts) == recovered
     assert runner.recover_fact_review(job, root, **opts, dispatch=False) == recovered
     wrong_parents = replace(parents, reply="yes")
-    with pytest.raises(ValueError, match="frozen dialogue inputs|does not bind"):
+    expected = (
+        "follow-up bytes and receipt require a definite reply"
+        if phase == "one-sided"
+        else "frozen dialogue inputs|does not bind"
+    )
+    with pytest.raises(ValueError, match=expected):
         runner.recover_fact_review(
             replace(job, parents=wrong_parents), root, **opts, dispatch=False
         )

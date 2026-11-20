@@ -31,13 +31,15 @@ PREDICTION_PROTOCOL_V10 = "answer-specific-policy-qa-prediction-v10"
 PREDICTION_PROTOCOL_V11 = "answer-specific-policy-qa-prediction-v11"
 PREDICTION_PROTOCOL_V12 = "answer-specific-policy-qa-prediction-v12"
 PREDICTION_PROTOCOL_V13 = "answer-specific-policy-qa-prediction-v13"
+PREDICTION_PROTOCOL_V14 = "answer-specific-policy-qa-prediction-v14"
+_DIRECT_FACT_PREDICTIONS = {PREDICTION_PROTOCOL_V13, PREDICTION_PROTOCOL_V14}
 _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V7,
     PREDICTION_PROTOCOL_V8,
     PREDICTION_PROTOCOL_V10,
     PREDICTION_PROTOCOL_V11,
     PREDICTION_PROTOCOL_V12,
-    PREDICTION_PROTOCOL_V13,
+    *_DIRECT_FACT_PREDICTIONS,
 }
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
@@ -47,6 +49,7 @@ FACT_SCOPE_REVIEW_PROTOCOL_V4 = "answer-specific-policy-qa-fact-scope-review-v4"
 FACT_SCOPE_REVIEW_PROTOCOL_V5 = "answer-specific-policy-qa-fact-scope-review-v5"
 FACT_SCOPE_REVIEW_PROTOCOL_V6 = "answer-specific-policy-qa-fact-scope-review-v6"
 FACT_SCOPE_REVIEW_PROTOCOL_V7 = "answer-specific-policy-qa-fact-scope-review-v7"
+FACT_SCOPE_REVIEW_PROTOCOL_V8 = "answer-specific-policy-qa-fact-scope-review-v8"
 ALTERNATE_FACT_REVIEW_PROTOCOL = "answer-specific-policy-qa-alternate-fact-review-v1"
 MAXIMUM_RESPONSES = 2
 STANDARD = {
@@ -255,6 +258,37 @@ availability, completeness, or accuracy of any record. No means the asked fact
 is false. If the user cannot determine whether it is true or false, the reply
 is unknown. Keep the question neutral and within the original decision."""
 )
+PREDICTION_PROMPT_V14 = (
+    PREDICTION_PROMPT_V13
+    + """
+If three or more distinct missing case facts matter, consider a
+one_sided_fact_clarification. Do this only when one value of a single
+observable fact settles the original decision across all compatible values
+of the remaining facts, including their combinations and any applicable
+exceptions. For example, if three independent requirements all must be met,
+a definite failure of one can establish NO while the other two remain unknown.
+
+When several facts qualify, choose the one most directly checkable from
+the record the user says they have. A factory inventory identifying the
+exact item can give its fixed specifications. Prefer a relevant fixed
+specification over a property of a separately chosen component or a
+setting of the installed setup that this inventory does not establish.
+Likewise, a record of a booking can establish facts about the booked
+service; other arrangements may have separate records. Ask about the
+actual fact, using the record for lookup. Do not turn a bundle of separate
+policy prerequisites into a question that just restates the decision.
+
+Use answer "abstain" and list each distinct unreported fact as missing_fact.
+Link the queried fact by uncertainty_index, quote a cited operative clause,
+and return true and false completions. One completion gives the definite
+answer with its derivation. The other has answer "unresolved" and explains
+why the decision still depends on unreported facts. Explain why each reply
+is compatible with the reported scenario. Do not offer a second question.
+Withhold this action if a source rule or target meaning is missing, or if
+neither reply settles the complete decision by itself. Do not combine it
+with another action or a subanswer. For one or two missing case facts, use
+the existing rules."""
+)
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
 a replacement answer. Find concrete source contradiction, target change, unsupported decisive
@@ -415,6 +449,26 @@ DIRECT_FACT_REPLY_GUIDANCE = (
     "Answer yes if the fact is true and no if it is false. "
     "Choose unknown if you cannot determine the fact, including when the record is unavailable "
     "or does not establish it."
+)
+ONE_SIDED_FACT_REVIEW_PROMPT = (
+    FACT_SCOPE_REVIEW_PROMPT
+    + DIRECT_FACT_REVIEW_INSTRUCTIONS
+    + """
+This one-sided clarification has one definite and one unresolved completion.
+In independence, assess whether the definite completion holds across every
+assignment to remaining_missing_facts that is compatible with the supplied
+policy and reported context, with the selected reply fixed. Look for changes
+to the decision caused by a single remaining fact, combinations of remaining
+facts, exceptions, or a material dependency the proposal missed. Explain
+which operative rule makes these facts immaterial to the selected reply, or
+identify a compatible situation or missing rule that blocks that inference.
+Cite policy and the original question in this assessment. Mark support
+insufficient when the decisive reply leaves a material dependency open.
+
+Evaluate the other branch with its hypothetical reply alone. Its unresolved
+completion has insufficient support for a binary answer. Review the resumed
+prediction using only the known reply and the original reported context.
+Do not assume values for the remaining facts or propose another question."""
 )
 
 
@@ -580,6 +634,8 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV11, PREDICTION_PROMPT_V12
     if protocol == PREDICTION_PROTOCOL_V13:
         return PredictionV11, PREDICTION_PROMPT_V13
+    if protocol == PREDICTION_PROTOCOL_V14:
+        return PredictionV14, PREDICTION_PROMPT_V14
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -816,6 +872,52 @@ class PredictionV11(PredictionV10):
         return self
 
 
+class UnresolvedFactCompletion(legacy.Record):
+    value: StrictBool
+    answer: Literal["unresolved"]
+    derivation: str = Field(pattern=r"\S")
+    compatibility_reason: str = Field(pattern=r"\S")
+
+
+class OneSidedFactClarification(Cited):
+    primitive_question: str = Field(pattern=r"^[^\r\n?]+\?$", max_length=240)
+    uncertainty_index: StrictInt = Field(ge=0)
+    policy_clause: str = Field(pattern=r"\S")
+    completions: tuple[
+        PrimitiveCompletion | UnresolvedFactCompletion,
+        PrimitiveCompletion | UnresolvedFactCompletion,
+    ]
+
+    @model_validator(mode="after")
+    def one_definite_branch(self) -> OneSidedFactClarification:
+        if {c.value for c in self.completions} != {False, True} or sum(
+            isinstance(c, UnresolvedFactCompletion) for c in self.completions
+        ) != 1:
+            raise ValueError(
+                "one-sided clarification requires one definite and one unresolved branch"
+            )
+        return self
+
+
+class PredictionV14(PredictionV11):
+    one_sided_fact_clarification: OneSidedFactClarification | None = None
+
+    @model_validator(mode="after")
+    def exclusive_one_sided_clarification(self) -> PredictionV14:
+        if self.one_sided_fact_clarification is not None and (
+            self.answer != "abstain"
+            or self.fact_clarification is not None
+            or self.provisional_fact_clarification is not None
+            or self.clarification is not None
+            or self.settled_subanswer is not None
+            or self.reported_fact_quote is not None
+        ):
+            raise ValueError(
+                "one-sided clarification requires an abstention without another action"
+            )
+        return self
+
+
 class UnresolvedInterpretation(CitedInterpretation):
     answer: Literal["unresolved"]
     missing_prerequisite: str = Field(pattern=r"\S")
@@ -1015,6 +1117,25 @@ def prepare_prediction(
                 },
             }
         )
+    if issubclass(model, PredictionV14):
+        schema["allOf"].append(
+            {
+                "if": {
+                    "properties": {"one_sided_fact_clarification": {"type": "object"}},
+                    "required": ["one_sided_fact_clarification"],
+                },
+                "then": {
+                    "properties": {
+                        "answer": {"const": "abstain"},
+                        "fact_clarification": {"type": "null"},
+                        "provisional_fact_clarification": {"type": "null"},
+                        "clarification": {"type": "null"},
+                        "settled_subanswer": {"type": "null"},
+                        "reported_fact_quote": {"type": "null"},
+                    }
+                },
+            }
+        )
     if issubclass(model, PredictionV8):
         schema.setdefault("allOf", []).append(
             {
@@ -1125,7 +1246,8 @@ def _check_fact_clarification(
 
 
 def _check_fact_clarification_basis(
-    request: dict[str, Any], action: FactClarification | ProvisionalFactClarification
+    request: dict[str, Any],
+    action: FactClarification | ProvisionalFactClarification | OneSidedFactClarification,
 ) -> None:
     question = action.primitive_question
     if not question[:-1].strip() or question.strip() != question or len(question.splitlines()) != 1:
@@ -1173,6 +1295,27 @@ def _check_provisional_fact_clarification(
         }
     ):
         raise ValueError("unresolved branch must name a distinct remaining fact question")
+    _check_fact_clarification_basis(request, action)
+
+
+def _check_one_sided_fact_clarification(
+    request: dict[str, Any], value: PredictionV14, action: OneSidedFactClarification
+) -> None:
+    dependencies = {
+        i: item
+        for i, item in enumerate(value.uncertainties)
+        if item.kind in {"missing_fact", "missing_source", "target_meaning", "rule_meaning"}
+    }
+    if (
+        len(dependencies) < 3
+        or action.uncertainty_index not in dependencies
+        or any(item.kind != "missing_fact" for item in dependencies.values())
+        or len({_normalize(item.description) for item in dependencies.values()})
+        != len(dependencies)
+    ):
+        raise ValueError(
+            "one-sided clarification requires at least three distinct missing case facts"
+        )
     _check_fact_clarification_basis(request, action)
 
 
@@ -1249,6 +1392,11 @@ def validate_prediction(
             and (provisional := value.provisional_fact_clarification) is not None
         ):
             _check_provisional_fact_clarification(request, value, provisional)
+        if (
+            isinstance(value, PredictionV14)
+            and (one_sided := value.one_sided_fact_clarification) is not None
+        ):
+            _check_one_sided_fact_clarification(request, value, one_sided)
     except (TypeError, ValueError) as error:
         return {**result, "status": "invalid", "error": str(error)}
     return {
@@ -1342,11 +1490,17 @@ class FactScopeReviewV7(FactScopeReview):
     first_no: FactScopeAssessment
 
 
+class FactScopeReviewV8(FactScopeReview):
+    independence: FactScopeAssessment
+
+
 def _fact_scope_model(protocol: str) -> type[FactScopeReview]:
     if protocol == FACT_SCOPE_REVIEW_PROTOCOL_V6:
         return FactScopeReviewV6
     if protocol == FACT_SCOPE_REVIEW_PROTOCOL_V7:
         return FactScopeReviewV7
+    if protocol == FACT_SCOPE_REVIEW_PROTOCOL_V8:
+        return FactScopeReviewV8
     if protocol in {FACT_SCOPE_REVIEW_PROTOCOL_V3, FACT_SCOPE_REVIEW_PROTOCOL_V4}:
         return FactScopeReviewV3
     return FactScopeReview
@@ -1363,6 +1517,11 @@ class _FactStep:
     after_provisional: bool = False
     after_unknown: bool = False
     direct_fact: bool = False
+    remaining_missing_facts: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def one_sided(self) -> bool:
+        return bool(self.remaining_missing_facts)
 
     @property
     def can_review_alternate(self) -> bool:
@@ -1386,8 +1545,10 @@ class FirstFactExchange:
 
 
 def _prediction_fact_action(proposal: dict[str, Any]) -> dict[str, Any] | None:
-    action: dict[str, Any] | None = proposal.get("fact_clarification") or proposal.get(
-        "provisional_fact_clarification"
+    action: dict[str, Any] | None = (
+        proposal.get("fact_clarification")
+        or proposal.get("provisional_fact_clarification")
+        or proposal.get("one_sided_fact_clarification")
     )
     return action
 
@@ -1411,7 +1572,16 @@ def _first_fact_step(
         proposal["interpretation"],
         action,
         provisional=proposal.get("provisional_fact_clarification") is not None,
-        direct_fact=request["protocol"] == PREDICTION_PROTOCOL_V13,
+        direct_fact=request["protocol"] in _DIRECT_FACT_PREDICTIONS,
+        remaining_missing_facts=(
+            tuple(
+                item
+                for i, item in enumerate(proposal["uncertainties"])
+                if item["kind"] == "missing_fact" and i != action["uncertainty_index"]
+            )
+            if proposal.get("one_sided_fact_clarification") is not None
+            else ()
+        ),
     )
 
 
@@ -1419,7 +1589,8 @@ def _prepare_fact_step(step: _FactStep, reply: FactReply) -> dict[str, Any] | No
     if reply not in get_args(FactReply):
         raise ValueError("factual clarification reply must be yes, no or unknown")
     if reply == "unknown" or (
-        step.after_unknown and _fact_completion(step, reply)["answer"] == "unresolved"
+        (step.after_unknown or step.one_sided)
+        and _fact_completion(step, reply)["answer"] == "unresolved"
     ):
         return None
     return _prediction_after_reply(step, reply)
@@ -1477,7 +1648,7 @@ def _fact_followup_candidate(
     allow_second_fact: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     request = step.request
-    allow_second_fact = allow_second_fact or step.provisional
+    allow_second_fact = not step.one_sided and (allow_second_fact or step.provisional)
     followup = _prepare_fact_step(step, reply)
     if followup_raw is None and trusted_followup_receipt is None:
         return {
@@ -1533,7 +1704,9 @@ def _fact_followup_candidate(
     if not abstained and not pending and (not cites_reply or not cites_rule):
         return {"answer": "abstain", "reason": "followup_missing_support"}, None
 
-    if step.after_unknown:
+    if step.one_sided:
+        protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V8, ONE_SIDED_FACT_REVIEW_PROMPT
+    elif step.after_unknown:
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V7, FACT_SCOPE_REVIEW_PROMPT_V7
     elif step.can_review_alternate:
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V6, FACT_SCOPE_REVIEW_PROMPT_V6
@@ -1545,7 +1718,7 @@ def _fact_followup_candidate(
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V3, FACT_SCOPE_REVIEW_PROMPT_V3
     else:
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL, FACT_SCOPE_REVIEW_PROMPT
-    if step.direct_fact:
+    if step.direct_fact and not step.one_sided:
         prompt += DIRECT_FACT_REVIEW_INSTRUCTIONS
     model = _fact_scope_model(protocol)
     review_request = legacy._seal(
@@ -1568,6 +1741,11 @@ def _fact_followup_candidate(
             "initial_interpretation": copy.deepcopy(prior_target),
             "clarification": copy.deepcopy(action),
             "reported_reply": reply,
+            **(
+                {"remaining_missing_facts": copy.deepcopy(list(step.remaining_missing_facts))}
+                if step.one_sided
+                else {}
+            ),
             "resumed_prediction": {
                 "interpretation": {k: next_target[k] for k in ("mode", "scope", "yes_means")},
                 "answer": proposal["answer"],
@@ -1689,12 +1867,17 @@ def _check_scope_excerpt(request: dict[str, Any], excerpt: str, assessment: Cite
 
 
 def _fact_question(
-    action: dict[str, Any], *, provisional: bool = False, direct_fact: bool = False
+    action: dict[str, Any],
+    *,
+    provisional: bool = False,
+    direct_fact: bool = False,
+    one_sided: bool = False,
 ) -> dict[str, Any]:
     return {
         "question": action["primitive_question"],
         "answers": ["yes", "no", "unknown"],
         **({"provisional": True} if provisional else {}),
+        **({"one_sided": True} if one_sided else {}),
         **({"reply_guidance": DIRECT_FACT_REPLY_GUIDANCE} if direct_fact else {}),
     }
 
@@ -1824,6 +2007,8 @@ def _reduce_fact_step(
         judgments = [review.clarification, review.yes_branch, review.no_branch, review.followup]
         if isinstance(review, FactScopeReviewV7):
             judgments.extend((review.first_yes, review.first_no))
+        if isinstance(review, FactScopeReviewV8):
+            judgments.append(review.independence)
         for judgment in judgments:
             _cited(step.request, judgment)
             _check_scope_excerpt(step.request, review.question_excerpt, judgment)
@@ -1834,6 +2019,10 @@ def _reduce_fact_step(
         ):
             return {"answer": "abstain", "reason": "followup_support_unconfirmed"}, None
         selected = review.yes_branch if reply == "yes" else review.no_branch
+        if isinstance(review, FactScopeReviewV8):
+            other = review.no_branch if reply == "yes" else review.yes_branch
+            if review.independence.support != "sufficient" or other.support != "insufficient":
+                return {"answer": "abstain", "reason": "followup_support_unconfirmed"}, None
         completion = _fact_completion(step, reply)
         if (
             step.provisional
@@ -2283,7 +2472,9 @@ def reduce_answers(
                     fact_action,
                     provisional=prediction["proposal"].get("provisional_fact_clarification")
                     is not None,
-                    direct_fact=request["protocol"] == PREDICTION_PROTOCOL_V13,
+                    direct_fact=request["protocol"] in _DIRECT_FACT_PREDICTIONS,
+                    one_sided=prediction["proposal"].get("one_sided_fact_clarification")
+                    is not None,
                 )
             }
             if reason == "fact_clarification_required" and fact_action is not None
