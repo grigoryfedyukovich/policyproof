@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import dataclass
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import ConfigDict, Field, StrictBool, StrictInt, model_validator
@@ -35,6 +36,7 @@ _CAPTURE_BOUND_PREDICTIONS = {
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 FACT_SCOPE_REVIEW_PROTOCOL = "answer-specific-policy-qa-fact-scope-review-v2"
+FACT_SCOPE_REVIEW_PROTOCOL_V3 = "answer-specific-policy-qa-fact-scope-review-v3"
 MAXIMUM_RESPONSES = 2
 STANDARD = {
     "name": "reported-policy-defeasible-qa-v1",
@@ -256,6 +258,22 @@ Cite the operative policy and the exact quoted original question wording in
 each judgment. Explain the scope issue or supporting inference. Accept a
 faithful paraphrase. Never substitute a different answer. Return only the
 schema-root JSON object."""
+FACT_SCOPE_REVIEW_PROMPT_V3 = (
+    FACT_SCOPE_REVIEW_PROMPT
+    + """
+For this first review only, next_fact is optional. If the resumed prediction
+abstains or the selected branch lacks support, check whether exactly one
+additional unreported case fact can settle the original question. Keep the
+first reported reply fixed in both new completions. Ask one distinct observable
+yes-or-no question that neither repeats the first clarification nor asks the
+user to decide the policy outcome. Quote its operative policy clause and cite
+the original question. Give true and false completions with opposite supported
+answers under the full original scope, explaining why each value is compatible
+with the facts and the first reply. In the judgments mark support insufficient
+for a resumed abstention. Omit next_fact when scope is changed or uncertain,
+when the answer is already supported, when a source rule is missing, or when
+more than one further fact would be needed."""
+)
 
 
 class Cited(legacy.Record):
@@ -1028,32 +1046,73 @@ class FactScopeReview(legacy.Record):
     followup: FactScopeAssessment
 
 
-def prepare_fact_followup(
+class AdditionalFact(Cited):
+    primitive_question: str = Field(pattern=r"^[^\r\n?]+\?$", max_length=240)
+    policy_clause: str = Field(pattern=r"\S")
+    completions: tuple[PrimitiveCompletion, PrimitiveCompletion]
+
+
+class FactScopeReviewV3(FactScopeReview):
+    next_fact: AdditionalFact | None = None
+
+
+@dataclass(frozen=True)
+class _FactStep:
+    request: dict[str, Any]
+    parent_reply_sha256: str
+    interpretation: dict[str, Any]
+    action: dict[str, Any]
+    previous_review: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class FirstFactExchange:
+    """Frozen inputs and captures needed to verify a second clarification."""
+
+    request: dict[str, Any]
+    prediction: dict[str, Any]
+    reply: FactReply
+    trusted_prediction_receipt: dict[str, Any]
+    followup_raw: bytes
+    trusted_followup_receipt: dict[str, Any]
+    scope_review_raw: bytes
+    trusted_scope_review_receipt: dict[str, Any]
+
+
+def _first_fact_step(
     request: dict[str, Any],
     prediction: dict[str, Any],
-    reply: FactReply,
     *,
     trusted_prediction_receipt: dict[str, Any],
-) -> dict[str, Any] | None:
-    """Recheck a frozen action and prepare one prediction on the reported reply."""
+) -> _FactStep:
     verify_prediction_result(
         request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
     )
     action = prediction.get("proposal", {}).get("fact_clarification")
     if prediction["status"] != "valid" or action is None:
         raise ValueError("follow-up requires a validated factual clarification")
+    return _FactStep(
+        request, prediction["raw_sha256"], prediction["proposal"]["interpretation"], action
+    )
+
+
+def _prepare_fact_step(step: _FactStep, reply: FactReply) -> dict[str, Any] | None:
     if reply not in get_args(FactReply):
         raise ValueError("factual clarification reply must be yes, no or unknown")
     if reply == "unknown":
         return None
 
-    binding = legacy.digest([request["request_sha256"], prediction["raw_sha256"], reply])
+    request = step.request
+    parents = [request["request_sha256"], step.parent_reply_sha256, reply]
+    binding = legacy.digest(
+        parents if step.previous_review is None else [*parents, step.previous_review]
+    )
     public = {
         **request["public"],
         "id": f"c-{binding[:24]}",
         "scenario": (
             f"{request['public']['scenario']}\n\n"
-            f"Clarification: “{action['primitive_question']}” User’s answer: {reply}."
+            f"Clarification: “{step.action['primitive_question']}” User’s answer: {reply}."
         ),
     }
     target = request.get("semantic_target")
@@ -1064,18 +1123,30 @@ def prepare_fact_followup(
     )
 
 
-def _fact_followup_candidate(
+def prepare_fact_followup(
     request: dict[str, Any],
     prediction: dict[str, Any],
     reply: FactReply,
     *,
     trusted_prediction_receipt: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Recheck the frozen first action and prepare a prediction on the reported reply."""
+    step = _first_fact_step(
+        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+    )
+    return _prepare_fact_step(step, reply)
+
+
+def _fact_followup_candidate(
+    step: _FactStep,
+    reply: FactReply,
+    *,
     followup_raw: bytes | None = None,
     trusted_followup_receipt: dict[str, Any] | None = None,
+    allow_second_fact: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    followup = prepare_fact_followup(
-        request, prediction, reply, trusted_prediction_receipt=trusted_prediction_receipt
-    )
+    request = step.request
+    followup = _prepare_fact_step(step, reply)
     if followup_raw is None and trusted_followup_receipt is None:
         return {
             "answer": "abstain",
@@ -1092,15 +1163,16 @@ def _fact_followup_candidate(
     if checked["status"] != "valid":
         return {"answer": "abstain", "reason": "followup_invalid"}, None
     proposal = checked["proposal"]
-    if proposal["answer"] == "abstain":
+    abstained = proposal["answer"] == "abstain"
+    if abstained and not allow_second_fact:
         return {"answer": "abstain", "reason": "followup_abstain"}, None
 
-    action = prediction["proposal"]["fact_clarification"]
+    action = step.action
     expected = next(c["answer"] for c in action["completions"] if c["value"] == (reply == "yes"))
-    if proposal["answer"] != expected:
+    if not abstained and proposal["answer"] != expected:
         return {"answer": "abstain", "reason": "followup_disagrees"}, None
 
-    prior_target = prediction["proposal"]["interpretation"]
+    prior_target = step.interpretation
     next_target = proposal["interpretation"]
     modes = {prior_target["mode"], next_target["mode"]}
     if "approved_outcome" in modes and modes & {"permission", "available_route", "eligibility"}:
@@ -1123,19 +1195,29 @@ def _fact_followup_candidate(
         action["policy_clause"],
         [catalog[c] for g in decisive if g["kind"] == "source_rule" for c in g["evidence_ids"]],
     )
-    if not cites_reply or not cites_rule:
+    if not abstained and (not cites_reply or not cites_rule):
         return {"answer": "abstain", "reason": "followup_missing_support"}, None
 
+    model = FactScopeReviewV3 if allow_second_fact else FactScopeReview
     review_request = legacy._seal(
         {
-            "protocol": FACT_SCOPE_REVIEW_PROTOCOL,
+            "protocol": FACT_SCOPE_REVIEW_PROTOCOL_V3
+            if allow_second_fact
+            else FACT_SCOPE_REVIEW_PROTOCOL,
             "stage": "fact-scope-review",
-            "prompt": FACT_SCOPE_REVIEW_PROMPT,
+            "prompt": FACT_SCOPE_REVIEW_PROMPT_V3
+            if allow_second_fact
+            else FACT_SCOPE_REVIEW_PROMPT,
             "public": {**request["public"], "id": followup["public"]["id"]},
             "source_snapshot_identity": request["source_snapshot_identity"],
             "citation_catalog": copy.deepcopy(request["citation_catalog"]),
             "prediction_request_sha256": request["request_sha256"],
-            "prediction_raw_sha256": prediction["raw_sha256"],
+            "prediction_raw_sha256": step.parent_reply_sha256,
+            **(
+                {"previous_scope_review": copy.deepcopy(step.previous_review)}
+                if step.previous_review is not None
+                else {}
+            ),
             "followup_request_sha256": followup["request_sha256"],
             "followup_raw_sha256": checked["raw_sha256"],
             "initial_interpretation": copy.deepcopy(prior_target),
@@ -1153,13 +1235,30 @@ def _fact_followup_candidate(
                     }
                     for ground in decisive
                 ],
+                **(
+                    {
+                        "uncertainties": [
+                            {
+                                "kind": item["kind"],
+                                "description": item["description"],
+                                "evidence": [catalog[c]["quote"] for c in item["evidence_ids"]],
+                            }
+                            for item in proposal["uncertainties"]
+                        ]
+                    }
+                    if allow_second_fact
+                    else {}
+                ),
             },
-            "response_schema": _domains(
-                FactScopeReview.model_json_schema(), request["citation_catalog"]
-            ),
+            "response_schema": _domains(model.model_json_schema(), request["citation_catalog"]),
         }
     )
-    return {"answer": expected, "reason": "fact_clarified"}, review_request
+    result = (
+        {"answer": "abstain", "reason": "followup_abstain"}
+        if abstained
+        else {"answer": expected, "reason": "fact_clarified"}
+    )
+    return result, review_request
 
 
 def prepare_fact_scope_review(
@@ -1170,17 +1269,109 @@ def prepare_fact_scope_review(
     trusted_prediction_receipt: dict[str, Any],
     followup_raw: bytes,
     trusted_followup_receipt: dict[str, Any],
+    allow_second_fact: bool = False,
 ) -> dict[str, Any] | None:
-    """Prepare one scope review of a captured, otherwise releasable follow-up."""
+    """Prepare a scope review, optionally looking for one additional case fact."""
+    step = _first_fact_step(
+        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+    )
     _, review = _fact_followup_candidate(
-        request,
-        prediction,
+        step,
         reply,
-        trusted_prediction_receipt=trusted_prediction_receipt,
         followup_raw=followup_raw,
         trusted_followup_receipt=trusted_followup_receipt,
+        allow_second_fact=allow_second_fact,
     )
     return review
+
+
+def _check_additional_fact(
+    request: dict[str, Any], action: AdditionalFact, first_question: str
+) -> None:
+    question = action.primitive_question
+    if not question[:-1].strip() or question.strip() != question or len(question.splitlines()) != 1:
+        raise ValueError("additional clarification requires one nonempty, single-line question")
+    if _normalize(question) in {
+        _normalize(request["public"]["question"]),
+        _normalize(first_question),
+    }:
+        raise ValueError("additional clarification must ask a distinct fact")
+    if {c.value for c in action.completions} != {True, False} or {
+        c.answer for c in action.completions
+    } != {"yes", "no"}:
+        raise ValueError("additional clarification needs opposite fact values and answers")
+    _cited(request, action)
+    catalog = legacy._citation_map(request)
+    if not _matches_cited_policy_span(
+        request["public"]["policy_text"],
+        action.policy_clause,
+        [catalog[c] for c in action.policy_evidence_ids],
+    ):
+        raise ValueError("additional clarification must quote a cited operative clause")
+
+
+def _reduce_fact_step(
+    step: _FactStep,
+    reply: FactReply,
+    *,
+    followup_raw: bytes | None = None,
+    trusted_followup_receipt: dict[str, Any] | None = None,
+    scope_review_raw: bytes | None = None,
+    trusted_scope_review_receipt: dict[str, Any] | None = None,
+    allow_second_fact: bool = False,
+) -> tuple[dict[str, Any], AdditionalFact | None]:
+    result, review_request = _fact_followup_candidate(
+        step,
+        reply,
+        followup_raw=followup_raw,
+        trusted_followup_receipt=trusted_followup_receipt,
+        allow_second_fact=allow_second_fact,
+    )
+    if scope_review_raw is None and trusted_scope_review_receipt is None:
+        return (
+            result
+            if review_request is None
+            else {"answer": "abstain", "reason": "followup_scope_review_missing"},
+            None,
+        )
+    if review_request is None or scope_review_raw is None or trusted_scope_review_receipt is None:
+        raise ValueError("scope review bytes and receipt require a releasable follow-up")
+    io.verify_capture_receipt(
+        trusted_scope_review_receipt,
+        request_bytes=io._canonical(review_request),
+        reply_bytes=scope_review_raw,
+    )
+    try:
+        model = FactScopeReviewV3 if allow_second_fact else FactScopeReview
+        review = model.model_validate(_strict(scope_review_raw))
+        judgments = [review.clarification, review.yes_branch, review.no_branch, review.followup]
+        catalog = legacy._citation_map(step.request)
+        for judgment in judgments:
+            _cited(step.request, judgment)
+            if not any(
+                catalog[c]["source"] == "question"
+                and review.question_excerpt in catalog[c]["quote"]
+                for c in judgment.context_evidence_ids
+            ):
+                raise ValueError("scope review must cite the exact original question wording")
+        if any(judgment.target_alignment != "aligned" for judgment in judgments):
+            return {"answer": "abstain", "reason": "followup_scope_unconfirmed"}, None
+        selected = review.yes_branch if reply == "yes" else review.no_branch
+        if selected.support == "sufficient" and review.followup.support == "sufficient":
+            return result, None
+        if isinstance(review, FactScopeReviewV3) and (action := review.next_fact) is not None:
+            _check_additional_fact(step.request, action, step.action["primitive_question"])
+            return {
+                "answer": "abstain",
+                "reason": "second_fact_clarification_required",
+                "fact_clarification": {
+                    "question": action.primitive_question,
+                    "answers": ["yes", "no", "unknown"],
+                },
+            }, action
+    except (TypeError, ValueError):
+        return {"answer": "abstain", "reason": "followup_scope_review_invalid"}, None
+    return {"answer": "abstain", "reason": "followup_support_unconfirmed"}, None
 
 
 def reduce_fact_followup(
@@ -1193,48 +1384,93 @@ def reduce_fact_followup(
     trusted_followup_receipt: dict[str, Any] | None = None,
     scope_review_raw: bytes | None = None,
     trusted_scope_review_receipt: dict[str, Any] | None = None,
+    allow_second_fact: bool = False,
 ) -> dict[str, Any]:
-    """Require same-target support for the clarification, both branches, and the answer."""
-    result, review_request = _fact_followup_candidate(
-        request,
-        prediction,
+    """Require same-target support, or offer one reviewed additional question."""
+    step = _first_fact_step(
+        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+    )
+    result, _ = _reduce_fact_step(
+        step,
         reply,
-        trusted_prediction_receipt=trusted_prediction_receipt,
+        followup_raw=followup_raw,
+        trusted_followup_receipt=trusted_followup_receipt,
+        scope_review_raw=scope_review_raw,
+        trusted_scope_review_receipt=trusted_scope_review_receipt,
+        allow_second_fact=allow_second_fact,
+    )
+    return result
+
+
+def _second_fact_step(exchange: FirstFactExchange) -> _FactStep:
+    first = _first_fact_step(
+        exchange.request,
+        exchange.prediction,
+        trusted_prediction_receipt=exchange.trusted_prediction_receipt,
+    )
+    _, action = _reduce_fact_step(
+        first,
+        exchange.reply,
+        followup_raw=exchange.followup_raw,
+        trusted_followup_receipt=exchange.trusted_followup_receipt,
+        scope_review_raw=exchange.scope_review_raw,
+        trusted_scope_review_receipt=exchange.trusted_scope_review_receipt,
+        allow_second_fact=True,
+    )
+    resumed = _prepare_fact_step(first, exchange.reply)
+    if action is None or resumed is None:
+        raise ValueError("second follow-up requires a reviewed additional factual clarification")
+    return _FactStep(
+        resumed,
+        exchange.trusted_followup_receipt["raw_sha256"],
+        first.interpretation,
+        action.model_dump(mode="json"),
+        previous_review=exchange.trusted_scope_review_receipt,
+    )
+
+
+def prepare_second_fact_followup(
+    exchange: FirstFactExchange, reply: FactReply
+) -> dict[str, Any] | None:
+    """Prepare the bounded second prediction with the first reported reply fixed."""
+    return _prepare_fact_step(_second_fact_step(exchange), reply)
+
+
+def prepare_second_fact_scope_review(
+    exchange: FirstFactExchange,
+    reply: FactReply,
+    *,
+    followup_raw: bytes,
+    trusted_followup_receipt: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Review the second prediction against the same question and first reply."""
+    _, review = _fact_followup_candidate(
+        _second_fact_step(exchange),
+        reply,
         followup_raw=followup_raw,
         trusted_followup_receipt=trusted_followup_receipt,
     )
-    if scope_review_raw is None and trusted_scope_review_receipt is None:
-        return (
-            result
-            if review_request is None
-            else {"answer": "abstain", "reason": "followup_scope_review_missing"}
-        )
-    if review_request is None or scope_review_raw is None or trusted_scope_review_receipt is None:
-        raise ValueError("scope review bytes and receipt require a releasable follow-up")
-    io.verify_capture_receipt(
-        trusted_scope_review_receipt,
-        request_bytes=io._canonical(review_request),
-        reply_bytes=scope_review_raw,
+    return review
+
+
+def reduce_second_fact_followup(
+    exchange: FirstFactExchange,
+    reply: FactReply,
+    *,
+    followup_raw: bytes | None = None,
+    trusted_followup_receipt: dict[str, Any] | None = None,
+    scope_review_raw: bytes | None = None,
+    trusted_scope_review_receipt: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Release a reviewed answer after at most two factual questions."""
+    result, _ = _reduce_fact_step(
+        _second_fact_step(exchange),
+        reply,
+        followup_raw=followup_raw,
+        trusted_followup_receipt=trusted_followup_receipt,
+        scope_review_raw=scope_review_raw,
+        trusted_scope_review_receipt=trusted_scope_review_receipt,
     )
-    try:
-        review = FactScopeReview.model_validate(_strict(scope_review_raw))
-        judgments = [review.clarification, review.yes_branch, review.no_branch, review.followup]
-        catalog = legacy._citation_map(request)
-        for judgment in judgments:
-            _cited(request, judgment)
-            if not any(
-                catalog[c]["source"] == "question"
-                and review.question_excerpt in catalog[c]["quote"]
-                for c in judgment.context_evidence_ids
-            ):
-                raise ValueError("scope review must cite the exact original question wording")
-    except (TypeError, ValueError):
-        return {"answer": "abstain", "reason": "followup_scope_review_invalid"}
-    if any(judgment.target_alignment != "aligned" for judgment in judgments):
-        return {"answer": "abstain", "reason": "followup_scope_unconfirmed"}
-    selected = review.yes_branch if reply == "yes" else review.no_branch
-    if selected.support != "sufficient" or review.followup.support != "sufficient":
-        return {"answer": "abstain", "reason": "followup_support_unconfirmed"}
     return result
 
 
