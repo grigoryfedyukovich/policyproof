@@ -28,15 +28,19 @@ PREDICTION_PROTOCOL_V6 = "answer-specific-policy-qa-prediction-v6"
 PREDICTION_PROTOCOL_V7 = "answer-specific-policy-qa-prediction-v7"
 PREDICTION_PROTOCOL_V8 = "answer-specific-policy-qa-prediction-v8"
 PREDICTION_PROTOCOL_V10 = "answer-specific-policy-qa-prediction-v10"
+PREDICTION_PROTOCOL_V11 = "answer-specific-policy-qa-prediction-v11"
 _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V7,
     PREDICTION_PROTOCOL_V8,
     PREDICTION_PROTOCOL_V10,
+    PREDICTION_PROTOCOL_V11,
 }
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 FACT_SCOPE_REVIEW_PROTOCOL = "answer-specific-policy-qa-fact-scope-review-v2"
 FACT_SCOPE_REVIEW_PROTOCOL_V3 = "answer-specific-policy-qa-fact-scope-review-v3"
+FACT_SCOPE_REVIEW_PROTOCOL_V4 = "answer-specific-policy-qa-fact-scope-review-v4"
+FACT_SCOPE_REVIEW_PROTOCOL_V5 = "answer-specific-policy-qa-fact-scope-review-v5"
 MAXIMUM_RESPONSES = 2
 STANDARD = {
     "name": "reported-policy-defeasible-qa-v1",
@@ -193,6 +197,30 @@ If another factual dependency, source gap or unresolved meaning prevents a
 definite answer, omit fact_clarification. Do not combine it with clarification,
 settled_subanswer or reported_fact_quote. An unknown reply leaves the fact open."""
 )
+PREDICTION_PROMPT_V11 = (
+    PREDICTION_PROMPT_V10
+    + """
+If exactly one observable fact would settle the original question in both
+directions, use fact_clarification even when the fact activates an exception.
+If two distinct unreported case facts remain, you may instead use
+provisional_fact_clarification with answer "abstain". Ask first about the fact
+whose one value settles the complete original question regardless of the
+other fact. For that value give the supported yes or no completion. For the
+other value give answer "unresolved", explain why the decision stays open,
+and give remaining_question as a single observable yes-or-no question for
+the only remaining case fact. Link the two facts to distinct zero-based
+uncertainty indexes of kind missing_fact. The remaining fact must settle
+the original question in either direction on that unresolved branch,
+holding the first reply and all other context fixed.
+
+For example, if active membership and room opening are unreported and both
+are required to reserve a room, lack of membership settles NO. Membership
+leaves only whether the room is open. Ask about membership, and record one
+open branch. Do not combine two facts into one question. Omit the provisional
+action if neither reply can settle the original question on its own, a source
+rule or target meaning is missing, or more facts remain. Use at most one
+clarification field, with no settled_subanswer or reported_fact_quote."""
+)
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
 a replacement answer. Find concrete source contradiction, target change, unsupported decisive
@@ -273,6 +301,35 @@ with the facts and the first reply. In the judgments mark support insufficient
 for a resumed abstention. Omit next_fact when scope is changed or uncertain,
 when the answer is already supported, when a source rule is missing, or when
 more than one further fact would be needed."""
+)
+FACT_SCOPE_REVIEW_PROMPT_V4 = (
+    FACT_SCOPE_REVIEW_PROMPT_V3
+    + """
+This first question is provisional. For a completion with answer unresolved,
+mark branch support insufficient even if its scope is aligned. If the actual
+reply selects that completion, also mark followup support insufficient. A
+binary resumed prediction cannot settle that branch before the named fact is
+obtained. Provide next_fact only if the actual reply selects the open branch
+and the remaining_question in that branch really is the one fact still
+needed for the original decision. Copy remaining_question exactly as
+next_fact.primitive_question. Hold the first reply fixed, and verify both
+possible continuations against the original target and the cited rule.
+If the actual reply selects the definite branch, independently assess that
+binary as usual and omit next_fact."""
+)
+FACT_SCOPE_REVIEW_PROMPT_V5 = (
+    FACT_SCOPE_REVIEW_PROMPT
+    + """
+This is the final review after two factual replies. The public scenario ends
+with the earlier reply. For the clarification and the two hypothetical
+branches, keep that earlier reply fixed and assume only the value of the
+current question being reviewed.
+
+For followup, use resumed_prediction.scenario. It contains the complete
+scenario with both literal, reported replies, including the current reply
+as its last line. Check the resumed answer against those two replies and
+the original decision. Use the citation catalog for the original question
+and operative policy."""
 )
 
 
@@ -432,6 +489,8 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV8, PREDICTION_PROMPT_V8
     if protocol == PREDICTION_PROTOCOL_V10:
         return PredictionV10, PREDICTION_PROMPT_V10
+    if protocol == PREDICTION_PROTOCOL_V11:
+        return PredictionV11, PREDICTION_PROMPT_V11
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -632,6 +691,42 @@ class PredictionV10(PredictionV8):
         return self
 
 
+class PendingFactCompletion(legacy.Record):
+    value: StrictBool
+    answer: Literal["unresolved"]
+    remaining_uncertainty_index: StrictInt = Field(ge=0)
+    remaining_question: str = Field(pattern=r"^[^\r\n?]+\?$", max_length=240)
+    derivation: str = Field(pattern=r"\S")
+    compatibility_reason: str = Field(pattern=r"\S")
+
+
+class ProvisionalFactClarification(Cited):
+    primitive_question: str = Field(pattern=r"^[^\r\n?]+\?$", max_length=240)
+    uncertainty_index: StrictInt = Field(ge=0)
+    policy_clause: str = Field(pattern=r"\S")
+    completions: tuple[
+        PrimitiveCompletion | PendingFactCompletion, PrimitiveCompletion | PendingFactCompletion
+    ]
+
+
+class PredictionV11(PredictionV10):
+    provisional_fact_clarification: ProvisionalFactClarification | None = None
+
+    @model_validator(mode="after")
+    def exclusive_provisional_clarification(self) -> PredictionV11:
+        if self.provisional_fact_clarification is not None and (
+            self.answer != "abstain"
+            or self.fact_clarification is not None
+            or self.clarification is not None
+            or self.settled_subanswer is not None
+            or self.reported_fact_quote is not None
+        ):
+            raise ValueError(
+                "provisional clarification requires an abstention without another action"
+            )
+        return self
+
+
 class UnresolvedInterpretation(CitedInterpretation):
     answer: Literal["unresolved"]
     missing_prerequisite: str = Field(pattern=r"\S")
@@ -796,7 +891,7 @@ def prepare_prediction(
         semantic_target=semantic_target,
     )
     schema = model.model_json_schema()
-    if protocol == PREDICTION_PROTOCOL_V10:
+    if issubclass(model, PredictionV10):
         schema.setdefault("allOf", []).append(
             {
                 "if": {
@@ -806,6 +901,24 @@ def prepare_prediction(
                 "then": {
                     "properties": {
                         "answer": {"const": "abstain"},
+                        "clarification": {"type": "null"},
+                        "settled_subanswer": {"type": "null"},
+                        "reported_fact_quote": {"type": "null"},
+                    }
+                },
+            }
+        )
+    if protocol == PREDICTION_PROTOCOL_V11:
+        schema["allOf"].append(
+            {
+                "if": {
+                    "properties": {"provisional_fact_clarification": {"type": "object"}},
+                    "required": ["provisional_fact_clarification"],
+                },
+                "then": {
+                    "properties": {
+                        "answer": {"const": "abstain"},
+                        "fact_clarification": {"type": "null"},
                         "clarification": {"type": "null"},
                         "settled_subanswer": {"type": "null"},
                         "reported_fact_quote": {"type": "null"},
@@ -919,6 +1032,12 @@ def _check_fact_clarification(
     ]
     if dependencies != [(action.uncertainty_index, "missing_fact")]:
         raise ValueError("factual clarification must link the only unresolved dependency")
+    _check_fact_clarification_basis(request, action)
+
+
+def _check_fact_clarification_basis(
+    request: dict[str, Any], action: FactClarification | ProvisionalFactClarification
+) -> None:
     question = action.primitive_question
     if not question[:-1].strip() or question.strip() != question or len(question.splitlines()) != 1:
         raise ValueError("factual clarification requires one nonempty, single-line question")
@@ -932,6 +1051,40 @@ def _check_fact_clarification(
         [catalog[c] for c in action.policy_evidence_ids],
     ):
         raise ValueError("factual clarification must quote a cited operative clause")
+
+
+def _check_provisional_fact_clarification(
+    request: dict[str, Any], value: PredictionV11, action: ProvisionalFactClarification
+) -> None:
+    pending = [c for c in action.completions if isinstance(c, PendingFactCompletion)]
+    if len(pending) != 1 or {c.value for c in action.completions} != {False, True}:
+        raise ValueError(
+            "provisional clarification requires one definite and one unresolved branch"
+        )
+    remaining = pending[0]
+    dependencies = {
+        i: item.kind
+        for i, item in enumerate(value.uncertainties)
+        if item.kind in {"missing_fact", "missing_source", "target_meaning", "rule_meaning"}
+    }
+    if action.uncertainty_index == remaining.remaining_uncertainty_index or dependencies != {
+        action.uncertainty_index: "missing_fact",
+        remaining.remaining_uncertainty_index: "missing_fact",
+    }:
+        raise ValueError("provisional clarification must link two distinct missing case facts")
+    second = remaining.remaining_question
+    if (
+        not second[:-1].strip()
+        or second.strip() != second
+        or len(second.splitlines()) != 1
+        or _normalize(second)
+        in {
+            _normalize(action.primitive_question),
+            _normalize(request["public"]["question"]),
+        }
+    ):
+        raise ValueError("unresolved branch must name a distinct remaining fact question")
+    _check_fact_clarification_basis(request, action)
 
 
 def validate_prediction(
@@ -1002,6 +1155,11 @@ def validate_prediction(
             )
         if isinstance(value, PredictionV10) and (action := value.fact_clarification) is not None:
             _check_fact_clarification(request, value, action)
+        if (
+            isinstance(value, PredictionV11)
+            and (provisional := value.provisional_fact_clarification) is not None
+        ):
+            _check_provisional_fact_clarification(request, value, provisional)
     except (TypeError, ValueError) as error:
         return {**result, "status": "invalid", "error": str(error)}
     return {
@@ -1063,6 +1221,8 @@ class _FactStep:
     interpretation: dict[str, Any]
     action: dict[str, Any]
     previous_review: dict[str, Any] | None = None
+    provisional: bool = False
+    after_provisional: bool = False
 
 
 @dataclass(frozen=True)
@@ -1079,6 +1239,13 @@ class FirstFactExchange:
     trusted_scope_review_receipt: dict[str, Any]
 
 
+def _prediction_fact_action(proposal: dict[str, Any]) -> dict[str, Any] | None:
+    action: dict[str, Any] | None = proposal.get("fact_clarification") or proposal.get(
+        "provisional_fact_clarification"
+    )
+    return action
+
+
 def _first_fact_step(
     request: dict[str, Any],
     prediction: dict[str, Any],
@@ -1088,11 +1255,16 @@ def _first_fact_step(
     verify_prediction_result(
         request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
     )
-    action = prediction.get("proposal", {}).get("fact_clarification")
+    proposal = prediction.get("proposal", {})
+    action = _prediction_fact_action(proposal)
     if prediction["status"] != "valid" or action is None:
         raise ValueError("follow-up requires a validated factual clarification")
     return _FactStep(
-        request, prediction["raw_sha256"], prediction["proposal"]["interpretation"], action
+        request,
+        prediction["raw_sha256"],
+        proposal["interpretation"],
+        action,
+        provisional=proposal.get("provisional_fact_clarification") is not None,
     )
 
 
@@ -1137,6 +1309,13 @@ def prepare_fact_followup(
     return _prepare_fact_step(step, reply)
 
 
+def _fact_completion(step: _FactStep, reply: FactReply) -> dict[str, Any]:
+    completion: dict[str, Any] = next(
+        c for c in step.action["completions"] if c["value"] == (reply == "yes")
+    )
+    return completion
+
+
 def _fact_followup_candidate(
     step: _FactStep,
     reply: FactReply,
@@ -1146,6 +1325,7 @@ def _fact_followup_candidate(
     allow_second_fact: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     request = step.request
+    allow_second_fact = allow_second_fact or step.provisional
     followup = _prepare_fact_step(step, reply)
     if followup_raw is None and trusted_followup_receipt is None:
         return {
@@ -1168,8 +1348,9 @@ def _fact_followup_candidate(
         return {"answer": "abstain", "reason": "followup_abstain"}, None
 
     action = step.action
-    expected = next(c["answer"] for c in action["completions"] if c["value"] == (reply == "yes"))
-    if not abstained and proposal["answer"] != expected:
+    expected = _fact_completion(step, reply)["answer"]
+    pending = expected == "unresolved"
+    if not abstained and not pending and proposal["answer"] != expected:
         return {"answer": "abstain", "reason": "followup_disagrees"}, None
 
     prior_target = step.interpretation
@@ -1195,19 +1376,23 @@ def _fact_followup_candidate(
         action["policy_clause"],
         [catalog[c] for g in decisive if g["kind"] == "source_rule" for c in g["evidence_ids"]],
     )
-    if not abstained and (not cites_reply or not cites_rule):
+    if not abstained and not pending and (not cites_reply or not cites_rule):
         return {"answer": "abstain", "reason": "followup_missing_support"}, None
 
+    if step.provisional:
+        protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V4, FACT_SCOPE_REVIEW_PROMPT_V4
+    elif step.after_provisional:
+        protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V5, FACT_SCOPE_REVIEW_PROMPT_V5
+    elif allow_second_fact:
+        protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V3, FACT_SCOPE_REVIEW_PROMPT_V3
+    else:
+        protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL, FACT_SCOPE_REVIEW_PROMPT
     model = FactScopeReviewV3 if allow_second_fact else FactScopeReview
     review_request = legacy._seal(
         {
-            "protocol": FACT_SCOPE_REVIEW_PROTOCOL_V3
-            if allow_second_fact
-            else FACT_SCOPE_REVIEW_PROTOCOL,
+            "protocol": protocol,
             "stage": "fact-scope-review",
-            "prompt": FACT_SCOPE_REVIEW_PROMPT_V3
-            if allow_second_fact
-            else FACT_SCOPE_REVIEW_PROMPT,
+            "prompt": prompt,
             "public": {**request["public"], "id": followup["public"]["id"]},
             "source_snapshot_identity": request["source_snapshot_identity"],
             "citation_catalog": copy.deepcopy(request["citation_catalog"]),
@@ -1227,6 +1412,7 @@ def _fact_followup_candidate(
                 "interpretation": {k: next_target[k] for k in ("mode", "scope", "yes_means")},
                 "answer": proposal["answer"],
                 "rationale": proposal["rationale"],
+                **({"scenario": followup["public"]["scenario"]} if step.after_provisional else {}),
                 "decisive_grounds": [
                     {
                         "kind": ground["kind"],
@@ -1253,11 +1439,12 @@ def _fact_followup_candidate(
             "response_schema": _domains(model.model_json_schema(), request["citation_catalog"]),
         }
     )
-    result = (
-        {"answer": "abstain", "reason": "followup_abstain"}
-        if abstained
-        else {"answer": expected, "reason": "fact_clarified"}
-    )
+    if pending:
+        result = {"answer": "abstain", "reason": "followup_branch_unresolved"}
+    elif abstained:
+        result = {"answer": "abstain", "reason": "followup_abstain"}
+    else:
+        result = {"answer": expected, "reason": "fact_clarified"}
     return result, review_request
 
 
@@ -1342,7 +1529,7 @@ def _reduce_fact_step(
         reply_bytes=scope_review_raw,
     )
     try:
-        model = FactScopeReviewV3 if allow_second_fact else FactScopeReview
+        model = FactScopeReviewV3 if allow_second_fact or step.provisional else FactScopeReview
         review = model.model_validate(_strict(scope_review_raw))
         judgments = [review.clarification, review.yes_branch, review.no_branch, review.followup]
         catalog = legacy._citation_map(step.request)
@@ -1357,9 +1544,21 @@ def _reduce_fact_step(
         if any(judgment.target_alignment != "aligned" for judgment in judgments):
             return {"answer": "abstain", "reason": "followup_scope_unconfirmed"}, None
         selected = review.yes_branch if reply == "yes" else review.no_branch
+        completion = _fact_completion(step, reply)
+        if (
+            step.provisional
+            and completion["answer"] == "unresolved"
+            and (selected.support == "sufficient" or review.followup.support == "sufficient")
+        ):
+            return result, None
         if selected.support == "sufficient" and review.followup.support == "sufficient":
             return result, None
         if isinstance(review, FactScopeReviewV3) and (action := review.next_fact) is not None:
+            if step.provisional:
+                if completion["answer"] != "unresolved":
+                    return {"answer": "abstain", "reason": "followup_support_unconfirmed"}, None
+                if action.primitive_question != completion["remaining_question"]:
+                    raise ValueError("scope review changed the remaining factual question")
             _check_additional_fact(step.request, action, step.action["primitive_question"])
             return {
                 "answer": "abstain",
@@ -1426,6 +1625,7 @@ def _second_fact_step(exchange: FirstFactExchange) -> _FactStep:
         first.interpretation,
         action.model_dump(mode="json"),
         previous_review=exchange.trusted_scope_review_receipt,
+        after_provisional=first.provisional,
     )
 
 
@@ -1712,6 +1912,7 @@ def reduce_answers(
     )
     valid = prediction["status"] == "valid"
     direct = prediction["proposal"]["answer"] if valid else "abstain"
+    fact_action = _prediction_fact_action(prediction["proposal"]) if valid else None
     shadow = legacy.adapt_native_evidence(_base(request), native_attachment)
     strict_answer = (
         shadow.get("native_answer")
@@ -1752,7 +1953,7 @@ def reduce_answers(
         "prediction_invalid"
         if not valid
         else "fact_clarification_required"
-        if prediction["proposal"].get("fact_clarification") is not None
+        if fact_action is not None
         else "unresolved_material_exception"
         if prediction.get("exception_blockers")
         else "clarification_required"
@@ -1785,11 +1986,16 @@ def reduce_answers(
         **(
             {
                 "fact_clarification": {
-                    "question": prediction["proposal"]["fact_clarification"]["primitive_question"],
+                    "question": fact_action["primitive_question"],
                     "answers": ["yes", "no", "unknown"],
+                    **(
+                        {"provisional": True}
+                        if prediction["proposal"].get("provisional_fact_clarification") is not None
+                        else {}
+                    ),
                 }
             }
-            if reason == "fact_clarification_required"
+            if reason == "fact_clarification_required" and fact_action is not None
             else {}
         ),
         **({"settled_subanswer": copy.deepcopy(subanswer)} if subanswer is not None else {}),
