@@ -41,10 +41,8 @@ def covered():
     return public, body, records
 
 
-def prepare(public, records):
-    request = qa.prepare_prediction(
-        public, protocol=qa.PREDICTION_PROTOCOL_V15, record_coverage=records
-    )
+def prepare(public, records, protocol=qa.PREDICTION_PROTOCOL_V15):
+    request = qa.prepare_prediction(public, protocol=protocol, record_coverage=records)
     qa.verify_prediction_request(request)
     io.check_model_request(request)
     return request
@@ -90,9 +88,10 @@ def test_coverage_input_is_value_free_case_bound_and_opt_in(covered, defect):
 
 
 @pytest.mark.parametrize("defect", ["foreign_question", "mixed_pair"])
-def test_schema_and_native_validation_reject_unbound_questions(covered, tmp_path, defect):
+@pytest.mark.parametrize("protocol", [qa.PREDICTION_PROTOCOL_V15, qa.PREDICTION_PROTOCOL_V16])
+def test_schema_and_native_validation_reject_unbound_questions(covered, tmp_path, defect, protocol):
     public, body, records = covered
-    request = prepare(public, records)
+    request = prepare(public, records, protocol)
     action = body["one_sided_fact_clarification"]
     if defect == "foreign_question":
         action["primitive_question"] = "Do you hold a valid room badge?"
@@ -117,9 +116,12 @@ def test_coverage_cannot_be_swapped_after_capture(covered, tmp_path):
         qa.validate_prediction(another, encoded, trusted_prediction_receipt=receipt)
 
 
-def test_release_still_depends_on_the_literal_reply_and_independent_review(covered, tmp_path):
+@pytest.mark.parametrize("protocol", [qa.PREDICTION_PROTOCOL_V15, qa.PREDICTION_PROTOCOL_V16])
+def test_release_still_depends_on_the_literal_reply_and_independent_review(
+    covered, tmp_path, protocol
+):
     public, body, records = covered
-    request = prepare(public, records)
+    request = prepare(public, records, protocol)
     validator = Draft202012Validator(request["response_schema"])
     validator.validate(body)
     validator.validate({**body, "one_sided_fact_clarification": None})
@@ -145,3 +147,68 @@ def test_release_still_depends_on_the_literal_reply_and_independent_review(cover
     assert qa.reduce_fact_followup(
         *args, **with_review(opts, review_request, review, tmp_path)
     ) == {"answer": "no", "reason": "fact_clarified"}
+
+
+def test_verified_empty_is_a_distinct_sealed_state(covered, tmp_path):
+    public, body, _ = covered
+    omitted = prepare(public, None, qa.PREDICTION_PROTOCOL_V16)
+    empty = prepare(public, [], qa.PREDICTION_PROTOCOL_V16)
+    prior = prepare(public, [], qa.PREDICTION_PROTOCOL_V15)
+    assert "record_coverage" not in omitted and "record_coverage" not in prior
+    assert omitted["response_schema"] == prior["response_schema"]
+    assert omitted["prompt"] == prior["prompt"]
+    assert empty["record_coverage"] == []
+    assert empty["request_sha256"] != omitted["request_sha256"]
+    assert qa.EMPTY_RECORD_COVERAGE_INSTRUCTIONS in empty["prompt"]
+    assert Draft202012Validator(omitted["response_schema"]).is_valid(body)
+    encoded = raw({**body, "one_sided_fact_clarification": None})
+    receipt = capture(tmp_path, empty, encoded)
+    with pytest.raises(ValueError, match="capture receipt does not bind"):
+        qa.validate_prediction(omitted, encoded, trusted_prediction_receipt=receipt)
+
+
+@pytest.mark.parametrize("attempted_action", [False, True])
+def test_verified_empty_excludes_one_sided_action_in_schema_and_decoder(
+    covered, tmp_path, attempted_action
+):
+    public, body, _ = covered
+    request = prepare(public, [], qa.PREDICTION_PROTOCOL_V16)
+    if not attempted_action:
+        body.pop("one_sided_fact_clarification")
+    assert Draft202012Validator(request["response_schema"]).is_valid(body) is not attempted_action
+    encoded = raw(body)
+    opts = {"trusted_prediction_receipt": capture(tmp_path, request, encoded)}
+    prediction = qa.validate_prediction(request, encoded, **opts)
+    assert prediction["status"] == ("invalid" if attempted_action else "valid")
+    if attempted_action:
+        assert "verified-empty record coverage" in prediction["error"]
+    outcome = qa.reduce_answers(request, prediction, **opts)
+    assert outcome["challenged_prediction"] == "abstain"
+    assert "fact_clarification" not in outcome
+
+
+@pytest.mark.parametrize("two_facts", [False, True])
+def test_verified_empty_preserves_questions_answerable_from_other_knowledge(
+    covered, tmp_path, two_facts
+):
+    public, body, _ = covered
+    public["scenario"] = "I hold a valid badge. I can report my authorization and deposit status."
+    if not two_facts:
+        public["scenario"] += " I have already paid the deposit."
+    request = prepare(public, [], qa.PREDICTION_PROTOCOL_V16)
+    action = body.pop("one_sided_fact_clarification")
+    body["uncertainties"] = body["uncertainties"][: 2 if two_facts else 1]
+    if two_facts:
+        action["completions"][1].update(remaining_question=DEPOSIT, remaining_uncertainty_index=1)
+        body["provisional_fact_clarification"] = action
+    else:
+        action["completions"][1].update(answer="yes", derivation="All prerequisites are met.")
+        body["fact_clarification"] = action
+    Draft202012Validator(request["response_schema"]).validate(body)
+    encoded = raw(body)
+    opts = {"trusted_prediction_receipt": capture(tmp_path, request, encoded)}
+    prediction = qa.validate_prediction(request, encoded, **opts)
+    assert prediction["status"] == "valid", prediction.get("error")
+    assert qa.reduce_answers(request, prediction, **opts)["fact_clarification"]["question"] == FIRST
+    followup = qa.prepare_fact_followup(request, prediction, "no", **opts)
+    assert followup["public"]["scenario"].endswith("User’s answer: no.")

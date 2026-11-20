@@ -33,10 +33,12 @@ PREDICTION_PROTOCOL_V12 = "answer-specific-policy-qa-prediction-v12"
 PREDICTION_PROTOCOL_V13 = "answer-specific-policy-qa-prediction-v13"
 PREDICTION_PROTOCOL_V14 = "answer-specific-policy-qa-prediction-v14"
 PREDICTION_PROTOCOL_V15 = "answer-specific-policy-qa-prediction-v15"
+PREDICTION_PROTOCOL_V16 = "answer-specific-policy-qa-prediction-v16"
 _DIRECT_FACT_PREDICTIONS = {
     PREDICTION_PROTOCOL_V13,
     PREDICTION_PROTOCOL_V14,
     PREDICTION_PROTOCOL_V15,
+    PREDICTION_PROTOCOL_V16,
 }
 _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V7,
@@ -308,6 +310,14 @@ the one the scenario makes most directly answerable. If no listed question
 has a decisive reply at the original scope, omit the one-sided action.
 Missing rules and ambiguity about the requested decision still block it.
 Use the ordinary contracts for cases with one or two missing facts."""
+
+EMPTY_RECORD_COVERAGE_INSTRUCTIONS = """
+The caller checked the available records and found no usable field for a
+one-sided clarification. Omit one_sided_fact_clarification. The empty list
+supplies no case fact or evidence for a binary answer. Assess the original
+question on the existing policy and reported facts. The ordinary contracts
+for one or two missing facts still apply when the user can answer from
+other knowledge."""
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
 a replacement answer. Find concrete source contradiction, target change, unsupported decisive
@@ -659,7 +669,7 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV11, PREDICTION_PROMPT_V12
     if protocol == PREDICTION_PROTOCOL_V13:
         return PredictionV11, PREDICTION_PROMPT_V13
-    if protocol in (PREDICTION_PROTOCOL_V14, PREDICTION_PROTOCOL_V15):
+    if protocol in (PREDICTION_PROTOCOL_V14, PREDICTION_PROTOCOL_V15, PREDICTION_PROTOCOL_V16):
         return PredictionV14, PREDICTION_PROMPT_V14
     raise ValueError("unsupported policy-QA prediction protocol")
 
@@ -1108,12 +1118,13 @@ def prepare_prediction(
     protocol: str = PREDICTION_PROTOCOL_V7,
     record_coverage: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Seal a prediction, optionally with V15 caller-attested record coverage."""
+    """Seal a prediction. V16 distinguishes verified-empty from omitted coverage."""
     model, prompt = _prediction_contract(protocol)
     if record_coverage is not None and not isinstance(record_coverage, list):
         raise ValueError("record_coverage must be a list")
-    if record_coverage and protocol != PREDICTION_PROTOCOL_V15:
-        raise ValueError("record coverage requires prediction protocol V15")
+    if record_coverage and protocol not in (PREDICTION_PROTOCOL_V15, PREDICTION_PROTOCOL_V16):
+        raise ValueError("record coverage requires prediction protocol V15 or V16")
+    verified_empty = protocol == PREDICTION_PROTOCOL_V16 and record_coverage == []
     base = legacy.prepare_proposal(
         public,
         protocol=legacy.PROPOSAL_PROTOCOL_V2,
@@ -1152,6 +1163,9 @@ def prepare_prediction(
             }
             for record in coverage
         ]
+    elif verified_empty:
+        prompt += EMPTY_RECORD_COVERAGE_INSTRUCTIONS
+        schema["properties"]["one_sided_fact_clarification"] = {"type": "null"}
     if issubclass(model, PredictionV10):
         schema.setdefault("allOf", []).append(
             {
@@ -1229,7 +1243,7 @@ def prepare_prediction(
             "stage": "policy_qa_prediction",
             "prompt": prompt,
             "evidence_standard": copy.deepcopy(STANDARD),
-            **({"record_coverage": coverage} if coverage else {}),
+            **({"record_coverage": coverage} if coverage or verified_empty else {}),
             "response_schema": _domains(schema, base["citation_catalog"]),
         }
     )
@@ -1389,7 +1403,9 @@ def _check_one_sided_fact_clarification(
             "one-sided clarification requires at least three distinct missing case facts"
         )
     _check_fact_clarification_basis(request, action)
-    if request.get("record_coverage"):
+    if "record_coverage" in request:
+        if not request["record_coverage"]:
+            raise ValueError("verified-empty record coverage excludes a one-sided clarification")
         record = _covered_fact(request, action.primitive_question)
         if record is None or record["policy_clause"] != action.policy_clause:
             raise ValueError("one-sided clarification must use a bound record question and clause")
