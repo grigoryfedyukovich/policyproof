@@ -337,6 +337,20 @@ terms. Check that the subject, field and scope match the question. The attestati
 contains no field value. It establishes neither a policy fact nor a decisive
 reply. Never infer yes or no from record availability."""
 
+RECORD_ONLY_PREDICTION_INSTRUCTIONS = """
+The caller has attested that the listed records are the only available source
+for factual replies. For any factual clarification, use a listed
+primitive_question and its policy_clause verbatim. An empty list permits no
+factual clarification. A provisional first question is useful if one reply
+settles the decision. Its remaining_question describes the other dependency,
+but can be offered in a later turn only if it is also listed and independently
+reviewed. Record availability supplies no fact value."""
+
+RECORD_ONLY_REVIEW_INSTRUCTIONS = """
+For any additional factual question, use an unused primitive_question from the
+supplied record_coverage and cite its policy_clause. Check the literal replies
+against the original decision. Record coverage supplies no fact value."""
+
 FACT_FOLLOWUP_PREDICTION_PROMPT = (
     PREDICTION_PROMPT_V6
     + """
@@ -1162,6 +1176,28 @@ def _domains(schema: dict[str, Any], catalog: list[dict[str, Any]]) -> dict[str,
     return presentation.present_schema(schema)
 
 
+def _limit_record_questions(
+    schema: dict[str, Any],
+    definition: str,
+    coverage: list[dict[str, Any]],
+    *,
+    multiple_clauses: bool = False,
+) -> None:
+    schema["$defs"][definition]["oneOf"] = [
+        {
+            "properties": {
+                "primitive_question": {"const": record["primitive_question"]},
+                **(
+                    {"policy_clauses": {"contains": {"const": record["policy_clause"]}}}
+                    if multiple_clauses
+                    else {"policy_clause": {"const": record["policy_clause"]}}
+                ),
+            },
+        }
+        for record in coverage
+    ]
+
+
 def prepare_prediction(
     public: dict[str, Any],
     *,
@@ -1170,6 +1206,7 @@ def prepare_prediction(
     protocol: str = PREDICTION_PROTOCOL_V7,
     record_coverage: list[dict[str, Any]] | None = None,
     clarification_target: dict[str, str] | None = None,
+    record_only: bool = False,
 ) -> dict[str, Any]:
     """Seal a prediction with the coverage and target required by its protocol."""
     model, prompt = _prediction_contract(protocol)
@@ -1179,6 +1216,10 @@ def prepare_prediction(
         raise ValueError("record_coverage must be a list")
     if record_coverage and protocol not in _RECORD_COVERAGE_PREDICTIONS:
         raise ValueError("record coverage requires prediction protocol V15, V16 or V17")
+    if type(record_only) is not bool or (
+        record_only and (protocol != PREDICTION_PROTOCOL_V17 or record_coverage is None)
+    ):
+        raise ValueError("record-only mode requires V17 and an explicit record coverage list")
     verified_identity = protocol == PREDICTION_PROTOCOL_V17
     verified_empty = (
         protocol in (PREDICTION_PROTOCOL_V16, PREDICTION_PROTOCOL_V17) and record_coverage == []
@@ -1225,18 +1266,19 @@ def prepare_prediction(
         prompt += COVERED_FACT_PREDICTION_INSTRUCTIONS
         if verified_identity:
             prompt += VERIFIED_RECORD_IDENTITY_INSTRUCTIONS
-        schema["$defs"]["OneSidedFactClarification"]["oneOf"] = [
-            {
-                "properties": {
-                    "primitive_question": {"const": record["primitive_question"]},
-                    "policy_clause": {"const": record["policy_clause"]},
-                },
-            }
-            for record in coverage
-        ]
+        _limit_record_questions(schema, "OneSidedFactClarification", coverage)
     elif verified_empty:
-        prompt += EMPTY_RECORD_COVERAGE_INSTRUCTIONS
+        if not record_only:
+            prompt += EMPTY_RECORD_COVERAGE_INSTRUCTIONS
         schema["properties"]["one_sided_fact_clarification"] = {"type": "null"}
+    if record_only:
+        prompt += RECORD_ONLY_PREDICTION_INSTRUCTIONS
+        if coverage:
+            for definition in ("FactClarification", "ProvisionalFactClarification"):
+                _limit_record_questions(schema, definition, coverage)
+        else:
+            for name in ("fact_clarification", "provisional_fact_clarification"):
+                schema["properties"][name] = {"type": "null"}
     if issubclass(model, PredictionV10):
         schema.setdefault("allOf", []).append(
             {
@@ -1316,6 +1358,7 @@ def prepare_prediction(
             "evidence_standard": copy.deepcopy(STANDARD),
             **({"record_coverage": coverage} if coverage or verified_empty else {}),
             **({"clarification_target": clarification_target} if clarification_target else {}),
+            **({"record_only": True} if record_only else {}),
             "response_schema": _domains(schema, base["citation_catalog"]),
         }
     )
@@ -1329,6 +1372,7 @@ def verify_prediction_request(request: dict[str, Any]) -> None:
         protocol=request.get("protocol", ""),
         record_coverage=request.get("record_coverage"),
         clarification_target=request.get("clarification_target"),
+        record_only=request.get("record_only", False),
     ):
         raise ValueError("policy-QA prediction request changed")
 
@@ -1413,6 +1457,7 @@ def _check_fact_clarification_basis(
         raise ValueError("factual clarification requires one nonempty, single-line question")
     if _normalize(question) == _normalize(request["public"]["question"]):
         raise ValueError("factual clarification cannot repeat the original question")
+    _check_record_question(request, question, (action.policy_clause,))
     _cited(request, action)
     catalog = legacy._citation_map(request)
     if not _matches_cited_policy_span(
@@ -1493,6 +1538,15 @@ def _covered_fact(request: dict[str, Any], question: str) -> dict[str, Any] | No
         ),
         None,
     )
+
+
+def _check_record_question(
+    request: dict[str, Any], question: str, clauses: tuple[str, ...]
+) -> None:
+    if request.get("record_only"):
+        record = _covered_fact(request, question)
+        if record is None or record["policy_clause"] not in clauses:
+            raise ValueError("record-only clarification requires a covered question and clause")
 
 
 def validate_prediction(
@@ -1705,14 +1759,24 @@ class _FactStep:
     after_unknown: bool = False
     direct_fact: bool = False
     remaining_missing_facts: tuple[dict[str, Any], ...] = ()
+    record_only_request: dict[str, Any] | None = None
 
     @property
     def one_sided(self) -> bool:
         return bool(self.remaining_missing_facts)
 
     @property
+    def can_continue_provisional(self) -> bool:
+        if not self.provisional:
+            return False
+        if self.record_only_request is None:
+            return True
+        pending = next(c for c in self.action["completions"] if c["answer"] == "unresolved")
+        return _covered_fact(self.record_only_request, pending["remaining_question"]) is not None
+
+    @property
     def can_review_alternate(self) -> bool:
-        return self.provisional and (
+        return self.can_continue_provisional and (
             self.direct_fact or self.request["protocol"] == PREDICTION_PROTOCOL_V12
         )
 
@@ -1760,6 +1824,7 @@ def _first_fact_step(
         action,
         provisional=proposal.get("provisional_fact_clarification") is not None,
         direct_fact=request["protocol"] in _DIRECT_FACT_PREDICTIONS,
+        record_only_request=request if request.get("record_only") else None,
         remaining_missing_facts=(
             tuple(
                 item
@@ -1776,7 +1841,11 @@ def _prepare_fact_step(step: _FactStep, reply: FactReply) -> dict[str, Any] | No
     if reply not in get_args(FactReply):
         raise ValueError("factual clarification reply must be yes, no or unknown")
     if reply == "unknown" or (
-        (step.after_unknown or step.one_sided)
+        (
+            step.after_unknown
+            or step.one_sided
+            or (step.provisional and not step.can_continue_provisional)
+        )
         and _fact_completion(step, reply)["answer"] == "unresolved"
     ):
         return None
@@ -1802,7 +1871,7 @@ def _prediction_after_reply(step: _FactStep, reply: FactReply) -> dict[str, Any]
         target = legacy.source_review.evaluation.seal_target(public, target["target"])
     protocol = PREDICTION_PROTOCOL_V7
     clarification_target = None
-    if request["protocol"] == PREDICTION_PROTOCOL_V17:
+    if request["protocol"] == PREDICTION_PROTOCOL_V17 or step.record_only_request is not None:
         protocol = FACT_FOLLOWUP_PREDICTION_PROTOCOL
         clarification_target = {
             field: step.interpretation[field] for field in ("yes_means", "scope", "mode")
@@ -1846,7 +1915,7 @@ def _fact_followup_candidate(
     allow_second_fact: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     request = step.request
-    allow_second_fact = not step.one_sided and (allow_second_fact or step.provisional)
+    allow_second_fact = not step.one_sided and (allow_second_fact or step.can_continue_provisional)
     followup = _prepare_fact_step(step, reply)
     if followup_raw is None and trusted_followup_receipt is None:
         return {
@@ -1918,12 +1987,37 @@ def _fact_followup_candidate(
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL, FACT_SCOPE_REVIEW_PROMPT
     if step.direct_fact and not step.one_sided:
         prompt += DIRECT_FACT_REVIEW_INSTRUCTIONS
-    coverage = _covered_fact(request, action["primitive_question"]) if step.one_sided else None
+    coverage = None
+    if step.record_only_request is not None:
+        coverage = _covered_fact(step.record_only_request, action["primitive_question"])
+    elif step.one_sided:
+        coverage = _covered_fact(request, action["primitive_question"])
     if coverage is not None:
         prompt += COVERED_FACT_REVIEW_INSTRUCTIONS
         if "record_identity" in coverage:
             prompt += VERIFIED_RECORD_IDENTITY_INSTRUCTIONS
     model = _fact_scope_model(protocol)
+    schema = model.model_json_schema()
+    if step.record_only_request is not None:
+        prompt += RECORD_ONLY_REVIEW_INSTRUCTIONS
+        if "next_fact" in schema["properties"]:
+            remaining = _fact_completion(step, reply).get("remaining_question")
+            eligible = [
+                record
+                for record in step.record_only_request["record_coverage"]
+                if record["primitive_question"] != action["primitive_question"]
+                and (not step.provisional or record["primitive_question"] == remaining)
+            ]
+            if eligible:
+                multi = model is FactScopeReviewV6
+                _limit_record_questions(
+                    schema,
+                    "AdditionalFactV6" if multi else "AdditionalFact",
+                    eligible,
+                    multiple_clauses=multi,
+                )
+            else:
+                schema["properties"]["next_fact"] = {"type": "null"}
     review_request = legacy._seal(
         {
             "protocol": protocol,
@@ -1944,6 +2038,11 @@ def _fact_followup_candidate(
             "initial_interpretation": copy.deepcopy(prior_target),
             "clarification": copy.deepcopy(action),
             "reported_reply": reply,
+            **(
+                {"record_coverage": step.record_only_request["record_coverage"]}
+                if step.record_only_request is not None
+                else {}
+            ),
             **(
                 {"queried_record_coverage": copy.deepcopy(coverage)} if coverage is not None else {}
             ),
@@ -1980,7 +2079,7 @@ def _fact_followup_candidate(
                     else {}
                 ),
             },
-            "response_schema": _domains(model.model_json_schema(), request["citation_catalog"]),
+            "response_schema": _domains(schema, request["citation_catalog"]),
         }
     )
     if pending:
@@ -2060,6 +2159,7 @@ def _check_additional_fact(
     clauses = (
         action.policy_clauses if isinstance(action, AdditionalFactV6) else (action.policy_clause,)
     )
+    _check_record_question(request, action.primitive_question, clauses)
     _check_fact_clauses(request, action, clauses)
 
 
@@ -2099,12 +2199,22 @@ def _additional_fact_outcome(action: dict[str, Any], *, direct_fact: bool) -> di
 def _alternate_review_request(step: _FactStep) -> dict[str, Any]:
     request = step.request
     open_branch = next(c for c in step.action["completions"] if c["answer"] == "unresolved")
+    prompt = ALTERNATE_FACT_REVIEW_PROMPT
+    if step.direct_fact:
+        prompt += DIRECT_FACT_REVIEW_INSTRUCTIONS
+    schema = AlternateFactReview.model_json_schema()
+    coverage = None
+    if step.record_only_request is not None:
+        record = _covered_fact(step.record_only_request, open_branch["remaining_question"])
+        assert record is not None
+        coverage = [record]
+        prompt += VERIFIED_RECORD_IDENTITY_INSTRUCTIONS + RECORD_ONLY_REVIEW_INSTRUCTIONS
+        _limit_record_questions(schema, "AlternateFact", coverage, multiple_clauses=True)
     return legacy._seal(
         {
             "protocol": ALTERNATE_FACT_REVIEW_PROTOCOL,
             "stage": "fact-scope-review",
-            "prompt": ALTERNATE_FACT_REVIEW_PROMPT
-            + (DIRECT_FACT_REVIEW_INSTRUCTIONS if step.direct_fact else ""),
+            "prompt": prompt,
             "public": copy.deepcopy(request["public"]),
             "source_snapshot_identity": request["source_snapshot_identity"],
             "citation_catalog": copy.deepcopy(request["citation_catalog"]),
@@ -2113,10 +2223,9 @@ def _alternate_review_request(step: _FactStep) -> dict[str, Any]:
             "initial_interpretation": copy.deepcopy(step.interpretation),
             "clarification": copy.deepcopy(step.action),
             "reported_reply": "unknown",
+            **({"record_coverage": coverage} if coverage is not None else {}),
             "alternate_question": open_branch["remaining_question"],
-            "response_schema": _domains(
-                AlternateFactReview.model_json_schema(), request["citation_catalog"]
-            ),
+            "response_schema": _domains(schema, request["citation_catalog"]),
         }
     )
 
@@ -2147,6 +2256,7 @@ def _reduce_alternate_review(
         _check_distinct_fact_question(
             step.request, action.primitive_question, step.action["primitive_question"]
         )
+        _check_record_question(step.request, action.primitive_question, action.policy_clauses)
         _check_fact_clauses(step.request, action, action.policy_clauses)
         _check_scope_excerpt(step.request, review.question_excerpt, action)
         if {row.value for row in action.completions} != {True, False}:
@@ -2315,6 +2425,7 @@ def _second_fact_step(exchange: FirstFactExchange) -> _FactStep:
         after_provisional=first.provisional,
         after_unknown=after_unknown,
         direct_fact=first.direct_fact,
+        record_only_request=first.record_only_request,
     )
 
 
