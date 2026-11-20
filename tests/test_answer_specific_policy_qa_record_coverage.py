@@ -1,5 +1,7 @@
 """Caller-attested record coverage guides questions without providing answers."""
 
+from copy import deepcopy
+
 import pytest
 from jsonschema import Draft202012Validator
 
@@ -168,11 +170,12 @@ def test_verified_empty_is_a_distinct_sealed_state(covered, tmp_path):
 
 
 @pytest.mark.parametrize("attempted_action", [False, True])
+@pytest.mark.parametrize("protocol", [qa.PREDICTION_PROTOCOL_V16, qa.PREDICTION_PROTOCOL_V17])
 def test_verified_empty_excludes_one_sided_action_in_schema_and_decoder(
-    covered, tmp_path, attempted_action
+    covered, tmp_path, attempted_action, protocol
 ):
     public, body, _ = covered
-    request = prepare(public, [], qa.PREDICTION_PROTOCOL_V16)
+    request = prepare(public, [], protocol)
     if not attempted_action:
         body.pop("one_sided_fact_clarification")
     assert Draft202012Validator(request["response_schema"]).is_valid(body) is not attempted_action
@@ -212,3 +215,120 @@ def test_verified_empty_preserves_questions_answerable_from_other_knowledge(
     assert qa.reduce_answers(request, prediction, **opts)["fact_clarification"]["question"] == FIRST
     followup = qa.prepare_fact_followup(request, prediction, "no", **opts)
     assert followup["public"]["scenario"].endswith("User’s answer: no.")
+
+
+@pytest.fixture
+def verified(covered):
+    public, body, records = covered
+    record = {
+        **records[0],
+        "record_identity": {
+            "kind": "reservation ledger",
+            "subject": "this member's reservation",
+            "field": "written authorization",
+            "scope": "the reservation under review today",
+        },
+    }
+    return public, body, record
+
+
+@pytest.mark.parametrize("defect", ["missing_identity", "field_value", "empty_scope"])
+def test_v17_requires_a_scoped_identity_without_a_field_value(verified, defect):
+    public, _, record = verified
+    if defect == "missing_identity":
+        record.pop("record_identity")
+    elif defect == "field_value":
+        record["record_identity"]["value"] = "no"
+    else:
+        record["record_identity"]["scope"] = " "
+    with pytest.raises(ValueError, match="record_identity"):
+        prepare(public, [record], qa.PREDICTION_PROTOCOL_V17)
+
+
+@pytest.mark.parametrize("initial_mode", ["eligibility", "unresolved"])
+def test_verified_record_and_followup_target_are_bound_through_review(
+    verified, tmp_path, initial_mode
+):
+    public, body, record = verified
+    request = prepare(public, [record], qa.PREDICTION_PROTOCOL_V17)
+    assert request["record_coverage"] == [record]
+    assert qa.VERIFIED_RECORD_IDENTITY_INSTRUCTIONS in request["prompt"]
+    body["interpretation"]["mode"] = initial_mode
+    encoded = raw(body)
+    opts = {"trusted_prediction_receipt": capture(tmp_path, request, encoded)}
+    prediction = qa.validate_prediction(request, encoded, **opts)
+    assert prediction["status"] == "valid"
+    assert qa.reduce_answers(request, prediction, **opts)["fact_clarification"]["question"] == FIRST
+    assert qa.prepare_fact_followup(request, prediction, "unknown", **opts) is None
+    assert qa.prepare_fact_followup(request, prediction, "yes", **opts) is None
+
+    args = request, prediction, "no"
+    followup = qa.prepare_fact_followup(*args, **opts)
+    qa.verify_prediction_request(followup)
+    io.check_model_request(followup)
+    assert followup["protocol"] == qa.FACT_FOLLOWUP_PREDICTION_PROTOCOL
+    assert followup["clarification_target"] == {
+        field: body["interpretation"][field] for field in ("mode", "scope", "yes_means")
+    }
+    assert followup["public"]["question"] == request["public"]["question"]
+    assert "record_coverage" not in followup
+    assert followup["public"]["scenario"].endswith("User’s answer: no.")
+
+    draft_dir = tmp_path / "draft"
+    draft_dir.mkdir()
+    resumed = resume(followup, draft_dir, "no")
+    followup_body = qa._strict(resumed["followup_raw"])
+    followup_body["interpretation"]["mode"] = "eligibility"
+    validator = Draft202012Validator(followup["response_schema"])
+    validator.validate(followup_body)
+    for field, changed in (
+        ("scope", "A different room"),
+        ("yes_means", "The application is approved."),
+        ("mode", "approved_outcome"),
+    ):
+        if field == "mode" and initial_mode == "unresolved":
+            continue
+        altered = deepcopy(followup_body)
+        altered["interpretation"][field] = changed
+        assert not validator.is_valid(altered)
+        alternate_raw = raw(altered)
+        changed_dir = tmp_path / field
+        changed_dir.mkdir()
+        alternate = {
+            **opts,
+            "followup_raw": alternate_raw,
+            "trusted_followup_receipt": capture(changed_dir, followup, alternate_raw),
+        }
+        assert qa.prepare_fact_scope_review(*args, **alternate) is None
+        assert qa.reduce_fact_followup(*args, **alternate) == {
+            "answer": "abstain",
+            "reason": "followup_invalid",
+        }
+
+    response = raw(followup_body)
+    opts.update(
+        followup_raw=response,
+        trusted_followup_receipt=capture(tmp_path, followup, response),
+    )
+    review_request = qa.prepare_fact_scope_review(*args, **opts)
+    assert review_request["queried_record_coverage"] == record
+    assert qa.VERIFIED_RECORD_IDENTITY_INSTRUCTIONS in review_request["prompt"]
+    assert qa.reduce_fact_followup(*args, **opts)["reason"] == "followup_scope_review_missing"
+    review = scope_reply(review_request)
+    review["yes_branch"]["support"] = "insufficient"
+    review["independence"] = dict(review["followup"])
+    assert qa.reduce_fact_followup(
+        *args, **with_review(opts, review_request, review, tmp_path)
+    ) == {"answer": "no", "reason": "fact_clarified"}
+
+
+def test_v17_rejects_blank_scope_before_exposing_a_question(verified, tmp_path):
+    public, body, record = verified
+    request = prepare(public, [record], qa.PREDICTION_PROTOCOL_V17)
+    body["interpretation"]["scope"] = " "
+    assert not Draft202012Validator(request["response_schema"]).is_valid(body)
+    encoded = raw(body)
+    opts = {"trusted_prediction_receipt": capture(tmp_path, request, encoded)}
+    prediction = qa.validate_prediction(request, encoded, **opts)
+    assert prediction["status"] == "invalid"
+    assert "fact_clarification" not in qa.reduce_answers(request, prediction, **opts)

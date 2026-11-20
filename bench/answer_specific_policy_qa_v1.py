@@ -34,11 +34,19 @@ PREDICTION_PROTOCOL_V13 = "answer-specific-policy-qa-prediction-v13"
 PREDICTION_PROTOCOL_V14 = "answer-specific-policy-qa-prediction-v14"
 PREDICTION_PROTOCOL_V15 = "answer-specific-policy-qa-prediction-v15"
 PREDICTION_PROTOCOL_V16 = "answer-specific-policy-qa-prediction-v16"
+PREDICTION_PROTOCOL_V17 = "answer-specific-policy-qa-prediction-v17"
+FACT_FOLLOWUP_PREDICTION_PROTOCOL = "answer-specific-policy-qa-fact-followup-v1"
+_RECORD_COVERAGE_PREDICTIONS = (
+    PREDICTION_PROTOCOL_V15,
+    PREDICTION_PROTOCOL_V16,
+    PREDICTION_PROTOCOL_V17,
+)
 _DIRECT_FACT_PREDICTIONS = {
     PREDICTION_PROTOCOL_V13,
     PREDICTION_PROTOCOL_V14,
     PREDICTION_PROTOCOL_V15,
     PREDICTION_PROTOCOL_V16,
+    PREDICTION_PROTOCOL_V17,
 }
 _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V7,
@@ -46,6 +54,7 @@ _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V10,
     PREDICTION_PROTOCOL_V11,
     PREDICTION_PROTOCOL_V12,
+    FACT_FOLLOWUP_PREDICTION_PROTOCOL,
     *_DIRECT_FACT_PREDICTIONS,
 }
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
@@ -318,6 +327,28 @@ supplies no case fact or evidence for a binary answer. Assess the original
 question on the existing policy and reported facts. The ordinary contracts
 for one or two missing facts still apply when the user can answer from
 other knowledge."""
+
+VERIFIED_RECORD_IDENTITY_INSTRUCTIONS = """
+For a covered question, record_identity attests that the caller checked an
+available record of this kind and found this field for the stated subject and
+scope. Use that attestation to identify the record referred to in the question,
+even if the public scenario identifies the available response only in general
+terms. Check that the subject, field and scope match the question. The attestation
+contains no field value. It establishes neither a policy fact nor a decisive
+reply. Never infer yes or no from record availability."""
+
+FACT_FOLLOWUP_PREDICTION_PROMPT = (
+    PREDICTION_PROMPT_V6
+    + """
+The clarification_target contains the original affirmative proposition, scope
+and interpretation mode. Copy yes_means and scope verbatim. Preserve a resolved
+mode. If the original mode is unresolved, you may classify the same proposition
+under a resolved mode, without changing the requested subject, time, procedure
+or decision. Resolving a missing fact does not convert eligibility into approval.
+Use the user's literal clarification reply as the only new fact. If it does not
+support a defensible answer to that same question, abstain."""
+)
+
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
 a replacement answer. Find concrete source contradiction, target change, unsupported decisive
@@ -669,8 +700,10 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV11, PREDICTION_PROMPT_V12
     if protocol == PREDICTION_PROTOCOL_V13:
         return PredictionV11, PREDICTION_PROMPT_V13
-    if protocol in (PREDICTION_PROTOCOL_V14, PREDICTION_PROTOCOL_V15, PREDICTION_PROTOCOL_V16):
+    if protocol == PREDICTION_PROTOCOL_V14 or protocol in _RECORD_COVERAGE_PREDICTIONS:
         return PredictionV14, PREDICTION_PROMPT_V14
+    if protocol == FACT_FOLLOWUP_PREDICTION_PROTOCOL:
+        return PredictionV6, FACT_FOLLOWUP_PREDICTION_PROMPT
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -942,6 +975,25 @@ class FactRecordCoverage(legacy.Record):
     scenario_excerpt: str = Field(pattern=r"\S")
 
 
+class RecordFieldIdentity(legacy.Record):
+    """The caller-checked identity of a field, without its observed value."""
+
+    kind: str = Field(pattern=r"\S")
+    subject: str = Field(pattern=r"\S")
+    field: str = Field(pattern=r"\S")
+    scope: str = Field(pattern=r"\S")
+
+
+class VerifiedFactRecordCoverage(FactRecordCoverage):
+    record_identity: RecordFieldIdentity
+
+
+class FactFollowupTarget(legacy.Record):
+    yes_means: str = Field(pattern=r"\S")
+    mode: legacy._ALLOWED_MODES
+    scope: str = Field(pattern=r"\S")
+
+
 class PredictionV14(PredictionV11):
     one_sided_fact_clarification: OneSidedFactClarification | None = None
 
@@ -1116,15 +1168,21 @@ def prepare_prediction(
     source_snapshot_identity: str | None = None,
     semantic_target: dict[str, Any] | None = None,
     protocol: str = PREDICTION_PROTOCOL_V7,
-    record_coverage: list[dict[str, str]] | None = None,
+    record_coverage: list[dict[str, Any]] | None = None,
+    clarification_target: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Seal a prediction. V16 distinguishes verified-empty from omitted coverage."""
+    """Seal a prediction with the coverage and target required by its protocol."""
     model, prompt = _prediction_contract(protocol)
+    if (protocol == FACT_FOLLOWUP_PREDICTION_PROTOCOL) != (clarification_target is not None):
+        raise ValueError("a clarification target is required only for a bound factual follow-up")
     if record_coverage is not None and not isinstance(record_coverage, list):
         raise ValueError("record_coverage must be a list")
-    if record_coverage and protocol not in (PREDICTION_PROTOCOL_V15, PREDICTION_PROTOCOL_V16):
-        raise ValueError("record coverage requires prediction protocol V15 or V16")
-    verified_empty = protocol == PREDICTION_PROTOCOL_V16 and record_coverage == []
+    if record_coverage and protocol not in _RECORD_COVERAGE_PREDICTIONS:
+        raise ValueError("record coverage requires prediction protocol V15, V16 or V17")
+    verified_identity = protocol == PREDICTION_PROTOCOL_V17
+    verified_empty = (
+        protocol in (PREDICTION_PROTOCOL_V16, PREDICTION_PROTOCOL_V17) and record_coverage == []
+    )
     base = legacy.prepare_proposal(
         public,
         protocol=legacy.PROPOSAL_PROTOCOL_V2,
@@ -1132,10 +1190,21 @@ def prepare_prediction(
         semantic_target=semantic_target,
     )
     schema = model.model_json_schema()
+    if verified_identity:
+        fields = schema["$defs"]["InterpretationV2"]["properties"]
+        for name in ("yes_means", "scope"):
+            fields[name]["pattern"] = r"\S"
+    if clarification_target is not None:
+        clarification_target = FactFollowupTarget.model_validate(clarification_target).model_dump()
+        fields = schema["$defs"]["InterpretationV2"]["properties"]
+        for name, value in clarification_target.items():
+            if name != "mode" or value != "unresolved":
+                fields[name]["const"] = value
     coverage = []
+    coverage_model = VerifiedFactRecordCoverage if verified_identity else FactRecordCoverage
     distinct_questions = {_normalize(base["public"]["question"])}
     for entry in record_coverage or []:
-        record = FactRecordCoverage.model_validate(entry)
+        record = coverage_model.model_validate(entry)
         question = record.primitive_question
         normalized = _normalize(question)
         if (
@@ -1154,6 +1223,8 @@ def prepare_prediction(
         coverage.append(record.model_dump(mode="json"))
     if coverage:
         prompt += COVERED_FACT_PREDICTION_INSTRUCTIONS
+        if verified_identity:
+            prompt += VERIFIED_RECORD_IDENTITY_INSTRUCTIONS
         schema["$defs"]["OneSidedFactClarification"]["oneOf"] = [
             {
                 "properties": {
@@ -1244,6 +1315,7 @@ def prepare_prediction(
             "prompt": prompt,
             "evidence_standard": copy.deepcopy(STANDARD),
             **({"record_coverage": coverage} if coverage or verified_empty else {}),
+            **({"clarification_target": clarification_target} if clarification_target else {}),
             "response_schema": _domains(schema, base["citation_catalog"]),
         }
     )
@@ -1256,6 +1328,7 @@ def verify_prediction_request(request: dict[str, Any]) -> None:
         semantic_target=request.get("semantic_target"),
         protocol=request.get("protocol", ""),
         record_coverage=request.get("record_coverage"),
+        clarification_target=request.get("clarification_target"),
     ):
         raise ValueError("policy-QA prediction request changed")
 
@@ -1450,6 +1523,17 @@ def validate_prediction(
         raise ValueError("policy-QA prediction protocol does not accept a capture receipt")
     try:
         value = model.model_validate(_strict(raw))
+        if protocol == PREDICTION_PROTOCOL_V17 and not (
+            value.interpretation.yes_means.strip() and value.interpretation.scope.strip()
+        ):
+            raise ValueError("V17 requires a nonblank proposition and scope")
+        if target := request.get("clarification_target"):
+            if any(
+                getattr(value.interpretation, name) != expected
+                for name, expected in target.items()
+                if name != "mode" or expected != "unresolved"
+            ):
+                raise ValueError("factual follow-up changed the bound interpretation")
         legacy._validate_proposal_semantics(_base(request), value)
         for default in value.assumptions:
             _cited(request, default)
@@ -1716,8 +1800,19 @@ def _prediction_after_reply(step: _FactStep, reply: FactReply) -> dict[str, Any]
     target = request.get("semantic_target")
     if target is not None:
         target = legacy.source_review.evaluation.seal_target(public, target["target"])
+    protocol = PREDICTION_PROTOCOL_V7
+    clarification_target = None
+    if request["protocol"] == PREDICTION_PROTOCOL_V17:
+        protocol = FACT_FOLLOWUP_PREDICTION_PROTOCOL
+        clarification_target = {
+            field: step.interpretation[field] for field in ("yes_means", "scope", "mode")
+        }
     return prepare_prediction(
-        public, semantic_target=target, source_snapshot_identity=request["source_snapshot_identity"]
+        public,
+        protocol=protocol,
+        semantic_target=target,
+        source_snapshot_identity=request["source_snapshot_identity"],
+        clarification_target=clarification_target,
     )
 
 
@@ -1826,6 +1921,8 @@ def _fact_followup_candidate(
     coverage = _covered_fact(request, action["primitive_question"]) if step.one_sided else None
     if coverage is not None:
         prompt += COVERED_FACT_REVIEW_INSTRUCTIONS
+        if "record_identity" in coverage:
+            prompt += VERIFIED_RECORD_IDENTITY_INSTRUCTIONS
     model = _fact_scope_model(protocol)
     review_request = legacy._seal(
         {
