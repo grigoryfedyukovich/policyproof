@@ -32,7 +32,12 @@ PREDICTION_PROTOCOL_V11 = "answer-specific-policy-qa-prediction-v11"
 PREDICTION_PROTOCOL_V12 = "answer-specific-policy-qa-prediction-v12"
 PREDICTION_PROTOCOL_V13 = "answer-specific-policy-qa-prediction-v13"
 PREDICTION_PROTOCOL_V14 = "answer-specific-policy-qa-prediction-v14"
-_DIRECT_FACT_PREDICTIONS = {PREDICTION_PROTOCOL_V13, PREDICTION_PROTOCOL_V14}
+PREDICTION_PROTOCOL_V15 = "answer-specific-policy-qa-prediction-v15"
+_DIRECT_FACT_PREDICTIONS = {
+    PREDICTION_PROTOCOL_V13,
+    PREDICTION_PROTOCOL_V14,
+    PREDICTION_PROTOCOL_V15,
+}
 _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V7,
     PREDICTION_PROTOCOL_V8,
@@ -289,6 +294,20 @@ neither reply settles the complete decision by itself. Do not combine it
 with another action or a subanswer. For one or two missing case facts, use
 the existing rules."""
 )
+COVERED_FACT_PREDICTION_INSTRUCTIONS = """
+The caller supplied record_coverage for this case. Each entry identifies one
+question a record can help answer and anchors it to the public scenario and
+policy. The entry supplies no answer. Do not count it as an observation
+about whether the condition is met or assume it is decisive.
+
+For a one_sided_fact_clarification, consider the listed questions. Choose
+one only if a literal reply to that exact question can independently settle
+the original decision, including under all applicable exceptions. Use its
+primitive_question and policy_clause verbatim. When several qualify, prefer
+the one the scenario makes most directly answerable. If no listed question
+has a decisive reply at the original scope, omit the one-sided action.
+Missing rules and ambiguity about the requested decision still block it.
+Use the ordinary contracts for cases with one or two missing facts."""
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
 a replacement answer. Find concrete source contradiction, target change, unsupported decisive
@@ -470,6 +489,12 @@ completion has insufficient support for a binary answer. Review the resumed
 prediction using only the known reply and the original reported context.
 Do not assume values for the remaining facts or propose another question."""
 )
+COVERED_FACT_REVIEW_INSTRUCTIONS = """
+queried_record_coverage identifies a way to check the question. It supplies
+neither a value nor evidence that either reply is true. For the actual case,
+use the literal reported reply as the only new fact. Check the question and
+its cited rule against the full original decision, including any alternative
+routes, restrictions, or exceptions."""
 
 
 class Cited(legacy.Record):
@@ -634,7 +659,7 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV11, PREDICTION_PROMPT_V12
     if protocol == PREDICTION_PROTOCOL_V13:
         return PredictionV11, PREDICTION_PROMPT_V13
-    if protocol == PREDICTION_PROTOCOL_V14:
+    if protocol in (PREDICTION_PROTOCOL_V14, PREDICTION_PROTOCOL_V15):
         return PredictionV14, PREDICTION_PROMPT_V14
     raise ValueError("unsupported policy-QA prediction protocol")
 
@@ -899,6 +924,14 @@ class OneSidedFactClarification(Cited):
         return self
 
 
+class FactRecordCoverage(legacy.Record):
+    """A caller-supplied lookup for a Boolean question, with no fact value."""
+
+    primitive_question: str = Field(pattern=r"^[^\r\n?]+\?$", max_length=240)
+    policy_clause: str = Field(pattern=r"\S")
+    scenario_excerpt: str = Field(pattern=r"\S")
+
+
 class PredictionV14(PredictionV11):
     one_sided_fact_clarification: OneSidedFactClarification | None = None
 
@@ -1073,8 +1106,14 @@ def prepare_prediction(
     source_snapshot_identity: str | None = None,
     semantic_target: dict[str, Any] | None = None,
     protocol: str = PREDICTION_PROTOCOL_V7,
+    record_coverage: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
+    """Seal a prediction, optionally with V15 caller-attested record coverage."""
     model, prompt = _prediction_contract(protocol)
+    if record_coverage is not None and not isinstance(record_coverage, list):
+        raise ValueError("record_coverage must be a list")
+    if record_coverage and protocol != PREDICTION_PROTOCOL_V15:
+        raise ValueError("record coverage requires prediction protocol V15")
     base = legacy.prepare_proposal(
         public,
         protocol=legacy.PROPOSAL_PROTOCOL_V2,
@@ -1082,6 +1121,37 @@ def prepare_prediction(
         semantic_target=semantic_target,
     )
     schema = model.model_json_schema()
+    coverage = []
+    distinct_questions = {_normalize(base["public"]["question"])}
+    for entry in record_coverage or []:
+        record = FactRecordCoverage.model_validate(entry)
+        question = record.primitive_question
+        normalized = _normalize(question)
+        if (
+            not question[:-1].strip()
+            or question.strip() != question
+            or len(question.splitlines()) != 1
+            or normalized in distinct_questions
+        ):
+            raise ValueError("record coverage requires distinct single fact questions")
+        if (
+            record.policy_clause not in base["public"]["policy_text"]
+            or record.scenario_excerpt not in base["public"]["scenario"]
+        ):
+            raise ValueError("record coverage requires exact policy and scenario excerpts")
+        distinct_questions.add(normalized)
+        coverage.append(record.model_dump(mode="json"))
+    if coverage:
+        prompt += COVERED_FACT_PREDICTION_INSTRUCTIONS
+        schema["$defs"]["OneSidedFactClarification"]["oneOf"] = [
+            {
+                "properties": {
+                    "primitive_question": {"const": record["primitive_question"]},
+                    "policy_clause": {"const": record["policy_clause"]},
+                },
+            }
+            for record in coverage
+        ]
     if issubclass(model, PredictionV10):
         schema.setdefault("allOf", []).append(
             {
@@ -1159,6 +1229,7 @@ def prepare_prediction(
             "stage": "policy_qa_prediction",
             "prompt": prompt,
             "evidence_standard": copy.deepcopy(STANDARD),
+            **({"record_coverage": coverage} if coverage else {}),
             "response_schema": _domains(schema, base["citation_catalog"]),
         }
     )
@@ -1170,6 +1241,7 @@ def verify_prediction_request(request: dict[str, Any]) -> None:
         source_snapshot_identity=request["source_snapshot_identity"],
         semantic_target=request.get("semantic_target"),
         protocol=request.get("protocol", ""),
+        record_coverage=request.get("record_coverage"),
     ):
         raise ValueError("policy-QA prediction request changed")
 
@@ -1317,6 +1389,21 @@ def _check_one_sided_fact_clarification(
             "one-sided clarification requires at least three distinct missing case facts"
         )
     _check_fact_clarification_basis(request, action)
+    if request.get("record_coverage"):
+        record = _covered_fact(request, action.primitive_question)
+        if record is None or record["policy_clause"] != action.policy_clause:
+            raise ValueError("one-sided clarification must use a bound record question and clause")
+
+
+def _covered_fact(request: dict[str, Any], question: str) -> dict[str, Any] | None:
+    return next(
+        (
+            record
+            for record in request.get("record_coverage", [])
+            if record["primitive_question"] == question
+        ),
+        None,
+    )
 
 
 def validate_prediction(
@@ -1720,6 +1807,9 @@ def _fact_followup_candidate(
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL, FACT_SCOPE_REVIEW_PROMPT
     if step.direct_fact and not step.one_sided:
         prompt += DIRECT_FACT_REVIEW_INSTRUCTIONS
+    coverage = _covered_fact(request, action["primitive_question"]) if step.one_sided else None
+    if coverage is not None:
+        prompt += COVERED_FACT_REVIEW_INSTRUCTIONS
     model = _fact_scope_model(protocol)
     review_request = legacy._seal(
         {
@@ -1741,6 +1831,9 @@ def _fact_followup_candidate(
             "initial_interpretation": copy.deepcopy(prior_target),
             "clarification": copy.deepcopy(action),
             "reported_reply": reply,
+            **(
+                {"queried_record_coverage": copy.deepcopy(coverage)} if coverage is not None else {}
+            ),
             **(
                 {"remaining_missing_facts": copy.deepcopy(list(step.remaining_missing_facts))}
                 if step.one_sided
