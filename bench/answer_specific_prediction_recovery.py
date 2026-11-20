@@ -1,4 +1,4 @@
-"""Opt-in recovery of a sealed PolicyProof CLI timeout before any model reply."""
+"""Capture sealed PolicyProof replies and recover eligible pre-response timeouts."""
 
 from __future__ import annotations
 
@@ -14,10 +14,23 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_policy_qa_v1 as qa
+
+_FACT_REVIEW_STAGE = "fact-scope-review"
+_FACT_REVIEW_PROTOCOLS = frozenset(
+    {
+        qa.FACT_SCOPE_REVIEW_PROTOCOL,
+        qa.FACT_SCOPE_REVIEW_PROTOCOL_V3,
+        qa.FACT_SCOPE_REVIEW_PROTOCOL_V4,
+        qa.FACT_SCOPE_REVIEW_PROTOCOL_V5,
+        qa.FACT_SCOPE_REVIEW_PROTOCOL_V6,
+        qa.FACT_SCOPE_REVIEW_PROTOCOL_V7,
+        qa.ALTERNATE_FACT_REVIEW_PROTOCOL,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -26,6 +39,51 @@ class RecoveryJob:
     request_sha256: str
     stdin_sha256: str
     terminal_sha256: str
+
+
+@dataclass(frozen=True)
+class FirstFactReviewInputs:
+    """Frozen parents for a first scope review or an alternate after unknown."""
+
+    request: dict[str, Any]
+    prediction: dict[str, Any]
+    reply: qa.FactReply
+    trusted_prediction_receipt: dict[str, Any]
+    followup_raw: bytes | None = None
+    trusted_followup_receipt: dict[str, Any] | None = None
+    allow_second_fact: bool = False
+
+    def prepare(self) -> dict[str, Any] | None:
+        return qa.prepare_fact_scope_review(
+            self.request,
+            self.prediction,
+            self.reply,
+            trusted_prediction_receipt=self.trusted_prediction_receipt,
+            followup_raw=self.followup_raw,
+            trusted_followup_receipt=self.trusted_followup_receipt,
+            allow_second_fact=self.allow_second_fact,
+        )
+
+
+@dataclass(frozen=True)
+class SecondFactReviewInputs:
+    """Frozen parents for a second scope review."""
+
+    exchange: qa.FirstFactExchange
+    reply: qa.FactReply
+    followup_raw: bytes
+    trusted_followup_receipt: dict[str, Any]
+
+    def prepare(self) -> dict[str, Any] | None:
+        return qa.prepare_second_fact_scope_review(
+            self.exchange,
+            self.reply,
+            followup_raw=self.followup_raw,
+            trusted_followup_receipt=self.trusted_followup_receipt,
+        )
+
+
+FactReviewInputs = FirstFactReviewInputs | SecondFactReviewInputs
 
 
 class _UnverifiedOwner(ValueError):
@@ -120,9 +178,16 @@ def _close_existing_slot(
         raw = _read(path)
         terminal = qa._strict(raw)
         if terminal.get("status") == "recovered":
-            replay_recovered_prediction(
-                slot, request_sha256=binding["request_sha256"], terminal_sha256=io._digest(raw)
-            )
+            if request["protocol"] in _FACT_REVIEW_PROTOCOLS:
+                request_bytes = _checked(slot / "request.json", binding["request_sha256"])
+                _checked(slot / "stdin.txt", binding["stdin_sha256"])
+                _check_fact_review_capture(
+                    slot, request, request_bytes, terminal, _check_terminal_logs(slot, terminal)
+                )
+            else:
+                replay_recovered_prediction(
+                    slot, request_sha256=binding["request_sha256"], terminal_sha256=io._digest(raw)
+                )
         elif terminal.get("status") == "interrupted":
             if terminal.get("original_terminal_sha256") != binding["terminal_sha256"]:
                 raise ValueError("interruption belongs to a different original attempt")
@@ -173,16 +238,43 @@ def _events(raw: bytes) -> list[dict[str, Any]]:
     return [qa._strict(line) for line in raw.splitlines() if line.strip()]
 
 
+def _agent_messages(events: list[dict[str, Any]]) -> list[str]:
+    return [
+        event["item"]["text"]
+        for event in events
+        if event.get("type") == "item.completed" and event["item"].get("type") == "agent_message"
+    ]
+
+
+def _verify_fact_review_request(parents: FactReviewInputs, request_bytes: bytes) -> None:
+    expected = parents.prepare()
+    if expected is None or io._canonical(expected) != request_bytes:
+        raise ValueError("fact review request does not match its frozen dialogue inputs")
+    io.check_model_request(expected)
+
+
+def _check_fact_review_capture(
+    slot: Path,
+    request: dict[str, Any],
+    request_bytes: bytes,
+    terminal: dict[str, Any],
+    events: bytes,
+) -> None:
+    reply = _read(slot / "response.json")
+    if (
+        terminal.get("exit_code") != 0
+        or terminal.get("answer") != "scope_review"
+        or "receipt" not in terminal
+        or _agent_messages(_events(events)) != [reply.decode()]
+    ):
+        raise ValueError("fact review no longer matches its terminal record")
+    _check_reply_schema(request, reply, terminal["receipt"], request_bytes)
+
+
 def _validate(
     request: dict[str, Any], raw: bytes, receipt: dict[str, Any], request_bytes: bytes
 ) -> dict[str, Any]:
-    io.verify_capture_receipt(receipt, request_bytes=request_bytes, reply_bytes=raw)
-    # Match the original CLI transport's response-schema check as well as the
-    # native policy-QA validator, including for protocols without receipt input.
-    from jsonschema import Draft202012Validator
-
-    if not Draft202012Validator(request["response_schema"]).is_valid(qa._strict(raw)):
-        raise ValueError("recovered response violates the frozen schema")
+    _check_reply_schema(request, raw, receipt, request_bytes)
     return qa.validate_prediction(
         request,
         raw,
@@ -190,6 +282,30 @@ def _validate(
             receipt if request["protocol"] in qa._CAPTURE_BOUND_PREDICTIONS else None
         ),
     )
+
+
+def _check_reply_schema(
+    request: dict[str, Any], raw: bytes, receipt: dict[str, Any], request_bytes: bytes
+) -> None:
+    io.verify_capture_receipt(receipt, request_bytes=request_bytes, reply_bytes=raw)
+    # Match the original CLI transport's response-schema check as well as the
+    # native policy-QA validator, including for protocols without receipt input.
+    from jsonschema import Draft202012Validator
+
+    if not Draft202012Validator(request["response_schema"]).is_valid(qa._strict(raw)):
+        raise ValueError("recovered response violates the frozen schema")
+
+
+def _validated_answer(
+    request: dict[str, Any], raw: bytes, receipt: dict[str, Any], request_bytes: bytes
+) -> str:
+    if request["protocol"] in _FACT_REVIEW_PROTOCOLS:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        return "scope_review"
+    checked = _validate(request, raw, receipt, request_bytes)
+    if checked["status"] != "valid":
+        raise ValueError(str(checked["error"]))
+    return cast(str, checked["proposal"]["answer"])
 
 
 def recover_prediction(
@@ -213,6 +329,28 @@ def recover_prediction(
     abandoned slots from their completed process records when available. Only
     untouched slots can launch.
     """
+    return _recover_job(
+        RecoveryJob(original, request_sha256, stdin_sha256, terminal_sha256),
+        recovery_root,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        resume=resume,
+    )
+
+
+def _recover_job(
+    job: RecoveryJob,
+    recovery_root: Path,
+    *,
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    resume: bool,
+    review_inputs: FactReviewInputs | None = None,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    original = job.original
     if (
         original.is_symlink()
         or not original.is_dir()
@@ -223,13 +361,14 @@ def recover_prediction(
         raise ValueError("regular recovery root required")
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("positive recovery timeout required")
-    request_bytes = _checked(original / "request.json", request_sha256)
-    payload = _checked(original / "stdin.txt", stdin_sha256)
-    first = qa._strict(_checked(original / "terminal.json", terminal_sha256))
+    request_bytes = _checked(original / "request.json", job.request_sha256)
+    payload = _checked(original / "stdin.txt", job.stdin_sha256)
+    first = qa._strict(_checked(original / "terminal.json", job.terminal_sha256))
     if first.get("status") == "interrupted":
         return {"status": "ineligible"}
     events = _check_terminal_logs(original, first)
-    if qa._strict(_read(original / "attempt.json")).get("argv") != argv:
+    attempt = qa._strict(_read(original / "attempt.json"))
+    if attempt.get("argv") != argv:
         raise ValueError("recovery command differs from the first attempt")
     try:
         event_types = [event.get("type") for event in _events(events)]
@@ -247,17 +386,43 @@ def recover_prediction(
     ):
         return {"status": "ineligible"}
 
-    request = qa._strict(request_bytes)
-    qa.verify_prediction_request(request)
-    slot = recovery_root / original.name
     binding = {
-        "request_sha256": request_sha256,
-        "stdin_sha256": stdin_sha256,
-        "terminal_sha256": terminal_sha256,
+        "request_sha256": job.request_sha256,
+        "stdin_sha256": job.stdin_sha256,
+        "terminal_sha256": job.terminal_sha256,
         "argv": argv,
         "cwd": str(cwd),
         "timeout_seconds": timeout_seconds,
     }
+    request = qa._strict(request_bytes)
+    if review_inputs is None:
+        qa.verify_prediction_request(request)
+    else:
+        _verify_fact_review_request(review_inputs, request_bytes)
+        if not payload.endswith(request_bytes):
+            raise ValueError("frozen prompt does not end with its request")
+        if any(attempt.get(name) != binding[name] for name in _ATTEMPT_BINDING_FIELDS):
+            raise ValueError("fact review recovery differs from the frozen first attempt")
+        if (
+            first.get("status") != "failure"
+            or first.get("error") != "request_timeout"
+            or "completion_sha256" not in first
+            or "original_terminal_sha256" in attempt
+        ):
+            return {"status": "ineligible"}
+        completion = qa._strict(_checked(original / "completion.json", first["completion_sha256"]))
+        if (
+            completion.get("protocol") != _COMPLETION_PROTOCOL
+            or any(
+                completion.get(name) != first[name]
+                for name in ("exit_code", "event_sha256", "stderr_sha256")
+            )
+            or completion.get("launch_error") is not None
+        ):
+            return {"status": "ineligible"}
+    slot = recovery_root / original.name
+    if not dispatch and not os.path.lexists(slot):
+        return {"status": "untouched"}
     with _slot_lock(slot, io._canonical(binding)) as owned:
         if not owned:
             if resume:
@@ -370,11 +535,7 @@ def _finish_attempt(slot: Path, request: dict[str, Any], binding: dict[str, Any]
             for e in recovered_events
             if e.get("type") in {"item.started", "item.updated", "item.completed"}
         ]
-        messages = [
-            e["item"]["text"]
-            for e in recovered_events
-            if e.get("type") == "item.completed" and e["item"].get("type") == "agent_message"
-        ]
+        messages = _agent_messages(recovered_events)
         if messages:
             raw = messages[0].encode()
             if os.path.lexists(reply_path):
@@ -407,13 +568,10 @@ def _finish_attempt(slot: Path, request: dict[str, Any], binding: dict[str, Any]
             raise ValueError(
                 "prediction_transport_failure" if first_attempt else "recovery_transport_failure"
             )
-        checked = _validate(request, raw, terminal["receipt"], request_bytes)
-        if checked["status"] != "valid":
-            raise ValueError(str(checked["error"]))
+        terminal["answer"] = _validated_answer(request, raw, terminal["receipt"], request_bytes)
         terminal["status"] = "completed" if first_attempt else "recovered"
         if first_attempt:
             terminal["accepted_transport"] = True
-        terminal["answer"] = checked["proposal"]["answer"]
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         terminal["error"] = str(error)
     if "receipt" not in terminal and os.path.lexists(reply_path):
@@ -446,7 +604,7 @@ def _finish_abandoned_attempt(
         )
     else:
         terminal.update(
-            error="prediction_interrupted",
+            error=f"{binding['stage']}_interrupted",
             exit_code=None,
             accepted_transport=False,
             tool_activity=[],
@@ -518,6 +676,36 @@ class PredictionJob:
     stdin_sha256: str
 
 
+@dataclass(frozen=True)
+class FactReviewJob(PredictionJob):
+    """A sealed review with the dialogue inputs needed to reconstruct it."""
+
+    parents: FactReviewInputs
+
+
+def recover_fact_review(
+    job: FactReviewJob,
+    recovery_root: Path,
+    *,
+    terminal_sha256: str,
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    """Recover one pre-response review timeout, or replay its recorded recovery."""
+    return _recover_job(
+        RecoveryJob(job.original, job.request_sha256, job.stdin_sha256, terminal_sha256),
+        recovery_root,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        resume=True,
+        review_inputs=job.parents,
+        dispatch=dispatch,
+    )
+
+
 def _first_attempt_started(slot: Path) -> bool:
     return any(os.path.lexists(slot / name) for name in ("terminal.json", *_PROCESS_FILES))
 
@@ -538,10 +726,14 @@ def _first_slot(
     if not payload.endswith(request_bytes):
         raise ValueError("frozen prompt does not end with its request")
     request = qa._strict(request_bytes)
-    qa.verify_prediction_request(request)
+    fact_review = isinstance(job, FactReviewJob)
+    if isinstance(job, FactReviewJob):
+        _verify_fact_review_request(job.parents, request_bytes)
+    else:
+        qa.verify_prediction_request(request)
     io.check_model_request(request)
     binding = {
-        "stage": "prediction",
+        "stage": _FACT_REVIEW_STAGE if fact_review else "prediction",
         "request_sha256": job.request_sha256,
         "stdin_sha256": job.stdin_sha256,
         "argv": argv,
@@ -565,8 +757,12 @@ def _first_slot(
             if terminal.get("status") == "interrupted":
                 _verify_interruption(slot, terminal)
             else:
-                _check_terminal_logs(slot, terminal)
-                if "receipt" in terminal:
+                events = _check_terminal_logs(slot, terminal)
+                if fact_review and terminal.get("status") == "completed":
+                    if terminal.get("accepted_transport") is not True:
+                        raise ValueError("fact review transport was not accepted")
+                    _check_fact_review_capture(slot, request, request_bytes, terminal, events)
+                elif "receipt" in terminal:
                     io.verify_capture_receipt(
                         terminal["receipt"],
                         request_bytes=request_bytes,
@@ -589,8 +785,9 @@ def resume_first_attempt_batch(
     argv: list[str],
     cwd: Path,
     timeout_seconds: float,
+    dispatch: bool = True,
 ) -> dict[str, Any]:
-    """Resume a sealed first-attempt wave, with a ledger entry for every slot."""
+    """Resume a sealed prediction or fact-review wave and return its slot ledger."""
     if len({job.original.name for job in jobs}) != len(jobs):
         raise ValueError("duplicate first-attempt job in batch")
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
@@ -603,7 +800,7 @@ def resume_first_attempt_batch(
     }
     quota = any(row.get("quota") for row in results.values())
     for job in jobs:
-        if quota:
+        if quota or not dispatch:
             break
         if results[job.original.name]["status"] == "untouched":
             row = _first_slot(

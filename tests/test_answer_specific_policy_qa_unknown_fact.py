@@ -29,7 +29,12 @@ def initial(tmp_path, *, disjunction=False, protocol=qa.PREDICTION_PROTOCOL_V12,
     decisive = "yes" if disjunction else "no"
     policy = f"{clauses[0]} The room has movable furniture. {clauses[1]}"
     request = qa.prepare_prediction(
-        {**PUBLIC, "policy_text": policy, "scenario": "I am asking about my own reservation."},
+        {
+            **PUBLIC,
+            "id": "c-" + "1" * 24,
+            "policy_text": policy,
+            "scenario": "I am asking about my own reservation.",
+        },
         protocol=protocol,
     )
     body = proposal(request, answer="abstain")
