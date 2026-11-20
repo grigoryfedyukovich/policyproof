@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from bench import answer_specific_experiment_io as io
+from bench import answer_specific_fact_batch as batch
 from bench import answer_specific_policy_qa_v1 as qa
 
 _FACT_REVIEW_STAGE = "fact-scope-review"
@@ -30,6 +31,7 @@ _FACT_REVIEW_PROTOCOLS = frozenset(
         qa.FACT_SCOPE_REVIEW_PROTOCOL_V7,
         qa.FACT_SCOPE_REVIEW_PROTOCOL_V8,
         qa.ALTERNATE_FACT_REVIEW_PROTOCOL,
+        batch.BATCH_REVIEW_PROTOCOL,
     }
 )
 
@@ -84,7 +86,23 @@ class SecondFactReviewInputs:
         )
 
 
-FactReviewInputs = FirstFactReviewInputs | SecondFactReviewInputs
+@dataclass(frozen=True)
+class BatchFactReviewInputs:
+    """Frozen parents for the independent review of one three-fact reply."""
+
+    exchange: batch.FactBatchExchange
+    followup_raw: bytes
+    trusted_followup_receipt: dict[str, Any]
+
+    def prepare(self) -> dict[str, Any] | None:
+        return batch.prepare_scope_review(
+            self.exchange,
+            followup_raw=self.followup_raw,
+            trusted_followup_receipt=self.trusted_followup_receipt,
+        )
+
+
+FactReviewInputs = FirstFactReviewInputs | SecondFactReviewInputs | BatchFactReviewInputs
 
 
 class _UnverifiedOwner(ValueError):

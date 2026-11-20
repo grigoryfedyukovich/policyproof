@@ -36,6 +36,9 @@ PREDICTION_PROTOCOL_V15 = "answer-specific-policy-qa-prediction-v15"
 PREDICTION_PROTOCOL_V16 = "answer-specific-policy-qa-prediction-v16"
 PREDICTION_PROTOCOL_V17 = "answer-specific-policy-qa-prediction-v17"
 FACT_FOLLOWUP_PREDICTION_PROTOCOL = "answer-specific-policy-qa-fact-followup-v1"
+BATCH_FACT_FOLLOWUP_PROTOCOL = "answer-specific-policy-qa-batch-followup-v1"
+FACT_BATCH_REPLY_PROTOCOL = "answer-specific-policy-qa-fact-batch-reply-v1"
+_BOUND_FACT_FOLLOWUPS = {FACT_FOLLOWUP_PREDICTION_PROTOCOL, BATCH_FACT_FOLLOWUP_PROTOCOL}
 _RECORD_COVERAGE_PREDICTIONS = (
     PREDICTION_PROTOCOL_V15,
     PREDICTION_PROTOCOL_V16,
@@ -54,7 +57,7 @@ _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V10,
     PREDICTION_PROTOCOL_V11,
     PREDICTION_PROTOCOL_V12,
-    FACT_FOLLOWUP_PREDICTION_PROTOCOL,
+    *_BOUND_FACT_FOLLOWUPS,
     *_DIRECT_FACT_PREDICTIONS,
 }
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
@@ -361,6 +364,26 @@ under a resolved mode, without changing the requested subject, time, procedure
 or decision. Resolving a missing fact does not convert eligibility into approval.
 Use the user's literal clarification reply as the only new fact. If it does not
 support a defensible answer to that same question, abstain."""
+)
+
+FACT_BATCH_INSTRUCTIONS = """
+When the record_coverage list contains exactly three fields covering exactly
+three distinct missing facts for this decision, use fact_batch with answer
+"abstain". List the three uncertainty_indices in the same order as
+record_coverage. Cite the operative clauses and reported context. Use this
+action for a joint decision that can require all three replies. The caller
+will present the exact questions together. Do not supply their values or
+combine this action with any other clarification or subanswer. If the list
+and dependencies do not match, use the ordinary workflow."""
+
+BATCH_FACT_FOLLOWUP_PROMPT = (
+    FACT_FOLLOWUP_PREDICTION_PROMPT
+    + """
+The user supplied one reply covering three separately labeled facts. Treat
+each yes or no as the value of its literal question at that scope. Unknown
+leaves that fact open. Cite each reported fact your answer relies on as a
+decisive observed_fact and cite its operative rule. If any compatible value
+of an unknown fact changes the decision, abstain."""
 )
 
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
@@ -718,6 +741,8 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV14, PREDICTION_PROMPT_V14
     if protocol == FACT_FOLLOWUP_PREDICTION_PROTOCOL:
         return PredictionV6, FACT_FOLLOWUP_PREDICTION_PROMPT
+    if protocol == BATCH_FACT_FOLLOWUP_PROTOCOL:
+        return PredictionV6, BATCH_FACT_FOLLOWUP_PROMPT
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -1027,6 +1052,28 @@ class PredictionV14(PredictionV11):
         return self
 
 
+class FactBatch(Cited):
+    uncertainty_indices: tuple[StrictInt, StrictInt, StrictInt]
+
+
+class PredictionV17Batch(PredictionV14):
+    fact_batch: FactBatch | None = None
+
+    @model_validator(mode="after")
+    def exclusive_fact_batch(self) -> PredictionV17Batch:
+        if self.fact_batch is not None and (
+            self.answer != "abstain"
+            or self.fact_clarification is not None
+            or self.provisional_fact_clarification is not None
+            or self.one_sided_fact_clarification is not None
+            or self.clarification is not None
+            or self.settled_subanswer is not None
+            or self.reported_fact_quote is not None
+        ):
+            raise ValueError("fact batch requires an abstention without another action")
+        return self
+
+
 class UnresolvedInterpretation(CitedInterpretation):
     answer: Literal["unresolved"]
     missing_prerequisite: str = Field(pattern=r"\S")
@@ -1207,10 +1254,11 @@ def prepare_prediction(
     record_coverage: list[dict[str, Any]] | None = None,
     clarification_target: dict[str, str] | None = None,
     record_only: bool = False,
+    three_fact_reply: bool = False,
 ) -> dict[str, Any]:
     """Seal a prediction with the coverage and target required by its protocol."""
     model, prompt = _prediction_contract(protocol)
-    if (protocol == FACT_FOLLOWUP_PREDICTION_PROTOCOL) != (clarification_target is not None):
+    if (protocol in _BOUND_FACT_FOLLOWUPS) != (clarification_target is not None):
         raise ValueError("a clarification target is required only for a bound factual follow-up")
     if record_coverage is not None and not isinstance(record_coverage, list):
         raise ValueError("record_coverage must be a list")
@@ -1220,6 +1268,10 @@ def prepare_prediction(
         record_only and (protocol != PREDICTION_PROTOCOL_V17 or record_coverage is None)
     ):
         raise ValueError("record-only mode requires V17 and an explicit record coverage list")
+    if type(three_fact_reply) is not bool or (three_fact_reply and not record_only):
+        raise ValueError("three-fact replies require explicit record-only V17")
+    if three_fact_reply:
+        model = PredictionV17Batch
     verified_identity = protocol == PREDICTION_PROTOCOL_V17
     verified_empty = (
         protocol in (PREDICTION_PROTOCOL_V16, PREDICTION_PROTOCOL_V17) and record_coverage == []
@@ -1279,6 +1331,35 @@ def prepare_prediction(
         else:
             for name in ("fact_clarification", "provisional_fact_clarification"):
                 schema["properties"][name] = {"type": "null"}
+    if three_fact_reply:
+        if len(coverage) == 3:
+            prompt += FACT_BATCH_INSTRUCTIONS
+            schema.setdefault("allOf", []).append(
+                {
+                    "if": {
+                        "properties": {"fact_batch": {"type": "object"}},
+                        "required": ["fact_batch"],
+                    },
+                    "then": {
+                        "properties": {
+                            "answer": {"const": "abstain"},
+                            **{
+                                name: {"type": "null"}
+                                for name in (
+                                    "clarification",
+                                    "fact_clarification",
+                                    "provisional_fact_clarification",
+                                    "one_sided_fact_clarification",
+                                    "settled_subanswer",
+                                    "reported_fact_quote",
+                                )
+                            },
+                        }
+                    },
+                }
+            )
+        else:
+            schema["properties"]["fact_batch"] = {"type": "null"}
     if issubclass(model, PredictionV10):
         schema.setdefault("allOf", []).append(
             {
@@ -1359,6 +1440,7 @@ def prepare_prediction(
             **({"record_coverage": coverage} if coverage or verified_empty else {}),
             **({"clarification_target": clarification_target} if clarification_target else {}),
             **({"record_only": True} if record_only else {}),
+            **({"three_fact_reply": True} if three_fact_reply else {}),
             "response_schema": _domains(schema, base["citation_catalog"]),
         }
     )
@@ -1373,6 +1455,7 @@ def verify_prediction_request(request: dict[str, Any]) -> None:
         record_coverage=request.get("record_coverage"),
         clarification_target=request.get("clarification_target"),
         record_only=request.get("record_only", False),
+        three_fact_reply=request.get("three_fact_reply", False),
     ):
         raise ValueError("policy-QA prediction request changed")
 
@@ -1549,6 +1632,42 @@ def _check_record_question(
             raise ValueError("record-only clarification requires a covered question and clause")
 
 
+def _check_fact_batch(
+    request: dict[str, Any], value: PredictionV17Batch, action: FactBatch
+) -> None:
+    dependencies = {
+        index: item
+        for index, item in enumerate(value.uncertainties)
+        if item.kind in {"missing_fact", "missing_source", "target_meaning", "rule_meaning"}
+    }
+    if (
+        len(request["record_coverage"]) != 3
+        or set(action.uncertainty_indices) != set(dependencies)
+        or len(dependencies) != 3
+        or any(item.kind != "missing_fact" for item in dependencies.values())
+        or len({_normalize(item.description) for item in dependencies.values()}) != 3
+    ):
+        raise ValueError("fact batch requires three covered, distinct missing case facts")
+    _check_fact_clauses(
+        request, action, tuple(entry["policy_clause"] for entry in request["record_coverage"])
+    )
+
+
+def _fact_batch_request(request: dict[str, Any], prediction: dict[str, Any]) -> dict[str, Any]:
+    return legacy._seal(
+        {
+            "protocol": FACT_BATCH_REPLY_PROTOCOL,
+            "prediction_request_sha256": request["request_sha256"],
+            "prediction_raw_sha256": prediction["raw_sha256"],
+            "questions": [
+                {"fact_id": f"f{index}", "question": entry["primitive_question"]}
+                for index, entry in enumerate(request["record_coverage"], 1)
+            ],
+            "answers": ["yes", "no", "unknown"],
+        }
+    )
+
+
 def validate_prediction(
     request: dict[str, Any],
     raw: bytes,
@@ -1559,6 +1678,8 @@ def validate_prediction(
     verify_prediction_request(request)
     protocol = request["protocol"]
     model, _ = _prediction_contract(protocol)
+    if request.get("three_fact_reply"):
+        model = PredictionV17Batch
     result: dict[str, Any] = {
         "protocol": protocol,
         "request_sha256": request["request_sha256"],
@@ -1638,6 +1759,8 @@ def validate_prediction(
             and (one_sided := value.one_sided_fact_clarification) is not None
         ):
             _check_one_sided_fact_clarification(request, value, one_sided)
+        if isinstance(value, PredictionV17Batch) and (batch := value.fact_batch) is not None:
+            _check_fact_batch(request, value, batch)
     except (TypeError, ValueError) as error:
         return {**result, "status": "invalid", "error": str(error)}
     return {
@@ -2488,6 +2611,8 @@ def prepare_challenge(
     protocol: str = CHALLENGE_PROTOCOL,
     trusted_prediction_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if request.get("protocol") == BATCH_FACT_FOLLOWUP_PROTOCOL:
+        raise ValueError("fact batch requires its bound independent scope review")
     model, prompt = _challenge_contract(protocol)
     verify_prediction_result(
         request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
@@ -2713,6 +2838,7 @@ def reduce_answers(
     valid = prediction["status"] == "valid"
     direct = prediction["proposal"]["answer"] if valid else "abstain"
     fact_action = _prediction_fact_action(prediction["proposal"]) if valid else None
+    batch_action = valid and prediction["proposal"].get("fact_batch") is not None
     shadow = legacy.adapt_native_evidence(_base(request), native_attachment)
     strict_answer = (
         shadow.get("native_answer")
@@ -2754,6 +2880,8 @@ def reduce_answers(
         if not valid
         else "fact_clarification_required"
         if fact_action is not None
+        else "fact_batch_required"
+        if batch_action
         else "unresolved_material_exception"
         if prediction.get("exception_blockers")
         else "clarification_required"
@@ -2795,6 +2923,11 @@ def reduce_answers(
                 )
             }
             if reason == "fact_clarification_required" and fact_action is not None
+            else {}
+        ),
+        **(
+            {"fact_batch": _fact_batch_request(request, prediction)}
+            if reason == "fact_batch_required"
             else {}
         ),
         **({"settled_subanswer": copy.deepcopy(subanswer)} if subanswer is not None else {}),
