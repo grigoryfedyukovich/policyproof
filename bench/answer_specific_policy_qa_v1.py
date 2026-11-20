@@ -26,7 +26,12 @@ PREDICTION_PROTOCOL_V5 = "answer-specific-policy-qa-prediction-v5"
 PREDICTION_PROTOCOL_V6 = "answer-specific-policy-qa-prediction-v6"
 PREDICTION_PROTOCOL_V7 = "answer-specific-policy-qa-prediction-v7"
 PREDICTION_PROTOCOL_V8 = "answer-specific-policy-qa-prediction-v8"
-_CAPTURE_BOUND_PREDICTIONS = {PREDICTION_PROTOCOL_V7, PREDICTION_PROTOCOL_V8}
+PREDICTION_PROTOCOL_V10 = "answer-specific-policy-qa-prediction-v10"
+_CAPTURE_BOUND_PREDICTIONS = {
+    PREDICTION_PROTOCOL_V7,
+    PREDICTION_PROTOCOL_V8,
+    PREDICTION_PROTOCOL_V10,
+}
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
 MAXIMUM_RESPONSES = 2
@@ -162,6 +167,28 @@ Omit clarification when readings give the same answer, a plausible reading
 still needs a missing fact or rule, or the unknown concerns a clearly identified
 subject rather than which subject or decision the user means. In any such case
 use the existing answer or abstention rules."""
+)
+PREDICTION_PROMPT_V10 = (
+    PREDICTION_PROMPT_V8
+    + """
+For an identified subject and decision, a missing case fact can warrant a
+fact_clarification. Return this action only with answer "abstain" and only when
+one observable fact would settle the complete original question. Ask one
+neutral yes-or-no question about the case fact, such as whether a record shows
+the required count or whether an event occurred in the relevant period. Do not
+ask the user to interpret the policy, determine eligibility, or supply several
+facts at once. Keep the original subject, action, time and modality fixed.
+
+List the deciding missing_fact in uncertainties and link it by its zero-based
+uncertainty_index. Copy the exact operative policy_clause and cite the policy
+and the reported context. In completions, value true means the user's answer
+to primitive_question is yes, and value false means no. Explain how each value
+is compatible with what is already reported and how the policy gives opposite
+answers to the original question with everything else held fixed.
+
+If another factual dependency, source gap or unresolved meaning prevents a
+definite answer, omit fact_clarification. Do not combine it with clarification,
+settled_subanswer or reported_fact_quote. An unknown reply leaves the fact open."""
 )
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
@@ -353,6 +380,8 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV6, PREDICTION_PROMPT_V6
     if protocol == PREDICTION_PROTOCOL_V8:
         return PredictionV8, PREDICTION_PROMPT_V8
+    if protocol == PREDICTION_PROTOCOL_V10:
+        return PredictionV10, PREDICTION_PROMPT_V10
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -516,6 +545,40 @@ class PredictionV8(PredictionV6):
             or self.reported_fact_quote is not None
         ):
             raise ValueError("clarification requires an abstention without another answer")
+        return self
+
+
+class FactClarification(Cited):
+    primitive_question: str = Field(pattern=r"^[^\r\n?]+\?$", max_length=240)
+    uncertainty_index: StrictInt = Field(ge=0)
+    policy_clause: str = Field(pattern=r"\S")
+    completions: tuple[PrimitiveCompletion, PrimitiveCompletion] = Field(
+        description="Opposite yes/no answers to the original question under true and false values of the missing fact."
+    )
+
+    @model_validator(mode="after")
+    def opposite(self) -> FactClarification:
+        if {c.value for c in self.completions} != {True, False} or {
+            c.answer for c in self.completions
+        } != {"yes", "no"}:
+            raise ValueError(
+                "factual clarification needs opposite fact values and answer consequences"
+            )
+        return self
+
+
+class PredictionV10(PredictionV8):
+    fact_clarification: FactClarification | None = None
+
+    @model_validator(mode="after")
+    def exclusive_fact_clarification(self) -> PredictionV10:
+        if self.fact_clarification is not None and (
+            self.answer != "abstain"
+            or self.clarification is not None
+            or self.settled_subanswer is not None
+            or self.reported_fact_quote is not None
+        ):
+            raise ValueError("factual clarification requires an abstention without another action")
         return self
 
 
@@ -683,7 +746,24 @@ def prepare_prediction(
         semantic_target=semantic_target,
     )
     schema = model.model_json_schema()
-    if protocol == PREDICTION_PROTOCOL_V8:
+    if protocol == PREDICTION_PROTOCOL_V10:
+        schema.setdefault("allOf", []).append(
+            {
+                "if": {
+                    "properties": {"fact_clarification": {"type": "object"}},
+                    "required": ["fact_clarification"],
+                },
+                "then": {
+                    "properties": {
+                        "answer": {"const": "abstain"},
+                        "clarification": {"type": "null"},
+                        "settled_subanswer": {"type": "null"},
+                        "reported_fact_quote": {"type": "null"},
+                    }
+                },
+            }
+        )
+    if issubclass(model, PredictionV8):
         schema.setdefault("allOf", []).append(
             {
                 "if": {
@@ -779,6 +859,31 @@ def _check_reported_fact(request: dict[str, Any], value: PredictionV6, quote: st
         raise ValueError("reported fact must quote a decisive cited scenario observation")
 
 
+def _check_fact_clarification(
+    request: dict[str, Any], value: PredictionV10, action: FactClarification
+) -> None:
+    dependencies = [
+        (i, item.kind)
+        for i, item in enumerate(value.uncertainties)
+        if item.kind in {"missing_fact", "missing_source", "target_meaning", "rule_meaning"}
+    ]
+    if dependencies != [(action.uncertainty_index, "missing_fact")]:
+        raise ValueError("factual clarification must link the only unresolved dependency")
+    question = action.primitive_question
+    if not question[:-1].strip() or question.strip() != question or len(question.splitlines()) != 1:
+        raise ValueError("factual clarification requires one nonempty, single-line question")
+    if _normalize(question) == _normalize(request["public"]["question"]):
+        raise ValueError("factual clarification cannot repeat the original question")
+    _cited(request, action)
+    catalog = legacy._citation_map(request)
+    if not _matches_cited_policy_span(
+        request["public"]["policy_text"],
+        action.policy_clause,
+        [catalog[c] for c in action.policy_evidence_ids],
+    ):
+        raise ValueError("factual clarification must quote a cited operative clause")
+
+
 def validate_prediction(
     request: dict[str, Any],
     raw: bytes,
@@ -797,14 +902,14 @@ def validate_prediction(
     }
     if protocol in _CAPTURE_BOUND_PREDICTIONS:
         if trusted_prediction_receipt is None:
-            version = "V7" if protocol == PREDICTION_PROTOCOL_V7 else "V8"
+            version = protocol.rsplit("-", 1)[1].upper()
             raise ValueError(f"{version} policy-QA prediction requires a trusted capture receipt")
         io.verify_capture_receipt(
             trusted_prediction_receipt, request_bytes=io._canonical(request), reply_bytes=raw
         )
         result["capture_receipt"] = dict(trusted_prediction_receipt)
     elif trusted_prediction_receipt is not None:
-        raise ValueError("policy-QA prediction capture receipt requires V7 or V8")
+        raise ValueError("policy-QA prediction protocol does not accept a capture receipt")
     try:
         value = model.model_validate(_strict(raw))
         legacy._validate_proposal_semantics(_base(request), value)
@@ -845,6 +950,8 @@ def validate_prediction(
             result["clarification_question"] = (
                 f"By “{choice.question_excerpt}”, do you mean {first.option} or {second.option}?"
             )
+        if isinstance(value, PredictionV10) and (action := value.fact_clarification) is not None:
+            _check_fact_clarification(request, value, action)
     except (TypeError, ValueError) as error:
         return {**result, "status": "invalid", "error": str(error)}
     return {
@@ -869,6 +976,104 @@ def verify_prediction_result(
     )
     if replay != result:
         raise ValueError("policy-QA prediction result changed")
+
+
+FactReply = Literal["yes", "no", "unknown"]
+
+
+def prepare_fact_followup(
+    request: dict[str, Any],
+    prediction: dict[str, Any],
+    reply: FactReply,
+    *,
+    trusted_prediction_receipt: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Recheck a frozen action and prepare one prediction on the reported reply."""
+    verify_prediction_result(
+        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+    )
+    action = prediction.get("proposal", {}).get("fact_clarification")
+    if prediction["status"] != "valid" or action is None:
+        raise ValueError("follow-up requires a validated factual clarification")
+    if reply not in get_args(FactReply):
+        raise ValueError("factual clarification reply must be yes, no or unknown")
+    if reply == "unknown":
+        return None
+
+    binding = legacy.digest([request["request_sha256"], prediction["raw_sha256"], reply])
+    public = {
+        **request["public"],
+        "id": f"c-{binding[:24]}",
+        "scenario": (
+            f"{request['public']['scenario']}\n\n"
+            f"Clarification: “{action['primitive_question']}” User’s answer: {reply}."
+        ),
+    }
+    target = request.get("semantic_target")
+    if target is not None:
+        target = legacy.source_review.evaluation.seal_target(public, target["target"])
+    return prepare_prediction(
+        public, semantic_target=target, source_snapshot_identity=request["source_snapshot_identity"]
+    )
+
+
+def reduce_fact_followup(
+    request: dict[str, Any],
+    prediction: dict[str, Any],
+    reply: FactReply,
+    *,
+    trusted_prediction_receipt: dict[str, Any],
+    followup_raw: bytes | None = None,
+    trusted_followup_receipt: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Keep abstention unless a fresh, bound prediction supports the expected answer."""
+    followup = prepare_fact_followup(
+        request, prediction, reply, trusted_prediction_receipt=trusted_prediction_receipt
+    )
+    if followup_raw is None and trusted_followup_receipt is None:
+        return {
+            "answer": "abstain",
+            "reason": "fact_unresolved" if followup is None else "followup_missing",
+        }
+    if followup is None or followup_raw is None or trusted_followup_receipt is None:
+        raise ValueError(
+            "follow-up bytes and receipt require a definite reply and must be supplied together"
+        )
+
+    checked = validate_prediction(
+        followup, followup_raw, trusted_prediction_receipt=trusted_followup_receipt
+    )
+    if checked["status"] != "valid":
+        return {"answer": "abstain", "reason": "followup_invalid"}
+    proposal = checked["proposal"]
+    if proposal["answer"] == "abstain":
+        return {"answer": "abstain", "reason": "followup_abstain"}
+
+    action = prediction["proposal"]["fact_clarification"]
+    expected = next(c["answer"] for c in action["completions"] if c["value"] == (reply == "yes"))
+    if proposal["answer"] != expected:
+        return {"answer": "abstain", "reason": "followup_disagrees"}
+
+    catalog = legacy._citation_map(followup)
+    decisive = [proposal["grounds"][i] for i in proposal["decisive_ground_indices"]]
+    reply_start = len(request["public"]["scenario"]) + 2
+    reply_end = len(followup["public"]["scenario"])
+    cites_reply = any(
+        catalog[c]["source"] == "scenario"
+        and catalog[c]["start"] <= reply_start
+        and catalog[c]["end"] == reply_end
+        for g in decisive
+        if g["kind"] == "observed_fact"
+        for c in g["evidence_ids"]
+    )
+    cites_rule = _matches_cited_policy_span(
+        followup["public"]["policy_text"],
+        action["policy_clause"],
+        [catalog[c] for g in decisive if g["kind"] == "source_rule" for c in g["evidence_ids"]],
+    )
+    if not cites_reply or not cites_rule:
+        return {"answer": "abstain", "reason": "followup_missing_support"}
+    return {"answer": expected, "reason": "fact_clarified"}
 
 
 def _components(prediction: dict[str, Any]) -> dict[str, Any]:
@@ -1148,6 +1353,8 @@ def reduce_answers(
     reason = (
         "prediction_invalid"
         if not valid
+        else "fact_clarification_required"
+        if prediction["proposal"].get("fact_clarification") is not None
         else "unresolved_material_exception"
         if prediction.get("exception_blockers")
         else "clarification_required"
@@ -1177,6 +1384,16 @@ def reduce_answers(
         "direct_prediction": direct,
         "challenged_prediction": answer,
         "reason": reason,
+        **(
+            {
+                "fact_clarification": {
+                    "question": prediction["proposal"]["fact_clarification"]["primitive_question"],
+                    "answers": ["yes", "no", "unknown"],
+                }
+            }
+            if reason == "fact_clarification_required"
+            else {}
+        ),
         **({"settled_subanswer": copy.deepcopy(subanswer)} if subanswer is not None else {}),
         **(
             {"clarification_question": prediction["clarification_question"]}
