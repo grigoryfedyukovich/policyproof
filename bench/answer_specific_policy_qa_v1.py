@@ -30,12 +30,14 @@ PREDICTION_PROTOCOL_V8 = "answer-specific-policy-qa-prediction-v8"
 PREDICTION_PROTOCOL_V10 = "answer-specific-policy-qa-prediction-v10"
 PREDICTION_PROTOCOL_V11 = "answer-specific-policy-qa-prediction-v11"
 PREDICTION_PROTOCOL_V12 = "answer-specific-policy-qa-prediction-v12"
+PREDICTION_PROTOCOL_V13 = "answer-specific-policy-qa-prediction-v13"
 _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V7,
     PREDICTION_PROTOCOL_V8,
     PREDICTION_PROTOCOL_V10,
     PREDICTION_PROTOCOL_V11,
     PREDICTION_PROTOCOL_V12,
+    PREDICTION_PROTOCOL_V13,
 }
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
@@ -235,6 +237,24 @@ For the remaining question, prefer a fact that is observable even if the
 first question cannot be answered. Never assume a reply of unknown selects
 either yes or no."""
 )
+PREDICTION_PROMPT_V13 = (
+    PREDICTION_PROMPT_V12
+    + """
+For primitive_question and remaining_question, ask about the actual case fact
+the policy tests. A record can help the user check the fact. Ask whether the
+fact holds in the applicable case, with the same person, event, and time as
+the policy. For example, ask about the booked destination itself, even if an
+itinerary is where the user can look it up. A no to whether an itinerary shows
+a destination could just reflect an omission. A listed address can also
+differ from current residence. Ask about what a record contains only where
+its contents are themselves the condition in the cited policy.
+
+Check both literal replies before offering a question. A reply must establish
+the value of the fact in its completion, without an assumption about the
+availability, completeness, or accuracy of any record. No means the asked fact
+is false. If the user cannot determine whether it is true or false, the reply
+is unknown. Keep the question neutral and within the original decision."""
+)
 CHALLENGE_PROMPT = """Independently challenge this frozen policy-QA prediction under evidence_standard.
 Read the whole source, question and scenario. Retain its polarity or abstain; never propose
 a replacement answer. Find concrete source contradiction, target change, unsupported decisive
@@ -377,6 +397,24 @@ resumed answer follows under that assumption and the original decision is
 preserved. In followup, verify that the reported alternate reply supports
 the answer without treating either hypothetical first value as actual.
 An unresolved alternate branch has insufficient support."""
+)
+DIRECT_FACT_REVIEW_INSTRUCTIONS = """
+Check what the literal question and each reply establish about the actual case
+fact required by the cited policy. An absent, unreadable, or silent record
+does not establish that the fact is false. A record entry does not establish
+a distinct fact such as current residence unless the reported context
+establishes the connection. Where the policy makes a record's contents the
+condition itself, assess that condition directly. Mark any branch or resumed
+answer insufficient if it relies on an unsupported inference from a reply.
+This also applies to an earlier reply in a two-question exchange. For a
+proposed next or alternate question, apply the same test to both of its
+literal replies and withhold the question if either would need such an
+inference. Treat an unknown reply as an unreported fact."""
+
+DIRECT_FACT_REPLY_GUIDANCE = (
+    "Answer yes if the fact is true and no if it is false. "
+    "Choose unknown if you cannot determine the fact, including when the record is unavailable "
+    "or does not establish it."
 )
 
 
@@ -540,6 +578,8 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV11, PREDICTION_PROMPT_V11
     if protocol == PREDICTION_PROTOCOL_V12:
         return PredictionV11, PREDICTION_PROMPT_V12
+    if protocol == PREDICTION_PROTOCOL_V13:
+        return PredictionV11, PREDICTION_PROMPT_V13
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -1322,10 +1362,13 @@ class _FactStep:
     provisional: bool = False
     after_provisional: bool = False
     after_unknown: bool = False
+    direct_fact: bool = False
 
     @property
     def can_review_alternate(self) -> bool:
-        return self.provisional and self.request["protocol"] == PREDICTION_PROTOCOL_V12
+        return self.provisional and (
+            self.direct_fact or self.request["protocol"] == PREDICTION_PROTOCOL_V12
+        )
 
 
 @dataclass(frozen=True)
@@ -1368,6 +1411,7 @@ def _first_fact_step(
         proposal["interpretation"],
         action,
         provisional=proposal.get("provisional_fact_clarification") is not None,
+        direct_fact=request["protocol"] == PREDICTION_PROTOCOL_V13,
     )
 
 
@@ -1501,6 +1545,8 @@ def _fact_followup_candidate(
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL_V3, FACT_SCOPE_REVIEW_PROMPT_V3
     else:
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL, FACT_SCOPE_REVIEW_PROMPT
+    if step.direct_fact:
+        prompt += DIRECT_FACT_REVIEW_INSTRUCTIONS
     model = _fact_scope_model(protocol)
     review_request = legacy._seal(
         {
@@ -1642,14 +1688,22 @@ def _check_scope_excerpt(request: dict[str, Any], excerpt: str, assessment: Cite
         raise ValueError("scope review must cite the exact original question wording")
 
 
-def _additional_fact_outcome(action: dict[str, Any]) -> dict[str, Any]:
+def _fact_question(
+    action: dict[str, Any], *, provisional: bool = False, direct_fact: bool = False
+) -> dict[str, Any]:
+    return {
+        "question": action["primitive_question"],
+        "answers": ["yes", "no", "unknown"],
+        **({"provisional": True} if provisional else {}),
+        **({"reply_guidance": DIRECT_FACT_REPLY_GUIDANCE} if direct_fact else {}),
+    }
+
+
+def _additional_fact_outcome(action: dict[str, Any], *, direct_fact: bool) -> dict[str, Any]:
     return {
         "answer": "abstain",
         "reason": "second_fact_clarification_required",
-        "fact_clarification": {
-            "question": action["primitive_question"],
-            "answers": ["yes", "no", "unknown"],
-        },
+        "fact_clarification": _fact_question(action, direct_fact=direct_fact),
     }
 
 
@@ -1660,7 +1714,8 @@ def _alternate_review_request(step: _FactStep) -> dict[str, Any]:
         {
             "protocol": ALTERNATE_FACT_REVIEW_PROTOCOL,
             "stage": "fact-scope-review",
-            "prompt": ALTERNATE_FACT_REVIEW_PROMPT,
+            "prompt": ALTERNATE_FACT_REVIEW_PROMPT
+            + (DIRECT_FACT_REVIEW_INSTRUCTIONS if step.direct_fact else ""),
             "public": copy.deepcopy(request["public"]),
             "source_snapshot_identity": request["source_snapshot_identity"],
             "citation_catalog": copy.deepcopy(request["citation_catalog"]),
@@ -1724,7 +1779,7 @@ def _reduce_alternate_review(
             row["answer"] = row[fixed] if row[fixed] == row[other] else "unresolved"
     except (TypeError, ValueError):
         return {"answer": "abstain", "reason": "alternate_fact_review_invalid"}, None
-    return _additional_fact_outcome(checked), checked
+    return _additional_fact_outcome(checked, direct_fact=step.direct_fact), checked
 
 
 def _reduce_fact_step(
@@ -1799,7 +1854,7 @@ def _reduce_fact_step(
                     raise ValueError("scope review changed the remaining factual question")
             _check_additional_fact(step.request, action, step.action["primitive_question"])
             checked = action.model_dump(mode="json")
-            return _additional_fact_outcome(checked), checked
+            return _additional_fact_outcome(checked, direct_fact=step.direct_fact), checked
     except (TypeError, ValueError):
         return {"answer": "abstain", "reason": "followup_scope_review_invalid"}, None
     return {"answer": "abstain", "reason": "followup_support_unconfirmed"}, None
@@ -1864,6 +1919,7 @@ def _second_fact_step(exchange: FirstFactExchange) -> _FactStep:
         previous_review=exchange.trusted_scope_review_receipt,
         after_provisional=first.provisional,
         after_unknown=after_unknown,
+        direct_fact=first.direct_fact,
     )
 
 
@@ -2223,15 +2279,12 @@ def reduce_answers(
         "reason": reason,
         **(
             {
-                "fact_clarification": {
-                    "question": fact_action["primitive_question"],
-                    "answers": ["yes", "no", "unknown"],
-                    **(
-                        {"provisional": True}
-                        if prediction["proposal"].get("provisional_fact_clarification") is not None
-                        else {}
-                    ),
-                }
+                "fact_clarification": _fact_question(
+                    fact_action,
+                    provisional=prediction["proposal"].get("provisional_fact_clarification")
+                    is not None,
+                    direct_fact=request["protocol"] == PREDICTION_PROTOCOL_V13,
+                )
             }
             if reason == "fact_clarification_required" and fact_action is not None
             else {}

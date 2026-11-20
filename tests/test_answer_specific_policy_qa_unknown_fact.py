@@ -1,4 +1,4 @@
-"""Exercise V12 alternate questions and exact quote checks through their public APIs."""
+"""Exercise alternate questions and direct fact review through their public APIs."""
 
 from dataclasses import replace
 
@@ -114,13 +114,25 @@ def resume(request, tmp_path, answer):
 @pytest.mark.parametrize(
     ("disjunction", "decisive", "pending"), [(True, "yes", "no"), (False, "no", "yes")]
 )
-def test_unknown_first_has_one_reviewed_alternate(tmp_path, disjunction, decisive, pending):
-    args, trusted = initial(tmp_path, disjunction=disjunction)
+@pytest.mark.parametrize("protocol", [qa.PREDICTION_PROTOCOL_V12, qa.PREDICTION_PROTOCOL_V13])
+def test_unknown_first_has_one_reviewed_alternate(
+    tmp_path, disjunction, decisive, pending, protocol
+):
+    args, trusted = initial(tmp_path, disjunction=disjunction, protocol=protocol)
+    direct = protocol == qa.PREDICTION_PROTOCOL_V13
+    guidance = {"reply_guidance": qa.DIRECT_FACT_REPLY_GUIDANCE} if direct else {}
+    assert qa.reduce_answers(*args[:2], **trusted)["fact_clarification"] == {
+        "question": FIRST,
+        "answers": ["yes", "no", "unknown"],
+        "provisional": True,
+        **guidance,
+    }
     assert qa.prepare_fact_followup(*args, **trusted) is None
     assert qa.reduce_fact_followup(*args, **trusted)["reason"] == "fact_unresolved"
     review_request = qa.prepare_fact_scope_review(*args, **trusted)
     assert review_request["protocol"] == qa.ALTERNATE_FACT_REVIEW_PROTOCOL
     assert review_request["reported_reply"] == "unknown"
+    assert (qa.DIRECT_FACT_REVIEW_INSTRUCTIONS in review_request["prompt"]) == direct
     review = alternate_review(review_request, disjunction)
     Draft202012Validator(review_request["response_schema"]).validate(qa._strict(raw(review)))
     reviewed = with_review(trusted, review_request, review, tmp_path)
@@ -131,6 +143,7 @@ def test_unknown_first_has_one_reviewed_alternate(tmp_path, disjunction, decisiv
         "fact_clarification": {
             "question": PERMIT if disjunction else SECOND,
             "answers": ["yes", "no", "unknown"],
+            **guidance,
         },
     }
     exchange = qa.FirstFactExchange(
@@ -153,6 +166,7 @@ def test_unknown_first_has_one_reviewed_alternate(tmp_path, disjunction, decisiv
     )
     final_request = qa.prepare_second_fact_scope_review(exchange, decisive, **resumed)
     assert final_request["protocol"] == qa.FACT_SCOPE_REVIEW_PROTOCOL_V7
+    assert (qa.DIRECT_FACT_REVIEW_INSTRUCTIONS in final_request["prompt"]) == direct
     assert final_request["previous_scope_review"] == exchange.trusted_scope_review_receipt
     assert final_request["resumed_prediction"]["scenario"] == request["public"]["scenario"]
     final = scope_reply(final_request)
@@ -216,13 +230,16 @@ def test_v11_unknown_does_not_prepare_review(tmp_path):
     assert qa.reduce_fact_followup(*args, **trusted)["reason"] == "fact_unresolved"
 
 
-def test_review_accepts_separately_quoted_clauses_on_known_first_reply(tmp_path):
-    args, trusted = initial(tmp_path)
+@pytest.mark.parametrize("protocol", [qa.PREDICTION_PROTOCOL_V12, qa.PREDICTION_PROTOCOL_V13])
+def test_review_accepts_separately_quoted_clauses_on_known_first_reply(tmp_path, protocol):
+    args, trusted = initial(tmp_path, protocol=protocol)
+    direct = protocol == qa.PREDICTION_PROTOCOL_V13
     args = (*args[:2], "yes")
     followup = qa.prepare_fact_followup(*args, **trusted)
     trusted.update(resume(followup, tmp_path, "abstain"))
     request = qa.prepare_fact_scope_review(*args, **trusted)
     assert request["protocol"] == qa.FACT_SCOPE_REVIEW_PROTOCOL_V6
+    assert (qa.DIRECT_FACT_REVIEW_INSTRUCTIONS in request["prompt"]) == direct
     review = scope_reply(request)
     review["followup"]["support"] = review["yes_branch"]["support"] = "insufficient"
     review["next_fact"] = {
@@ -238,13 +255,14 @@ def test_review_accepts_separately_quoted_clauses_on_known_first_reply(tmp_path)
     }
     Draft202012Validator(request["response_schema"]).validate(review)
     captures = with_review(trusted, request, review, tmp_path)
-    assert (
-        qa.reduce_fact_followup(*args, **captures)["reason"] == "second_fact_clarification_required"
-    )
+    result = qa.reduce_fact_followup(*args, **captures)
+    assert result["reason"] == "second_fact_clarification_required"
+    assert ("reply_guidance" in result["fact_clarification"]) == direct
     exchange = qa.FirstFactExchange(*args, **captures)
     second = qa.prepare_second_fact_followup(exchange, "yes")
     resumed = resume(second, tmp_path, "yes")
     final_request = qa.prepare_second_fact_scope_review(exchange, "yes", **resumed)
+    assert (qa.DIRECT_FACT_REVIEW_INSTRUCTIONS in final_request["prompt"]) == direct
     final = with_review(resumed, final_request, scope_reply(final_request), tmp_path)
     assert qa.reduce_second_fact_followup(exchange, "yes", **final)["answer"] == "yes"
     review["next_fact"]["policy_clauses"] = [" ".join(AND)]
