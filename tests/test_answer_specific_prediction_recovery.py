@@ -409,6 +409,58 @@ def test_first_batch_timeout_feeds_existing_recovery(tmp_path, monkeypatch):
     assert end["complete"] and end["slots"][job.original.name]["status"] == "recovered"
 
 
+def test_native_prediction_recovery_keeps_first_attempt_and_replays_exact_input(
+    tmp_path, monkeypatch
+):
+    slots, launch = first_batch_fixture(tmp_path)
+    job = slots[0]
+    root = tmp_path / "recoveries"
+
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(launch["argv"], 10, output=START)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery.subprocess, "run", timeout)
+        first = recovery.resume_first_attempt_batch([job], **launch)["slots"][job.original.name]
+    frozen = {path.name: path.read_bytes() for path in job.original.iterdir()}
+    opts = {**launch, "terminal_sha256": first["terminal_sha256"]}
+    with pytest.raises(ValueError, match="frozen first attempt"):
+        recovery.recover_first_prediction(job, root, **{**opts, "timeout_seconds": 20})
+    assert recovery.recover_first_prediction(job, root, **opts, dispatch=False) == {
+        "status": "untouched"
+    }
+    assert not list(root.iterdir())
+
+    recovered = recovery.recover_first_prediction(job, root, **opts)
+    assert recovered["status"] == "recovered" and recovered["answer"] == "yes"
+    resumed = root / job.original.name
+    assert (resumed / "stdin.txt").read_bytes() == frozen["stdin.txt"]
+    assert frozen == {path.name: path.read_bytes() for path in job.original.iterdir()}
+
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    assert recovery.recover_first_prediction(job, root, **opts) == recovered
+    assert recovery.recover_first_prediction(job, root, **opts, dispatch=False) == recovered
+    (resumed / "stdin.txt").write_bytes(frozen["stdin.txt"] + b" ")
+    with pytest.raises(ValueError, match="frozen bytes changed: stdin.txt"):
+        recovery.recover_first_prediction(job, root, **opts, dispatch=False)
+
+
+def test_native_prediction_recovery_rejects_legacy_timeout_without_completion(
+    tmp_path, monkeypatch
+):
+    original, root, opts = prepare(tmp_path)
+    job = recovery.PredictionJob(original, opts["request_sha256"], opts["stdin_sha256"])
+    launch = {key: opts[key] for key in ("argv", "cwd", "timeout_seconds", "terminal_sha256")}
+    attempt = {
+        **{key: opts[key] for key in ("argv", "timeout_seconds", "request_sha256", "stdin_sha256")},
+        "cwd": str(tmp_path),
+    }
+    (original / "attempt.json").write_bytes(io._canonical(attempt))
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    assert recovery.recover_first_prediction(job, root, **launch) == {"status": "ineligible"}
+    assert not list(root.iterdir())
+
+
 def test_first_batch_respects_archived_quota_before_dispatch(tmp_path, monkeypatch):
     slots, dispatch = first_batch_fixture(tmp_path)
     quota = slots[-1]

@@ -188,7 +188,11 @@ def _slot_lock(slot: Path, binding: bytes, *, first_attempt: bool = False) -> It
 
 
 def _close_existing_slot(
-    slot: Path, request: dict[str, Any], binding: dict[str, Any]
+    slot: Path,
+    request: dict[str, Any],
+    binding: dict[str, Any],
+    *,
+    native_first_attempt: bool = False,
 ) -> dict[str, Any]:
     if slot.is_symlink() or not slot.is_dir():
         raise ValueError("regular recovery slot required")
@@ -196,6 +200,10 @@ def _close_existing_slot(
     if os.path.lexists(path):
         raw = _read(path)
         terminal = qa._strict(raw)
+        if native_first_attempt and terminal.get("status") in {"recovered", "failure"}:
+            _checked(slot / "request.json", binding["request_sha256"])
+            _checked(slot / "stdin.txt", binding["stdin_sha256"])
+            _check_attempt_binding(qa._strict(_read(slot / "attempt.json")), binding)
         if terminal.get("status") == "recovered":
             if request["protocol"] in _FACT_REVIEW_PROTOCOLS:
                 request_bytes = _checked(slot / "request.json", binding["request_sha256"])
@@ -367,6 +375,7 @@ def _recover_job(
     timeout_seconds: float,
     resume: bool,
     review_inputs: FactReviewInputs | None = None,
+    native_first_attempt: bool = False,
     dispatch: bool = True,
 ) -> dict[str, Any]:
     original = job.original
@@ -418,10 +427,11 @@ def _recover_job(
         qa.verify_prediction_request(request)
     else:
         _verify_fact_review_request(review_inputs, request_bytes)
+    if native_first_attempt:
         if not payload.endswith(request_bytes):
             raise ValueError("frozen prompt does not end with its request")
         if any(attempt.get(name) != binding[name] for name in _ATTEMPT_BINDING_FIELDS):
-            raise ValueError("fact review recovery differs from the frozen first attempt")
+            raise ValueError("recovery differs from the frozen first attempt")
         if (
             first.get("status") != "failure"
             or first.get("error") != "request_timeout"
@@ -448,7 +458,9 @@ def _recover_job(
                 return {"status": "active"}
             raise FileExistsError(slot)
         if resume and os.path.lexists(slot):
-            return _close_existing_slot(slot, request, binding)
+            return _close_existing_slot(
+                slot, request, binding, native_first_attempt=native_first_attempt
+            )
         slot.mkdir()  # An interrupted claim is never reused for dispatch.
         _save(slot / "request.json", request_bytes)
         _save(slot / "stdin.txt", payload)
@@ -497,6 +509,13 @@ def _run_attempt(
     return _finish_attempt(slot, request, binding)
 
 
+def _check_attempt_binding(attempt: dict[str, Any], binding: dict[str, Any]) -> None:
+    if any(attempt.get(name) != binding[name] for name in _ATTEMPT_BINDING_FIELDS) or attempt.get(
+        "original_terminal_sha256"
+    ) != binding.get("terminal_sha256"):
+        raise ValueError("process completion does not bind the frozen attempt")
+
+
 def _finish_attempt(slot: Path, request: dict[str, Any], binding: dict[str, Any]) -> dict[str, Any]:
     completion_bytes = _read(slot / "completion.json")
     completion = qa._strict(completion_bytes)
@@ -512,10 +531,7 @@ def _finish_attempt(slot: Path, request: dict[str, Any], binding: dict[str, Any]
     ):
         raise ValueError("invalid process completion record")
     attempt = qa._strict(_checked(slot / "attempt.json", completion["attempt_sha256"]))
-    if any(attempt.get(name) != binding[name] for name in _ATTEMPT_BINDING_FIELDS) or attempt.get(
-        "original_terminal_sha256"
-    ) != binding.get("terminal_sha256"):
-        raise ValueError("process completion does not bind the frozen attempt")
+    _check_attempt_binding(attempt, binding)
     request_sha256 = binding["request_sha256"]
     request_bytes = _checked(slot / "request.json", request_sha256)
     _checked(slot / "stdin.txt", binding["stdin_sha256"])
@@ -702,6 +718,33 @@ class FactReviewJob(PredictionJob):
     parents: FactReviewInputs
 
 
+def recover_first_prediction(
+    job: PredictionJob,
+    recovery_root: Path,
+    *,
+    terminal_sha256: str,
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    """Recover a sealed native prediction timeout once in the registered recovery root.
+
+    Use the original launch settings and evidence hashes. With dispatch disabled,
+    report eligibility for an untouched slot or replay the existing capture.
+    """
+    return _recover_job(
+        RecoveryJob(job.original, job.request_sha256, job.stdin_sha256, terminal_sha256),
+        recovery_root,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        resume=True,
+        native_first_attempt=True,
+        dispatch=dispatch,
+    )
+
+
 def recover_fact_review(
     job: FactReviewJob,
     recovery_root: Path,
@@ -721,6 +764,7 @@ def recover_fact_review(
         timeout_seconds=timeout_seconds,
         resume=True,
         review_inputs=job.parents,
+        native_first_attempt=True,
         dispatch=dispatch,
     )
 
