@@ -15,8 +15,9 @@ from tests.test_answer_specific_policy_qa_fact_batch import (
     initial_batch,
     review_body,
 )
+from tests.test_answer_specific_policy_qa_v1 import challenge, finding
 from tests.test_answer_specific_prediction_recovery import START, forbid_dispatch, stream
-from tests.test_answer_specific_review import raw
+from tests.test_answer_specific_review import PUBLIC, proposal, raw
 
 
 @pytest.mark.parametrize("count", [0, 1, 2, 3, 4])
@@ -49,7 +50,7 @@ def test_two_questions_about_one_field_do_not_enable_batch():
     assert "fact_batch" not in request["response_schema"]["properties"]
 
 
-def registered(tmp_path, request):
+def registered(tmp_path, request, *, protocol=None):
     folder, cwd = tmp_path / "run", tmp_path / "empty"
     folder.mkdir()
     cwd.mkdir()
@@ -61,6 +62,7 @@ def registered(tmp_path, request):
         argv=launch,
         cwd=cwd,
         timeout_seconds=10,
+        protocol=protocol,
     )
     return folder, digest, launch
 
@@ -148,3 +150,132 @@ def test_timeout_budget_and_first_response_preservation(tmp_path, monkeypatch, m
     assert result["stages"]["initial"]["recovery"]["status"] == status
     monkeypatch.setattr(runner.subprocess, "run", forbid_dispatch)
     assert record_qa.resume(root, registration_sha256=registration) == result
+
+
+def initial_binary(kind):
+    public = {**PUBLIC, "id": "c-" + "a" * 24}
+    if kind == "unsupported":
+        public["scenario"] = "I am a member."
+    request = record_qa.prepare_initial(public, record_coverage=[])
+    body = proposal(request)
+    if kind == "shifted":
+        body["interpretation"]["yes_means"] = "The questioner can look at the reservation calendar."
+    encoded = raw(body)
+    receipt = io._capture_receipt(io._digest(io._canonical(request)), encoded)
+    prediction = qa.validate_prediction(request, encoded, trusted_prediction_receipt=receipt)
+    assert prediction["status"] == "valid"
+    parents = runner.InitialChallengeInputs(request, prediction, receipt)
+    return request, encoded, parents
+
+
+@pytest.mark.parametrize(
+    ("kind", "answer", "reason"),
+    [
+        ("supported", "yes", "retained_prediction"),
+        ("shifted", "abstain", "answer_defect"),
+        ("unsupported", "abstain", "answer_defect"),
+    ],
+)
+def test_initial_challenge_uses_bound_review_and_keeps_polarity(
+    tmp_path, monkeypatch, kind, answer, reason
+):
+    request, initial, parents = initial_binary(kind)
+    root, registration, argv = registered(tmp_path, request)
+    review_request = parents.prepare()
+    assessment = challenge(request, parents.prediction)
+    if kind == "shifted":
+        assessment["target_scope"].update(status="changed", finding_ids=["f000"])
+        assessment.update(
+            decision="abstain",
+            findings=[
+                finding(
+                    request,
+                    kind="target_change",
+                    change="wrong_procedure",
+                    assessed_proposition=parents.prediction["proposal"]["interpretation"][
+                        "yes_means"
+                    ],
+                    affected_component_ids=["target"],
+                )
+            ],
+        )
+    if kind == "unsupported":
+        assessment.update(
+            decision="abstain",
+            findings=[
+                finding(
+                    request,
+                    kind="unsupported_basis",
+                    basis="invented_case_fact",
+                    unsupported_proposition="The questioner is not suspended.",
+                    affected_component_ids=["g001"],
+                )
+            ],
+        )
+    payloads = {
+        record_qa.PREDICTION_PREFIX + io._canonical(request): initial,
+        record_qa.CHALLENGE_PREFIX + io._canonical(review_request): raw(assessment),
+    }
+    launches = []
+
+    def model(command, *, input, timeout, **kwargs):
+        assert command == argv and input in payloads
+        first = input not in launches
+        launches.append(input)
+        if first and kind == "supported" and input.startswith(record_qa.CHALLENGE_PREFIX):
+            raise subprocess.TimeoutExpired(command, timeout, output=START)
+        return subprocess.CompletedProcess(command, 0, stream(payloads[input]), b"")
+
+    monkeypatch.setattr(runner.subprocess, "run", model)
+    result = record_qa.resume(root, registration_sha256=registration)
+    assert result["outcome"]["answer"] == answer
+    assert result["outcome"]["reason"] == reason
+    assert result["outcome"]["direct_prediction"] == "yes"
+    assert set(result["stages"]) == {"initial", "challenge"}
+    assert len(launches) == (3 if kind == "supported" else 2)
+    if kind == "supported":
+        assert result["stages"]["challenge"]["recovery"]["status"] == "recovered"
+    monkeypatch.setattr(runner.subprocess, "run", forbid_dispatch)
+    assert record_qa.resume(root, registration_sha256=registration) == result
+
+
+def test_v1_registration_retains_original_hold_and_bytes(tmp_path, monkeypatch):
+    request, initial, _ = initial_binary("supported")
+    root, registration, argv = registered(tmp_path, request, protocol=record_qa.PROTOCOL)
+    assert (
+        record_qa.register(
+            root,
+            request["public"],
+            record_coverage=[],
+            argv=argv,
+            cwd=tmp_path / "empty",
+            timeout_seconds=10,
+        )
+        == registration
+    )
+
+    def model(command, *, input, **kwargs):
+        assert input == record_qa.PREDICTION_PREFIX + io._canonical(request)
+        return subprocess.CompletedProcess(command, 0, stream(initial), b"")
+
+    monkeypatch.setattr(runner.subprocess, "run", model)
+    result = record_qa.resume(root, registration_sha256=registration)
+    assert result["outcome"]["answer"] == "abstain"
+    assert result["outcome"]["reason"] == "challenge_missing"
+    assert set(result["stages"]) == {"initial"}
+
+
+def test_native_challenge_rejects_request_for_another_prediction(tmp_path, monkeypatch):
+    _, _, good = initial_binary("supported")
+    _, _, wrong = initial_binary("shifted")
+    encoded = io._canonical(good.prepare())
+    digest = io._digest(encoded)
+    slot = tmp_path / f"j-{digest[:24]}"
+    slot.mkdir()
+    stdin = record_qa.CHALLENGE_PREFIX + encoded
+    (slot / "request.json").write_bytes(encoded)
+    (slot / "stdin.txt").write_bytes(stdin)
+    job = runner.InitialChallengeJob(slot, digest, io._digest(stdin), wrong)
+    monkeypatch.setattr(runner.subprocess, "run", forbid_dispatch)
+    with pytest.raises(ValueError, match="frozen dialogue inputs"):
+        runner.resume_first_attempt_batch([job], argv=["provider"], cwd=tmp_path, timeout_seconds=1)

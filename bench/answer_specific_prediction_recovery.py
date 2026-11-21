@@ -21,6 +21,7 @@ from bench import answer_specific_fact_batch as batch
 from bench import answer_specific_policy_qa_v1 as qa
 
 _FACT_REVIEW_STAGE = "fact-scope-review"
+_INITIAL_CHALLENGE_STAGE = "initial-challenge"
 _FACT_REVIEW_PROTOCOLS = frozenset(
     {
         qa.FACT_SCOPE_REVIEW_PROTOCOL,
@@ -103,6 +104,26 @@ class BatchFactReviewInputs:
 
 
 FactReviewInputs = FirstFactReviewInputs | SecondFactReviewInputs | BatchFactReviewInputs
+
+
+@dataclass(frozen=True)
+class InitialChallengeInputs:
+    """Frozen initial binary for an independent V2 challenge."""
+
+    request: dict[str, Any]
+    prediction: dict[str, Any]
+    trusted_prediction_receipt: dict[str, Any]
+
+    def prepare(self) -> dict[str, Any]:
+        return qa.prepare_challenge(
+            self.request,
+            self.prediction,
+            protocol=qa.CHALLENGE_PROTOCOL_V2,
+            trusted_prediction_receipt=self.trusted_prediction_receipt,
+        )
+
+
+BoundReviewInputs = FactReviewInputs | InitialChallengeInputs
 
 
 class _UnverifiedOwner(ValueError):
@@ -205,10 +226,10 @@ def _close_existing_slot(
             _checked(slot / "stdin.txt", binding["stdin_sha256"])
             _check_attempt_binding(qa._strict(_read(slot / "attempt.json")), binding)
         if terminal.get("status") == "recovered":
-            if request["protocol"] in _FACT_REVIEW_PROTOCOLS:
+            if _review_answer(request["protocol"]) is not None:
                 request_bytes = _checked(slot / "request.json", binding["request_sha256"])
                 _checked(slot / "stdin.txt", binding["stdin_sha256"])
-                _check_fact_review_capture(
+                _check_bound_review_capture(
                     slot, request, request_bytes, terminal, _check_terminal_logs(slot, terminal)
                 )
             else:
@@ -273,14 +294,22 @@ def _agent_messages(events: list[dict[str, Any]]) -> list[str]:
     ]
 
 
-def _verify_fact_review_request(parents: FactReviewInputs, request_bytes: bytes) -> None:
+def _verify_bound_review_request(parents: BoundReviewInputs, request_bytes: bytes) -> None:
     expected = parents.prepare()
     if expected is None or io._canonical(expected) != request_bytes:
-        raise ValueError("fact review request does not match its frozen dialogue inputs")
+        raise ValueError("review request does not match its frozen dialogue inputs")
     io.check_model_request(expected)
 
 
-def _check_fact_review_capture(
+def _review_answer(protocol: str) -> str | None:
+    if protocol == qa.CHALLENGE_PROTOCOL_V2:
+        return "challenge_review"
+    if protocol in _FACT_REVIEW_PROTOCOLS:
+        return "scope_review"
+    return None
+
+
+def _check_bound_review_capture(
     slot: Path,
     request: dict[str, Any],
     request_bytes: bytes,
@@ -290,11 +319,11 @@ def _check_fact_review_capture(
     reply = _read(slot / "response.json")
     if (
         terminal.get("exit_code") != 0
-        or terminal.get("answer") != "scope_review"
+        or terminal.get("answer") != _review_answer(request["protocol"])
         or "receipt" not in terminal
         or _agent_messages(_events(events)) != [reply.decode()]
     ):
-        raise ValueError("fact review no longer matches its terminal record")
+        raise ValueError("review no longer matches its terminal record")
     _check_reply_schema(request, reply, terminal["receipt"], request_bytes)
 
 
@@ -326,9 +355,10 @@ def _check_reply_schema(
 def _validated_answer(
     request: dict[str, Any], raw: bytes, receipt: dict[str, Any], request_bytes: bytes
 ) -> str:
-    if request["protocol"] in _FACT_REVIEW_PROTOCOLS:
+    review_answer = _review_answer(request["protocol"])
+    if review_answer is not None:
         _check_reply_schema(request, raw, receipt, request_bytes)
-        return "scope_review"
+        return review_answer
     checked = _validate(request, raw, receipt, request_bytes)
     if checked["status"] != "valid":
         raise ValueError(str(checked["error"]))
@@ -374,7 +404,7 @@ def _recover_job(
     cwd: Path,
     timeout_seconds: float,
     resume: bool,
-    review_inputs: FactReviewInputs | None = None,
+    review_inputs: BoundReviewInputs | None = None,
     native_first_attempt: bool = False,
     dispatch: bool = True,
 ) -> dict[str, Any]:
@@ -426,7 +456,7 @@ def _recover_job(
     if review_inputs is None:
         qa.verify_prediction_request(request)
     else:
-        _verify_fact_review_request(review_inputs, request_bytes)
+        _verify_bound_review_request(review_inputs, request_bytes)
     if native_first_attempt:
         if not payload.endswith(request_bytes):
             raise ValueError("frozen prompt does not end with its request")
@@ -718,6 +748,13 @@ class FactReviewJob(PredictionJob):
     parents: FactReviewInputs
 
 
+@dataclass(frozen=True)
+class InitialChallengeJob(PredictionJob):
+    """A challenge with the capture-bound initial prediction as its parent."""
+
+    parents: InitialChallengeInputs
+
+
 def recover_first_prediction(
     job: PredictionJob,
     recovery_root: Path,
@@ -746,7 +783,7 @@ def recover_first_prediction(
 
 
 def recover_fact_review(
-    job: FactReviewJob,
+    job: FactReviewJob | InitialChallengeJob,
     recovery_root: Path,
     *,
     terminal_sha256: str,
@@ -755,7 +792,7 @@ def recover_fact_review(
     timeout_seconds: float,
     dispatch: bool = True,
 ) -> dict[str, Any]:
-    """Recover one pre-response review timeout, or replay its recorded recovery."""
+    """Recover one pre-response bound review timeout, or replay its recovery."""
     return _recover_job(
         RecoveryJob(job.original, job.request_sha256, job.stdin_sha256, terminal_sha256),
         recovery_root,
@@ -789,14 +826,18 @@ def _first_slot(
     if not payload.endswith(request_bytes):
         raise ValueError("frozen prompt does not end with its request")
     request = qa._strict(request_bytes)
-    fact_review = isinstance(job, FactReviewJob)
-    if isinstance(job, FactReviewJob):
-        _verify_fact_review_request(job.parents, request_bytes)
+    job_stage = "prediction"
+    if isinstance(job, InitialChallengeJob):
+        job_stage = _INITIAL_CHALLENGE_STAGE
+    elif isinstance(job, FactReviewJob):
+        job_stage = _FACT_REVIEW_STAGE
+    if isinstance(job, (FactReviewJob, InitialChallengeJob)):
+        _verify_bound_review_request(job.parents, request_bytes)
     else:
         qa.verify_prediction_request(request)
     io.check_model_request(request)
     binding = {
-        "stage": _FACT_REVIEW_STAGE if fact_review else "prediction",
+        "stage": job_stage,
         "request_sha256": job.request_sha256,
         "stdin_sha256": job.stdin_sha256,
         "argv": argv,
@@ -821,10 +862,13 @@ def _first_slot(
                 _verify_interruption(slot, terminal)
             else:
                 events = _check_terminal_logs(slot, terminal)
-                if fact_review and terminal.get("status") == "completed":
+                if (
+                    isinstance(job, (FactReviewJob, InitialChallengeJob))
+                    and terminal.get("status") == "completed"
+                ):
                     if terminal.get("accepted_transport") is not True:
-                        raise ValueError("fact review transport was not accepted")
-                    _check_fact_review_capture(slot, request, request_bytes, terminal, events)
+                        raise ValueError("review transport was not accepted")
+                    _check_bound_review_capture(slot, request, request_bytes, terminal, events)
                 elif "receipt" in terminal:
                     io.verify_capture_receipt(
                         terminal["receipt"],
