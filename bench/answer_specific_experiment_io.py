@@ -11,9 +11,11 @@ import copy
 import hashlib
 import hmac
 import json
+import os
 import re
 import shlex
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -160,9 +162,9 @@ def verify_capture_receipt(
 def capture_reply(job_dir: Path, expected_request_sha256: str, raw: bytes) -> dict[str, Any]:
     """Persist exact first bytes to a fixed response path, without JSON decoding.
 
-    Input is fully materialized before exclusive creation. Existing responses,
-    including symlinks, are never overwritten. Empty/malformed input is captured
-    unchanged for downstream native validation, not repaired or retried.
+    Publish only after the full reply is written and closed. Preserve existing
+    responses, including symlinks, and retain empty or malformed reply bytes for
+    downstream validation.
     """
 
     if not re.fullmatch(_SHA_PATTERN, expected_request_sha256):
@@ -178,8 +180,17 @@ def capture_reply(job_dir: Path, expected_request_sha256: str, raw: bytes) -> di
         raise ValueError("request bytes changed before capture")
     if not isinstance(raw, bytes):
         raise TypeError("capture needs literal bytes")
-    with (job_dir / "response.json").open("xb") as stream:
-        stream.write(raw)
+    response_path = job_dir / "response.json"
+    with tempfile.NamedTemporaryFile(dir=job_dir, prefix=".response.json-", delete=False) as stream:
+        staged = Path(stream.name)
+        try:
+            stream.write(raw)
+            stream.close()
+            os.link(staged, response_path)
+        except FileExistsError as error:
+            raise FileExistsError(error.errno, error.strerror, str(response_path)) from None
+        finally:
+            staged.unlink(missing_ok=True)
     return _capture_receipt(expected_request_sha256, raw)
 
 

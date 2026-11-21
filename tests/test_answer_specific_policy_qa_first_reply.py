@@ -102,6 +102,36 @@ def test_v8_preserves_ordinary_answers_and_abstentions(answer, tmp_path):
     assert "clarification_question" not in result
 
 
+@pytest.mark.parametrize("answer", ["yes", "no", "abstain"])
+@pytest.mark.parametrize(
+    "protocol", [qa.PREDICTION_PROTOCOL_V9_ROUTE, qa.PREDICTION_PROTOCOL_V9_ROUTE_V2]
+)
+def test_v9_route_changes_instruction_without_weakening_capture_or_schema(
+    answer, protocol, tmp_path
+):
+    public = {**PUBLIC, "id": "c-" + "9" * 24}
+    original = qa.prepare_prediction(public, protocol=qa.PREDICTION_PROTOCOL_V9)
+    route = qa.prepare_prediction(public, protocol=protocol)
+    assert {key for key in route if original[key] != route[key]} == {
+        "protocol",
+        "prompt",
+        "request_sha256",
+    }
+    assert route["prompt"].startswith(original["prompt"])
+    assert "necessary for the requested step" in route["prompt"]
+    encoded = raw(proposal(route, answer=answer))
+    Draft202012Validator(route["response_schema"]).validate(qa._strict(encoded))
+    with pytest.raises(ValueError, match="requires a trusted capture receipt"):
+        qa.validate_prediction(route, encoded)
+    old_receipt = capture(tmp_path, original, encoded)
+    with pytest.raises(ValueError, match="does not bind"):
+        qa.validate_prediction(route, encoded, trusted_prediction_receipt=old_receipt)
+    receipt = capture(tmp_path, route, encoded)
+    checked = qa.validate_prediction(route, encoded, trusted_prediction_receipt=receipt)
+    assert checked["status"] == "valid" and checked["proposal"]["answer"] == answer
+    qa.verify_prediction_result(route, checked, trusted_prediction_receipt=receipt)
+
+
 @pytest.mark.parametrize(
     ("defect", "message"),
     [

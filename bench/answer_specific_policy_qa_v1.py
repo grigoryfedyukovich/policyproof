@@ -51,6 +51,14 @@ _DIRECT_FACT_PREDICTIONS = {
     PREDICTION_PROTOCOL_V16,
     PREDICTION_PROTOCOL_V17,
 }
+PREDICTION_PROTOCOL_V9 = "answer-specific-policy-qa-prediction-v9"
+PREDICTION_PROTOCOL_V9_ROUTE = "answer-specific-policy-qa-prediction-v9-route"
+PREDICTION_PROTOCOL_V9_ROUTE_V2 = "answer-specific-policy-qa-prediction-v9-route-v2"
+_V9_PREDICTIONS = {
+    PREDICTION_PROTOCOL_V9,
+    PREDICTION_PROTOCOL_V9_ROUTE,
+    PREDICTION_PROTOCOL_V9_ROUTE_V2,
+}
 _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V7,
     PREDICTION_PROTOCOL_V8,
@@ -59,6 +67,7 @@ _CAPTURE_BOUND_PREDICTIONS = {
     PREDICTION_PROTOCOL_V12,
     *_BOUND_FACT_FOLLOWUPS,
     *_DIRECT_FACT_PREDICTIONS,
+    *_V9_PREDICTIONS,
 }
 CHALLENGE_PROTOCOL = "answer-specific-policy-qa-challenge-v1"
 CHALLENGE_PROTOCOL_V2 = "answer-specific-policy-qa-challenge-v2"
@@ -203,6 +212,57 @@ Omit clarification when readings give the same answer, a plausible reading
 still needs a missing fact or rule, or the unknown concerns a clearly identified
 subject rather than which subject or decision the user means. In any such case
 use the existing answer or abstention rules."""
+)
+PREDICTION_PROMPT_V9 = (
+    PREDICTION_PROMPT_V8
+    + """
+When the question or a user reply explicitly requests the rule for each of two
+distinct situations, answer those situations separately if both can be settled.
+Do not recast this request as whether the same rule applies to both situations.
+Use answer "abstain" for the single-answer field and return scoped_answers with
+two entries. Use the exact wording that requests both outcomes as request_excerpt.
+For each entry return a short scope label, its distinct affirmative proposition,
+the applicable YES or NO, why that scope applies to the request, and its policy
+derivation. Cite the exact request excerpt and any scenario facts that apply to
+that scope, as well as the decisive policy. Opposite or equal outcomes are both
+allowed. Keep the requested situations, rather than adding hypothetical ones.
+Do not combine scoped_answers with clarification, settled_subanswer or
+reported_fact_quote. If the user selects one situation or cannot choose, use
+the ordinary answer and clarification rules for the current request."""
+)
+PREDICTION_PROMPT_V9_ROUTE = (
+    PREDICTION_PROMPT_V9
+    + """
+For a question about applying, claiming, appealing, or obtaining a procedure,
+distinguish the step requested from a later decision on the merits. State the
+requested step in yes_means. If the source opens a filing route for the reported
+case or time window, answer that route question and describe any separate
+conditions for entitlement, amount, or approval. Do not require the applicant to
+establish those later conditions before answering whether the route exists.
+
+Keep requirements the source makes necessary for the requested step. A reported
+failure of such a requirement can settle NO for the exact route, while a material
+unreported requirement can leave it open. If the question asks about completing a
+submission now, include documents, signatures, identity and deadlines when the
+source requires them for submission. Check an exception against the requested
+step and the reported case before treating it as a blocker. Equally plausible
+answers about different steps do not settle which step the user means."""
+)
+PREDICTION_PROMPT_V9_ROUTE_V2 = (
+    PREDICTION_PROMPT_V9_ROUTE
+    + """
+Bind each requirement to the actor and action it governs. Access to advice,
+an intermediary's authorization to file, and a user's ability to file directly
+are distinct steps. If the source gives an advice route but leaves the requested
+formal filing open for this case, describe the advice route as a narrower result.
+Apply each known blocker only to the step for which the policy states it.
+
+Use the actual named status or condition in the rule. A different reported
+attribute can indicate the status without establishing it. Use a proxy as
+decisive only when a cited rule or the reported facts establish the connection
+for this actor and time. Do not infer an exclusive status from membership in
+another group unless the text establishes that exclusivity. When the exact
+criterion is satisfied or contradicted by a reported fact, use that fact."""
 )
 PREDICTION_PROMPT_V10 = (
     PREDICTION_PROMPT_V8
@@ -743,6 +803,12 @@ def _prediction_contract(protocol: object) -> tuple[type[Prediction], str]:
         return PredictionV6, FACT_FOLLOWUP_PREDICTION_PROMPT
     if protocol == BATCH_FACT_FOLLOWUP_PROTOCOL:
         return PredictionV6, BATCH_FACT_FOLLOWUP_PROMPT
+    if protocol == PREDICTION_PROTOCOL_V9:
+        return PredictionV9, PREDICTION_PROMPT_V9
+    if protocol == PREDICTION_PROTOCOL_V9_ROUTE:
+        return PredictionV9, PREDICTION_PROMPT_V9_ROUTE
+    if protocol == PREDICTION_PROTOCOL_V9_ROUTE_V2:
+        return PredictionV9, PREDICTION_PROMPT_V9_ROUTE_V2
     raise ValueError("unsupported policy-QA prediction protocol")
 
 
@@ -906,6 +972,39 @@ class PredictionV8(PredictionV6):
             or self.reported_fact_quote is not None
         ):
             raise ValueError("clarification requires an abstention without another answer")
+        return self
+
+
+class ScopedAnswer(DefiniteInterpretation):
+    scope: str = Field(pattern=r"\S", max_length=160)
+
+
+class ScopedAnswers(legacy.Record):
+    request_excerpt: str = Field(pattern=r"\S")
+    answers: tuple[ScopedAnswer, ScopedAnswer]
+
+    @model_validator(mode="after")
+    def distinct_scopes(self) -> ScopedAnswers:
+        first, second = self.answers
+        if _normalize(first.scope) == _normalize(second.scope) or _normalize(
+            first.proposition
+        ) == _normalize(second.proposition):
+            raise ValueError("scoped answers require distinct scopes and propositions")
+        return self
+
+
+class PredictionV9(PredictionV8):
+    scoped_answers: ScopedAnswers | None = None
+
+    @model_validator(mode="after")
+    def separate_scoped_answers(self) -> PredictionV9:
+        if self.scoped_answers is not None and (
+            self.answer != "abstain"
+            or self.clarification is not None
+            or self.settled_subanswer is not None
+            or self.reported_fact_quote is not None
+        ):
+            raise ValueError("scoped answers require withholding any other answer or question")
         return self
 
 
@@ -1430,6 +1529,23 @@ def prepare_prediction(
                 },
             }
         )
+    if protocol in _V9_PREDICTIONS:
+        schema["allOf"].append(
+            {
+                "if": {
+                    "properties": {"scoped_answers": {"type": "object"}},
+                    "required": ["scoped_answers"],
+                },
+                "then": {
+                    "properties": {
+                        "answer": {"const": "abstain"},
+                        "clarification": {"type": "null"},
+                        "settled_subanswer": {"type": "null"},
+                        "reported_fact_quote": {"type": "null"},
+                    }
+                },
+            }
+        )
     return legacy._seal(
         {
             **{k: v for k, v in base.items() if k != "request_sha256"},
@@ -1674,7 +1790,7 @@ def validate_prediction(
     *,
     trusted_prediction_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate the prediction, with evaluator-side capture binding for V7 and V8."""
+    """Validate a prediction and its evaluator-side capture binding when required."""
     verify_prediction_request(request)
     protocol = request["protocol"]
     model, _ = _prediction_contract(protocol)
@@ -1761,6 +1877,17 @@ def validate_prediction(
             _check_one_sided_fact_clarification(request, value, one_sided)
         if isinstance(value, PredictionV17Batch) and (batch := value.fact_batch) is not None:
             _check_fact_batch(request, value, batch)
+        if isinstance(value, PredictionV9) and (scoped := value.scoped_answers) is not None:
+            if result.get("exception_blockers"):
+                raise ValueError("scoped answers require that neither scope needs another fact")
+            catalog = legacy._citation_map(request)
+            for answer in scoped.answers:
+                _cited(request, answer)
+                if not any(
+                    scoped.request_excerpt in catalog[c]["quote"]
+                    for c in answer.context_evidence_ids
+                ):
+                    raise ValueError("each scope must cite the exact request for separate outcomes")
     except (TypeError, ValueError) as error:
         return {**result, "status": "invalid", "error": str(error)}
     return {
@@ -2886,6 +3013,8 @@ def reduce_answers(
         if prediction.get("exception_blockers")
         else "clarification_required"
         if "clarification_question" in prediction
+        else "scoped_answers"
+        if valid and prediction["proposal"].get("scoped_answers") is not None
         else "initial_abstain"
         if direct == "abstain"
         else "challenge_missing"
@@ -2934,6 +3063,11 @@ def reduce_answers(
         **(
             {"clarification_question": prediction["clarification_question"]}
             if reason == "clarification_required"
+            else {}
+        ),
+        **(
+            {"scoped_answers": copy.deepcopy(prediction["proposal"]["scoped_answers"])}
+            if reason == "scoped_answers"
             else {}
         ),
         "operational_failure": reason

@@ -14,14 +14,32 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from types import ModuleType
+from typing import Any, Literal, cast
 
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_fact_batch as batch
 from bench import answer_specific_policy_qa_v1 as qa
+from bench import answer_specific_source_audit as source
 
+FirstAttemptStage = Literal["prediction", "source-adjudication"]
 _FACT_REVIEW_STAGE = "fact-scope-review"
 _INITIAL_CHALLENGE_STAGE = "initial-challenge"
+_SOURCE_RULE_REVIEW_STAGE: Literal["source-rule-review"] = "source-rule-review"
+_SOURCE_RULE_REVIEW_ANSWER = "source_rule_review"
+_DIRECTIONAL_SOURCE_RULE_REVIEW_PROTOCOLS = frozenset(
+    {
+        "answer-specific-source-rule-review-v3",
+        "answer-specific-source-rule-review-v4",
+    }
+)
+_SOURCE_RULE_REVIEW_PROTOCOLS = _DIRECTIONAL_SOURCE_RULE_REVIEW_PROTOCOLS | {
+    "answer-specific-source-rule-review-v1",
+    "answer-specific-source-rule-review-v2",
+}
+SOURCE_RULE_REVIEW_PREFIX = (
+    b"Review the supplied text only. Return one JSON response and do not use tools.\n"
+)
 _FACT_REVIEW_PROTOCOLS = frozenset(
     {
         qa.FACT_SCOPE_REVIEW_PROTOCOL,
@@ -226,7 +244,10 @@ def _close_existing_slot(
             _checked(slot / "stdin.txt", binding["stdin_sha256"])
             _check_attempt_binding(qa._strict(_read(slot / "attempt.json")), binding)
         if terminal.get("status") == "recovered":
-            if _review_answer(request["protocol"]) is not None:
+            if (
+                request["protocol"] == source.SOURCE_REVIEW_PROTOCOL
+                or _review_answer(request["protocol"]) is not None
+            ):
                 request_bytes = _checked(slot / "request.json", binding["request_sha256"])
                 _checked(slot / "stdin.txt", binding["stdin_sha256"])
                 _check_bound_review_capture(
@@ -282,6 +303,29 @@ def _check_terminal_logs(slot: Path, terminal: dict[str, Any]) -> bytes:
     return events
 
 
+def _launcher_failed_before_thread(slot: Path, terminal: dict[str, Any], events: bytes) -> bool:
+    if (
+        events
+        or terminal.get("status") != "failure"
+        or terminal.get("accepted_transport") is not False
+        or terminal.get("quota") is not False
+        or "receipt" in terminal
+        or "completion_sha256" not in terminal
+    ):
+        return False
+    completion = qa._strict(_checked(slot / "completion.json", terminal["completion_sha256"]))
+    if completion.get("exit_code") != terminal["exit_code"]:
+        raise ValueError("launcher failure exit code differs from its process completion")
+    if completion.get("launch_error") is not None:
+        return terminal["exit_code"] is None
+    if terminal["exit_code"] != 1 or terminal.get("error") != "prediction_transport_failure":
+        return False
+    stderr = _checked(slot / "stderr.log", terminal["stderr_sha256"]).splitlines()
+    return bool(stderr) and stderr[-1].startswith(
+        b"Error: failed to initialize in-process app-server client: "
+    )
+
+
 def _events(raw: bytes) -> list[dict[str, Any]]:
     return [qa._strict(line) for line in raw.splitlines() if line.strip()]
 
@@ -301,11 +345,53 @@ def _verify_bound_review_request(parents: BoundReviewInputs, request_bytes: byte
     io.check_model_request(expected)
 
 
+def _source_rule_module(protocol: str) -> ModuleType:
+    # Rule qualification registers catalogue runs, which use this runner.
+    if protocol in _DIRECTIONAL_SOURCE_RULE_REVIEW_PROTOCOLS:
+        from bench import answer_specific_directional_rule_qualification
+
+        return answer_specific_directional_rule_qualification
+    from bench import answer_specific_rule_qualification
+
+    return answer_specific_rule_qualification
+
+
+def _verify_source_rule_request(
+    request: dict[str, Any], request_bytes: bytes, payload: bytes, slot_name: str
+) -> None:
+    if request.get("protocol") not in _SOURCE_RULE_REVIEW_PROTOCOLS:
+        raise ValueError("expected a source-rule review request")
+    if (
+        request.get("review_id") != slot_name
+        or payload != SOURCE_RULE_REVIEW_PREFIX + request_bytes
+    ):
+        raise ValueError("source-rule review request does not bind its slot and exact prompt")
+    module = _source_rule_module(request["protocol"])
+    try:
+        coverage = [
+            {key: value for key, value in field.items() if key != "field_index"}
+            for field in request["fields"]
+        ]
+        expected = module.prepare_review(
+            request["public"],
+            semantic_target=request["semantic_target"],
+            record_coverage=coverage,
+            review_id=slot_name,
+            protocol=request["protocol"],
+        )
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ValueError("malformed source-rule review request") from exc
+    if io._canonical(expected) != request_bytes:
+        raise ValueError("source-rule review request does not match its frozen inputs")
+
+
 def _review_answer(protocol: str) -> str | None:
     if protocol == qa.CHALLENGE_PROTOCOL_V2:
         return "challenge_review"
     if protocol in _FACT_REVIEW_PROTOCOLS:
         return "scope_review"
+    if protocol in _SOURCE_RULE_REVIEW_PROTOCOLS:
+        return _SOURCE_RULE_REVIEW_ANSWER
     return None
 
 
@@ -317,14 +403,17 @@ def _check_bound_review_capture(
     events: bytes,
 ) -> None:
     reply = _read(slot / "response.json")
+    if _agent_messages(_events(events)) != [reply.decode()]:
+        raise ValueError(
+            "review no longer matches its terminal record because the reply does not bind to events"
+        )
     if (
         terminal.get("exit_code") != 0
-        or terminal.get("answer") != _review_answer(request["protocol"])
         or "receipt" not in terminal
-        or _agent_messages(_events(events)) != [reply.decode()]
+        or _validated_answer(request, reply, terminal["receipt"], request_bytes)
+        != terminal.get("answer")
     ):
         raise ValueError("review no longer matches its terminal record")
-    _check_reply_schema(request, reply, terminal["receipt"], request_bytes)
 
 
 def _validate(
@@ -358,7 +447,18 @@ def _validated_answer(
     review_answer = _review_answer(request["protocol"])
     if review_answer is not None:
         _check_reply_schema(request, raw, receipt, request_bytes)
+        if review_answer == _SOURCE_RULE_REVIEW_ANSWER:
+            module = _source_rule_module(request["protocol"])
+            module.verify_review(module.Capture(request_bytes, raw, receipt))
         return review_answer
+    if request["protocol"] == source.SOURCE_REVIEW_PROTOCOL:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        review = source._check_review(
+            source.SourceReviewCapture(request_bytes, raw, receipt),
+            source.PublicCase.model_validate(request["public"]),
+            {},
+        )
+        return cast(str, review["answer"])
     checked = _validate(request, raw, receipt, request_bytes)
     if checked["status"] != "valid":
         raise ValueError(str(checked["error"]))
@@ -407,6 +507,7 @@ def _recover_job(
     review_inputs: BoundReviewInputs | None = None,
     native_first_attempt: bool = False,
     dispatch: bool = True,
+    source_stage: Literal["source-rule-review", "source-adjudication"] | None = None,
 ) -> dict[str, Any]:
     original = job.original
     if (
@@ -453,10 +554,20 @@ def _recover_job(
         "timeout_seconds": timeout_seconds,
     }
     request = qa._strict(request_bytes)
-    if review_inputs is None:
-        qa.verify_prediction_request(request)
-    else:
+    if source_stage == _SOURCE_RULE_REVIEW_STAGE:
+        _verify_source_rule_request(request, request_bytes, payload, original.name)
+    elif source_stage == "source-adjudication":
+        source.verify_source_review_request(request)
+        first_binding = {
+            "stage": source_stage,
+            **{name: binding[name] for name in _ATTEMPT_BINDING_FIELDS},
+        }
+        if _read(original.with_suffix(".lock")) != io._canonical(first_binding):
+            raise ValueError("source-adjudication recovery requires its frozen first-stage binding")
+    elif review_inputs is not None:
         _verify_bound_review_request(review_inputs, request_bytes)
+    else:
+        qa.verify_prediction_request(request)
     if native_first_attempt:
         if not payload.endswith(request_bytes):
             raise ValueError("frozen prompt does not end with its request")
@@ -755,6 +866,11 @@ class InitialChallengeJob(PredictionJob):
     parents: InitialChallengeInputs
 
 
+@dataclass(frozen=True)
+class SourceRuleReviewJob(PredictionJob):
+    """One value-free, exactly sealed source-rule review in an opaque slot."""
+
+
 def recover_first_prediction(
     job: PredictionJob,
     recovery_root: Path,
@@ -810,6 +926,54 @@ def _first_attempt_started(slot: Path) -> bool:
     return any(os.path.lexists(slot / name) for name in ("terminal.json", *_PROCESS_FILES))
 
 
+def recover_source_rule_review(
+    job: SourceRuleReviewJob,
+    recovery_root: Path,
+    *,
+    terminal_sha256: str,
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    """Recover one response-free source-rule timeout in the sealed recovery root."""
+    return _recover_job(
+        RecoveryJob(job.original, job.request_sha256, job.stdin_sha256, terminal_sha256),
+        recovery_root,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        resume=True,
+        native_first_attempt=True,
+        dispatch=dispatch,
+        source_stage=_SOURCE_RULE_REVIEW_STAGE,
+    )
+
+
+def recover_source_adjudication(
+    job: PredictionJob,
+    recovery_root: Path,
+    *,
+    terminal_sha256: str,
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    """Recover one native source-adjudication timeout, or replay its recovery."""
+    return _recover_job(
+        RecoveryJob(job.original, job.request_sha256, job.stdin_sha256, terminal_sha256),
+        recovery_root,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        resume=True,
+        native_first_attempt=True,
+        dispatch=dispatch,
+        source_stage="source-adjudication",
+    )
+
+
 def _first_slot(
     job: PredictionJob,
     *,
@@ -817,6 +981,7 @@ def _first_slot(
     cwd: Path,
     timeout_seconds: float,
     dispatch: bool,
+    stage: FirstAttemptStage,
 ) -> dict[str, Any]:
     slot = job.original
     if slot.is_symlink() or not slot.is_dir() or not re.fullmatch(io.JOB_PATTERN, slot.name):
@@ -826,13 +991,20 @@ def _first_slot(
     if not payload.endswith(request_bytes):
         raise ValueError("frozen prompt does not end with its request")
     request = qa._strict(request_bytes)
-    job_stage = "prediction"
+    job_stage: str = stage
     if isinstance(job, InitialChallengeJob):
         job_stage = _INITIAL_CHALLENGE_STAGE
     elif isinstance(job, FactReviewJob):
         job_stage = _FACT_REVIEW_STAGE
-    if isinstance(job, (FactReviewJob, InitialChallengeJob)):
+    if isinstance(job, SourceRuleReviewJob):
+        job_stage = _SOURCE_RULE_REVIEW_STAGE
+        _verify_source_rule_request(request, request_bytes, payload, slot.name)
+    elif request.get("protocol") in _SOURCE_RULE_REVIEW_PROTOCOLS:
+        raise ValueError("source-rule review requires a source-rule review job")
+    elif isinstance(job, (FactReviewJob, InitialChallengeJob)):
         _verify_bound_review_request(job.parents, request_bytes)
+    elif stage == "source-adjudication":
+        source.verify_source_review_request(request)
     else:
         qa.verify_prediction_request(request)
     io.check_model_request(request)
@@ -858,13 +1030,15 @@ def _first_slot(
                     _run_attempt(slot, request, payload, binding)
             raw = _read(terminal_path)
             terminal = qa._strict(raw)
+            launcher_failed = False
             if terminal.get("status") == "interrupted":
                 _verify_interruption(slot, terminal)
             else:
                 events = _check_terminal_logs(slot, terminal)
-                if (
-                    isinstance(job, (FactReviewJob, InitialChallengeJob))
-                    and terminal.get("status") == "completed"
+                launcher_failed = _launcher_failed_before_thread(slot, terminal, events)
+                if terminal.get("status") == "completed" and (
+                    stage != "prediction"
+                    or isinstance(job, (FactReviewJob, InitialChallengeJob, SourceRuleReviewJob))
                 ):
                     if terminal.get("accepted_transport") is not True:
                         raise ValueError("review transport was not accepted")
@@ -875,13 +1049,16 @@ def _first_slot(
                         request_bytes=request_bytes,
                         reply_bytes=_read(slot / "response.json"),
                     )
-            return {
+            result = {
                 "status": terminal.get(
                     "status", "completed" if terminal["accepted_transport"] else "failure"
                 ),
                 "terminal_sha256": io._digest(raw),
                 "quota": terminal["quota"],
             }
+            if launcher_failed:
+                result["launcher_failed"] = True
+            return result
     except _UnverifiedOwner:
         return {"status": "ownership_unverified"}
 
@@ -893,30 +1070,59 @@ def resume_first_attempt_batch(
     cwd: Path,
     timeout_seconds: float,
     dispatch: bool = True,
+    stage: FirstAttemptStage = "prediction",
 ) -> dict[str, Any]:
-    """Resume a sealed prediction or fact-review wave and return its slot ledger."""
+    """Resume a sealed wave, stopping new dispatches on a pre-thread launcher failure.
+
+    A later call can continue untouched positions after the launcher is fixed.
+    The failed position stays terminal and is never relaunched by this entry point.
+    """
+    return _resume_first_attempt_batch(
+        jobs,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        stage=stage,
+        dispatch=dispatch,
+    )
+
+
+def _resume_first_attempt_batch(
+    jobs: Sequence[PredictionJob],
+    *,
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    stage: FirstAttemptStage,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    if stage not in ("prediction", "source-adjudication"):
+        raise ValueError("unsupported first-attempt stage")
     if len({job.original.name for job in jobs}) != len(jobs):
         raise ValueError("duplicate first-attempt job in batch")
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("positive prediction timeout required")
     results = {
         job.original.name: _first_slot(
-            job, argv=argv, cwd=cwd, timeout_seconds=timeout_seconds, dispatch=False
+            job, argv=argv, cwd=cwd, timeout_seconds=timeout_seconds, dispatch=False, stage=stage
         )
         for job in jobs
     }
     quota = any(row.get("quota") for row in results.values())
+    startup_blocked = False
     for job in jobs:
-        if quota or not dispatch:
+        if quota or startup_blocked or not dispatch:
             break
         if results[job.original.name]["status"] == "untouched":
             row = _first_slot(
-                job, argv=argv, cwd=cwd, timeout_seconds=timeout_seconds, dispatch=True
+                job, argv=argv, cwd=cwd, timeout_seconds=timeout_seconds, dispatch=True, stage=stage
             )
             results[job.original.name] = row
             quota = bool(row.get("quota"))
+            startup_blocked = bool(row.get("launcher_failed"))
     return {
         "complete": all("terminal_sha256" in row for row in results.values()),
         "quota": quota,
+        "startup_blocked": startup_blocked,
         "slots": results,
     }

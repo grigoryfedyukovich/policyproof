@@ -181,7 +181,8 @@ def test_subject_bound_premise_profile_is_opt_in_and_default_request_hashes_stay
         "anchor": "a946940abfbfd91a9056242262a9a05287358a212a2bca02c40aed983db96915",
         "source": "e849ad4e6542d7ac92a69339c654a5cd613fc8afdbb5dfa8ff42f291510e34a8",
         "generation": "e91f43bd1c8defe56bcfb08c832483082888f2b3ff438a1c3a039efca621c24a",
-        "review": "c0801bc987eed13619de773161c16062c7a22a3617e715ba458fddc878c66be7",
+        # The default review includes the explicit uncertainty mapping shapes.
+        "review": "7762a30251554a08983ac48553cf2485d897aeb1510fb7464f4f6a1ecff0e5b1",
     }
     d = prepared()[-1]
     assert "premise_presentation_profile" not in d["assessment_basis"]["specification"]
@@ -192,6 +193,13 @@ def test_subject_bound_premise_profile_is_opt_in_and_default_request_hashes_stay
         assert request["request_sha256"] == expected[stage]
         assert "premise_presentation_profile" not in request
         assert "reviewed_subject_bound_premise" not in request
+        if stage == "review":
+            shapes = request["response_schema"]["$defs"]["CandidateUncertaintyMapping"]["oneOf"]
+            assert [variant["properties"]["mapping_kind"]["const"] for variant in shapes] == [
+                "unmapped",
+                "atomic",
+                "compound",
+            ]
         captures[stage] = V2.capture_response(
             stage,
             request,

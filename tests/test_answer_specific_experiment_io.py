@@ -85,9 +85,33 @@ def test_capture_preserves_exact_bytes_and_refuses_second_response(tmp_path, raw
     io.verify_capture_receipt(
         receipt, request_bytes=(d / "request.json").read_bytes(), reply_bytes=raw
     )
-    with pytest.raises(FileExistsError):
+    with pytest.raises(FileExistsError) as error:
         io.capture_reply(d, h, b"replacement")
+    assert error.value.filename == str(d / "response.json")
+    assert error.value.filename2 is None
     assert (d / "response.json").read_bytes() == raw
+
+
+def test_capture_publishes_only_after_full_reply_is_written(tmp_path, monkeypatch):
+    d, h = job(tmp_path)
+    response = d / "response.json"
+    raw = b'{"fields":[{"reply":"no"}]}'
+    link = io.os.link
+    staged_replies = []
+
+    def observe_before_publish(staged, path):
+        assert path == response
+        with pytest.raises(FileNotFoundError):
+            response.read_bytes()
+        staged_replies.append(staged.read_bytes())
+        link(staged, path)
+
+    monkeypatch.setattr(io.os, "link", observe_before_publish)
+    receipt = io.capture_reply(d, h, raw)
+    assert staged_replies == [raw]
+    assert response.read_bytes() == raw
+    assert receipt["raw_bytes"] == len(raw)
+    assert set(d.iterdir()) == {d / "request.json", response}
 
 
 def test_verify_capture_receipt_rejects_different_bytes_and_malformed_receipts(tmp_path):

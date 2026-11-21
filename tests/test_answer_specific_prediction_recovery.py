@@ -1,5 +1,6 @@
 """Recovery spends one distinct slot and never replaces the first attempt."""
 
+import errno
 import subprocess
 import sys
 
@@ -480,3 +481,109 @@ def test_first_batch_respects_archived_quota_before_dispatch(tmp_path, monkeypat
         "failure",
     ]
     assert not any((job.original / "attempt.json").exists() for job in slots[:-1])
+
+
+@pytest.mark.parametrize("spawn_error", [False, True])
+def test_prethread_launcher_failure_stops_wave_and_keeps_untouched_jobs(
+    tmp_path, monkeypatch, spawn_error
+):
+    slots, dispatch = first_batch_fixture(tmp_path)
+    first, *untouched = slots
+
+    def unavailable(*args, **kwargs):
+        if spawn_error:
+            raise PermissionError("launcher cannot be started")
+        return subprocess.CompletedProcess(
+            dispatch["argv"],
+            1,
+            b"",
+            b"Warning: unable to open local state\n"
+            b"Error: failed to initialize in-process app-server client: Operation not permitted\n",
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery.subprocess, "run", unavailable)
+        result = recovery.resume_first_attempt_batch(slots, **dispatch)
+    assert result["startup_blocked"] and not result["complete"] and not result["quota"]
+    failure = result["slots"][first.original.name]
+    assert failure["status"] == "failure" and failure["launcher_failed"]
+    assert all(result["slots"][job.original.name] == {"status": "untouched"} for job in untouched)
+    assert not any((job.original / "attempt.json").exists() for job in untouched)
+    first_terminal = (first.original / "terminal.json").read_bytes()
+
+    replay = recovery.resume_first_attempt_batch(slots, **dispatch, dispatch=False)
+    assert replay["slots"] == result["slots"]
+    resumed = recovery.resume_first_attempt_batch(slots, **dispatch)
+    assert resumed["complete"] and not resumed["startup_blocked"]
+    assert resumed["slots"][first.original.name] == failure
+    assert (first.original / "terminal.json").read_bytes() == first_terminal
+    assert all(resumed["slots"][job.original.name]["status"] == "completed" for job in untouched)
+
+
+def test_thread_failure_with_startup_like_diagnostic_does_not_stop_wave(tmp_path, monkeypatch):
+    slots, dispatch = first_batch_fixture(tmp_path)
+    calls = 0
+    spawn = subprocess.run
+
+    def fail_first(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return subprocess.CompletedProcess(
+                dispatch["argv"],
+                1,
+                START,
+                b"Error: failed to initialize in-process app-server client: generic failure\n",
+            )
+        return spawn(*args, **kwargs)
+
+    monkeypatch.setattr(recovery.subprocess, "run", fail_first)
+    ledger = recovery.resume_first_attempt_batch(slots, **dispatch)
+    assert ledger["complete"] and not ledger["startup_blocked"]
+    assert [row["status"] for row in ledger["slots"].values()] == [
+        "failure",
+        "completed",
+        "completed",
+    ]
+
+
+def test_capture_storage_failure_closes_spent_slot_without_model_retry(tmp_path, monkeypatch):
+    slots, launch = first_batch_fixture(tmp_path)
+    first, *untouched = slots
+    save = recovery._save
+    spawn = subprocess.run
+    completed_processes = 0
+
+    def run(*args, **kwargs):
+        nonlocal completed_processes
+        child = spawn(*args, **kwargs)
+        completed_processes += 1
+        return child
+
+    def out_of_space(path, value):
+        if path.name == "events.jsonl":
+            raise OSError(errno.ENOSPC, "capture storage is full", path)
+        save(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery.subprocess, "run", run)
+        patch.setattr(recovery, "_save", out_of_space)
+        with pytest.raises(OSError) as error:
+            recovery.resume_first_attempt_batch(slots, **launch)
+        assert error.value.errno == errno.ENOSPC
+
+    assert completed_processes == 1
+    original_attempt = (first.original / "attempt.json").read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery.subprocess, "run", forbid_dispatch)
+        ledger = recovery.resume_first_attempt_batch(slots, **launch, dispatch=False)
+    assert not ledger["complete"]
+    failure = ledger["slots"][first.original.name]
+    assert failure["status"] == "interrupted"
+    assert all(ledger["slots"][job.original.name] == {"status": "untouched"} for job in untouched)
+    assert not (first.original / "response.json").exists()
+
+    recovered_batch = recovery.resume_first_attempt_batch(slots, **launch)
+    assert recovered_batch["complete"]
+    assert recovered_batch["slots"][first.original.name] == failure
+    assert (first.original / "attempt.json").read_bytes() == original_attempt

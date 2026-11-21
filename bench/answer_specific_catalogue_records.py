@@ -1,0 +1,365 @@
+"""Literal facts extracted from pinned publisher snapshots for record-only QA."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+from json import loads
+from pathlib import Path
+from typing import Any, NoReturn
+
+from bench import answer_specific_complete_record as complete
+from bench import answer_specific_experiment_io as io
+from bench import answer_specific_policy_qa_v1 as qa
+from bench import answer_specific_prediction_recovery as recovery
+from bench import answer_specific_record_qa_v1 as record
+from bench import answer_specific_record_rule as rules
+
+
+def verify_snapshot(raw: bytes, expected_sha256: str) -> None:
+    """Check immutable snapshot bytes against the caller's provenance pin."""
+    if not isinstance(raw, bytes) or not isinstance(expected_sha256, str):
+        raise ValueError("catalogue snapshots require bytes and a SHA-256 pin")
+    if re.fullmatch(io._SHA_PATTERN, expected_sha256) is None:
+        raise ValueError("invalid catalogue snapshot SHA-256 pin")
+    if io._digest(raw) != expected_sha256:
+        raise ValueError("catalogue snapshot does not match its SHA-256 pin")
+
+
+def _json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate catalogue JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _nonfinite(value: str) -> NoReturn:
+    raise ValueError(f"invalid catalogue JSON constant: {value}")
+
+
+def load_json(raw: bytes, expected_sha256: str) -> Any:
+    """Decode publisher JSON with exact decimal values and unambiguous keys."""
+    verify_snapshot(raw, expected_sha256)
+    return loads(
+        raw.decode("utf-8"),
+        parse_float=Decimal,
+        parse_constant=_nonfinite,
+        object_pairs_hook=_json_object,
+    )
+
+
+@dataclass(frozen=True)
+class CatalogueFact:
+    kind: str
+    subject: str
+    field: str
+    scope: str
+    question: str
+    snapshot_sha256: str
+    reply: qa.FactReply
+
+    def identity(self) -> dict[str, str]:
+        return {
+            "kind": self.kind,
+            "subject": self.subject,
+            "field": self.field,
+            "scope": self.scope,
+        }
+
+    def coverage(self, policy_clause: str) -> dict[str, Any]:
+        return {
+            "primitive_question": self.question,
+            "policy_clause": policy_clause,
+            "scenario_excerpt": self.scope,
+            "record_identity": self.identity(),
+        }
+
+    def observation(self) -> dict[str, Any]:
+        return {
+            "question": self.question,
+            "record_identity": self.identity(),
+            "snapshot_sha256": self.snapshot_sha256,
+            "reply": self.reply,
+        }
+
+
+@dataclass(frozen=True)
+class CatalogueLookup:
+    """Supply exact scoped replies for one sealed lookup plan."""
+
+    lookup_sha256: str
+    facts: tuple[CatalogueFact, ...]
+
+    def reply_pins(self) -> tuple[str, ...]:
+        return tuple(
+            io._digest(complete.scoped_reply_bytes(fact.observation())) for fact in self.facts
+        )
+
+    def scoped_reply(self, request: dict[str, Any]) -> bytes:
+        if (
+            set(request) != {"protocol", "lookup_sha256", "fields"}
+            or request["protocol"] != record.SCOPED_REPLY_PROTOCOL
+            or request["lookup_sha256"] != self.lookup_sha256
+        ):
+            raise ValueError("scoped request belongs to a different catalogue lookup")
+        for fact in self.facts:
+            observation = fact.observation()
+            field = {key: value for key, value in observation.items() if key != "reply"}
+            if request["fields"] == [field]:
+                return complete.scoped_reply_bytes(observation)
+        raise ValueError("scoped request does not match an exact catalogue field")
+
+
+def register_catalogue(
+    run_directory: Path,
+    public: dict[str, Any],
+    *,
+    required: tuple[tuple[CatalogueFact, str], ...],
+    semantic_target: dict[str, Any],
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    source_snapshot_identity: str | None = None,
+    upfront: bool = True,
+    rule: rules.RecordRule | None = None,
+    direction: record.RuleDirection | None = None,
+    source_review_receipt_sha256s: tuple[str, str] | None = None,
+) -> tuple[str, CatalogueLookup]:
+    """Register source-derived facts and the caller's qualified decision rule.
+
+    Each required pair identifies a fact and its exact policy clause. The caller
+    qualifies the source pins and attests to equivalence between the rule and
+    target, or supplies the justified direction of a one-way rule. With no
+    explicit rule, use the reviewed conjunction route.
+    """
+    if rule is None and (direction is not None or source_review_receipt_sha256s is not None):
+        raise ValueError("rule qualification requires an explicit record rule")
+    facts = tuple(fact for fact, _ in required)
+    coverage = [fact.coverage(clause) for fact, clause in required]
+    initial = record.prepare_initial(
+        public,
+        record_coverage=coverage,
+        semantic_target=semantic_target,
+        source_snapshot_identity=source_snapshot_identity,
+    )
+    lookup = complete.prepare_lookup(initial, snapshot_sha256s=[f.snapshot_sha256 for f in facts])
+    lookup_sha256 = io._digest(io._canonical(lookup))
+    provider = CatalogueLookup(lookup_sha256, facts)
+    observations = [fact.observation() for fact in facts]
+    raw = io._canonical({"fields": observations})
+    receipt = io._capture_receipt(lookup_sha256, raw)
+    complete.verify_reply(lookup, raw, receipt)
+    capture = None
+    if rule is None and upfront and all(fact.reply != "unknown" for fact in facts):
+        capture = complete.CompleteRecordCapture(request=lookup, raw_hex=raw.hex(), receipt=receipt)
+    registration = record.register(
+        run_directory,
+        public,
+        record_coverage=coverage,
+        semantic_target=semantic_target,
+        source_snapshot_identity=source_snapshot_identity,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        protocol=record.PROTOCOL_V4 if rule is None else record.PROTOCOL_V5,
+        complete_record=capture,
+        conjunctive_record_lookup=lookup if rule is None else None,
+        scoped_reply_sha256s=provider.reply_pins(),
+        rule_lookup=(
+            None
+            if rule is None
+            else record.RuleLookup(
+                plan=lookup,
+                rule=rule,
+                direction=direction,
+                source_review_receipt_sha256s=source_review_receipt_sha256s,
+            )
+        ),
+    )
+    return registration, provider
+
+
+def _bound_rule(
+    run_directory: Path,
+    registration_sha256: str,
+    lookup: CatalogueLookup,
+) -> record.RuleLookup | None:
+    registration = qa._strict(
+        recovery._checked(run_directory / "registration.json", registration_sha256)
+    )
+    protocol = registration.get("protocol")
+    rule = (
+        record.RuleLookup.model_validate(registration.get("rule_lookup"))
+        if protocol == record.PROTOCOL_V5
+        else None
+    )
+    plan = rule.plan if rule is not None else registration.get("conjunctive_record_lookup")
+    if (
+        protocol not in {record.PROTOCOL_V4, record.PROTOCOL_V5}
+        or io._digest(io._canonical(plan)) != lookup.lookup_sha256
+        or registration.get("scoped_reply_sha256s") != list(lookup.reply_pins())
+    ):
+        raise ValueError("catalogue provider does not match the sealed registration")
+    return rule
+
+
+def resume_catalogue(
+    run_directory: Path,
+    *,
+    registration_sha256: str,
+    lookup: CatalogueLookup,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    """Resume through exact publisher lookups, honoring the runner's first replies."""
+    _bound_rule(run_directory, registration_sha256, lookup)
+    for _ in range(len(lookup.facts) + 1):
+        state = record.resume(
+            run_directory, registration_sha256=registration_sha256, dispatch=dispatch
+        )
+        if state["status"] != "waiting_for_reply":
+            return state
+        raw = lookup.scoped_reply(state["request"])
+        try:
+            io.capture_reply(Path(state["reply_directory"]), state["request_sha256"], raw)
+        except FileExistsError:
+            # If another resume arrived first, the runner verifies those exact bytes.
+            continue
+    raise ValueError("catalogue lookup did not resolve its bounded reply sequence")
+
+
+@dataclass(frozen=True)
+class CatalogueFollowup:
+    """What learning one exact record field can settle by itself."""
+
+    field_index: int
+    fact: CatalogueFact
+    outcome_if_yes: rules.BinaryReply | None
+    outcome_if_no: rules.BinaryReply | None
+
+
+@dataclass(frozen=True)
+class CatalogueUncertainty:
+    """Exact unanswered questions and hypothetical values of the rule condition."""
+
+    missing: tuple[CatalogueFact, ...]
+    completions: rules.UnresolvedRule
+    direction: record.RuleDirection | None
+    followups: tuple[CatalogueFollowup, ...] = ()
+
+
+def explain_catalogue_hold(
+    run_directory: Path,
+    *,
+    registration_sha256: str,
+    lookup: CatalogueLookup,
+) -> CatalogueUncertainty | None:
+    """Find the facts that could change an already sealed unresolved rule outcome.
+
+    Completion tuples follow lookup field order. They describe hypothetical
+    inputs that satisfy or violate the condition. The qualified direction
+    determines which conclusion the condition can support. Follow-ups with
+    more licensed outcomes come first, with ties in lookup field order.
+    An absent outcome means that reply alone would leave the question open.
+    """
+    rule = _bound_rule(run_directory, registration_sha256, lookup)
+    if rule is None or not (run_directory / "result.json").is_file():
+        return None
+    result = record.resume(run_directory, registration_sha256=registration_sha256, dispatch=False)
+    if result["outcome"]["reason"] != "qualified_record_rule_unresolved":
+        return None
+    replies = tuple(fact.reply for fact in lookup.facts)
+    analysis = rules.find_unresolved(rule.rule, replies)
+    if analysis is None:
+        return None
+
+    def outcome(index: int, value: rules.BinaryReply) -> rules.BinaryReply | None:
+        proof = rules.prove(rule.rule, (*replies[:index], value, *replies[index + 1 :]))
+        if proof is None or index not in proof.support or not rule.licenses(proof.answer):
+            return None
+        return proof.answer
+
+    followups = [
+        CatalogueFollowup(index, lookup.facts[index], outcome(index, "yes"), outcome(index, "no"))
+        for index in analysis.pivotal_fields
+    ]
+    followups.sort(
+        key=lambda candidate: (
+            -sum(value is not None for value in (candidate.outcome_if_yes, candidate.outcome_if_no))
+        )
+    )
+    return CatalogueUncertainty(
+        tuple(lookup.facts[i] for i in analysis.pivotal_fields),
+        analysis,
+        rule.direction,
+        tuple(followups),
+    )
+
+
+def register_catalogue_followup(
+    run_directory: Path,
+    *,
+    parent_directory: Path,
+    parent_registration_sha256: str,
+    parent_lookup: CatalogueLookup,
+    supplemental: dict[int, CatalogueFact],
+) -> tuple[str, CatalogueLookup]:
+    """Register new evidence for pivotal fields while preserving a sealed hold.
+
+    Supplemental observations must have the same exact scope, subject, field,
+    and question. The caller verifies provenance for that scope before supply.
+    """
+    if run_directory.resolve() == parent_directory.resolve():
+        raise ValueError("supplemental evidence requires a new run directory")
+    if not supplemental:
+        raise ValueError("supplemental evidence requires at least one pivotal observation")
+    parent_result = parent_directory / "result.json"
+    result_sha256 = io._digest(recovery._read(parent_result))
+    uncertainty = explain_catalogue_hold(
+        parent_directory, registration_sha256=parent_registration_sha256, lookup=parent_lookup
+    )
+    if uncertainty is None:
+        raise ValueError("supplemental evidence requires a sealed unresolved rule")
+    recovery._checked(parent_result, result_sha256)
+    facts = list(parent_lookup.facts)
+    for index, observed in supplemental.items():
+        if type(index) is not int or index not in uncertainty.completions.pivotal_fields:
+            raise ValueError("supplemental evidence must resolve a pivotal unknown")
+        if (
+            observed.identity() != facts[index].identity()
+            or observed.question != facts[index].question
+            or observed.reply not in {"yes", "no"}
+        ):
+            raise ValueError("supplemental evidence must resolve the exact record field and scope")
+        facts[index] = observed
+
+    parent = qa._strict(
+        recovery._checked(parent_directory / "registration.json", parent_registration_sha256)
+    )
+    initial = parent["initial_request"]
+    prior_rule = record.RuleLookup.model_validate(parent["rule_lookup"])
+    plan = complete.prepare_lookup(
+        initial, snapshot_sha256s=[fact.snapshot_sha256 for fact in facts]
+    )
+    provider = CatalogueLookup(io._digest(io._canonical(plan)), tuple(facts))
+    prior_hold = record.PriorRuleHold(
+        registration_sha256=parent_registration_sha256,
+        result_sha256=result_sha256,
+        supplemented_fields=tuple(sorted(supplemental)),
+    )
+    digest = record.register(
+        run_directory,
+        initial["public"],
+        record_coverage=initial["record_coverage"],
+        semantic_target=initial["semantic_target"],
+        source_snapshot_identity=initial["source_snapshot_identity"],
+        argv=parent["argv"],
+        cwd=Path(parent["cwd"]),
+        timeout_seconds=parent["timeout_seconds"],
+        protocol=record.PROTOCOL_V5,
+        scoped_reply_sha256s=provider.reply_pins(),
+        rule_lookup=prior_rule.model_copy(update={"plan": plan, "prior_hold": prior_hold}),
+    )
+    return digest, provider
