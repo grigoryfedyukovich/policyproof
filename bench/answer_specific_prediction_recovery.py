@@ -17,14 +17,21 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal, cast
 
+from bench import answer_specific_challenge_v31 as challenge_v31
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_fact_batch as batch
 from bench import answer_specific_policy_qa_v1 as qa
+from bench import answer_specific_review_v3 as review_v3
 from bench import answer_specific_source_audit as source
 
-FirstAttemptStage = Literal["prediction", "source-adjudication"]
+FirstAttemptStage = Literal["prediction", "source-adjudication", "proposal-v3"]
 _FACT_REVIEW_STAGE = "fact-scope-review"
 _INITIAL_CHALLENGE_STAGE = "initial-challenge"
+_V3_CHALLENGE_STAGE: Literal["challenge-v3"] = "challenge-v3"
+_V3_CHALLENGE_VALIDATORS = {
+    review_v3.CHALLENGE_PROTOCOL: review_v3.validate_challenge,
+    **{protocol: challenge_v31.validate_challenge for protocol in challenge_v31.PROTOCOLS},
+}
 _SOURCE_RULE_REVIEW_STAGE: Literal["source-rule-review"] = "source-rule-review"
 _SOURCE_RULE_REVIEW_ANSWER = "source_rule_review"
 _DIRECTIONAL_SOURCE_RULE_REVIEW_PROTOCOLS = frozenset(
@@ -141,7 +148,27 @@ class InitialChallengeInputs:
         )
 
 
-BoundReviewInputs = FactReviewInputs | InitialChallengeInputs
+@dataclass(frozen=True)
+class V3ChallengeInputs:
+    """The exact first proposal bytes and trusted capture receipt."""
+
+    request_bytes: bytes
+    reply_bytes: bytes
+    receipt: dict[str, Any]
+    protocol: str = review_v3.CHALLENGE_PROTOCOL
+
+    def prepare(self) -> dict[str, Any]:
+        request = qa._strict(self.request_bytes)
+        _check_reply_schema(request, self.reply_bytes, self.receipt, self.request_bytes)
+        proposal = review_v3.validate_proposal(request, self.reply_bytes)
+        if self.protocol == review_v3.CHALLENGE_PROTOCOL:
+            return review_v3.prepare_challenge(request, proposal)
+        if isinstance(self.protocol, str) and self.protocol in challenge_v31.PROTOCOLS:
+            return challenge_v31.prepare_challenge(request, proposal, protocol=self.protocol)
+        raise ValueError("unsupported V3 challenge protocol")
+
+
+BoundReviewInputs = FactReviewInputs | InitialChallengeInputs | V3ChallengeInputs
 
 
 class _UnverifiedOwner(ValueError):
@@ -246,6 +273,8 @@ def _close_existing_slot(
         if terminal.get("status") == "recovered":
             if (
                 request["protocol"] == source.SOURCE_REVIEW_PROTOCOL
+                or request["protocol"] == review_v3.PROPOSAL_PROTOCOL
+                or request["protocol"] in _V3_CHALLENGE_VALIDATORS
                 or _review_answer(request["protocol"]) is not None
             ):
                 request_bytes = _checked(slot / "request.json", binding["request_sha256"])
@@ -444,6 +473,19 @@ def _check_reply_schema(
 def _validated_answer(
     request: dict[str, Any], raw: bytes, receipt: dict[str, Any], request_bytes: bytes
 ) -> str:
+    if request["protocol"] == review_v3.PROPOSAL_PROTOCOL:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        proposal = review_v3.validate_proposal(request, raw)
+        if proposal["status"] != "valid":
+            raise ValueError(str(proposal["error"]))
+        return cast(str, proposal["proposal"]["answer"])
+    challenge_validator = _V3_CHALLENGE_VALIDATORS.get(request["protocol"])
+    if challenge_validator is not None:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        challenge = challenge_validator(request, raw)
+        if challenge["status"] != "valid":
+            raise ValueError(str(challenge["error"]))
+        return _V3_CHALLENGE_STAGE
     review_answer = _review_answer(request["protocol"])
     if review_answer is not None:
         _check_reply_schema(request, raw, receipt, request_bytes)
@@ -507,7 +549,7 @@ def _recover_job(
     review_inputs: BoundReviewInputs | None = None,
     native_first_attempt: bool = False,
     dispatch: bool = True,
-    source_stage: Literal["source-rule-review", "source-adjudication"] | None = None,
+    native_stage: Literal["source-rule-review", "source-adjudication", "proposal-v3", "challenge-v3"] | None = None,
 ) -> dict[str, Any]:
     original = job.original
     if (
@@ -554,16 +596,23 @@ def _recover_job(
         "timeout_seconds": timeout_seconds,
     }
     request = qa._strict(request_bytes)
-    if source_stage == _SOURCE_RULE_REVIEW_STAGE:
+    if native_stage == _SOURCE_RULE_REVIEW_STAGE:
         _verify_source_rule_request(request, request_bytes, payload, original.name)
-    elif source_stage == "source-adjudication":
-        source.verify_source_review_request(request)
+    elif native_stage in ("source-adjudication", "proposal-v3", _V3_CHALLENGE_STAGE):
+        if native_stage == "source-adjudication":
+            source.verify_source_review_request(request)
+        elif native_stage == "proposal-v3":
+            review_v3.verify_proposal_request(request)
+        else:
+            if not isinstance(review_inputs, V3ChallengeInputs):
+                raise ValueError("V3 challenge recovery requires its captured proposal")
+            _verify_bound_review_request(review_inputs, request_bytes)
         first_binding = {
-            "stage": source_stage,
+            "stage": native_stage,
             **{name: binding[name] for name in _ATTEMPT_BINDING_FIELDS},
         }
         if _read(original.with_suffix(".lock")) != io._canonical(first_binding):
-            raise ValueError("source-adjudication recovery requires its frozen first-stage binding")
+            raise ValueError(f"{native_stage} recovery requires its frozen first-stage binding")
     elif review_inputs is not None:
         _verify_bound_review_request(review_inputs, request_bytes)
     else:
@@ -867,6 +916,13 @@ class InitialChallengeJob(PredictionJob):
 
 
 @dataclass(frozen=True)
+class V3ChallengeJob(PredictionJob):
+    """A V3 challenge bound to the captured first proposal."""
+
+    parents: V3ChallengeInputs
+
+
+@dataclass(frozen=True)
 class SourceRuleReviewJob(PredictionJob):
     """One value-free, exactly sealed source-rule review in an opaque slot."""
 
@@ -922,6 +978,37 @@ def recover_fact_review(
     )
 
 
+def recover_v3_timeout(
+    job: PredictionJob,
+    recovery_root: Path,
+    *,
+    terminal_sha256: str,
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+    dispatch: bool = True,
+) -> dict[str, Any]:
+    """Replay or spend one registered recovery slot after a response-free V3 timeout.
+
+    A proposal must retain its exact first-stage request. A challenge also
+    requires the original proposal bytes and capture receipt in its job.
+    The caller owns the separate recovery registration and original score.
+    """
+    parents = job.parents if isinstance(job, V3ChallengeJob) else None
+    return _recover_job(
+        RecoveryJob(job.original, job.request_sha256, job.stdin_sha256, terminal_sha256),
+        recovery_root,
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        resume=True,
+        review_inputs=parents,
+        native_first_attempt=True,
+        dispatch=dispatch,
+        native_stage=_V3_CHALLENGE_STAGE if parents is not None else "proposal-v3",
+    )
+
+
 def _first_attempt_started(slot: Path) -> bool:
     return any(os.path.lexists(slot / name) for name in ("terminal.json", *_PROCESS_FILES))
 
@@ -946,7 +1033,7 @@ def recover_source_rule_review(
         resume=True,
         native_first_attempt=True,
         dispatch=dispatch,
-        source_stage=_SOURCE_RULE_REVIEW_STAGE,
+        native_stage=_SOURCE_RULE_REVIEW_STAGE,
     )
 
 
@@ -970,7 +1057,7 @@ def recover_source_adjudication(
         resume=True,
         native_first_attempt=True,
         dispatch=dispatch,
-        source_stage="source-adjudication",
+        native_stage="source-adjudication",
     )
 
 
@@ -994,6 +1081,8 @@ def _first_slot(
     job_stage: str = stage
     if isinstance(job, InitialChallengeJob):
         job_stage = _INITIAL_CHALLENGE_STAGE
+    elif isinstance(job, V3ChallengeJob):
+        job_stage = _V3_CHALLENGE_STAGE
     elif isinstance(job, FactReviewJob):
         job_stage = _FACT_REVIEW_STAGE
     if isinstance(job, SourceRuleReviewJob):
@@ -1001,10 +1090,12 @@ def _first_slot(
         _verify_source_rule_request(request, request_bytes, payload, slot.name)
     elif request.get("protocol") in _SOURCE_RULE_REVIEW_PROTOCOLS:
         raise ValueError("source-rule review requires a source-rule review job")
-    elif isinstance(job, (FactReviewJob, InitialChallengeJob)):
+    elif isinstance(job, (FactReviewJob, InitialChallengeJob, V3ChallengeJob)):
         _verify_bound_review_request(job.parents, request_bytes)
     elif stage == "source-adjudication":
         source.verify_source_review_request(request)
+    elif stage == "proposal-v3":
+        review_v3.verify_proposal_request(request)
     else:
         qa.verify_prediction_request(request)
     io.check_model_request(request)
@@ -1036,10 +1127,7 @@ def _first_slot(
             else:
                 events = _check_terminal_logs(slot, terminal)
                 launcher_failed = _launcher_failed_before_thread(slot, terminal, events)
-                if terminal.get("status") == "completed" and (
-                    stage != "prediction"
-                    or isinstance(job, (FactReviewJob, InitialChallengeJob, SourceRuleReviewJob))
-                ):
+                if terminal.get("status") == "completed" and job_stage != "prediction":
                     if terminal.get("accepted_transport") is not True:
                         raise ValueError("review transport was not accepted")
                     _check_bound_review_capture(slot, request, request_bytes, terminal, events)
@@ -1096,7 +1184,7 @@ def _resume_first_attempt_batch(
     stage: FirstAttemptStage,
     dispatch: bool = True,
 ) -> dict[str, Any]:
-    if stage not in ("prediction", "source-adjudication"):
+    if stage not in ("prediction", "source-adjudication", "proposal-v3"):
         raise ValueError("unsupported first-attempt stage")
     if len({job.original.name for job in jobs}) != len(jobs):
         raise ValueError("duplicate first-attempt job in batch")

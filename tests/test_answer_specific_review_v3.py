@@ -119,6 +119,25 @@ def test_supported_binary_answer_is_retained():
     assert decision["primary_reason"] == "retained"
 
 
+def test_duplicate_raw_polarity_cannot_pass_proposal_validation():
+    req = R.prepare_proposal(PUBLIC)
+    ambiguous = b'{"answer":"no",' + raw(proposal_value(req))[1:]
+    result = R.validate_proposal(req, ambiguous)
+    assert result["status"] == "invalid"
+    assert result["error"] == "duplicate JSON key"
+
+
+def test_duplicate_review_keys_cannot_retain_a_binary():
+    req = R.prepare_proposal(PUBLIC)
+    proposal = bound(req)
+    challenger = R.prepare_challenge(req, proposal)
+    ambiguous = b'{"issues":false,"issues":[],"blocker_assessments":[]}'
+    review = R.validate_challenge(challenger, ambiguous)
+    assert review["status"] == "invalid"
+    assert review["error"] == "duplicate JSON key"
+    assert R.reduce_answer(proposal, review)["primary_reason"] == "review_invalid"
+
+
 def test_review_response_no_longer_authors_aggregate_judgments_or_reverse_links():
     req = R.prepare_proposal(PUBLIC)
     p = bound(req)

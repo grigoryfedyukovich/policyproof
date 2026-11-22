@@ -13,6 +13,7 @@ from typing import Any, Literal, cast
 
 from pydantic import Field, StrictInt, model_validator
 
+from bench import answer_specific_policy_qa_v1 as wire
 from bench import answer_specific_reference_v3 as reference
 from bench import answer_specific_review as previous
 from bench.answer_specific_review import Record
@@ -214,7 +215,9 @@ def validate_proposal(request: dict[str, Any], raw_bytes: bytes) -> dict[str, An
         "raw_sha256": raw_sha256,
     }
     try:
-        value = previous._strict_json_object(raw_bytes, "V3 proposal response")
+        if not isinstance(raw_bytes, bytes):
+            raise TypeError("V3 proposal response must be raw bytes")
+        value = wire._strict(raw_bytes)
         proposal = AnswerProposalV3.model_validate(value)
         _validate_proposal_semantics(request, proposal)
     except (TypeError, ValueError) as error:
@@ -573,7 +576,9 @@ def validate_challenge(request: dict[str, Any], raw_bytes: bytes) -> dict[str, A
         "raw_sha256": raw_sha256,
     }
     try:
-        value = previous._strict_json_object(raw_bytes, "V3 challenge response")
+        if not isinstance(raw_bytes, bytes):
+            raise TypeError("V3 challenge response must be raw bytes")
+        value = wire._strict(raw_bytes)
         reply = AnswerChallengeV3.model_validate(value)
         _validate_challenge_semantics(request, reply)
     except (TypeError, ValueError) as error:

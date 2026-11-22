@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import combinations
 from json import loads
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
+from xml.etree import ElementTree as xml
 
 from bench import answer_specific_complete_record as complete
 from bench import answer_specific_experiment_io as io
@@ -51,6 +54,27 @@ def load_json(raw: bytes, expected_sha256: str) -> Any:
     )
 
 
+def load_xml(raw: bytes, expected_sha256: str) -> xml.Element:
+    """Decode a verified UTF-8 publisher snapshot without a document type."""
+    verify_snapshot(raw, expected_sha256)
+    try:
+        content = raw.decode("utf-8")
+        if "<!DOCTYPE" in content:
+            raise ValueError("legislation XML must not declare a document type")
+        return xml.fromstring(content)
+    except (UnicodeError, xml.ParseError) as error:
+        raise ValueError("invalid legislation XML response") from error
+
+
+@dataclass(frozen=True)
+class RecordScope:
+    """Identity shared by fields available from the same scoped record."""
+
+    kind: str
+    subject: str
+    scope: str
+
+
 @dataclass(frozen=True)
 class CatalogueFact:
     kind: str
@@ -60,6 +84,10 @@ class CatalogueFact:
     question: str
     snapshot_sha256: str
     reply: qa.FactReply
+
+    @property
+    def record_scope(self) -> RecordScope:
+        return RecordScope(self.kind, self.subject, self.scope)
 
     def identity(self) -> dict[str, str]:
         return {
@@ -92,6 +120,13 @@ class CatalogueLookup:
 
     lookup_sha256: str
     facts: tuple[CatalogueFact, ...]
+
+    def fields_for_records(self, reachable: tuple[RecordScope, ...]) -> tuple[int, ...]:
+        """Resolve source availability against the registered field order."""
+        if any(not isinstance(scope, RecordScope) for scope in reachable):
+            raise ValueError("reachable records require exact record scopes")
+        scopes = set(reachable)
+        return tuple(i for i, fact in enumerate(self.facts) if fact.record_scope in scopes)
 
     def reply_pins(self) -> tuple[str, ...]:
         return tuple(
@@ -126,6 +161,7 @@ def register_catalogue(
     upfront: bool = True,
     rule: rules.RecordRule | None = None,
     direction: record.RuleDirection | None = None,
+    directional_conditions: rules.DirectionalRules | None = None,
     source_review_receipt_sha256s: tuple[str, str] | None = None,
 ) -> tuple[str, CatalogueLookup]:
     """Register source-derived facts and the caller's qualified decision rule.
@@ -135,7 +171,15 @@ def register_catalogue(
     target, or supplies the justified direction of a one-way rule. With no
     explicit rule, use the reviewed conjunction route.
     """
-    if rule is None and (direction is not None or source_review_receipt_sha256s is not None):
+    if directional_conditions is not None and (
+        rule is not None or direction is not None or source_review_receipt_sha256s is None
+    ):
+        raise ValueError("directional conditions require their own pair of source review receipts")
+    if (
+        rule is None
+        and directional_conditions is None
+        and (direction is not None or source_review_receipt_sha256s is not None)
+    ):
         raise ValueError("rule qualification requires an explicit record rule")
     facts = tuple(fact for fact, _ in required)
     coverage = [fact.coverage(clause) for fact, clause in required]
@@ -152,8 +196,23 @@ def register_catalogue(
     raw = io._canonical({"fields": observations})
     receipt = io._capture_receipt(lookup_sha256, raw)
     complete.verify_reply(lookup, raw, receipt)
+    qualified_lookup: record.QualifiedLookup | None = None
+    if directional_conditions is not None:
+        assert source_review_receipt_sha256s is not None
+        qualified_lookup = record.DirectionalRuleLookup(
+            plan=lookup,
+            conditions=directional_conditions,
+            source_review_receipt_sha256s=source_review_receipt_sha256s,
+        )
+    elif rule is not None:
+        qualified_lookup = record.RuleLookup(
+            plan=lookup,
+            rule=rule,
+            direction=direction,
+            source_review_receipt_sha256s=source_review_receipt_sha256s,
+        )
     capture = None
-    if rule is None and upfront and all(fact.reply != "unknown" for fact in facts):
+    if qualified_lookup is None and upfront and all(fact.reply != "unknown" for fact in facts):
         capture = complete.CompleteRecordCapture(request=lookup, raw_hex=raw.hex(), receipt=receipt)
     registration = record.register(
         run_directory,
@@ -164,20 +223,11 @@ def register_catalogue(
         argv=argv,
         cwd=cwd,
         timeout_seconds=timeout_seconds,
-        protocol=record.PROTOCOL_V4 if rule is None else record.PROTOCOL_V5,
+        protocol=record.PROTOCOL_V4 if qualified_lookup is None else record.PROTOCOL_V5,
         complete_record=capture,
-        conjunctive_record_lookup=lookup if rule is None else None,
+        conjunctive_record_lookup=lookup if qualified_lookup is None else None,
         scoped_reply_sha256s=provider.reply_pins(),
-        rule_lookup=(
-            None
-            if rule is None
-            else record.RuleLookup(
-                plan=lookup,
-                rule=rule,
-                direction=direction,
-                source_review_receipt_sha256s=source_review_receipt_sha256s,
-            )
-        ),
+        rule_lookup=qualified_lookup,
     )
     return registration, provider
 
@@ -186,13 +236,13 @@ def _bound_rule(
     run_directory: Path,
     registration_sha256: str,
     lookup: CatalogueLookup,
-) -> record.RuleLookup | None:
+) -> record.QualifiedLookup | None:
     registration = qa._strict(
         recovery._checked(run_directory / "registration.json", registration_sha256)
     )
     protocol = registration.get("protocol")
     rule = (
-        record.RuleLookup.model_validate(registration.get("rule_lookup"))
+        record.QUALIFIED_LOOKUP_ADAPTER.validate_python(registration.get("rule_lookup"))
         if protocol == record.PROTOCOL_V5
         else None
     )
@@ -230,6 +280,41 @@ def resume_catalogue(
     raise ValueError("catalogue lookup did not resolve its bounded reply sequence")
 
 
+def reopen_catalogue_hold(run_directory: Path, *, registration_sha256: str) -> CatalogueLookup:
+    """Reconstruct a sealed unresolved catalogue provider from its captured replies."""
+    root = record._directory(run_directory)
+    saved = qa._strict(recovery._checked(root / "registration.json", registration_sha256))
+    if saved["protocol"] != record.PROTOCOL_V5 or not os.path.lexists(root / "result.json"):
+        raise ValueError("reopening requires a sealed qualified catalogue hold")
+    result = record.resume(root, registration_sha256=registration_sha256, dispatch=False)
+    if result["outcome"]["reason"] != "qualified_record_rule_unresolved":
+        raise ValueError("reopening requires a sealed unresolved record rule")
+    qualification = record.QUALIFIED_LOOKUP_ADAPTER.validate_python(saved["rule_lookup"])
+    plan = qualification.plan
+    pin = io._digest(io._canonical(plan))
+    facts = []
+    for step, (field, receipt) in enumerate(
+        zip(plan["fields"], result["required_record_receipts"], strict=True), 1
+    ):
+        request = record._scoped_request(field, pin)
+        request_bytes = io._canonical(request)
+        digest = io._digest(request_bytes)
+        location = root / f"required-reply-{step}" / f"j-{digest[:24]}"
+        raw = recovery._checked(location / "response.json", receipt["raw_sha256"])
+        (observation,) = complete.verify_reply(request, raw, receipt)
+        facts.append(
+            CatalogueFact(
+                **observation["record_identity"],
+                question=observation["question"],
+                snapshot_sha256=observation["snapshot_sha256"],
+                reply=observation["reply"],
+            )
+        )
+    lookup = CatalogueLookup(pin, tuple(facts))
+    _bound_rule(root, registration_sha256, lookup)
+    return lookup
+
+
 @dataclass(frozen=True)
 class CatalogueFollowup:
     """What learning one exact record field can settle by itself."""
@@ -245,9 +330,19 @@ class CatalogueUncertainty:
     """Exact unanswered questions and hypothetical values of the rule condition."""
 
     missing: tuple[CatalogueFact, ...]
-    completions: rules.UnresolvedRule
+    completions: rules.UnresolvedRule | rules.UnresolvedDirections
     direction: record.RuleDirection | None
     followups: tuple[CatalogueFollowup, ...] = ()
+
+
+def _sealed_qualification(
+    run_directory: Path, registration_sha256: str, lookup: CatalogueLookup
+) -> tuple[record.QualifiedLookup, str] | None:
+    rule = _bound_rule(run_directory, registration_sha256, lookup)
+    if rule is None or not (run_directory / "result.json").is_file():
+        return None
+    result = record.resume(run_directory, registration_sha256=registration_sha256, dispatch=False)
+    return rule, str(result["outcome"]["reason"])
 
 
 def explain_catalogue_hold(
@@ -264,20 +359,26 @@ def explain_catalogue_hold(
     more licensed outcomes come first, with ties in lookup field order.
     An absent outcome means that reply alone would leave the question open.
     """
-    rule = _bound_rule(run_directory, registration_sha256, lookup)
-    if rule is None or not (run_directory / "result.json").is_file():
+    sealed = _sealed_qualification(run_directory, registration_sha256, lookup)
+    if sealed is None or sealed[1] != "qualified_record_rule_unresolved":
         return None
-    result = record.resume(run_directory, registration_sha256=registration_sha256, dispatch=False)
-    if result["outcome"]["reason"] != "qualified_record_rule_unresolved":
-        return None
+    rule, _ = sealed
     replies = tuple(fact.reply for fact in lookup.facts)
-    analysis = rules.find_unresolved(rule.rule, replies)
+    analysis: rules.UnresolvedRule | rules.UnresolvedDirections | None
+    if isinstance(rule, record.RuleLookup):
+        analysis = rules.find_unresolved(rule.rule, replies)
+        direction = rule.direction
+    else:
+        analysis = rule.conditions.find_unresolved(replies)
+        direction = None
     if analysis is None:
         return None
 
     def outcome(index: int, value: rules.BinaryReply) -> rules.BinaryReply | None:
-        proof = rules.prove(rule.rule, (*replies[:index], value, *replies[index + 1 :]))
-        if proof is None or index not in proof.support or not rule.licenses(proof.answer):
+        proof = rule.prove((*replies[:index], value, *replies[index + 1 :]))
+        if proof is None or index not in proof.support:
+            return None
+        if isinstance(rule, record.RuleLookup) and not rule.licenses(proof.answer):
             return None
         return proof.answer
 
@@ -293,9 +394,237 @@ def explain_catalogue_hold(
     return CatalogueUncertainty(
         tuple(lookup.facts[i] for i in analysis.pivotal_fields),
         analysis,
-        rule.direction,
+        direction,
         tuple(followups),
     )
+
+
+@dataclass(frozen=True)
+class CatalogueRecordFollowup:
+    """Exact missing fields that a single record can supply."""
+
+    field_indices: tuple[int, ...]
+    facts: tuple[CatalogueFact, ...]
+    possible_answers: tuple[rules.BinaryReply, ...]
+
+
+@dataclass(frozen=True)
+class CatalogueRecordPair:
+    """Two distinct records whose joint observations could settle the target."""
+
+    first_fields: tuple[int, ...]
+    second_fields: tuple[int, ...]
+    possible_answers: tuple[rules.BinaryReply, ...]
+
+
+@dataclass(frozen=True)
+class CatalogueAcquisition:
+    """Explain whether the available records can settle a sealed case."""
+
+    status: Literal[
+        "not_a_qualified_hold",
+        "invalid_record_evidence",
+        "rule_leaves_outcome_open",
+        "missing_reachable_fields",
+        "requires_multiple_records",
+        "one_record_may_resolve",
+    ]
+    pivotal_fields: tuple[int, ...] = ()
+    followups: tuple[CatalogueRecordFollowup, ...] = ()
+    pair: CatalogueRecordPair | None = None
+    second_options: tuple[int, ...] = ()
+
+
+def assess_catalogue_acquisition(
+    run_directory: Path,
+    *,
+    registration_sha256: str,
+    lookup: CatalogueLookup,
+    reachable_fields: tuple[int, ...],
+    plan_pair: bool = False,
+    prefer_complete_coverage: bool = False,
+) -> CatalogueAcquisition:
+    """Identify the blocker and rank one-record and optional two-record plans."""
+    if any(
+        type(index) is not int or not 0 <= index < len(lookup.facts) for index in reachable_fields
+    ):
+        raise ValueError("reachable record field index is out of range")
+    sealed = _sealed_qualification(run_directory, registration_sha256, lookup)
+    if sealed is None:
+        return CatalogueAcquisition("not_a_qualified_hold")
+    qualification, reason = sealed
+    if reason in {
+        "qualified_record_rule_missing_converse",
+        "qualified_record_rule_no_fact_support",
+    }:
+        return CatalogueAcquisition("rule_leaves_outcome_open")
+    if reason == "scoped_record_reply_invalid":
+        return CatalogueAcquisition("invalid_record_evidence")
+    if reason != "qualified_record_rule_unresolved":
+        return CatalogueAcquisition("not_a_qualified_hold")
+
+    replies = tuple(fact.reply for fact in lookup.facts)
+    analysis = (
+        rules.find_unresolved(qualification.rule, replies)
+        if isinstance(qualification, record.RuleLookup)
+        else qualification.conditions.find_unresolved(replies)
+    )
+    if analysis is None:
+        return CatalogueAcquisition("rule_leaves_outcome_open")
+    reachable = set(reachable_fields)
+    by_record: dict[RecordScope, list[int]] = {}
+    for index in analysis.pivotal_fields:
+        if index in reachable:
+            fact = lookup.facts[index]
+            by_record.setdefault(fact.record_scope, []).append(index)
+
+    def possible(
+        fields: tuple[int, ...], *, first: tuple[int, ...] = ()
+    ) -> tuple[rules.BinaryReply, ...]:
+        if isinstance(qualification, record.RuleLookup):
+            return tuple(
+                answer
+                for answer in rules.answers_after_lookup(
+                    qualification.rule, replies, fields, first=first
+                )
+                if qualification.licenses(answer)
+            )
+        return qualification.conditions.answers_after_lookup(replies, fields, first=first)
+
+    if prefer_complete_coverage:
+        groups = tuple(tuple(indices) for indices in by_record.values())
+
+        def covers(first: tuple[int, ...], successors: tuple[tuple[int, ...], ...] = ()) -> bool:
+            if isinstance(qualification, record.RuleLookup):
+                licensed: tuple[rules.BinaryReply, ...] = ("yes", "no")
+                return rules.records_cover(
+                    qualification.rule,
+                    replies,
+                    first,
+                    successors,
+                    licensed=tuple(answer for answer in licensed if qualification.licenses(answer)),
+                )
+            return qualification.conditions.records_cover(replies, first, successors)
+
+        for first_group in groups:
+            if covers(first_group):
+                candidate = CatalogueRecordFollowup(
+                    first_group,
+                    tuple(lookup.facts[i] for i in first_group),
+                    possible(first_group),
+                )
+                return CatalogueAcquisition(
+                    "one_record_may_resolve", analysis.pivotal_fields, (candidate,)
+                )
+        if plan_pair:
+            for first_group in groups:
+                successors = tuple(group for group in groups if group != first_group)
+                if not successors or not covers(first_group, successors):
+                    continue
+                viable = tuple(
+                    CatalogueRecordPair(first_group, second_group, answers)
+                    for second_group in successors
+                    if (answers := possible(first_group + second_group, first=first_group))
+                )
+                if viable:
+                    option_fields = tuple(
+                        sorted({i for plan in viable for i in plan.second_fields})
+                    )
+                    return CatalogueAcquisition(
+                        "requires_multiple_records",
+                        analysis.pivotal_fields,
+                        pair=viable[0],
+                        second_options=option_fields,
+                    )
+
+    plans = []
+    for indices in by_record.values():
+        fields = tuple(indices)
+        answers = possible(fields)
+        if answers:
+            plans.append(
+                CatalogueRecordFollowup(fields, tuple(lookup.facts[i] for i in fields), answers)
+            )
+    if plans:
+        ranked = tuple(
+            sorted(plans, key=lambda plan: (-len(plan.possible_answers), len(plan.field_indices)))
+        )
+        adaptive_pair = None
+        options: tuple[int, ...] = ()
+        if plan_pair:
+            first_fields = ranked[0].field_indices
+            continuations = []
+            for indices in by_record.values():
+                second_fields = tuple(indices)
+                if second_fields == first_fields:
+                    continue
+                answers = possible(first_fields + second_fields, first=first_fields)
+                if answers:
+                    continuations.append(CatalogueRecordPair(first_fields, second_fields, answers))
+            adaptive_pair = min(
+                continuations,
+                key=lambda item: (-len(item.possible_answers), len(item.second_fields)),
+                default=None,
+            )
+            options = tuple(
+                sorted({index for item in continuations for index in item.second_fields})
+            )
+        return CatalogueAcquisition(
+            "one_record_may_resolve", analysis.pivotal_fields, ranked, adaptive_pair, options
+        )
+    pooled = tuple(index for index in analysis.pivotal_fields if index in reachable)
+    if len(by_record) > 1 and possible(pooled):
+        pair = None
+        options = ()
+        if plan_pair:
+            pairs = []
+            for first, second in combinations(by_record.values(), 2):
+                answers = possible(tuple(first + second))
+                if answers:
+                    pairs.append(CatalogueRecordPair(tuple(first), tuple(second), answers))
+            pair = min(
+                pairs,
+                key=lambda item: (
+                    -len(item.possible_answers),
+                    len(item.first_fields) + len(item.second_fields),
+                ),
+                default=None,
+            )
+            if pair is not None:
+                first_fields = pair.first_fields
+                options = tuple(
+                    sorted(
+                        {
+                            index
+                            for candidate in pairs
+                            if first_fields in (candidate.first_fields, candidate.second_fields)
+                            for index in candidate.first_fields + candidate.second_fields
+                            if index not in first_fields
+                        }
+                    )
+                )
+        return CatalogueAcquisition(
+            "requires_multiple_records", analysis.pivotal_fields, pair=pair, second_options=options
+        )
+    return CatalogueAcquisition("missing_reachable_fields", analysis.pivotal_fields)
+
+
+def plan_catalogue_record_followups(
+    run_directory: Path,
+    *,
+    registration_sha256: str,
+    lookup: CatalogueLookup,
+    reachable_fields: tuple[int, ...],
+    prefer_complete_coverage: bool = False,
+) -> tuple[CatalogueRecordFollowup, ...]:
+    """Rank reachable same-record observations by the answers they can establish."""
+    return assess_catalogue_acquisition(
+        run_directory,
+        registration_sha256=registration_sha256,
+        lookup=lookup,
+        reachable_fields=reachable_fields,
+        prefer_complete_coverage=prefer_complete_coverage,
+    ).followups
 
 
 def register_catalogue_followup(
@@ -339,7 +668,7 @@ def register_catalogue_followup(
         recovery._checked(parent_directory / "registration.json", parent_registration_sha256)
     )
     initial = parent["initial_request"]
-    prior_rule = record.RuleLookup.model_validate(parent["rule_lookup"])
+    prior_rule = record.QUALIFIED_LOOKUP_ADAPTER.validate_python(parent["rule_lookup"])
     plan = complete.prepare_lookup(
         initial, snapshot_sha256s=[fact.snapshot_sha256 for fact in facts]
     )

@@ -1,5 +1,6 @@
 import hashlib
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -70,6 +71,82 @@ def test_missing_release_does_not_inherit_other_releases_fields():
     )
     assert tuple(fact.reply for fact in result) == ("unknown", "unknown")
     assert {fact.subject for fact in result} == {f"Node.js release {VERSION}"}
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [
+        ([{"version": VERSION, "date": "2023-10-24", "files": [ARTIFACT]}], "yes"),
+        ([{"version": VERSION, "date": "2023-10-24", "files": ["linux-arm64-musl"]}], "no"),
+        ([{"version": VERSION, "date": "2023-10-24"}], "unknown"),
+        ([{"version": "v20.9.1", "files": [ARTIFACT]}], "unknown"),
+    ],
+)
+def test_version_only_question_is_exact_before_release_row_is_fetched(entries, expected):
+    query = node.ReleaseArtifact(VERSION, ARTIFACT, SCOPE)
+    pending = query.unobserved()
+    assert pending.subject == f"Node.js release {VERSION}" and pending.reply == "unknown"
+    raw = json.dumps(entries).encode()
+    fact = query.extract(raw, pending)
+    assert fact == replace(pending, reply=expected, snapshot_sha256=hashlib.sha256(raw).hexdigest())
+    with pytest.raises(ValueError, match="enrolled release"):
+        query.extract(raw, replace(pending, scope="a different capture"))
+
+
+@pytest.mark.parametrize("alias", ["latest", "v20", "20.9.0", "v020.9.0", "v20.9.0-nightly"])
+def test_version_only_query_rejects_aliases_and_nonstable_versions(alias):
+    with pytest.raises(ValueError, match="exact stable"):
+        node.ReleaseArtifact(alias, ARTIFACT, SCOPE)
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_release_manifest_matches_only_the_complete_exact_filename(present):
+    filename = f"node-{VERSION}-darwin-arm64.tar.xz"
+    query = node.ReleaseFile.from_url(f"https://nodejs.org/dist/{VERSION}/{filename}", scope=SCOPE)
+    assert query.manifest_url == f"https://nodejs.org/dist/{VERSION}/SHASUMS256.txt"
+    sha = "e" * 64
+    files = [f"node-{VERSION}.tar.gz", f"node-{VERSION}-darwin-arm64.tar.gz", "win-arm64/node.exe"]
+    if present:
+        files.insert(1, filename)
+    raw = "".join(f"{sha}  {name}\n" for name in files).encode()
+    pending = query.unobserved()
+    assert query.extract(raw, pending) == replace(
+        pending, snapshot_sha256=hashlib.sha256(raw).hexdigest(), reply="yes" if present else "no"
+    )
+    with pytest.raises(ValueError, match="enrolled"):
+        query.extract(raw, replace(pending, scope="different capture"))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        b"not a manifest\n",
+        b"e" * 64 + b"  node-v20.8.0.tar.gz\n",
+        b"e" * 64 + b"  node-v20.9.0-darwin-arm64.tar.xz\n",
+        b"e" * 64 + b"  node-v20.9.0.tar.gz",
+        b"e" * 64 + b"  ../node-v20.9.0.tar.gz\n",
+        (b"e" * 64 + b"  node-v20.9.0.tar.gz\n") * 2,
+    ],
+)
+def test_file_lookup_rejects_unusable_or_wrong_release_manifest(bad):
+    query = node.ReleaseFile(VERSION, "win-arm64/node.exe", SCOPE)
+    with pytest.raises(ValueError, match="checksum"):
+        query.extract(bad, query.unobserved())
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://nodejs.org.example/dist/v20.9.0/file",
+        "https://nodejs.org/dist/latest/file",
+        "https://nodejs.org/dist/v20.9.0/../file",
+        "https://nodejs.org/dist/v20.9.0/file?download=1",
+        "https://nodejs.org/dist/v20.9.0/node-v20.8.0-darwin-arm64.tar.xz",
+    ],
+)
+def test_file_lookup_requires_an_exact_official_stable_artifact_url(url):
+    with pytest.raises(ValueError):
+        node.ReleaseFile.from_url(url, scope=SCOPE)
 
 
 @pytest.mark.parametrize(

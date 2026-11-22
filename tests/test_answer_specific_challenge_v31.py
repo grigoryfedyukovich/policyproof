@@ -86,6 +86,15 @@ def test_components_claims_and_blocker_ids_are_derived_from_one_uncertainty_key(
     assert schema["required"] == ["u000"] and not schema["additionalProperties"]
 
 
+def test_duplicate_uncertainty_keys_cannot_hide_an_invalid_first_assessment():
+    _, _, request = parents()
+    valid = raw(assessment(request))
+    ambiguous = b'{"uncertainty_assessments":{"u000":null,"u000":' + valid + b"}}"
+    result = C.validate_challenge(request, ambiguous)
+    assert result["status"] == "invalid"
+    assert result["error"] == "duplicate JSON key"
+
+
 @pytest.mark.parametrize("ids", [{}, {"u001": {}}, {"u000": {}, "u001": {}}])
 def test_unknown_or_missing_uncertainty_ids_are_rejected(ids):
     _, _, req = parents()
@@ -150,3 +159,37 @@ def test_unknown_remains_nonblocking_and_claim_truth_is_not_certified():
     decision = R.reduce_answer(p, result)
     assert decision["empirical_answer"] == "yes"
     assert not decision["semantic_truth_verified"] and not decision["formal_evidence_qualified"]
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Will the group participate as part of any evaluation?", C.CONDITIONAL_PROTOCOL),
+        ("May I apply if the office reopens?", C.CONDITIONAL_PROTOCOL),
+        ("Was the appointment made in February?", C.PROTOCOL),
+        ("Will the government provide the requested details?", C.PROTOCOL),
+    ],
+)
+def test_optional_condition_protocol_selection_uses_only_literal_question(question, expected):
+    assert C.protocol_for_question(question) == expected
+
+
+@pytest.mark.parametrize("protocol", [C.CONDITIONAL_PROTOCOL, C.SHAPE_PROTOCOL])
+def test_opt_in_protocols_keep_the_parent_and_atomic_schema_bound(protocol):
+    proposal_request, proposal, original = parents()
+    request = C.prepare_challenge(proposal_request, proposal, protocol=protocol)
+    assert {key for key in original if original[key] != request[key]} == {
+        "prompt",
+        "protocol",
+        "request_sha256",
+    }
+    result = C.validate_challenge(
+        request, raw({"uncertainty_assessments": {"u000": assessment(request)}})
+    )
+    assert result["request_sha256"] == request["request_sha256"]
+    assert R.reduce_answer(proposal, result)["empirical_answer"] == "yes"
+
+    swapped = {key: value for key, value in request.items() if key != "request_sha256"}
+    swapped["prompt"] = original["prompt"]
+    with pytest.raises(ValueError, match="reconstruction"):
+        C.verify_challenge_request(R.previous._seal(swapped))

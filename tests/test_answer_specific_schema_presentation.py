@@ -75,6 +75,29 @@ def test_every_other_invalid_constraint_or_dialect_still_fails(schema):
     assert schema == before
 
 
+def test_repeat_validation_reuses_only_an_identical_valid_schema(monkeypatch):
+    original = Draft202012Validator.check_schema
+    seen = []
+
+    def checked(cls, schema):
+        seen.append(copy.deepcopy(schema))
+        original(schema)
+
+    monkeypatch.setattr(Draft202012Validator, "check_schema", classmethod(checked))
+    schema = {"type": "object", "required": ["field"]}
+    S.check_schema(schema)
+    S.check_schema(copy.deepcopy(schema))
+    assert len(seen) == 1
+
+    # A naive JSON key would convert this invalid tuple to the valid cached list.
+    schema["required"] = ("field",)
+    with pytest.raises(ValueError, match="invalid response schema"):
+        S.check_schema(schema)
+    schema["required"] = ["different"]
+    S.check_schema(schema)
+    assert len(seen) == 3
+
+
 @pytest.mark.parametrize("answer", ["yes", "no"])
 @pytest.mark.parametrize(
     "conditions",

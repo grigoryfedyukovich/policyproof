@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal, TypedDict, cast
 
-from pydantic import Field, StrictFloat, StrictInt
+from pydantic import Field, StrictFloat, StrictInt, TypeAdapter
 
 from bench import answer_specific_complete_record as complete
 from bench import answer_specific_experiment_io as io
@@ -70,19 +70,39 @@ class PriorRuleHold(Record):
     supplemented_fields: tuple[_FieldIndex, ...] = Field(min_length=1)
 
 
-class RuleLookup(Record):
-    """A caller-qualified decision over the exact ordered lookup fields."""
-
+class _RuleLookupBinding(Record):
     plan: dict[str, Any]
-    rule: rules.RecordRule
-    direction: RuleDirection | None = None
     prior_hold: PriorRuleHold | None = None
     source_review_receipt_sha256s: tuple[_SHA256, _SHA256] | None = None
+
+
+class RuleLookup(_RuleLookupBinding):
+    """A caller-qualified decision over the exact ordered lookup fields."""
+
+    rule: rules.RecordRule
+    direction: RuleDirection | None = None
+
+    def prove(self, replies: tuple[qa.FactReply, ...]) -> rules.RuleProof | None:
+        return rules.prove(self.rule, replies)
 
     def licenses(self, condition: rules.BinaryReply) -> bool:
         """A one-way qualification supports only its licensed polarity."""
         allowed = {"necessary": "no", "sufficient": "yes"}.get(self.direction or "")
         return allowed is None or allowed == condition
+
+
+class DirectionalRuleLookup(_RuleLookupBinding):
+    """Paired source conditions bound before the deciding observations arrive."""
+
+    conditions: rules.DirectionalRules
+    source_review_receipt_sha256s: tuple[_SHA256, _SHA256]
+
+    def prove(self, replies: tuple[qa.FactReply, ...]) -> rules.RuleProof | None:
+        return self.conditions.prove(replies)
+
+
+QualifiedLookup = RuleLookup | DirectionalRuleLookup
+QUALIFIED_LOOKUP_ADAPTER: TypeAdapter[QualifiedLookup] = TypeAdapter(QualifiedLookup)
 
 
 class _Registration(Record):
@@ -98,7 +118,7 @@ class _Registration(Record):
     complete_record: complete.CompleteRecordCapture | None = None
     conjunctive_record_lookup: dict[str, Any] | None = None
     scoped_reply_sha256s: tuple[_SHA256, ...] | None = None
-    rule_lookup: RuleLookup | None = None
+    rule_lookup: QualifiedLookup | None = None
 
 
 def prepare_initial(
@@ -128,7 +148,7 @@ def prepare_initial(
 
 
 def _directory(path: Path, *, create: bool = False) -> Path:
-    if create:
+    if create and not os.path.lexists(path):
         path.mkdir(exist_ok=True)
     if path.is_symlink() or not path.is_dir():
         raise ValueError("record QA requires a regular directory")
@@ -136,6 +156,9 @@ def _directory(path: Path, *, create: bool = False) -> Path:
 
 
 def _write_once(path: Path, raw: bytes) -> None:
+    if os.path.lexists(path):
+        runner._checked(path, io._digest(raw))
+        return
     try:
         runner._publish(path, raw)
     except FileExistsError:
@@ -146,7 +169,7 @@ def _verify_lookup_contract(
     initial: dict[str, Any],
     lookup: dict[str, Any] | None,
     scoped_reply_sha256s: tuple[str, ...] | None,
-    rule_lookup: RuleLookup | None,
+    rule_lookup: QualifiedLookup | None,
 ) -> None:
     if lookup is not None:
         complete.verify_lookup(initial, lookup)
@@ -158,7 +181,14 @@ def _verify_lookup_contract(
         if scoped_reply_sha256s is None:
             raise ValueError("record QA V5 requires pinned scoped replies")
         width = len(rule_lookup.plan["fields"])
-        rules.verify_width(rule_lookup.rule, width)
+        if isinstance(rule_lookup, DirectionalRuleLookup):
+            conditions = rule_lookup.conditions
+            if conditions.fields(width) != tuple(range(width)):
+                raise ValueError("directional conditions must reference every lookup field")
+            if not conditions.has_reachable_outcome(width):
+                raise ValueError("directional review does not license any outcome")
+        else:
+            rules.verify_width(rule_lookup.rule, width)
         if rule_lookup.prior_hold is not None:
             fields = rule_lookup.prior_hold.supplemented_fields
             if tuple(sorted(set(fields))) != fields or fields[-1] >= width:
@@ -184,7 +214,7 @@ def register(
     complete_record: complete.CompleteRecordCapture | None = None,
     conjunctive_record_lookup: dict[str, Any] | None = None,
     scoped_reply_sha256s: tuple[str, ...] | None = None,
-    rule_lookup: RuleLookup | None = None,
+    rule_lookup: QualifiedLookup | None = None,
 ) -> str:
     """Seal the case and launch settings before any attempt.
 
@@ -534,6 +564,10 @@ def _decide(run: _Run, request: dict[str, Any]) -> dict[str, Any]:
     return {**outcome, "answer": outcome["challenged_prediction"]}
 
 
+def _scoped_request(field: dict[str, Any], lookup_sha256: str) -> dict[str, Any]:
+    return {"protocol": SCOPED_REPLY_PROTOCOL, "lookup_sha256": lookup_sha256, "fields": [field]}
+
+
 def _scoped_observation(
     run: _Run,
     *,
@@ -542,11 +576,7 @@ def _scoped_observation(
     lookup_sha256: str,
     expected_sha256: str | None,
 ) -> dict[str, Any] | None:
-    request = {
-        "protocol": SCOPED_REPLY_PROTOCOL,
-        "lookup_sha256": lookup_sha256,
-        "fields": [field],
-    }
+    request = _scoped_request(field, lookup_sha256)
     capture = run.reply(f"required-reply-{index + 1}", request)
     if expected_sha256 is not None and capture.receipt["raw_sha256"] != expected_sha256:
         return None
@@ -625,14 +655,14 @@ def _scoped_review(
 def _qualified_rule_outcome(
     run: _Run,
     initial: dict[str, Any],
-    lookup: RuleLookup,
+    lookup: QualifiedLookup,
     scoped_reply_sha256s: tuple[str, ...],
 ) -> dict[str, Any]:
     fields = lookup.plan["fields"]
     replies: list[qa.FactReply] = ["unknown"] * len(fields)
     observations = []
     lookup_sha256 = io._digest(io._canonical(lookup.plan))
-    if rules.prove(lookup.rule, tuple(replies)) is not None:
+    if isinstance(lookup, RuleLookup) and lookup.prove(tuple(replies)) is not None:
         return {"answer": "abstain", "reason": "qualified_record_rule_no_fact_support"}
     for index, (field, sha256) in enumerate(zip(fields, scoped_reply_sha256s, strict=True)):
         observation = _scoped_observation(
@@ -644,21 +674,22 @@ def _qualified_rule_outcome(
         replies[index] = observation["reply"]
         if observation["reply"] == "unknown":
             continue
-        proof = rules.prove(lookup.rule, tuple(replies))
+        proof = lookup.prove(tuple(replies))
         if proof is not None:
             if not proof.support:
                 return {"answer": "abstain", "reason": "qualified_record_rule_no_fact_support"}
-            if not lookup.licenses(proof.answer):
+            if isinstance(lookup, RuleLookup) and not lookup.licenses(proof.answer):
                 return {
                     "answer": "abstain",
                     "reason": "qualified_record_rule_missing_converse",
                     "proved_condition": proof.answer,
                     "direction": lookup.direction,
                 }
+            qualification = lookup.rule if isinstance(lookup, RuleLookup) else lookup.conditions
             return {
                 "answer": proof.answer,
                 "reason": "qualified_record_rule_proved",
-                "rule_sha256": io._digest(io._canonical(lookup.rule.model_dump(mode="json"))),
+                "rule_sha256": io._digest(io._canonical(qualification.model_dump(mode="json"))),
                 "support": [
                     {
                         "field_index": index,

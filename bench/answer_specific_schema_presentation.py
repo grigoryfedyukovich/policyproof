@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator
+import json
+from collections.abc import Callable, Iterator
+from functools import lru_cache
 from typing import Any, cast
 
 PROFILE = "json-schema-2020-12-v1"
@@ -152,6 +154,21 @@ def _schemas(schema: dict[str, Any]) -> Iterator[Any]:
             yield value
 
 
+@lru_cache(maxsize=64)
+def _check_serialized_schema(raw: str, check: Callable[[Any], None]) -> None:
+    check(json.loads(raw))
+
+
+def _cache_key(schema: dict[str, Any] | bool) -> str | None:
+    try:
+        raw = json.dumps(schema, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    # json.dumps accepts some Python values that the metaschema rejects, such
+    # as tuples in place of schema arrays. Keep those on the direct check path.
+    return raw if json.loads(raw) == schema else None
+
+
 def check_schema(schema: Any) -> None:
     """Check the supported declared dialect, without a dependency install or fallback.
 
@@ -181,7 +198,11 @@ def check_schema(schema: Any) -> None:
             "schema preflight requires the declared jsonschema dev dependency"
         ) from error
     try:
-        Draft202012Validator.check_schema(schema)
+        key = _cache_key(schema)
+        if key is None:
+            Draft202012Validator.check_schema(schema)
+        else:
+            _check_serialized_schema(key, Draft202012Validator.check_schema)
     except SchemaError as error:
         raise ValueError("invalid response schema: " + error.message) from error
 

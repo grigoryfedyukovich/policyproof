@@ -9,6 +9,7 @@ import z3
 from pydantic import Field
 
 from bench import answer_specific_catalogue_records as catalogue
+from bench import answer_specific_experiment_io as io
 from bench import answer_specific_policy_qa_v1 as qa
 from bench import answer_specific_record_rule as rules
 from bench import answer_specific_rule_qualification as review
@@ -211,4 +212,70 @@ def register_reviewed_catalogue(
         argv=argv,
         cwd=cwd,
         timeout_seconds=timeout_seconds,
+    )
+
+
+def register_prospective_catalogue(
+    run_directory: Path,
+    *,
+    first: Capture,
+    second: Capture,
+    facts: tuple[catalogue.CatalogueFact | None, ...],
+    argv: list[str],
+    cwd: Path,
+    timeout_seconds: float,
+) -> tuple[str, catalogue.CatalogueLookup] | None:
+    """Admit joint directional rules, including before material facts are observed.
+
+    The caller attests to source provenance as for the observed proof route.
+    A missing fact is represented by an exact unknown, bound to a field-specific
+    marker identifying the absence of an observation.
+    """
+    request, left = verify_review(first)
+    other_request, right = verify_review(second)
+    review._verify_pair(request, other_request)
+    fields = request["fields"]
+    if len(facts) != len(fields):
+        raise ValueError("record facts must match all reviewed field definitions")
+    necessary = (
+        (left.necessary.rule, right.necessary.rule)
+        if left.necessary is not None and right.necessary is not None
+        else None
+    )
+    sufficient = (
+        (left.sufficient.rule, right.sufficient.rule)
+        if left.sufficient is not None and right.sufficient is not None
+        else None
+    )
+    if necessary is None and sufficient is None:
+        return None
+    conditions, used = rules.DirectionalRules(necessary=necessary, sufficient=sufficient).project(
+        len(fields)
+    )
+    if not conditions.has_reachable_outcome(len(used)):
+        return None
+    required = []
+    for index in used:
+        field = fields[index]
+        fact = facts[index]
+        if fact is None:
+            absence = {"protocol": "answer-specific-unobserved-field-v1", "field": field}
+            fact = catalogue.CatalogueFact(
+                **field["record_identity"],
+                question=field["primitive_question"],
+                snapshot_sha256=io._digest(io._canonical(absence)),
+                reply="unknown",
+            )
+        review._matching_fact(fields, index, fact)
+        required.append((fact, field["policy_clause"]))
+    return catalogue.register_catalogue(
+        run_directory,
+        request["public"],
+        required=tuple(required),
+        semantic_target=request["semantic_target"],
+        argv=argv,
+        cwd=cwd,
+        timeout_seconds=timeout_seconds,
+        directional_conditions=conditions,
+        source_review_receipt_sha256s=review._review_receipt_pins((first, second)),
     )

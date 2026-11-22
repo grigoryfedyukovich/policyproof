@@ -289,6 +289,13 @@ def _matching_fact(fields: list[dict[str, Any]], index: int, fact: catalogue.Cat
         raise ValueError("record fact does not match its reviewed field and scope")
 
 
+def _review_receipt_pins(captures: tuple[Capture, Capture]) -> tuple[str, str]:
+    return (
+        io._digest(io._canonical(captures[0].receipt)),
+        io._digest(io._canonical(captures[1].receipt)),
+    )
+
+
 def _register_candidate(
     run_directory: Path,
     *,
@@ -322,8 +329,5 @@ def _register_candidate(
         timeout_seconds=timeout_seconds,
         rule=rule,
         direction=candidate.direction,
-        source_review_receipt_sha256s=(
-            io._digest(io._canonical(captures[0].receipt)),
-            io._digest(io._canonical(captures[1].receipt)),
-        ),
+        source_review_receipt_sha256s=_review_receipt_pins(captures),
     )

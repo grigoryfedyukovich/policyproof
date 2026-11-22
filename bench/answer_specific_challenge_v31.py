@@ -8,14 +8,17 @@ compatibility of a completion remains an empirical reviewer judgment, not proof.
 from __future__ import annotations
 
 import copy
+import re
 from typing import Annotated, Any, cast
 
 from pydantic import Field, model_validator
 
+from bench import answer_specific_policy_qa_v1 as wire
 from bench import answer_specific_review_v3 as previous
 from bench.answer_specific_review import Record
 
 PROTOCOL = "answer-specific-challenge-v3.1"
+CONDITIONAL_PROTOCOL = "answer-specific-challenge-v3.2-conditions"
 PROMPT = """Independently review the frozen proposal against the complete policy, literal
 question and scenario. Author each issue once. Each concern must carry its own materiality
 assessment; demonstrated defects must not carry a separate assessment. The issue's affected
@@ -30,6 +33,45 @@ and every reported scenario fact, and explain concrete additional assumptions an
 opposite result. Do not silently change modality, time, quantifier, scope or conditions.
 Use only local component/citation identities. Return one AnswerChallengeV31 schema-root JSON
 object. No replacement answer, evaluator labels, metadata or provenance bookkeeping."""
+CONDITIONAL_GUIDANCE = """
+
+Before judging the frozen answer, inspect any condition in the literal question,
+including "if", "subject to", "provided", or "as part of any" language. Distinguish a
+question about what follows when the stated condition holds from a question about
+whether the condition is already satisfied or planned. Check whether the candidate
+retained the condition. If two reasonable readings materially differ, describe the
+alternative, cite the wording and operative answer, and assess the effect on the whole
+answer. Preserve a supported answer when the unresolved point concerns a separate
+event, falls outside a stated condition, or leaves the answer invariant."""
+SHAPE_PROTOCOL = "answer-specific-challenge-v3.3-answer-shape"
+SHAPE_GUIDANCE = """
+
+Check the answer shape requested by the literal question. If it requests separate
+findings for named items, roles, cases, dates or provisions, one binary about
+whether all of them satisfy a proposition does not answer that request. A single
+counterexample can refute a true universal question, and one positive instance
+can answer a true existential question. Preserve those explicit binary scopes.
+A bare list can admit more than one reading. Check what findings the question
+asks the respondent to supply. If the answer would differ between a plausible
+separate-results reading and the frozen single claim, report the exact wording,
+missing results and material target scope issue. When the proposition and answer
+shape agree, preserve a supported verdict even if unrelated outcomes remain
+unknown. Attach a demonstrated shape mismatch to the target component."""
+_PROMPT_SUFFIXES = {
+    PROTOCOL: "",
+    CONDITIONAL_PROTOCOL: CONDITIONAL_GUIDANCE,
+    SHAPE_PROTOCOL: SHAPE_GUIDANCE,
+}
+PROTOCOLS = frozenset(_PROMPT_SUFFIXES)
+_CONDITION_CUES = re.compile(
+    r"\b(?:if|unless|subject\s+to|provided\s+that|as\s+part\s+of\s+any)\b",
+    re.IGNORECASE,
+)
+
+
+def protocol_for_question(question: str) -> str:
+    """Select the prompt for callers opting into literal condition review."""
+    return CONDITIONAL_PROTOCOL if _CONDITION_CUES.search(question) else PROTOCOL
 
 
 class Completion(Record):
@@ -76,7 +118,11 @@ class AnswerChallengeV31(Record):
     uncertainty_assessments: dict[UncertaintyId, Materiality]
 
 
-def prepare_challenge(proposal_request: dict[str, Any], bound: dict[str, Any]) -> dict[str, Any]:
+def prepare_challenge(
+    proposal_request: dict[str, Any], bound: dict[str, Any], *, protocol: str = PROTOCOL
+) -> dict[str, Any]:
+    if not isinstance(protocol, str) or protocol not in PROTOCOLS:
+        raise ValueError("unsupported atomic V3 challenge protocol")
     legacy = previous.prepare_challenge(proposal_request, bound)
     body = {key: value for key, value in legacy.items() if key != "request_sha256"}
     ids = [u["uncertainty_id"] for u in legacy["frozen_proposal"]["uncertainties"]]
@@ -88,13 +134,17 @@ def prepare_challenge(proposal_request: dict[str, Any], bound: dict[str, Any]) -
         "additionalProperties": False,
     }
     body.update(
-        protocol=PROTOCOL, prompt=PROMPT, required_uncertainty_ids=ids, response_schema=schema
+        protocol=protocol,
+        prompt=PROMPT + _PROMPT_SUFFIXES[protocol],
+        required_uncertainty_ids=ids,
+        response_schema=schema,
     )
     return previous.previous._seal(body)
 
 
 def verify_challenge_request(request: dict[str, Any]) -> None:
-    if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
+    protocol = request.get("protocol") if isinstance(request, dict) else None
+    if not isinstance(protocol, str) or protocol not in PROTOCOLS:
         raise ValueError("not a V3.1 challenge request")
     try:
         legacy = copy.deepcopy(request)
@@ -118,7 +168,7 @@ def verify_challenge_request(request: dict[str, Any]) -> None:
             "citation_catalog_sha256": request["citation_catalog_sha256"],
             "proposal": request["frozen_proposal"],
         }
-        if prepare_challenge(proposal_request, bound) != request:
+        if prepare_challenge(proposal_request, bound, protocol=protocol) != request:
             raise ValueError("V3.1 request reconstruction changed")
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("V3.1 request binding or reconstruction changed") from error
@@ -177,10 +227,14 @@ def validate_challenge(request: dict[str, Any], raw_bytes: bytes) -> dict[str, A
         "request_sha256": request["request_sha256"],
         "proposal_request_sha256": request["proposal_request_sha256"],
         "proposal_raw_sha256": request["proposal_raw_sha256"],
-        "raw_sha256": previous.previous._bytes_digest(raw_bytes),
+        "raw_sha256": previous.previous._bytes_digest(raw_bytes)
+        if isinstance(raw_bytes, bytes)
+        else None,
     }
     try:
-        value = previous.previous._strict_json_object(raw_bytes, "V3.1 challenge response")
+        if not isinstance(raw_bytes, bytes):
+            raise TypeError("V3.1 challenge response must be raw bytes")
+        value = wire._strict(raw_bytes)
         reply = AnswerChallengeV31.model_validate(value)
         canonical = _compile(request, reply)
         previous._validate_challenge_semantics(request, canonical)

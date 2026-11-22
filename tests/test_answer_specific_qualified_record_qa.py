@@ -21,7 +21,7 @@ OR = RecordRule.model_validate(
 )
 
 
-def register(tmp_path, replies, rule=OR, *, direction=None, condition=None):
+def register(tmp_path, replies, rule=OR, *, direction=None, condition=None, subjects=None):
     request = initial()
     qualification = {
         None: "if and only if",
@@ -40,11 +40,13 @@ def register(tmp_path, replies, rule=OR, *, direction=None, condition=None):
         ("override", "Has a manager recorded an override?"),
         ("certificate", "Does this reservation have a valid certificate?"),
     )
+    if subjects is None:
+        subjects = ("the stated room and member",) * len(replies)
     required = tuple(
         (
             catalogue.CatalogueFact(
                 "reservation register",
-                "the stated room and member",
+                subject,
                 field,
                 SCOPE,
                 question,
@@ -53,7 +55,9 @@ def register(tmp_path, replies, rule=OR, *, direction=None, condition=None):
             ),
             public["policy_text"],
         )
-        for (field, question), reply in zip(observations[: len(replies)], replies, strict=True)
+        for (field, question), reply, subject in zip(
+            observations[: len(replies)], replies, subjects, strict=True
+        )
     )
     return catalogue.register_catalogue(
         tmp_path,
@@ -126,6 +130,27 @@ def test_rule_that_needs_no_record_proof_is_held(tmp_path, monkeypatch):
         "reason": "qualified_record_rule_no_fact_support",
     }
     assert not outcome["stages"] and not outcome["required_record_receipts"]
+
+
+def test_reopening_a_sealed_catalogue_hold_needs_no_publication_or_saved_provider(
+    tmp_path, monkeypatch
+):
+    pin, lookup = register(tmp_path, ("no", "unknown"))
+    with pytest.raises(ValueError, match="sealed qualified catalogue hold"):
+        catalogue.reopen_catalogue_hold(tmp_path, registration_sha256=pin)
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    result = catalogue.resume_catalogue(tmp_path, registration_sha256=pin, lookup=lookup)
+    with monkeypatch.context() as guard:
+        guard.setattr(recovery, "_publish", forbid_dispatch)
+        guard.setattr(Path, "mkdir", forbid_dispatch)
+        reopened = catalogue.reopen_catalogue_hold(tmp_path, registration_sha256=pin)
+        assert lookup == reopened
+        assert record.resume(tmp_path, registration_sha256=pin, dispatch=False) == result
+
+    (reply,) = (tmp_path / "required-reply-1").glob("j-*/response.json")
+    reply.write_bytes(b'{"fields":[]}')
+    with pytest.raises(ValueError, match="frozen bytes changed"):
+        catalogue.reopen_catalogue_hold(tmp_path, registration_sha256=pin)
 
 
 @pytest.mark.parametrize(
@@ -202,6 +227,63 @@ def test_followup_prioritizes_a_record_that_could_resolve_the_hold_alone(tmp_pat
         catalogue.CatalogueFollowup(0, lookup.facts[0], None, None),
         catalogue.CatalogueFollowup(1, lookup.facts[1], None, None),
     )
+
+
+@pytest.mark.parametrize(
+    ("direction", "subjects", "expected"),
+    [
+        (None, ("room", "room"), [((0, 1), ("yes", "no"))]),
+        (None, ("room", "different room"), [((0,), ("yes",)), ((1,), ("yes",))]),
+        ("necessary", ("room", "room"), [((0, 1), ("no",))]),
+        ("necessary", ("room", "different room"), []),
+        ("sufficient", ("room", "room"), [((0, 1), ("yes",))]),
+    ],
+)
+def test_one_record_can_resolve_fields_that_would_require_two_distinct_replies(
+    tmp_path, monkeypatch, direction, subjects, expected
+):
+    pin, lookup = register(tmp_path, ("unknown", "unknown"), direction=direction, subjects=subjects)
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    catalogue.resume_catalogue(tmp_path, registration_sha256=pin, lookup=lookup)
+    assessment = catalogue.assess_catalogue_acquisition(
+        tmp_path, registration_sha256=pin, lookup=lookup, reachable_fields=(1, 0)
+    )
+    status = "one_record_may_resolve" if expected else "requires_multiple_records"
+    assert assessment.status == status and assessment.pivotal_fields == (0, 1)
+    result = catalogue.plan_catalogue_record_followups(
+        tmp_path, registration_sha256=pin, lookup=lookup, reachable_fields=(1, 0)
+    )
+    assert result == assessment.followups
+    assert [(plan.field_indices, plan.possible_answers) for plan in result] == expected
+    assert all(plan.facts == tuple(lookup.facts[i] for i in plan.field_indices) for plan in result)
+    with pytest.raises(ValueError, match="reachable"):
+        catalogue.plan_catalogue_record_followups(
+            tmp_path, registration_sha256=pin, lookup=lookup, reachable_fields=(10,)
+        )
+
+
+def test_acquisition_reason_separates_missing_records_and_a_rule_gap(tmp_path, monkeypatch):
+    monkeypatch.setattr(recovery.subprocess, "run", forbid_dispatch)
+    pending, only_needed = tmp_path / "pending", tmp_path / "already_observed"
+    pending.mkdir()
+    only_needed.mkdir()
+    pin, lookup = register(pending, ("no", "unknown"))
+    assert (
+        catalogue.assess_catalogue_acquisition(
+            pending, registration_sha256=pin, lookup=lookup, reachable_fields=(0, 1)
+        ).status
+        == "not_a_qualified_hold"
+    )
+    catalogue.resume_catalogue(pending, registration_sha256=pin, lookup=lookup)
+    assert catalogue.assess_catalogue_acquisition(
+        pending, registration_sha256=pin, lookup=lookup, reachable_fields=(0,)
+    ) == catalogue.CatalogueAcquisition("missing_reachable_fields", (1,))
+
+    pin, lookup = register(only_needed, ("yes", "unknown"), direction="necessary")
+    catalogue.resume_catalogue(only_needed, registration_sha256=pin, lookup=lookup)
+    assert catalogue.assess_catalogue_acquisition(
+        only_needed, registration_sha256=pin, lookup=lookup, reachable_fields=(0, 1)
+    ) == catalogue.CatalogueAcquisition("rule_leaves_outcome_open")
 
 
 @pytest.mark.parametrize(
