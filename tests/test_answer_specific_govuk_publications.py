@@ -192,6 +192,21 @@ def test_only_textual_citations_inside_a_valid_html_passage_count():
     )
 
 
+def test_hidden_body_text_stays_out_of_selected_passages_with_nested_tags():
+    hidden = '<div hidden><div><br>&#65; refund was approved.</div></div>'
+    visible = '<p>Normal processing applies.</p>'
+    body = hidden + visible
+    raw = snapshot(details={"body": body})
+    options = {"snapshot_sha256": io._digest(raw)}
+    with pytest.raises(ValueError, match="must contain publication body text"):
+        govuk.prepare_review(CASE, raw, PUBLICATION, spans=((0, len(hidden)),), **options)
+    with pytest.raises(ValueError, match="exclude hidden publication text"):
+        govuk.prepare_review(CASE, raw, PUBLICATION, spans=((0, len(body)),), **options)
+    request = govuk.prepare_review(CASE, raw, PUBLICATION, spans=((len(hidden), len(body)),), **options)
+    assert visible in request["public"]["policy_text"]
+    assert "refund was approved" not in request["public"]["policy_text"]
+
+
 def test_source_spans_preserve_visible_character_references_without_rewriting_them():
     body = "<p>&#65;&#80;&#80;&#82;&#79;&#86;&#69;&#68;</p>"
     raw = snapshot(details={"body": body})
@@ -222,3 +237,35 @@ def test_changed_publication_body_revalidates_the_same_words_at_new_offsets():
             snapshot_sha256=io._digest(raw),
             spans=((start, start + len("approved")),),
         )
+
+
+def test_detailed_guide_binds_the_document_type_and_snapshot_date():
+    guide = govuk.Publication("/guidance/staff-approvals", PUBLICATION.content_id, "detailed_guide")
+    raw = snapshot(base_path=guide.path, document_type="detailed_guide", schema_name="detailed_guide")
+    assert govuk.read_body(raw, guide, snapshot_sha256=io._digest(raw), as_of=LATEST).text == BODY
+    assert govuk.read_body(raw, guide, snapshot_sha256=io._digest(raw), as_of=LATEST - timedelta(days=1)) is None
+    with pytest.raises(ValueError, match="outside the requested"):
+        read(raw)
+
+
+def test_guide_chapter_binds_its_own_body_and_rejects_cross_chapter_replay():
+    first = govuk.Publication("/staff-approvals", PUBLICATION.content_id, "guide", "first")
+    second = govuk.Publication(first.path, first.content_id, "guide", "second")
+    parts = [{"slug": c.chapter, "title": "Shared title", "body": ONE} for c in (first, second)]
+    raw = snapshot(base_path=first.path, document_type="guide", schema_name="guide", details={"parts": parts})
+    args = {"snapshot_sha256": io._digest(raw), "spans": ((0, len(ONE)),), "as_of": LATEST}
+    request = govuk.prepare_review(CASE, raw, first, **args)
+    assert govuk.read_body(raw, first, snapshot_sha256=io._digest(raw)).text == ONE
+    assert govuk.read_body(raw, first, snapshot_sha256=io._digest(raw), as_of=LATEST - timedelta(days=1)) is None
+    assert first.content_url == "https://www.gov.uk/api/content/staff-approvals"
+    assert "Source https://www.gov.uk/staff-approvals/first" in request["public"]["policy_text"]
+    citation = next(row["citation_id"] for row in request["citation_catalog"] if row["quote"] == ONE)
+    assert govuk.check_review(CASE, raw, first, capture(request, citation), **args)["answer"] == "yes"
+    with pytest.raises(ValueError, match="another publication"):
+        govuk.check_review(CASE, raw, second, capture(request, citation), **args)
+    missing = govuk.Publication(first.path, first.content_id, "guide", "missing")
+    assert govuk.read_body(raw, missing, snapshot_sha256=io._digest(raw)) is None
+    duplicate = snapshot(base_path=first.path, document_type="guide", schema_name="guide",
+                         details={"parts": [parts[0], parts[0]]})
+    with pytest.raises(ValueError, match="unique"):
+        govuk.read_body(duplicate, first, snapshot_sha256=io._digest(duplicate))

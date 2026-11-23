@@ -20,6 +20,12 @@ from bench.answer_specific_review import Record
 
 PROPOSAL_PROTOCOL = "answer-specific-proposal-v3"
 CHALLENGE_PROTOCOL = "answer-specific-challenge-v3"
+DERIVED_COMPONENTS_PROTOCOL = "answer-specific-challenge-v3-derived-components"
+ORIGINAL_SCOPE_PROTOCOL = "answer-specific-challenge-v3-original-scope"
+MODALITY_PROTOCOL = "answer-specific-challenge-v3-original-modality"
+CHALLENGE_PROTOCOLS = frozenset(
+    {CHALLENGE_PROTOCOL, DERIVED_COMPONENTS_PROTOCOL, ORIGINAL_SCOPE_PROTOCOL, MODALITY_PROTOCOL}
+)
 
 PROPOSAL_PROMPT = """Read the complete frozen policy, literal question and literal scenario.
 Propose a cited answer to that exact question. YES and NO are both allowed; abstain when
@@ -41,6 +47,60 @@ step. A concrete defeating completion must preserve the complete fixed claim and
 reported observed fact. Do not silently replace route existence with eligibility, likely
 outcome with guaranteed approval, or any other weaker/stronger target. Do not flip polarity.
 Return exactly one schema-root AnswerChallengeV3 JSON object."""
+
+DERIVED_COMPONENTS_GUIDANCE = """
+In each blocker assessment provide only source_id to identify what the blocker
+assesses. Use the uncertainty ID or the concern's issue ID. Omit
+affected_component_ids from blockers. Continue to provide it on atomic issues.
+Use severity concern for missing_support and defect for derivation_error.
+When evaluating a dated source, distinguish its publication date from the date
+or period it expressly describes. Explain any remaining gap at the frozen time.
+"""
+
+ORIGINAL_SCOPE_GUIDANCE = """
+Fill scope_check first. Identify the original decision from the literal question
+and scenario before evaluating the frozen claim. Audit any assumption introduced
+by the candidate, including in its explicit_conditions. A rule applicable if a
+condition holds cannot establish that condition for the described case.
+Distinguish being allowed to submit from being eligible to make a valid request.
+Distinguish a rule about a class of transactions from whether the reported
+transactions fall in that class. An explicit question about a route, possibility,
+or conditional rule can be aligned without a later approval or outcome.
+Use narrowed when the candidate settles only a weaker or conditional proposition
+and the difference can change the original answer. Use unresolved when multiple
+plausible original readings can change the result. Do not invent broader readings
+or unrelated prerequisites. Cite the original question and, for either
+non-aligned decision, the policy that makes the difference material. Describe the
+difference in scope_difference. Then assess blockers within the frozen claim as
+usual. The separate scope check applies even when that narrower claim is true.
+"""
+
+MODALITY_GUIDANCE = """
+In scope_check use modality possibility for an original question about whether
+at least one source-supported outcome or pathway is possible. Use other for
+actual eligibility, actual permission, obligations, guarantees, and other
+questions. Classify the original question in context; wording such as "can"
+alone is insufficient.
+
+For an aligned YES to a possibility question, one compliant world without
+the outcome cannot defeat a source-supported route to that outcome. Use a
+cited defect if the policy excludes every relevant pathway, or a decisive
+source gap if no cited route supports the possibility in this scenario.
+Do not use defeating_completion for a YES possibility. For a NO possibility,
+one source-supported witness can defeat the denial if it preserves the facts
+and original scope. Check independent routes to the same answer before
+calling a gap decisive. Distinguish a stricter requirement for a subset
+from the ordinary rules and consequences that also apply outside that subset.
+
+Only target_meaning issues may include target, and they must include it.
+Attach the assessment of a concern inside that issue as blocker_assessment;
+include it for every answer-sensitive concern. A demonstrated defect has
+no assessment. Use the top-level blocker_assessments only for the frozen
+uncertainties, one per uncertainty, with its source_id. On nested assessments
+omit source_id. Omit affected_component_ids from all blocker assessments.
+Use severity concern for missing_support and defect for derivation_error.
+Distinguish source publication dates from the dates or period described.
+"""
 
 AnswerModeV3 = Literal[
     "route_exists",
@@ -319,6 +379,24 @@ class AnswerChallengeV3(Record):
     blocker_assessments: tuple[BlockerAssessment, ...] = ()
 
 
+class OriginalScopeCheck(Record):
+    original_target: str = Field(min_length=1, pattern=r"\S")
+    decision: Literal["aligned", "narrowed", "unresolved"]
+    reason: str = Field(min_length=1, pattern=r"\S")
+    evidence_ids: tuple[str, ...] = Field(min_length=1)
+    scope_difference: str | None = Field(..., min_length=1, pattern=r"\S")
+
+    @model_validator(mode="after")
+    def require_material_difference(self) -> OriginalScopeCheck:
+        if (self.decision == "aligned") != (self.scope_difference is None):
+            raise ValueError("an original-scope hold requires its material difference")
+        return self
+
+
+class ModalScopeCheck(OriginalScopeCheck):
+    modality: Literal["possibility", "other"]
+
+
 def _component_catalog(bound_proposal: dict[str, Any]) -> dict[str, dict[str, Any]]:
     proposal = bound_proposal["proposal"]
     decisive = {
@@ -354,9 +432,79 @@ def _component_catalog(bound_proposal: dict[str, Any]) -> dict[str, dict[str, An
     return result
 
 
+def _modal_challenge_schema(
+    schema: dict[str, Any], uncertainty_ids: list[str], answer: str
+) -> None:
+    definitions = schema["$defs"]
+    issue = definitions["AtomicIssue"]
+    target = {"contains": {"const": "target"}}
+    issue["allOf"].append(
+        {
+            "if": {"properties": {"kind": {"const": "target_meaning"}}},
+            "then": {"properties": {"affected_component_ids": target}},
+            "else": {"properties": {"affected_component_ids": {"not": target}}},
+        }
+    )
+
+    blocker = definitions["BlockerAssessment"]
+    nested_blocker = copy.deepcopy(blocker)
+    del nested_blocker["properties"]["source_id"]
+    nested_blocker["required"].remove("source_id")
+    definitions["ConcernAssessment"] = nested_blocker
+    issue["properties"]["blocker_assessment"] = {"$ref": "#/$defs/ConcernAssessment"}
+    issue["allOf"].append(
+        {
+            "if": {"properties": {"severity": {"const": "defect"}}},
+            "then": {"not": {"required": ["blocker_assessment"]}},
+        }
+    )
+    if uncertainty_ids:
+        blocker["properties"]["source_id"]["enum"] = uncertainty_ids
+    else:
+        schema["properties"]["blocker_assessments"]["maxItems"] = 0
+
+    if answer == "yes":
+        no_completion = {"properties": {"effect": {"not": {"const": "defeating_completion"}}}}
+        schema["allOf"] = [
+            {
+                "if": {"properties": {"scope_check": {"properties": {"modality": {"const": "possibility"}}}}},
+                "then": {
+                    "properties": {
+                        "blocker_assessments": {"items": no_completion},
+                        "issues": {"items": {"properties": {"blocker_assessment": no_completion}}},
+                    }
+                },
+            }
+        ]
+
+
+def _challenge_schema(protocol: str, uncertainty_ids: list[str], answer: str) -> dict[str, Any]:
+    schema: dict[str, Any] = AnswerChallengeV3.model_json_schema()
+    if protocol != CHALLENGE_PROTOCOL:
+        blocker = schema["$defs"]["BlockerAssessment"]
+        del blocker["properties"]["affected_component_ids"]
+        blocker["required"].remove("affected_component_ids")
+        schema["$defs"]["AtomicIssue"]["allOf"] = [
+            {
+                "if": {"properties": {"kind": {"const": kind}}},
+                "then": {"properties": {"severity": {"const": severity}}},
+            }
+            for kind, severity in (("missing_support", "concern"), ("derivation_error", "defect"))
+        ]
+    if protocol in {ORIGINAL_SCOPE_PROTOCOL, MODALITY_PROTOCOL}:
+        scope = ModalScopeCheck if protocol == MODALITY_PROTOCOL else OriginalScopeCheck
+        schema["properties"] = {"scope_check": scope.model_json_schema(), **schema["properties"]}
+        schema["required"] = ["scope_check"]
+    if protocol == MODALITY_PROTOCOL:
+        _modal_challenge_schema(schema, uncertainty_ids, answer)
+    return schema
+
+
 def prepare_challenge(
-    proposal_request: dict[str, Any], bound_proposal: dict[str, Any]
+    proposal_request: dict[str, Any], bound_proposal: dict[str, Any], *, protocol: str = CHALLENGE_PROTOCOL
 ) -> dict[str, Any]:
+    if not isinstance(protocol, str) or protocol not in CHALLENGE_PROTOCOLS:
+        raise ValueError("unsupported V3 challenge protocol")
     verify_proposal_request(proposal_request)
     verify_proposal_binding(proposal_request, bound_proposal)
     if bound_proposal.get("status") != "valid":
@@ -364,10 +512,17 @@ def prepare_challenge(
     proposal = bound_proposal["proposal"]
     if proposal["answer"] not in {"yes", "no"}:
         raise ValueError("V3 challenge is only prepared for a binary proposal")
+    prompt = CHALLENGE_PROMPT
+    if protocol in {DERIVED_COMPONENTS_PROTOCOL, ORIGINAL_SCOPE_PROTOCOL}:
+        prompt += DERIVED_COMPONENTS_GUIDANCE
+    if protocol in {ORIGINAL_SCOPE_PROTOCOL, MODALITY_PROTOCOL}:
+        prompt += ORIGINAL_SCOPE_GUIDANCE
+    if protocol == MODALITY_PROTOCOL:
+        prompt += MODALITY_GUIDANCE
     body = {
-        "protocol": CHALLENGE_PROTOCOL,
+        "protocol": protocol,
         "stage": "challenge",
-        "prompt": CHALLENGE_PROMPT,
+        "prompt": prompt,
         "public": copy.deepcopy(proposal_request["public"]),
         "semantic_target": copy.deepcopy(proposal_request["semantic_target"]),
         "source_snapshot_identity": proposal_request["source_snapshot_identity"],
@@ -384,13 +539,16 @@ def prepare_challenge(
             for ground in proposal["grounds"]
             if ground["kind"] == "observed_fact"
         ],
-        "response_schema": AnswerChallengeV3.model_json_schema(),
+        "response_schema": _challenge_schema(
+            protocol, [item["uncertainty_id"] for item in proposal["uncertainties"]], proposal["answer"]
+        ),
     }
     return previous._seal(body)
 
 
 def verify_challenge_request(request: dict[str, Any]) -> None:
-    if not isinstance(request, dict) or request.get("protocol") != CHALLENGE_PROTOCOL:
+    protocol = request.get("protocol") if isinstance(request, dict) else None
+    if not isinstance(protocol, str) or protocol not in CHALLENGE_PROTOCOLS:
         raise ValueError("not an answer-specific V3 challenge request")
     try:
         proposal_request = prepare_proposal(
@@ -418,7 +576,7 @@ def verify_challenge_request(request: dict[str, Any]) -> None:
             "raw_sha256": request["proposal_raw_sha256"],
             "proposal": _bound_semantic(parsed),
         }
-        rebuilt = prepare_challenge(proposal_request, bound)
+        rebuilt = prepare_challenge(proposal_request, bound, protocol=protocol)
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError("V3 challenge request is incomplete or foreign") from error
     if rebuilt != request:
@@ -467,6 +625,56 @@ def _expected_blocker_components(
             raise ValueError("demonstrated defect is not a blocker-assessment source")
         return issue.affected_component_ids
     raise ValueError("blocker source identity is unknown")
+
+
+def _derive_blocker_components(request: dict[str, Any], value: dict[str, Any]) -> None:
+    issues = value.get("issues", [])
+    blockers = value.get("blocker_assessments", [])
+    if not isinstance(issues, list) or not isinstance(blockers, list):
+        raise ValueError("issues and blocker assessments must be arrays")
+    by_id = {issue.issue_id: issue for issue in map(AtomicIssue.model_validate, issues)}
+    for blocker in blockers:
+        if not isinstance(blocker, dict) or not isinstance(blocker.get("source_id"), str):
+            raise ValueError("blocker requires a source identity")
+        if "affected_component_ids" in blocker:
+            raise ValueError("blocker components must be derived from their source")
+        blocker["affected_component_ids"] = _expected_blocker_components(request, blocker["source_id"], by_id)
+
+
+def _bind_modal_assessments(request: dict[str, Any], value: dict[str, Any]) -> None:
+    issues = value.get("issues", [])
+    blockers = value.setdefault("blocker_assessments", [])
+    if not isinstance(issues, list) or not isinstance(blockers, list):
+        raise ValueError("issues and blocker assessments must be arrays")
+    uncertainties = {
+        identity
+        for identity, component in request["component_catalog"].items()
+        if component["component_kind"] == "uncertainty"
+    }
+    for blocker in blockers:
+        source_id = blocker.get("source_id") if isinstance(blocker, dict) else None
+        if not isinstance(source_id, str) or source_id not in uncertainties:
+            raise ValueError("top-level blocker must assess a frozen uncertainty")
+    for issue in issues:
+        if not isinstance(issue, dict) or "blocker_assessment" not in issue:
+            continue
+        assessment = issue.pop("blocker_assessment")
+        if issue.get("severity") != "concern":
+            raise ValueError("only concerns can carry a nested blocker assessment")
+        if not isinstance(assessment, dict) or "source_id" in assessment:
+            raise ValueError("nested blocker source must be derived from its concern")
+        blockers.append({**assessment, "source_id": issue.get("issue_id")})
+
+
+def _validate_positive_possibility(request: dict[str, Any], reply: AnswerChallengeV3) -> None:
+    catalog = previous._citation_map(request)
+    for blocker in reply.blocker_assessments:
+        if blocker.effect == "defeating_completion":
+            raise ValueError("one completion cannot defeat a positive possibility claim")
+        if blocker.effect == "decisive_source_gap" and not any(
+            catalog[citation]["source"] == "policy_text" for citation in blocker.evidence_ids
+        ):
+            raise ValueError("a gap in support for a positive possibility must cite the policy")
 
 
 def _validate_challenge_semantics(request: dict[str, Any], reply: AnswerChallengeV3) -> None:
@@ -575,12 +783,35 @@ def validate_challenge(request: dict[str, Any], raw_bytes: bytes) -> dict[str, A
         "proposal_raw_sha256": request["proposal_raw_sha256"],
         "raw_sha256": raw_sha256,
     }
+    scope_check: OriginalScopeCheck | None = None
     try:
         if not isinstance(raw_bytes, bytes):
             raise TypeError("V3 challenge response must be raw bytes")
         value = wire._strict(raw_bytes)
+        protocol = request["protocol"]
+        if protocol in {ORIGINAL_SCOPE_PROTOCOL, MODALITY_PROTOCOL}:
+            scope = ModalScopeCheck if protocol == MODALITY_PROTOCOL else OriginalScopeCheck
+            scope_check = scope.model_validate(value.pop("scope_check", None))
+            catalog = previous._citation_map(request)
+            previous._unique(scope_check.evidence_ids, "scope evidence identity")
+            previous._check_evidence(catalog, scope_check.evidence_ids)
+            sources = {catalog[citation]["source"] for citation in scope_check.evidence_ids}
+            if "question" not in sources:
+                raise ValueError("original scope check must cite the original question")
+            if scope_check.decision != "aligned" and "policy_text" not in sources:
+                raise ValueError("original scope hold must cite the material policy")
+        if protocol == MODALITY_PROTOCOL:
+            _bind_modal_assessments(request, value)
+        if protocol != CHALLENGE_PROTOCOL:
+            _derive_blocker_components(request, value)
         reply = AnswerChallengeV3.model_validate(value)
         _validate_challenge_semantics(request, reply)
+        if (
+            isinstance(scope_check, ModalScopeCheck)
+            and scope_check.modality == "possibility"
+            and request["frozen_proposal"]["answer"] == "yes"
+        ):
+            _validate_positive_possibility(request, reply)
     except (TypeError, ValueError) as error:
         return {
             **base,
@@ -594,6 +825,7 @@ def validate_challenge(request: dict[str, Any], raw_bytes: bytes) -> dict[str, A
         "operational_reason": None,
         "challenge": reply.model_dump(mode="json"),
         "derived_judgments": _scope_statuses(request, reply),
+        **({"scope_check": scope_check.model_dump(mode="json")} if scope_check is not None else {}),
     }
 
 
@@ -611,9 +843,11 @@ def reduce_answer(
     judgments = None
     hard_blockers: list[dict[str, Any]] = []
     unknown_blockers: list[dict[str, Any]] = []
+    scope_check = None
     if challenge_result and challenge_result.get("status") == "valid":
         challenge = challenge_result.get("challenge")
         judgments = challenge_result.get("derived_judgments")
+        scope_check = challenge_result.get("scope_check")
         if challenge is not None:
             hard_blockers = [
                 blocker
@@ -626,6 +860,7 @@ def reduce_answer(
                 if blocker["effect"] == "unknown"
             ]
 
+    scope_decision = scope_check["decision"] if scope_check is not None else None
     if not proposal_result or proposal_result.get("status") != "valid":
         primary_reason = "proposal_invalid"
     elif proposed_answer == "abstain":
@@ -640,6 +875,10 @@ def reduce_answer(
         primary_reason = "review_invalid"
     elif challenge is None or judgments is None:
         raise ValueError("valid V3 challenge lacks semantic payload")
+    elif scope_decision == "narrowed":
+        primary_reason = "original_scope_narrowed"
+    elif scope_decision == "unresolved":
+        primary_reason = "original_scope_unresolved"
     elif judgments["target_alignment"]["status"] == "defective":
         primary_reason = "target_mismatch"
     elif judgments["target_alignment"]["status"] == "unresolved":
@@ -669,6 +908,7 @@ def reduce_answer(
         "proposed_answer": proposed_answer,
         "empirical_answer": empirical_answer,
         "primary_reason": primary_reason,
+        **({"scope_check": scope_check} if scope_check is not None else {}),
         "target_alignment": None if judgments is None else judgments["target_alignment"]["status"],
         "scenario_derivation": None
         if judgments is None

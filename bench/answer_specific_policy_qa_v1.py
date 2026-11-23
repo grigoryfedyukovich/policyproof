@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, get_args
 
@@ -78,6 +79,7 @@ FACT_SCOPE_REVIEW_PROTOCOL_V5 = "answer-specific-policy-qa-fact-scope-review-v5"
 FACT_SCOPE_REVIEW_PROTOCOL_V6 = "answer-specific-policy-qa-fact-scope-review-v6"
 FACT_SCOPE_REVIEW_PROTOCOL_V7 = "answer-specific-policy-qa-fact-scope-review-v7"
 FACT_SCOPE_REVIEW_PROTOCOL_V8 = "answer-specific-policy-qa-fact-scope-review-v8"
+FACT_SCOPE_REVIEW_PROTOCOL_V9 = "answer-specific-policy-qa-fact-scope-review-v9"
 ALTERNATE_FACT_REVIEW_PROTOCOL = "answer-specific-policy-qa-alternate-fact-review-v1"
 MAXIMUM_RESPONSES = 2
 STANDARD = {
@@ -627,6 +629,19 @@ completion has insufficient support for a binary answer. Review the resumed
 prediction using only the known reply and the original reported context.
 Do not assume values for the remaining facts or propose another question."""
 )
+BOUND_FACT_SCOPE_REVIEW_INSTRUCTIONS = """
+Copy the three fields from initial_interpretation verbatim: yes_means as
+original_proposition, scope as original_scope, and mode as original_mode.
+These identify the target being checked. They are not an alignment judgment.
+Independently compare that target, both branches and the resumed prediction
+with the literal original question and operative rule. Mark changed or
+unresolved when the corresponding target does not match or its scope is unclear.
+Review the resumed prediction's disclosed assumptions and uncertainties. An
+item matters when it can change this answer under the original policy and the
+selected reply. Explain a material dependency and mark support insufficient
+when the available evidence leaves it open.
+Do not propose a second question.
+"""
 COVERED_FACT_REVIEW_INSTRUCTIONS = """
 queried_record_coverage identifies a way to check the question. It supplies
 neither a value nor evidence that either reply is true. For the actual case,
@@ -1354,9 +1369,14 @@ def prepare_prediction(
     clarification_target: dict[str, str] | None = None,
     record_only: bool = False,
     three_fact_reply: bool = False,
+    compact_citations: bool = False,
 ) -> dict[str, Any]:
     """Seal a prediction with the coverage and target required by its protocol."""
     model, prompt = _prediction_contract(protocol)
+    if type(compact_citations) is not bool or (
+        compact_citations and protocol not in {PREDICTION_PROTOCOL, PREDICTION_PROTOCOL_V2}
+    ):
+        raise ValueError("compact citations require prediction protocol V1 or V2")
     if (protocol in _BOUND_FACT_FOLLOWUPS) != (clarification_target is not None):
         raise ValueError("a clarification target is required only for a bound factual follow-up")
     if record_coverage is not None and not isinstance(record_coverage, list):
@@ -1381,6 +1401,15 @@ def prepare_prediction(
         source_snapshot_identity=source_snapshot_identity,
         semantic_target=semantic_target,
     )
+    if compact_citations:
+        # Exact quotes and offsets retain their handles. The complete source is
+        # already present in public, so repeating a window per quote adds bulk.
+        catalog = [
+            {key: entry[key] for key in ("citation_id", "source", "start", "end", "quote")}
+            for entry in base["citation_catalog"]
+        ]
+        base["citation_catalog"] = catalog
+        base["citation_catalog_sha256"] = legacy._catalog_identity(base["public"], catalog)
     schema = model.model_json_schema()
     if verified_identity:
         fields = schema["$defs"]["InterpretationV2"]["properties"]
@@ -1557,6 +1586,7 @@ def prepare_prediction(
             **({"clarification_target": clarification_target} if clarification_target else {}),
             **({"record_only": True} if record_only else {}),
             **({"three_fact_reply": True} if three_fact_reply else {}),
+            **({"compact_citations": True} if compact_citations else {}),
             "response_schema": _domains(schema, base["citation_catalog"]),
         }
     )
@@ -1572,6 +1602,7 @@ def verify_prediction_request(request: dict[str, Any]) -> None:
         clarification_target=request.get("clarification_target"),
         record_only=request.get("record_only", False),
         three_fact_reply=request.get("three_fact_reply", False),
+        compact_citations=request.get("compact_citations", False),
     ):
         raise ValueError("policy-QA prediction request changed")
 
@@ -1985,7 +2016,15 @@ class FactScopeReviewV8(FactScopeReview):
     independence: FactScopeAssessment
 
 
+class FactScopeReviewV9(FactScopeReview):
+    original_scope: str = Field(pattern=r"\S")
+    original_mode: legacy._ALLOWED_MODES
+    independence: FactScopeAssessment | None = None
+
+
 def _fact_scope_model(protocol: str) -> type[FactScopeReview]:
+    if protocol == FACT_SCOPE_REVIEW_PROTOCOL_V9:
+        return FactScopeReviewV9
     if protocol == FACT_SCOPE_REVIEW_PROTOCOL_V6:
         return FactScopeReviewV6
     if protocol == FACT_SCOPE_REVIEW_PROTOCOL_V7:
@@ -2010,6 +2049,7 @@ class _FactStep:
     direct_fact: bool = False
     remaining_missing_facts: tuple[dict[str, Any], ...] = ()
     record_only_request: dict[str, Any] | None = None
+    attested_reply_receipt_sha256: str | None = None
 
     @property
     def one_sided(self) -> bool:
@@ -2017,7 +2057,7 @@ class _FactStep:
 
     @property
     def can_continue_provisional(self) -> bool:
-        if not self.provisional:
+        if not self.provisional or self.attested_reply_receipt_sha256 is not None:
             return False
         if self.record_only_request is None:
             return True
@@ -2059,6 +2099,7 @@ def _first_fact_step(
     prediction: dict[str, Any],
     *,
     trusted_prediction_receipt: dict[str, Any],
+    attested_reply_receipt_sha256: str | None = None,
 ) -> _FactStep:
     verify_prediction_result(
         request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
@@ -2067,21 +2108,32 @@ def _first_fact_step(
     action = _prediction_fact_action(proposal)
     if prediction["status"] != "valid" or action is None:
         raise ValueError("follow-up requires a validated factual clarification")
+    if attested_reply_receipt_sha256 is not None and (
+        request["protocol"] != PREDICTION_PROTOCOL_V17
+        or not isinstance(attested_reply_receipt_sha256, str)
+        or not re.fullmatch(io._SHA_PATTERN, attested_reply_receipt_sha256)
+    ):
+        raise ValueError("attested fact continuation requires V17 and a reply receipt digest")
+    provisional = proposal.get("provisional_fact_clarification") is not None
+    one_sided = proposal.get("one_sided_fact_clarification") is not None or (
+        provisional and attested_reply_receipt_sha256 is not None
+    )
     return _FactStep(
         request,
         prediction["raw_sha256"],
         proposal["interpretation"],
         action,
-        provisional=proposal.get("provisional_fact_clarification") is not None,
+        provisional=provisional and not one_sided,
         direct_fact=request["protocol"] in _DIRECT_FACT_PREDICTIONS,
         record_only_request=request if request.get("record_only") else None,
+        attested_reply_receipt_sha256=attested_reply_receipt_sha256,
         remaining_missing_facts=(
             tuple(
                 item
                 for i, item in enumerate(proposal["uncertainties"])
                 if item["kind"] == "missing_fact" and i != action["uncertainty_index"]
             )
-            if proposal.get("one_sided_fact_clarification") is not None
+            if one_sided
             else ()
         ),
     )
@@ -2105,6 +2157,8 @@ def _prepare_fact_step(step: _FactStep, reply: FactReply) -> dict[str, Any] | No
 def _prediction_after_reply(step: _FactStep, reply: FactReply) -> dict[str, Any]:
     request = step.request
     parents = [request["request_sha256"], step.parent_reply_sha256, reply]
+    if step.attested_reply_receipt_sha256 is not None:
+        parents.append(step.attested_reply_receipt_sha256)
     binding = legacy.digest(
         parents if step.previous_review is None else [*parents, step.previous_review]
     )
@@ -2141,10 +2195,14 @@ def prepare_fact_followup(
     reply: FactReply,
     *,
     trusted_prediction_receipt: dict[str, Any],
+    attested_reply_receipt_sha256: str | None = None,
 ) -> dict[str, Any] | None:
     """Recheck the frozen first action and prepare a prediction on the reported reply."""
     step = _first_fact_step(
-        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+        request,
+        prediction,
+        trusted_prediction_receipt=trusted_prediction_receipt,
+        attested_reply_receipt_sha256=attested_reply_receipt_sha256,
     )
     return _prepare_fact_step(step, reply)
 
@@ -2156,6 +2214,46 @@ def _fact_completion(step: _FactStep, reply: FactReply) -> dict[str, Any]:
     return completion
 
 
+def _scope_review_target(interpretation: dict[str, Any]) -> dict[str, str]:
+    return {
+        "original_proposition": interpretation["yes_means"],
+        "original_scope": interpretation["scope"],
+        "original_mode": interpretation["mode"],
+    }
+
+
+def _followup_disclosures(
+    proposal: dict[str, Any], catalog: dict[str, dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    def affected_claims(item: dict[str, Any]) -> list[str]:
+        return [proposal["grounds"][i]["claim"] for i in item["affected_ground_indices"]]
+
+    return {
+        "assumptions": [
+            {
+                "kind": item["kind"],
+                "description": item["description"],
+                "reason": item["reason"],
+                "affected_ground_claims": affected_claims(item),
+                "evidence": [
+                    catalog[c]["quote"]
+                    for c in (*item["policy_evidence_ids"], *item["context_evidence_ids"])
+                ],
+            }
+            for item in proposal["assumptions"]
+        ],
+        "uncertainties": [
+            {
+                "kind": item["kind"],
+                "description": item["description"],
+                "affected_ground_claims": affected_claims(item),
+                "evidence": [catalog[c]["quote"] for c in item["evidence_ids"]],
+            }
+            for item in proposal["uncertainties"]
+        ],
+    }
+
+
 def _fact_followup_candidate(
     step: _FactStep,
     reply: FactReply,
@@ -2165,7 +2263,12 @@ def _fact_followup_candidate(
     allow_second_fact: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     request = step.request
-    allow_second_fact = not step.one_sided and (allow_second_fact or step.can_continue_provisional)
+    bound_review = step.attested_reply_receipt_sha256 is not None
+    allow_second_fact = (
+        not bound_review
+        and not step.one_sided
+        and (allow_second_fact or step.can_continue_provisional)
+    )
     followup = _prepare_fact_step(step, reply)
     if followup_raw is None and trusted_followup_receipt is None:
         return {
@@ -2237,6 +2340,9 @@ def _fact_followup_candidate(
         protocol, prompt = FACT_SCOPE_REVIEW_PROTOCOL, FACT_SCOPE_REVIEW_PROMPT
     if step.direct_fact and not step.one_sided:
         prompt += DIRECT_FACT_REVIEW_INSTRUCTIONS
+    if bound_review:
+        protocol = FACT_SCOPE_REVIEW_PROTOCOL_V9
+        prompt += BOUND_FACT_SCOPE_REVIEW_INSTRUCTIONS
     coverage = None
     if step.record_only_request is not None:
         coverage = _covered_fact(step.record_only_request, action["primitive_question"])
@@ -2248,6 +2354,15 @@ def _fact_followup_candidate(
             prompt += VERIFIED_RECORD_IDENTITY_INSTRUCTIONS
     model = _fact_scope_model(protocol)
     schema = model.model_json_schema()
+    if bound_review:
+        properties = schema["properties"]
+        for field, expected_value in _scope_review_target(prior_target).items():
+            properties[field]["const"] = expected_value
+        if step.one_sided:
+            properties["independence"] = {"$ref": "#/$defs/FactScopeAssessment"}
+            schema["required"].append("independence")
+        else:
+            properties["independence"] = {"type": "null"}
     if step.record_only_request is not None:
         prompt += RECORD_ONLY_REVIEW_INSTRUCTIONS
         if "next_fact" in schema["properties"]:
@@ -2289,6 +2404,11 @@ def _fact_followup_candidate(
             "clarification": copy.deepcopy(action),
             "reported_reply": reply,
             **(
+                {"attested_reply_receipt_sha256": step.attested_reply_receipt_sha256}
+                if bound_review
+                else {}
+            ),
+            **(
                 {"record_coverage": step.record_only_request["record_coverage"]}
                 if step.record_only_request is not None
                 else {}
@@ -2315,7 +2435,9 @@ def _fact_followup_candidate(
                     for ground in decisive
                 ],
                 **(
-                    {
+                    _followup_disclosures(proposal, catalog)
+                    if bound_review
+                    else {
                         "uncertainties": [
                             {
                                 "kind": item["kind"],
@@ -2350,10 +2472,14 @@ def prepare_fact_scope_review(
     followup_raw: bytes | None = None,
     trusted_followup_receipt: dict[str, Any] | None = None,
     allow_second_fact: bool = False,
+    attested_reply_receipt_sha256: str | None = None,
 ) -> dict[str, Any] | None:
     """Review a resumed prediction or qualify the V12 alternate after unknown."""
     step = _first_fact_step(
-        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+        request,
+        prediction,
+        trusted_prediction_receipt=trusted_prediction_receipt,
+        attested_reply_receipt_sha256=attested_reply_receipt_sha256,
     )
     if step.can_review_alternate and reply == "unknown":
         if followup_raw is not None or trusted_followup_receipt is not None:
@@ -2571,10 +2697,25 @@ def _reduce_fact_step(
         model = _fact_scope_model(review_request["protocol"])
         review = model.model_validate(_strict(scope_review_raw))
         judgments = [review.clarification, review.yes_branch, review.no_branch, review.followup]
+        if isinstance(review, FactScopeReviewV9):
+            if any(
+                getattr(review, field) != expected_value
+                for field, expected_value in _scope_review_target(step.interpretation).items()
+            ):
+                return {"answer": "abstain", "reason": "followup_review_target_mismatch"}, None
+            if step.one_sided != (review.independence is not None):
+                raise ValueError(
+                    "attested review requires independence exactly for a one-way reply"
+                )
+        independence = (
+            review.independence
+            if isinstance(review, FactScopeReviewV8 | FactScopeReviewV9)
+            else None
+        )
         if isinstance(review, FactScopeReviewV7):
             judgments.extend((review.first_yes, review.first_no))
-        if isinstance(review, FactScopeReviewV8):
-            judgments.append(review.independence)
+        if independence is not None:
+            judgments.append(independence)
         for judgment in judgments:
             _cited(step.request, judgment)
             _check_scope_excerpt(step.request, review.question_excerpt, judgment)
@@ -2585,9 +2726,9 @@ def _reduce_fact_step(
         ):
             return {"answer": "abstain", "reason": "followup_support_unconfirmed"}, None
         selected = review.yes_branch if reply == "yes" else review.no_branch
-        if isinstance(review, FactScopeReviewV8):
+        if independence is not None:
             other = review.no_branch if reply == "yes" else review.yes_branch
-            if review.independence.support != "sufficient" or other.support != "insufficient":
+            if independence.support != "sufficient" or other.support != "insufficient":
                 return {"answer": "abstain", "reason": "followup_support_unconfirmed"}, None
         completion = _fact_completion(step, reply)
         if (
@@ -2626,10 +2767,14 @@ def reduce_fact_followup(
     scope_review_raw: bytes | None = None,
     trusted_scope_review_receipt: dict[str, Any] | None = None,
     allow_second_fact: bool = False,
+    attested_reply_receipt_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Require same-target support, or offer one reviewed additional question."""
     step = _first_fact_step(
-        request, prediction, trusted_prediction_receipt=trusted_prediction_receipt
+        request,
+        prediction,
+        trusted_prediction_receipt=trusted_prediction_receipt,
+        attested_reply_receipt_sha256=attested_reply_receipt_sha256,
     )
     result, _ = _reduce_fact_step(
         step,

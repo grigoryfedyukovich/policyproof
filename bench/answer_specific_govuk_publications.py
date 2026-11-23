@@ -1,4 +1,4 @@
-"""Bind supplemental source reviews to a pinned GOV.UK HTML publication."""
+"""Bind supplemental source reviews to a pinned GOV.UK publication or guide."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import datetime
 from functools import lru_cache
 from html import unescape
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, Literal
 
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_policy_qa_v1 as qa
@@ -16,7 +16,12 @@ from bench import answer_specific_source_audit as source
 from bench.answer_specific_catalogue_records import load_json
 
 _HOST = "https://www.gov.uk"
-_PATH = re.compile(r"/government/publications/[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*")
+_SLUG = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+_PATHS = {
+    "html_publication": re.compile(rf"/government/publications/{_SLUG}/{_SLUG}"),
+    "detailed_guide": re.compile(rf"/guidance/{_SLUG}"),
+    "guide": re.compile(rf"/{_SLUG}"),
+}
 _UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _MAX_CACHED_BODY_LENGTH = 1_000_000
 
@@ -25,16 +30,28 @@ _MAX_CACHED_BODY_LENGTH = 1_000_000
 class Publication:
     path: str
     content_id: str
+    document_type: Literal["html_publication", "detailed_guide", "guide"] = "html_publication"
+    chapter: str | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.path, str) or not _PATH.fullmatch(self.path):
-            raise ValueError("an exact GOV.UK HTML publication path is required")
+        pattern = _PATHS.get(self.document_type) if isinstance(self.document_type, str) else None
+        if pattern is None or not isinstance(self.path, str) or not pattern.fullmatch(self.path):
+            raise ValueError("an exact GOV.UK publication path is required for this document type")
         if not isinstance(self.content_id, str) or not _UUID.fullmatch(self.content_id):
             raise ValueError("the publication requires its exact GOV.UK content ID")
+        if self.document_type == "guide":
+            if not isinstance(self.chapter, str) or not re.fullmatch(_SLUG, self.chapter):
+                raise ValueError("a GOV.UK guide requires an exact chapter slug")
+        elif self.chapter is not None:
+            raise ValueError("only a GOV.UK guide accepts a chapter slug")
 
     @property
     def content_url(self) -> str:
         return f"{_HOST}/api/content{self.path}"
+
+    @property
+    def page_path(self) -> str:
+        return self.path if self.chapter is None else f"{self.path}/{self.chapter}"
 
 
 @dataclass(frozen=True)
@@ -50,6 +67,8 @@ class _BodyText(HTMLParser):
     """Locate readable source characters in the original HTML offsets."""
 
     _NON_TEXT = frozenset({"script", "style", "template"})
+    _VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+                       "param", "source", "track", "wbr"})
 
     def __init__(self, body: str) -> None:
         super().__init__(convert_charrefs=False)
@@ -58,6 +77,7 @@ class _BodyText(HTMLParser):
         self._hidden: list[str] = []
         self._ranges: list[tuple[int, int]] = []
         self._references: list[tuple[int, int]] = []
+        self._hidden_ranges: list[tuple[int, int]] = []
         self.feed(body)
         self.close()
 
@@ -66,21 +86,24 @@ class _BodyText(HTMLParser):
         return self._lines[line - 1] + column
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in self._NON_TEXT:
+        if tag not in self._VOID and (self._hidden or tag in self._NON_TEXT or any(
+            name == "hidden" for name, _ in attrs
+        )):
             self._hidden.append(tag)
 
     def handle_endtag(self, tag: str) -> None:
-        if self._hidden and self._hidden[-1] == tag:
-            self._hidden.pop()
+        for index in range(len(self._hidden) - 1, -1, -1):
+            if self._hidden[index] == tag:
+                del self._hidden[index:]
+                break
 
     def handle_data(self, data: str) -> None:
-        if not self._hidden and any(char.isalnum() for char in data):
+        if any(char.isalnum() for char in data):
             start = self._offset()
-            self._ranges.append((start, start + len(data)))
+            target = self._hidden_ranges if self._hidden else self._ranges
+            target.append((start, start + len(data)))
 
     def handle_entityref(self, name: str) -> None:
-        if self._hidden:
-            return
         start = self._offset()
         end = start + 1 + len(name)
         if self._body.startswith(";", end):
@@ -88,7 +111,8 @@ class _BodyText(HTMLParser):
         raw = self._body[start:end]
         decoded = unescape(raw)
         if decoded != raw and any(char.isalnum() for char in decoded):
-            self._references.append((start, end))
+            target = self._hidden_ranges if self._hidden else self._references
+            target.append((start, end))
 
     def handle_charref(self, name: str) -> None:
         self.handle_entityref("#" + name)
@@ -100,6 +124,9 @@ class _BodyText(HTMLParser):
             and any(char.isalnum() for char in self._body[max(start, left) : min(end, right)])
             for left, right in self._ranges
         )
+
+    def contains_hidden_text(self, start: int, end: int) -> bool:
+        return any(left < end and start < right for left, right in self._hidden_ranges)
 
 
 @lru_cache(maxsize=8)
@@ -114,6 +141,20 @@ def _timestamp(value: object, label: str) -> datetime:
     if timestamp.utcoffset() is None:
         raise ValueError(f"GOV.UK {label} must include a timezone")
     return timestamp
+
+
+def _chapter_body(details: dict[str, Any], chapter: str) -> tuple[object, object] | None:
+    parts = details.get("parts")
+    if not isinstance(parts, list):
+        raise ValueError("GOV.UK guide details require chapter records")
+    chapters = {}
+    for part in parts:
+        slug = part.get("slug") if isinstance(part, dict) else None
+        if not isinstance(slug, str) or not re.fullmatch(_SLUG, slug) or slug in chapters:
+            raise ValueError("GOV.UK guide requires unique, valid chapter slugs")
+        chapters[slug] = part
+    match = chapters.get(chapter)
+    return None if match is None else (match.get("title"), match.get("body"))
 
 
 def read_body(
@@ -136,8 +177,8 @@ def read_body(
         row.get("base_path") != publication.path
         or row.get("content_id") != publication.content_id
         or row.get("locale") != "en"
-        or row.get("document_type") != "html_publication"
-        or row.get("schema_name") != "html_publication"
+        or row.get("document_type") != publication.document_type
+        or row.get("schema_name") != publication.document_type
     ):
         raise ValueError("snapshot is outside the requested GOV.UK publication scope")
 
@@ -158,6 +199,11 @@ def read_body(
     if not isinstance(details, dict):
         raise ValueError("GOV.UK publication details must be an object")
     title, text = row.get("title"), details.get("body")
+    if publication.chapter is not None:
+        matched = _chapter_body(details, publication.chapter)
+        if matched is None:
+            return None
+        title, text = matched
     if text is None or (isinstance(text, str) and not text.strip()):
         return None
     if not isinstance(title, str) or not title.strip() or not isinstance(text, str):
@@ -182,7 +228,7 @@ def _review_request(
         raise ValueError("a supplemental review needs at least one source passage")
     text = (
         f"{original.policy_text}\n\nSupplemental GOV.UK publication\n"
-        f"Title {document.title}\nSource {_HOST}{publication.path}\n"
+        f"Title {document.title}\nSource {_HOST}{publication.page_path}\n"
         f"Content ID {publication.content_id}\nSnapshot SHA-256 {snapshot_sha256}\n"
         f"First publication {document.first_published_at.isoformat()}\n"
         f"Last public update {document.public_updated_at.isoformat()}\n"
@@ -206,6 +252,8 @@ def _review_request(
             raise ValueError("source passage spans must be nonempty, ordered and within the body")
         if not body_text.contains_text(start, end):
             raise ValueError("source passage must contain publication body text")
+        if body_text.contains_hidden_text(start, end):
+            raise ValueError("source passage must exclude hidden publication text")
         text += f"\nBody characters {start}–{end}\n\n"
         offset = len(text)
         text += document.text[start:end] + "\n"

@@ -17,19 +17,25 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal, cast
 
+from bench import answer_specific_cfr_selection as cfr
 from bench import answer_specific_challenge_v31 as challenge_v31
+from bench import answer_specific_commitment_verification as verification
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_fact_batch as batch
+from bench import answer_specific_paired_reading as paired_reading
 from bench import answer_specific_policy_qa_v1 as qa
 from bench import answer_specific_review_v3 as review_v3
 from bench import answer_specific_source_audit as source
+from bench import answer_specific_source_premise as source_premise
 
-FirstAttemptStage = Literal["prediction", "source-adjudication", "proposal-v3"]
+FirstAttemptStage = Literal[
+    "prediction", "source-adjudication", "commitment-verification", "proposal-v3", "cfr-clause-review"
+]
 _FACT_REVIEW_STAGE = "fact-scope-review"
 _INITIAL_CHALLENGE_STAGE = "initial-challenge"
 _V3_CHALLENGE_STAGE: Literal["challenge-v3"] = "challenge-v3"
 _V3_CHALLENGE_VALIDATORS = {
-    review_v3.CHALLENGE_PROTOCOL: review_v3.validate_challenge,
+    **dict.fromkeys(review_v3.CHALLENGE_PROTOCOLS, review_v3.validate_challenge),
     **{protocol: challenge_v31.validate_challenge for protocol in challenge_v31.PROTOCOLS},
 }
 _SOURCE_RULE_REVIEW_STAGE: Literal["source-rule-review"] = "source-rule-review"
@@ -56,6 +62,7 @@ _FACT_REVIEW_PROTOCOLS = frozenset(
         qa.FACT_SCOPE_REVIEW_PROTOCOL_V6,
         qa.FACT_SCOPE_REVIEW_PROTOCOL_V7,
         qa.FACT_SCOPE_REVIEW_PROTOCOL_V8,
+        qa.FACT_SCOPE_REVIEW_PROTOCOL_V9,
         qa.ALTERNATE_FACT_REVIEW_PROTOCOL,
         batch.BATCH_REVIEW_PROTOCOL,
     }
@@ -81,6 +88,7 @@ class FirstFactReviewInputs:
     followup_raw: bytes | None = None
     trusted_followup_receipt: dict[str, Any] | None = None
     allow_second_fact: bool = False
+    attested_reply_receipt_sha256: str | None = None
 
     def prepare(self) -> dict[str, Any] | None:
         return qa.prepare_fact_scope_review(
@@ -91,6 +99,7 @@ class FirstFactReviewInputs:
             followup_raw=self.followup_raw,
             trusted_followup_receipt=self.trusted_followup_receipt,
             allow_second_fact=self.allow_second_fact,
+            attested_reply_receipt_sha256=self.attested_reply_receipt_sha256,
         )
 
 
@@ -161,8 +170,8 @@ class V3ChallengeInputs:
         request = qa._strict(self.request_bytes)
         _check_reply_schema(request, self.reply_bytes, self.receipt, self.request_bytes)
         proposal = review_v3.validate_proposal(request, self.reply_bytes)
-        if self.protocol == review_v3.CHALLENGE_PROTOCOL:
-            return review_v3.prepare_challenge(request, proposal)
+        if isinstance(self.protocol, str) and self.protocol in review_v3.CHALLENGE_PROTOCOLS:
+            return review_v3.prepare_challenge(request, proposal, protocol=self.protocol)
         if isinstance(self.protocol, str) and self.protocol in challenge_v31.PROTOCOLS:
             return challenge_v31.prepare_challenge(request, proposal, protocol=self.protocol)
         raise ValueError("unsupported V3 challenge protocol")
@@ -415,6 +424,8 @@ def _verify_source_rule_request(
 
 
 def _review_answer(protocol: str) -> str | None:
+    if protocol == cfr.CLAUSE_REVIEW_PROTOCOL:
+        return "cfr_clause_review"
     if protocol == qa.CHALLENGE_PROTOCOL_V2:
         return "challenge_review"
     if protocol in _FACT_REVIEW_PROTOCOLS:
@@ -470,6 +481,15 @@ def _check_reply_schema(
         raise ValueError("recovered response violates the frozen schema")
 
 
+def _verify_source_adjudication_request(request: dict[str, Any]) -> None:
+    if request["protocol"] == paired_reading.PROTOCOL:
+        paired_reading.verify_request(request)
+    elif request["protocol"] == source_premise.PROTOCOL:
+        source_premise.verify_request(request)
+    else:
+        source.verify_source_review_request(request)
+
+
 def _validated_answer(
     request: dict[str, Any], raw: bytes, receipt: dict[str, Any], request_bytes: bytes
 ) -> str:
@@ -489,10 +509,21 @@ def _validated_answer(
     review_answer = _review_answer(request["protocol"])
     if review_answer is not None:
         _check_reply_schema(request, raw, receipt, request_bytes)
+        if request["protocol"] == cfr.CLAUSE_REVIEW_PROTOCOL:
+            cfr.validate_clause_reply(request, raw)
         if review_answer == _SOURCE_RULE_REVIEW_ANSWER:
             module = _source_rule_module(request["protocol"])
             module.verify_review(module.Capture(request_bytes, raw, receipt))
         return review_answer
+    if request["protocol"] in verification.PROTOCOLS:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        return verification.validate_reply(request, raw).decision
+    if request["protocol"] == source_premise.PROTOCOL:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        return source_premise.validate_reply(request, raw).answer
+    if request["protocol"] == paired_reading.PROTOCOL:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        return paired_reading.reduce_pair(paired_reading.validate_reply(request, raw))[0]
     if request["protocol"] == source.SOURCE_REVIEW_PROTOCOL:
         _check_reply_schema(request, raw, receipt, request_bytes)
         review = source._check_review(
@@ -600,7 +631,7 @@ def _recover_job(
         _verify_source_rule_request(request, request_bytes, payload, original.name)
     elif native_stage in ("source-adjudication", "proposal-v3", _V3_CHALLENGE_STAGE):
         if native_stage == "source-adjudication":
-            source.verify_source_review_request(request)
+            _verify_source_adjudication_request(request)
         elif native_stage == "proposal-v3":
             review_v3.verify_proposal_request(request)
         else:
@@ -1093,7 +1124,11 @@ def _first_slot(
     elif isinstance(job, (FactReviewJob, InitialChallengeJob, V3ChallengeJob)):
         _verify_bound_review_request(job.parents, request_bytes)
     elif stage == "source-adjudication":
-        source.verify_source_review_request(request)
+        _verify_source_adjudication_request(request)
+    elif stage == "commitment-verification":
+        verification.verify_request(request)
+    elif stage == "cfr-clause-review":
+        cfr.verify_clause_request(request)
     elif stage == "proposal-v3":
         review_v3.verify_proposal_request(request)
     else:
@@ -1184,12 +1219,13 @@ def _resume_first_attempt_batch(
     stage: FirstAttemptStage,
     dispatch: bool = True,
 ) -> dict[str, Any]:
-    if stage not in ("prediction", "source-adjudication", "proposal-v3"):
+    if stage not in ("prediction", "source-adjudication", "commitment-verification", "proposal-v3",
+                     "cfr-clause-review"):
         raise ValueError("unsupported first-attempt stage")
     if len({job.original.name for job in jobs}) != len(jobs):
         raise ValueError("duplicate first-attempt job in batch")
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
-        raise ValueError("positive prediction timeout required")
+        raise ValueError("positive first-attempt timeout required")
     results = {
         job.original.name: _first_slot(
             job, argv=argv, cwd=cwd, timeout_seconds=timeout_seconds, dispatch=False, stage=stage

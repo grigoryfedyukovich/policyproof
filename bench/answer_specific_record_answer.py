@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import date
 from typing import Any, Final, Literal, cast
 
 from bench import answer_specific_experiment_io as io
@@ -53,6 +55,207 @@ status. An explicit denial throughout a period that covers the cutoff can settle
 the historical question. Preserve affirmative answers grounded by exact dates, and
 preserve conditional or eligibility answers where uncertainty cannot affect them.
 """
+
+
+@dataclass(frozen=True)
+class DatedSourceText:
+    """Caller-qualified extracted text and selected character ranges."""
+
+    document_id: str
+    document_date: date
+    text: bytes
+    text_sha256: str
+    spans: tuple[tuple[int, int], ...]
+
+    def _excerpt(self, role: str) -> tuple[str, dict[str, Any]]:
+        if (
+            not isinstance(self.document_id, str)
+            or not self.document_id.strip()
+            or not self.document_id.isprintable()
+        ):
+            raise ValueError("a printable document identifier is required")
+        if type(self.document_date) is not date:
+            raise ValueError("an exact document date is required")
+        if not isinstance(self.text, bytes) or io._digest(self.text) != self.text_sha256:
+            raise ValueError("source text does not match its SHA-256 pin")
+        text = self.text.decode("utf-8")
+        if not self.spans:
+            raise ValueError("at least one source span is required")
+        excerpts = []
+        for start, end in self.spans:
+            if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
+                raise ValueError("source span is out of bounds")
+            quote = text[start:end]
+            if not quote.strip():
+                raise ValueError("source span must contain text")
+            excerpts.append(quote)
+        stamp = self.document_date.isoformat()
+        identity = {
+            "role": role,
+            "document_id": self.document_id,
+            "document_date": stamp,
+            "text_sha256": self.text_sha256,
+            "spans": self.spans,
+        }
+        return f"{role} ({stamp})\n" + "\n\n".join(excerpts), identity
+
+
+@dataclass(frozen=True)
+class DatedPolicyText:
+    """An excerpt from a caller-qualified rule edition and its operative dates."""
+
+    source: DatedSourceText
+    effective_from: date
+    effective_until: date | None = None
+
+
+def prepare_dated_policy_case(
+    public: dict[str, Any],
+    *,
+    operative_on: date,
+    rules: tuple[DatedPolicyText, ...],
+) -> tuple[dict[str, Any], str]:
+    """Add exact rules published and operative at the original question's date.
+
+    The caller qualifies authority, scope and the claimed effective dates. The
+    end date is exclusive. Pass the returned digest as the source snapshot
+    identity so the prediction binds both the text and its operative window.
+    """
+    case, digest, _ = _dated_policy_view(public, operative_on=operative_on, rules=rules)
+    return case, digest
+
+
+def _dated_policy_view(
+    public: dict[str, Any],
+    *,
+    operative_on: date,
+    rules: tuple[DatedPolicyText, ...],
+) -> tuple[dict[str, Any], str, tuple[tuple[int, int], ...]]:
+    if type(operative_on) is not date or not rules:
+        raise ValueError("an exact operative date and at least one rule are required")
+    case = source.PublicCase.model_validate(public).model_dump()
+    documents: set[str] = set()
+    identities = []
+    parts = [case["policy_text"], f"Policy applicable on {operative_on.isoformat()}"]
+    offset = sum(map(len, parts)) + 2 * len(parts)
+    body_spans: list[tuple[int, int]] = []
+    for rule in rules:
+        excerpt, identity = rule.source._excerpt(f"Policy source {rule.source.document_id}")
+        if rule.source.document_id in documents:
+            raise ValueError("policy rules need distinct document identities")
+        documents.add(rule.source.document_id)
+        start, end = rule.effective_from, rule.effective_until
+        if type(start) is not date or (end is not None and (type(end) is not date or end <= start)):
+            raise ValueError("invalid effective period")
+        if rule.source.document_date > operative_on:
+            raise ValueError("policy source was published after the operative date")
+        if operative_on < start or (end is not None and operative_on >= end):
+            raise ValueError("policy source is outside its effective period")
+        identities.append(
+            {
+                **identity,
+                "effective_from": start.isoformat(),
+                "effective_until": end.isoformat() if end is not None else None,
+            }
+        )
+        parts.append(excerpt)
+        body_spans.append((offset + excerpt.index("\n") + 1, offset + len(excerpt)))
+        offset += len(excerpt) + 2
+    case["policy_text"] = "\n\n".join(parts)
+    digest = io._digest(
+        io._canonical(
+            {
+                "operative_on": operative_on.isoformat(),
+                "case": case,
+                "sources": identities,
+            }
+        )
+    )
+    return case, digest, tuple(body_spans)
+
+
+def prepare_paired_record_case(
+    public: dict[str, Any],
+    *,
+    original_request: DatedSourceText,
+    official_reply: DatedSourceText,
+    applicant_supplements: tuple[DatedSourceText, ...] = (),
+) -> tuple[dict[str, Any], str]:
+    """Keep the original, supplemental, and official excerpts in their roles.
+
+    The caller qualifies which documents and excerpts answer the case. This
+    checks exact text projections and keeps the literal question and base
+    context. Supplements must be in chronological order between the request and
+    the reply. Their dates describe the documents. Claims about earlier events
+    or a revised proposal belong in the excerpts. Pass the returned pin as the
+    prediction's source snapshot identity.
+    """
+    if original_request.document_id == official_reply.document_id:
+        raise ValueError("original request and official reply need distinct document identities")
+    original, original_identity = original_request._excerpt("Original request")
+    reply, reply_identity = official_reply._excerpt("Official reply")
+    if official_reply.document_date < original_request.document_date:
+        raise ValueError("official reply date precedes the original request")
+    documents = {original_request.document_id, official_reply.document_id}
+    previous_date = original_request.document_date
+    excerpts: list[str] = []
+    identities = [original_identity]
+    for supplement in applicant_supplements:
+        excerpt, identity = supplement._excerpt("Applicant supplement")
+        if supplement.document_id in documents:
+            raise ValueError("request, supplements, and reply need distinct document identities")
+        if (
+            not original_request.document_date
+            <= supplement.document_date
+            <= official_reply.document_date
+        ):
+            raise ValueError(
+                "applicant supplement date must be between the original request and reply"
+            )
+        if supplement.document_date < previous_date:
+            raise ValueError("applicant supplements must be in chronological order")
+        documents.add(supplement.document_id)
+        previous_date = supplement.document_date
+        excerpts.append(excerpt)
+        identities.append(identity)
+    case = source.PublicCase.model_validate(public).model_dump()
+    case["scenario"] = f"{original}\n\nSeparate case context\n{case['scenario']}"
+    case["policy_text"] = "\n\n".join((case["policy_text"], *excerpts, reply))
+    return case, io._digest(io._canonical([*identities, reply_identity]))
+
+
+def prepare_predecision_record_case(
+    public: dict[str, Any],
+    *,
+    original_request: DatedSourceText,
+    case_records: tuple[DatedSourceText, ...] = (),
+) -> tuple[dict[str, Any], str]:
+    """Attach contemporaneous factual records without supplying a later decision.
+
+    The caller qualifies the records and their applicability to the case. This
+    verifies their dates and excerpts and keeps them in the factual context.
+    Pass the returned pin as the prediction's source snapshot identity.
+    """
+    original, original_identity = original_request._excerpt("Original request")
+    documents = {original_request.document_id}
+    identities = [original_identity]
+    parts = [original]
+    case = source.PublicCase.model_validate(public).model_dump()
+    if case["scenario"]:
+        parts.append(f"Separate case context\n{case['scenario']}")
+    for record in case_records:
+        excerpt, identity = record._excerpt("First-party factual record")
+        if record.document_id in documents:
+            raise ValueError(
+                "original request and factual records need distinct document identities"
+            )
+        if record.document_date > original_request.document_date:
+            raise ValueError("factual record date is after the original request")
+        documents.add(record.document_id)
+        identities.append(identity)
+        parts.append(excerpt)
+    case["scenario"] = "\n\n".join(parts)
+    return case, io._digest(io._canonical(identities))
 
 
 def prepare_record_answer(

@@ -20,14 +20,14 @@ def raw(v):
     return json.dumps(v).encode()
 
 
-def parents():
+def parents(answer="yes"):
     req = R.prepare_proposal(PUBLIC)
 
     def cite(source):
         return next(x["citation_id"] for x in req["citation_catalog"] if x["source"] == source)
 
     value = {
-        "answer": "yes",
+        "answer": answer,
         "interpretation": {
             "yes_means": "I am permitted to apply.",
             "answer_mode": "permission_to_apply",
@@ -191,5 +191,29 @@ def test_opt_in_protocols_keep_the_parent_and_atomic_schema_bound(protocol):
 
     swapped = {key: value for key, value in request.items() if key != "request_sha256"}
     swapped["prompt"] = original["prompt"]
+    with pytest.raises(ValueError, match="reconstruction"):
+        C.verify_challenge_request(R.previous._seal(swapped))
+
+
+def test_negative_support_review_requires_a_frozen_no_and_preserves_the_atomic_contract():
+    proposal_request, yes, _ = parents()
+    with pytest.raises(ValueError, match="requires a NO"):
+        C.prepare_challenge(proposal_request, yes, protocol=C.NEGATIVE_SUPPORT_PROTOCOL)
+
+    proposal_request, no, ordinary = parents("no")
+    focused = C.prepare_challenge(proposal_request, no, protocol=C.NEGATIVE_SUPPORT_PROTOCOL)
+    assert {key for key in ordinary if ordinary[key] != focused[key]} == {
+        "prompt",
+        "protocol",
+        "request_sha256",
+    }
+    result = C.validate_challenge(
+        focused, raw({"uncertainty_assessments": {"u000": assessment(focused)}})
+    )
+    assert result["status"] == "valid"
+    assert R.reduce_answer(no, result)["empirical_answer"] == "no"
+
+    swapped = {key: value for key, value in focused.items() if key != "request_sha256"}
+    swapped["prompt"] = ordinary["prompt"]
     with pytest.raises(ValueError, match="reconstruction"):
         C.verify_challenge_request(R.previous._seal(swapped))

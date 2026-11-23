@@ -3,7 +3,11 @@
 import copy
 import json
 
+from jsonschema import Draft202012Validator
+
+from bench import answer_specific_experiment_io as io
 from bench import answer_specific_review_v3 as R
+from bench.answer_specific_prediction_recovery import V3ChallengeInputs, _validated_answer
 
 PUBLIC = {
     "id": "review-v3-control",
@@ -200,6 +204,226 @@ def test_decisive_source_gap_blocks_without_fabricated_opposite_world():
     decision = R.reduce_answer(p, c)
     assert decision["primary_reason"] == "decisive_source_gap"
     assert decision["empirical_answer"] == "abstain"
+
+
+def test_derived_components_use_the_frozen_uncertainty_identity():
+    req = R.prepare_proposal(PUBLIC)
+    uncertainty = {
+        "kind": "missing_fact",
+        "description": "An unclaimed later event is unknown.",
+        "affected_ground_indices": [0],
+        "evidence_ids": [cite(req, "policy_text")],
+    }
+    parent_raw = raw(proposal_value(req, uncertainties=[uncertainty]))
+    parent_wire = raw(req)
+    receipt = io._capture_receipt(io._digest(parent_wire), parent_raw)
+    p = R.validate_proposal(req, parent_raw)
+    legacy = R.prepare_challenge(req, p)
+    request = V3ChallengeInputs(parent_wire, parent_raw, receipt, R.DERIVED_COMPONENTS_PROTOCOL).prepare()
+    assert request["component_catalog"] == legacy["component_catalog"]
+    assert request["proposal_raw_sha256"] == legacy["proposal_raw_sha256"]
+    assert "affected_component_ids" not in request["response_schema"]["$defs"]["BlockerAssessment"]["properties"]
+    entry = blocker(request, "u000", ["g000"])
+    value = {"blocker_assessments": [entry]}
+    assert R.validate_challenge(legacy, raw(value))["status"] == "invalid"
+    assert R.validate_challenge(request, raw(value))["status"] == "invalid"
+    del entry["affected_component_ids"]
+    wire = raw(request)
+    reply = raw(value)
+    assert _validated_answer(request, reply, io._capture_receipt(io._digest(wire), reply), wire) == "challenge-v3"
+    result = R.validate_challenge(request, reply)
+    assert result["status"] == "valid", result
+    assert result["challenge"]["blocker_assessments"][0]["affected_component_ids"] == ["u000"]
+    assert R.reduce_answer(p, result)["empirical_answer"] == "yes"
+    entry["source_id"] = "g000"
+    assert R.validate_challenge(request, raw(value))["status"] == "invalid"
+
+
+def test_original_scope_check_withholds_a_narrowed_claim_even_if_it_is_supported():
+    public = {
+        **PUBLIC,
+        "policy_text": "Everyone may submit a reservation request. Only members who paid a bond may reserve.",
+        "scenario": "I am a member. Whether I paid the bond is unknown.",
+    }
+    request = R.prepare_proposal(public)
+    candidate = proposal_value(request)
+    candidate["interpretation"]["yes_means"] = "The questioner may submit a reservation request."
+    candidate["interpretation"]["answer_mode"] = "permission_to_apply"
+    candidate["grounds"][0]["claim"] = "Everyone may submit a reservation request."
+    candidate["grounds"][1]["claim"] = "The questioner is a member."
+    parent_raw = raw(candidate)
+    wire = raw(request)
+    receipt = io._capture_receipt(io._digest(wire), parent_raw)
+    challenge_req = V3ChallengeInputs(wire, parent_raw, receipt, R.ORIGINAL_SCOPE_PROTOCOL).prepare()
+    parent = R.validate_proposal(request, parent_raw)
+    value = {
+        "scope_check": {
+            "original_target": "Whether the member may reserve the room now.",
+            "decision": "narrowed",
+            "reason": "The answer establishes permission to submit only.",
+            "evidence_ids": [cite(challenge_req, "question"), cite(challenge_req, "policy_text")],
+            "scope_difference": "The reservation itself depends on the unreported bond payment.",
+        },
+    }
+    packet = raw(challenge_req)
+    reply = raw(value)
+    assert _validated_answer(challenge_req, reply, io._capture_receipt(io._digest(packet), reply), packet) == "challenge-v3"
+    checked = R.validate_challenge(challenge_req, reply)
+    decision = R.reduce_answer(parent, checked)
+    assert decision["empirical_answer"] == "abstain"
+    assert decision["primary_reason"] == "original_scope_narrowed"
+    value["scope_check"]["evidence_ids"] = [cite(challenge_req, "question")]
+    assert R.validate_challenge(challenge_req, raw(value))["status"] == "invalid"
+    assert R.validate_challenge(challenge_req, b"{}")["status"] == "invalid"
+
+
+def test_original_scope_alignment_preserves_a_supported_answer():
+    request = R.prepare_proposal(PUBLIC)
+    parent = bound(request)
+    challenge_req = R.prepare_challenge(request, parent, protocol=R.ORIGINAL_SCOPE_PROTOCOL)
+    value = {
+        "scope_check": {
+            "original_target": "Whether the questioner may reserve the room now.",
+            "decision": "aligned",
+            "reason": "The proposal keeps the original permission and time.",
+            "evidence_ids": [cite(challenge_req, "question")],
+            "scope_difference": None,
+        }
+    }
+    checked = R.validate_challenge(challenge_req, raw(value))
+    assert R.reduce_answer(parent, checked)["empirical_answer"] == "yes"
+    value["scope_check"]["decision"] = "unresolved"
+    assert R.validate_challenge(challenge_req, raw(value))["status"] == "invalid"
+
+
+def modal_review(*, answer="yes", modality="possibility"):
+    public = {
+        **PUBLIC,
+        "policy_text": "The board may sanction an operator who opens without a permit.",
+        "question": "Could I be sanctioned for opening without a permit?",
+        "scenario": "I opened without a permit.",
+    } if modality == "possibility" else PUBLIC
+    request = R.prepare_proposal(public)
+    candidate = proposal_value(request, answer=answer)
+    if modality == "possibility":
+        candidate["interpretation"]["yes_means"] = "The board could sanction the questioner."
+        candidate["grounds"][0]["claim"] = public["policy_text"]
+        candidate["grounds"][1]["claim"] = public["scenario"]
+        candidate["rationale"] = "The reported opening meets the stated condition for possible sanctions."
+    parent = R.validate_proposal(request, raw(candidate))
+    challenge_req = R.prepare_challenge(request, parent, protocol=R.MODALITY_PROTOCOL)
+    scope = {
+        "original_target": public["question"],
+        "decision": "aligned",
+        "reason": "The answer uses the question's modality.",
+        "evidence_ids": [cite(challenge_req, "question")],
+        "scope_difference": None,
+        "modality": modality,
+    }
+    return parent, challenge_req, scope
+
+
+def nest_assessment(req, concern, effect):
+    assessment = blocker(req, concern["issue_id"], [], effect=effect)
+    del assessment["affected_component_ids"]
+    del assessment["source_id"]
+    concern["blocker_assessment"] = assessment
+    return assessment
+
+
+def test_modal_positive_possibility_requires_more_than_one_favorable_completion():
+    parent, req, scope = modal_review()
+    concern = issue(req, "g000")
+    assessment = nest_assessment(req, concern, "defeating_completion")
+    assessment["defeating_completion"]["additional_assumptions"] = ["The board elects to take no action."]
+    assessment["defeating_completion"]["opposite_result_reason"] = "There is no sanction in this instance."
+    value = {"scope_check": scope, "issues": [concern]}
+    schema = Draft202012Validator(req["response_schema"])
+    assert not schema.is_valid(value)
+    invalid = R.validate_challenge(req, raw(value))
+    assert invalid["status"] == "invalid"
+    assert "one completion" in invalid["error"]
+
+    concern["reason"] = "The board's choice remains open, and the rule establishes the possibility."
+    nest_assessment(req, concern, "cannot_change_claim")
+    packet = raw(req)
+    reply = raw(value)
+    assert _validated_answer(req, reply, io._capture_receipt(io._digest(packet), reply), packet) == "challenge-v3"
+    result = R.validate_challenge(req, reply)
+    assert result["challenge"]["blocker_assessments"][0]["source_id"] == concern["issue_id"]
+    assert R.reduce_answer(parent, result)["empirical_answer"] == "yes"
+
+    gap = nest_assessment(req, concern, "decisive_source_gap")
+    gap["evidence_ids"] = [cite(req, "question")]
+    assert "must cite the policy" in R.validate_challenge(req, raw(value))["error"]
+
+
+def test_modal_negative_possibility_can_be_defeated_by_one_source_supported_witness():
+    parent, req, scope = modal_review(answer="no")
+    concern = issue(req, "g000")
+    assessment = nest_assessment(req, concern, "defeating_completion")
+    completion = assessment["defeating_completion"]
+    completion["additional_assumptions"] = ["The board exercises its cited sanction authority."]
+    completion["opposite_result_reason"] = "The operator could then be sanctioned."
+    value = {"scope_check": scope, "issues": [concern]}
+    assert Draft202012Validator(req["response_schema"]).is_valid(value)
+    result = R.validate_challenge(req, raw(value))
+    assert R.reduce_answer(parent, result)["primary_reason"] == "answer_material_counterexample"
+
+
+def test_modal_wire_prevents_incoherent_targets_and_assessment_attachments():
+    _, req, scope = modal_review(modality="other")
+    validator = Draft202012Validator(req["response_schema"])
+    defect = issue(req, "g000", kind="derivation_error", severity="defect")
+    assessment = nest_assessment(req, defect, "decisive_source_gap")
+    concern = issue(req, "g000")
+    floating = {**assessment, "source_id": concern["issue_id"]}
+    for fields in (
+        {"issues": [issue(req, "target")]},
+        {"issues": [issue(req, "g000", kind="target_meaning")]},
+        {"issues": [defect]},
+        {"issues": [concern], "blocker_assessments": [floating]},
+    ):
+        value = {"scope_check": scope, **fields}
+        assert not validator.is_valid(value)
+        assert R.validate_challenge(req, raw(value))["status"] == "invalid"
+
+
+def test_derived_components_preserve_defeating_evidence_and_severity_validation():
+    public = {
+        **PUBLIC,
+        "policy_text": "A member may reserve the room only after paying the bond.",
+        "scenario": "I am a member.",
+    }
+    req = R.prepare_proposal(public)
+    candidate = proposal_value(req)
+    candidate["grounds"][0]["claim"] = "Members may reserve after paying the bond."
+    candidate["grounds"][1]["claim"] = "The questioner is a member."
+    candidate["rationale"] = "Membership permits the reservation."
+    p = R.validate_proposal(req, raw(candidate))
+    request = R.prepare_challenge(req, p, protocol=R.DERIVED_COMPONENTS_PROTOCOL)
+    i = issue(request, "g000")
+    i["reason"] = "Membership alone does not establish that the bond was paid."
+    b = blocker(request, i["issue_id"], [], effect="defeating_completion")
+    b["defeating_completion"]["additional_assumptions"] = ["The questioner has never paid the bond."]
+    b["defeating_completion"]["opposite_result_reason"] = "An unpaid member may not reserve."
+    del b["affected_component_ids"]
+    value = {"issues": [i], "blocker_assessments": [b]}
+    result = R.validate_challenge(request, raw(value))
+    assert result["status"] == "valid", result
+    assert R.reduce_answer(p, result)["primary_reason"] == "answer_material_counterexample"
+    b["defeating_completion"]["preserved_reported_fact_component_ids"] = []
+    assert R.validate_challenge(request, raw(value))["status"] == "invalid"
+
+    rules = request["response_schema"]["$defs"]["AtomicIssue"]["allOf"]
+    pairs = {
+        rule["if"]["properties"]["kind"]["const"]: rule["then"]["properties"]["severity"]["const"]
+        for rule in rules
+    }
+    assert pairs == {"missing_support": "concern", "derivation_error": "defect"}
+    for kind, invalid_severity in (("missing_support", "defect"), ("derivation_error", "concern")):
+        invalid = issue(request, "g000", kind=kind, severity=invalid_severity)
+        assert R.validate_challenge(request, raw({"issues": [invalid]}))["status"] == "invalid"
 
 
 def test_concrete_defeating_completion_preserves_target_and_reported_facts():

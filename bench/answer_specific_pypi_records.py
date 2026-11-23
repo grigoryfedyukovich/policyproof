@@ -1,4 +1,4 @@
-"""Exact official PyPI wheel records for a single inclusive Python minimum."""
+"""Exact PyPI file listings and corroborated wheel metadata."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ _WHEEL = re.compile(
     r"(?:-[0-9][A-Za-z0-9_.]*)?-(?:[A-Za-z0-9_.]+-){2}[A-Za-z0-9_.]+\.whl"
 )
 _MINIMUM = re.compile(r">=[ \t]*(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+_EXCLUDED_MINOR = re.compile(r"!=[ \t]*(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.\*")
 
 
 def _name(value: str) -> str:
@@ -87,25 +88,13 @@ def _metadata_fields(raw: bytes) -> tuple[str | None, str | None, str | None]:
     return fields[0], fields[1], fields[2]
 
 
-def wheel_minimum_fact(
-    release_json: bytes,
-    wheel_metadata: bytes | None,
-    *,
-    release_sha256: str,
-    metadata_sha256: str | None,
-    metadata_url: str | None,
+def _wheel_project(
     package: str,
     version: str,
     filename: str,
     runtime: tuple[int, int, int],
     scope: str,
-) -> CatalogueFact:
-    """Check a stable interpreter version against that official wheel's declared floor.
-
-    The caller qualifies the pinned release JSON and separately captured core
-    metadata from its exact linked PyPI file. The resulting snapshot pin binds
-    both captures. Private builds require their own record and source adapter.
-    """
+) -> str:
     project = _name(package)
     wheel = _WHEEL.fullmatch(filename) if isinstance(filename, str) else None
     if wheel is None or _name(wheel[1]) != project or wheel[2] != version:
@@ -119,7 +108,12 @@ def wheel_minimum_fact(
         raise ValueError("runtime must be an exact major/minor/micro release")
     if not isinstance(scope, str) or not scope.strip() or scope != scope.strip():
         raise ValueError("an exact official PyPI wheel scope is required")
+    return project
 
+
+def _wheel_listing(
+    release_json: bytes, release_sha256: str, project: str, version: str, filename: str
+) -> tuple[bool, dict[str, Any], str | None]:
     release = load_json(release_json, release_sha256)
     if not isinstance(release, dict):
         raise ValueError("PyPI release JSON must be an object")
@@ -139,6 +133,123 @@ def wheel_minimum_fact(
     packagetype = _text(row.get("packagetype"), "PyPI file type")
     if packagetype not in {None, "bdist_wheel"}:
         raise ValueError("selected PyPI file entry is not a wheel")
+    return release_matches and file_url is not None and packagetype is not None, row, file_url
+
+
+def _floor_reply(floor: re.Match[str] | None, runtime: tuple[int, int, int]) -> FactReply:
+    if floor is None:
+        return "unknown"
+    return "yes" if runtime >= (int(floor[1]), int(floor[2]), 0) else "no"
+
+
+def _listing_requirement_reply(requirement: str | None, runtime: tuple[int, int, int]) -> FactReply:
+    floor: re.Match[str] | None = None
+    excluded_minors: set[tuple[int, int]] = set()
+    for term in (requirement or "").split(","):
+        term = term.strip(" \t")
+        if minimum := _MINIMUM.fullmatch(term):
+            if floor is not None:
+                return "unknown"
+            floor = minimum
+        elif excluded := _EXCLUDED_MINOR.fullmatch(term):
+            excluded_minors.add((int(excluded[1]), int(excluded[2])))
+        else:
+            return "unknown"
+    if floor is None:
+        return "unknown"
+    if runtime[:2] in excluded_minors:
+        return "no"
+    return _floor_reply(floor, runtime)
+
+
+def wheel_listing_facts(
+    release_json: bytes,
+    *,
+    release_sha256: str,
+    package: str,
+    version: str,
+    filename: str,
+    runtime: tuple[int, int, int],
+    scope: str,
+    full_requirement: bool = False,
+) -> tuple[CatalogueFact, CatalogueFact]:
+    """Read the selected wheel's listed interpreter requirement and yanking flag.
+
+    The caller qualifies the release JSON. Both observations bind its exact
+    bytes and matching file entry. Each missing value can remain unknown
+    while the other is available. With full_requirement, one inclusive floor
+    and explicit major.minor exclusions can be assessed for a stable interpreter.
+    """
+    project = _wheel_project(package, version, filename, runtime, scope)
+    matched, row, _ = _wheel_listing(release_json, release_sha256, project, version, filename)
+    floor_reply: FactReply = "unknown"
+    non_yanked: FactReply = "unknown"
+    if matched:
+        requirement = _text(row.get("requires_python"), "PyPI Requires-Python")
+        floor_reply = (
+            _listing_requirement_reply(requirement, runtime)
+            if full_requirement
+            else _floor_reply(_MINIMUM.fullmatch(requirement or ""), runtime)
+        )
+        yanked = row.get("yanked")
+        if yanked is not None:
+            if not isinstance(yanked, bool):
+                raise ValueError("PyPI yanked status must be Boolean")
+            non_yanked = "no" if yanked else "yes"
+
+    label = ".".join(str(value) for value in runtime)
+    basis = (
+        "its declared Requires-Python requirement"
+        if full_requirement
+        else "its minimum requirement"
+    )
+    return (
+        CatalogueFact(
+            kind="PyPI release file listing",
+            subject=filename,
+            field="listed Python requirement compatibility"
+            if full_requirement
+            else "listed Python floor compatibility",
+            scope=scope,
+            question=f"Does the PyPI listing for {filename} allow Python {label} under {basis}?",
+            snapshot_sha256=release_sha256,
+            reply=floor_reply,
+        ),
+        CatalogueFact(
+            kind="PyPI release file listing",
+            subject=filename,
+            field="listed non-yanked status",
+            scope=scope,
+            question=f"Does PyPI list {filename} as not yanked?",
+            snapshot_sha256=release_sha256,
+            reply=non_yanked,
+        ),
+    )
+
+
+def wheel_minimum_fact(
+    release_json: bytes,
+    wheel_metadata: bytes | None,
+    *,
+    release_sha256: str,
+    metadata_sha256: str | None,
+    metadata_url: str | None,
+    package: str,
+    version: str,
+    filename: str,
+    runtime: tuple[int, int, int],
+    scope: str,
+) -> CatalogueFact:
+    """Check a stable interpreter version against that official wheel's declared floor.
+
+    The caller qualifies the pinned release JSON and separately captured core
+    metadata from its exact linked PyPI file. The resulting snapshot pin binds
+    both captures. Private builds require their own record and source adapter.
+    """
+    project = _wheel_project(package, version, filename, runtime, scope)
+    listing_matches, row, file_url = _wheel_listing(
+        release_json, release_sha256, project, version, filename
+    )
 
     if metadata_sha256 is not None and (
         not isinstance(metadata_sha256, str)
@@ -172,16 +283,8 @@ def wheel_minimum_fact(
             raise ValueError("Requires-Python differs between the selected file and its metadata")
 
     reply: FactReply = "unknown"
-    if (
-        release_matches
-        and file_url
-        and packagetype
-        and metadata_matches
-        and listing_requirement
-        and floor
-    ):
-        minimum = (int(floor[1]), int(floor[2]), 0)
-        reply = "yes" if runtime >= minimum else "no"
+    if listing_matches and metadata_matches and listing_requirement:
+        reply = _floor_reply(floor, runtime)
     return CatalogueFact(
         kind="PyPI wheel metadata",
         subject=filename,

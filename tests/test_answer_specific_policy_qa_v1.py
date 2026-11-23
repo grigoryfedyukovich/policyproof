@@ -84,6 +84,43 @@ def finding(req, **kwargs):
     return {**cited(req), "finding_id": "f000", "affected_component_ids": ["g000"], **kwargs}
 
 
+@pytest.mark.parametrize("protocol", [qa.PREDICTION_PROTOCOL, qa.PREDICTION_PROTOCOL_V2])
+def test_compact_prediction_preserves_source_spans_and_verification(protocol):
+    full = qa.prepare_prediction({**PUBLIC, "id": "p-001"}, protocol=protocol)
+    compact = qa.prepare_prediction(
+        full["public"], protocol=full["protocol"], compact_citations=True
+    )
+    assert compact["public"] == full["public"]
+    assert compact["response_schema"] == full["response_schema"]
+    assert compact["target_input_binding"] == full["target_input_binding"]
+    assert compact["source_snapshot_identity"] == full["source_snapshot_identity"]
+    assert compact["citation_catalog_sha256"] != full["citation_catalog_sha256"]
+    assert compact["request_sha256"] != full["request_sha256"]
+    assert len(raw(compact)) < len(raw(full))
+    for projected, original in zip(
+        compact["citation_catalog"], full["citation_catalog"], strict=True
+    ):
+        assert set(projected) == {"citation_id", "source", "start", "end", "quote"}
+        assert projected == {key: original[key] for key in projected}
+    body = proposal(compact)
+    if protocol == qa.PREDICTION_PROTOCOL_V2:
+        body["support_kind"] = "explicit_positive_rule"
+    replay = qa.validate_prediction(compact, raw(body))
+    replay_full = qa.validate_prediction(full, raw(body))
+    assert replay["status"] == replay_full["status"] == "valid"
+    assert replay["proposal"] == replay_full["proposal"]
+    outcome = qa.reduce_answers(compact, replay, checked(compact, replay))
+    assert outcome["challenged_prediction"] == "yes"
+    tampered = copy.deepcopy(compact)
+    tampered["citation_catalog"][0]["quote"] += " extra text"
+    with pytest.raises(ValueError, match="request changed"):
+        qa.verify_prediction_request(tampered)
+    with pytest.raises(ValueError, match="compact citations"):
+        qa.prepare_prediction(
+            full["public"], protocol=qa.PREDICTION_PROTOCOL_V17, compact_citations=True
+        )
+
+
 @pytest.mark.parametrize("answer", ["yes", "no"])
 def test_binary_survives_without_graph_or_native_proof(answer):
     req = request()

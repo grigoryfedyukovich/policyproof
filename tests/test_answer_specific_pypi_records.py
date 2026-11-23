@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from bench.answer_specific_pypi_records import wheel_minimum_fact
+from bench.answer_specific_pypi_records import wheel_listing_facts, wheel_minimum_fact
 
 PACKAGE = "example-project"
 VERSION = "1.2.0"
@@ -97,7 +97,9 @@ def test_fact_pin_binds_both_captures():
     )
 
 
-@pytest.mark.parametrize("requirement", [">=3.7,<4.0", ">3.9", ">=3.9.1", "~=3.9", "==3.9.*"])
+@pytest.mark.parametrize(
+    "requirement", [">=3.7,<4.0", ">3.9", ">=3.9.1", "~=3.9", "==3.9.*", ">=2.7, !=3.0.*"]
+)
 def test_out_of_scope_requirement_stays_unknown(requirement):
     assert (
         _read(_json(requirement=requirement), _metadata(requirement=requirement)).reply == "unknown"
@@ -181,3 +183,120 @@ def test_duplicate_exact_filename_is_rejected():
 def test_requires_exact_qualified_wheel_identity_and_runtime(settings, error):
     with pytest.raises(ValueError, match=error):
         _read(_json(), _metadata(), **settings)
+
+
+def _listed(release, **settings):
+    encoded = json.dumps(release).encode()
+    return wheel_listing_facts(
+        encoded,
+        **{
+            "release_sha256": _digest(encoded),
+            "package": PACKAGE,
+            "version": VERSION,
+            "filename": FILENAME,
+            "runtime": (3, 9, 21),
+            "scope": SCOPE,
+            **settings,
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("requirement", "yanked", "expected"),
+    [
+        (">=3.9", False, ("yes", "yes")),
+        (">=3.10", False, ("no", "yes")),
+        (">=3.9", True, ("yes", "no")),
+        (">=3.9", None, ("yes", "unknown")),
+        (None, False, ("unknown", "yes")),
+        (">=3.7,<4", True, ("unknown", "no")),
+    ],
+)
+def test_one_exact_listing_preserves_partial_and_independent_fields(requirement, yanked, expected):
+    release = _json(requirement=requirement, yanked=yanked)
+    floor, status = _listed(release)
+    assert (floor.reply, status.reply) == expected
+    assert floor.snapshot_sha256 == status.snapshot_sha256 == _digest(json.dumps(release).encode())
+    assert floor.record_scope == status.record_scope and floor.subject == FILENAME
+    assert floor.field != status.field and floor.question != status.question
+
+
+@pytest.mark.parametrize(
+    ("runtime", "expected"),
+    [
+        ((2, 6, 99), "no"),
+        ((2, 7, 0), "yes"),
+        ((3, 0, 0), "no"),
+        ((3, 3, 999), "no"),
+        ((3, 4, 0), "yes"),
+        ((3, 10, 14), "yes"),
+    ],
+)
+def test_opt_in_listing_excludes_every_patch_of_the_named_minors(runtime, expected):
+    requirement = ">=2.7, !=3.0.*, !=3.1.*, !=3.2.*, !=3.3.*"
+    release = _json(requirement=requirement, yanked=False)
+    legacy_compatibility, legacy_status = _listed(release, runtime=runtime)
+    compatibility, status = _listed(release, runtime=runtime, full_requirement=True)
+
+    assert legacy_compatibility.reply == "unknown"
+    assert legacy_compatibility.field == "listed Python floor compatibility"
+    assert legacy_compatibility.question.endswith("under its minimum requirement?")
+    assert compatibility.reply == expected
+    assert compatibility.field == "listed Python requirement compatibility"
+    assert compatibility.question.endswith("under its declared Requires-Python requirement?")
+    assert compatibility.record_scope == legacy_compatibility.record_scope == status.record_scope
+    assert status == legacy_status and status.reply == "yes"
+
+
+def test_opt_in_listing_requirement_supports_whitespace_and_clause_order():
+    requirement = " != 3.8.* \t,\t >= 3.4 , != 3.9.* "
+    compatibility, status = _listed(
+        _json(requirement=requirement, yanked=True), full_requirement=True
+    )
+    assert (compatibility.reply, status.reply) == ("no", "no")
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        "!=3.9.*",
+        ">=3.7, >=3.9",
+        ">=3.9,",
+        ">=3.9, !=3.*",
+        ">=3.9, !=3.9.21",
+        ">=3.9, !=03.9.*",
+        ">=3.9, <4",
+    ],
+)
+def test_opt_in_listing_holds_out_of_contract_requirements(requirement):
+    compatibility, status = _listed(
+        _json(requirement=requirement, yanked=False), full_requirement=True
+    )
+    assert (compatibility.reply, status.reply) == ("unknown", "yes")
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        _json(filename=FILENAME.replace("any.whl", "win_arm64.whl"), yanked=False),
+        _json(name=None, yanked=False),
+        _json(url=None, yanked=False),
+        _json(packagetype=None, yanked=False),
+    ],
+)
+def test_incomplete_wheel_identity_does_not_project_either_field(release):
+    assert [fact.reply for fact in _listed(release)] == ["unknown", "unknown"]
+
+
+@pytest.mark.parametrize(
+    ("release", "match"),
+    [
+        (_json(version="1.2.1", yanked=False), "release version"),
+        (_json(yanked="false"), "must be Boolean"),
+        (_json(yanked=0), "must be Boolean"),
+        (_json(url=FILE_URL.replace("files.pythonhosted.org", "example.org")), "official PyPI"),
+    ],
+)
+def test_wrong_listing_or_malformed_value_fails(release, match):
+    with pytest.raises(ValueError, match=match):
+        _listed(release)

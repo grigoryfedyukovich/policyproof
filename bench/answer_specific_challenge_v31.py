@@ -57,10 +57,31 @@ separate-results reading and the frozen single claim, report the exact wording,
 missing results and material target scope issue. When the proposition and answer
 shape agree, preserve a supported verdict even if unrelated outcomes remain
 unknown. Attach a demonstrated shape mismatch to the target component."""
+NEGATIVE_SUPPORT_PROTOCOL = "answer-specific-challenge-v3.4-negative-support"
+NEGATIVE_SUPPORT_GUIDANCE = """
+
+This proposal answers NO. Read the literal affirmative question and identify the
+specific rule or fact that would defeat it. Check whether the decisive ground uses
+an express prohibition, a failed necessary condition, or an exhaustive set of
+alternatives. A failed route can settle a question expressly about that route. It
+cannot rule out other applicable routes when the question asks whether any route
+exists. Check for an operative restriction on the full relevant set before treating
+examples or permission under one condition as exclusive. A missing fact needed to
+establish permission does not establish that a required condition failed.
+If a decisive inference lacks that restriction or premise, cite the operative
+passage and identify the precise unsupported step on the decisive component. If a
+source actually supplies a same-scope route the proposal rules out, cite that
+route and the reported facts establishing its applicability. Distinguish a
+question about permission to apply from a question about approval or a downstream
+effect. For a question that asks for separate answers to both, preserve both
+requests. If it asks whether both conditions hold together, one definitively
+failed condition is enough to answer NO. Retain a supported NO despite unknowns
+outside the actual question or uncertainty that cannot change its result."""
 _PROMPT_SUFFIXES = {
     PROTOCOL: "",
     CONDITIONAL_PROTOCOL: CONDITIONAL_GUIDANCE,
     SHAPE_PROTOCOL: SHAPE_GUIDANCE,
+    NEGATIVE_SUPPORT_PROTOCOL: NEGATIVE_SUPPORT_GUIDANCE,
 }
 PROTOCOLS = frozenset(_PROMPT_SUFFIXES)
 _CONDITION_CUES = re.compile(
@@ -124,6 +145,8 @@ def prepare_challenge(
     if not isinstance(protocol, str) or protocol not in PROTOCOLS:
         raise ValueError("unsupported atomic V3 challenge protocol")
     legacy = previous.prepare_challenge(proposal_request, bound)
+    if protocol == NEGATIVE_SUPPORT_PROTOCOL and legacy["frozen_proposal"]["answer"] != "no":
+        raise ValueError("negative-support review requires a NO proposal")
     body = {key: value for key, value in legacy.items() if key != "request_sha256"}
     ids = [u["uncertainty_id"] for u in legacy["frozen_proposal"]["uncertainties"]]
     schema = AnswerChallengeV31.model_json_schema()
