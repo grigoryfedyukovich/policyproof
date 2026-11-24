@@ -20,10 +20,12 @@ from typing import Any, Literal, cast
 from bench import answer_specific_cfr_selection as cfr
 from bench import answer_specific_challenge_v31 as challenge_v31
 from bench import answer_specific_commitment_verification as verification
+from bench import answer_specific_denial_support as denial_support
 from bench import answer_specific_experiment_io as io
 from bench import answer_specific_fact_batch as batch
 from bench import answer_specific_paired_reading as paired_reading
 from bench import answer_specific_policy_qa_v1 as qa
+from bench import answer_specific_reading_inventory as reading_inventory
 from bench import answer_specific_review_v3 as review_v3
 from bench import answer_specific_source_audit as source
 from bench import answer_specific_source_premise as source_premise
@@ -482,10 +484,14 @@ def _check_reply_schema(
 
 
 def _verify_source_adjudication_request(request: dict[str, Any]) -> None:
-    if request["protocol"] == paired_reading.PROTOCOL:
+    if request["protocol"] in paired_reading.PROTOCOLS:
         paired_reading.verify_request(request)
     elif request["protocol"] == source_premise.PROTOCOL:
         source_premise.verify_request(request)
+    elif request["protocol"] in reading_inventory.PROTOCOLS:
+        reading_inventory.verify_request(request)
+    elif request["protocol"] == denial_support.PROTOCOL:
+        denial_support.verify_request(request)
     else:
         source.verify_source_review_request(request)
 
@@ -521,9 +527,17 @@ def _validated_answer(
     if request["protocol"] == source_premise.PROTOCOL:
         _check_reply_schema(request, raw, receipt, request_bytes)
         return source_premise.validate_reply(request, raw).answer
-    if request["protocol"] == paired_reading.PROTOCOL:
+    if request["protocol"] in paired_reading.PROTOCOLS:
         _check_reply_schema(request, raw, receipt, request_bytes)
         return paired_reading.reduce_pair(paired_reading.validate_reply(request, raw))[0]
+    if request["protocol"] in reading_inventory.PROTOCOLS:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        reading_inventory.validate_reply(request, raw)
+        return reading_inventory.CAPTURE_KIND
+    if request["protocol"] == denial_support.PROTOCOL:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        review = denial_support.validate_reply(request, raw)
+        return "no" if review.blocker is not None else "abstain"
     if request["protocol"] == source.SOURCE_REVIEW_PROTOCOL:
         _check_reply_schema(request, raw, receipt, request_bytes)
         review = source._check_review(
