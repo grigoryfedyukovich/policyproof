@@ -294,12 +294,13 @@ def prepare_scope_review(
 
 
 def _denial_request(
-    followup: source.SourceReviewCapture, outcome: dict[str, Any]
+    followup: source.SourceReviewCapture, outcome: dict[str, Any], *, combined: bool = False
 ) -> dict[str, Any]:
+    protocol = denial_support.COMBINED_PROTOCOL if combined else denial_support.PROTOCOL
     identity = io._digest(
         io._canonical(
             [
-                denial_support.PROTOCOL,
+                protocol,
                 outcome["first_receipt"],
                 outcome["followup_receipt"],
                 outcome.get("scope_review_receipt"),
@@ -310,7 +311,7 @@ def _denial_request(
     )[:24]
     public = qa._strict(followup.request_bytes)["public"]
     return denial_support.prepare_request(
-        {**public, "id": f"c-{identity}"}, outcome["denial_rule_ids"]
+        {**public, "id": f"c-{identity}"}, outcome["denial_rule_ids"], protocol=protocol
     )
 
 
@@ -322,6 +323,7 @@ def prepare_denial_review(
     rule: records.DatedPolicyText,
     scope: source.ScopeAssessment | None = None,
     scope_review: source.SourceReviewCapture | None = None,
+    combined: bool = False,
 ) -> dict[str, Any] | None:
     """Request a sourced blocker only after a recovered NO clears the earlier checks."""
     outcome = resolve_recovery(
@@ -331,10 +333,14 @@ def prepare_denial_review(
         rule=rule,
         scope=scope,
         scope_review=scope_review,
+        combined_denial=combined,
     )
-    if outcome["reason"] != "denial_review_required" or followup is None:
+    if (
+        outcome["reason"] not in {"denial_review_required", "combined_denial_review_required"}
+        or followup is None
+    ):
         return None
-    return _denial_request(followup, outcome)
+    return _denial_request(followup, outcome, combined=combined)
 
 
 def resolve_recovery(
@@ -346,6 +352,7 @@ def resolve_recovery(
     scope: source.ScopeAssessment | None = None,
     scope_review: source.SourceReviewCapture | None = None,
     denial_review: source.SourceReviewCapture | None = None,
+    combined_denial: bool = False,
 ) -> dict[str, Any]:
     """Require new, applicable citations before releasing a recovered binary.
 
@@ -353,7 +360,8 @@ def resolve_recovery(
     that the cited rule supports the answer to the full question, including the
     requested action, channel and prerequisites. An independent blind first
     response qualifies by reaching the same answer and citing the same new rule.
-    A recovered NO also requires a separate citation-bound blocker.
+    A recovered NO requires a citation-bound blocker. The opt-in combined
+    review covers scope and the blocker in one independently captured reply.
     """
     if scope is not None and scope_review is not None:
         raise ValueError("provide one procedure scope assessment")
@@ -396,12 +404,15 @@ def resolve_recovery(
     if not new_citations:
         return {**outcome, "reason": "new_rule_citation_missing"}
     new_ids = {item["citation_id"] for item in new_citations}
+    combined = combined_denial and reply.answer == "no"
+    if combined and (scope is not None or scope_review is not None):
+        raise ValueError("combined denial review cannot use a serial scope assessment")
     if scope is not None:
         outcome["scope_assessment"] = scope.model_dump(mode="json")
         if scope.scope != "full_question" or new_ids.isdisjoint(scope.evidence_ids):
             return {**outcome, "reason": "rule_scope_unconfirmed"}
         new_ids.intersection_update(scope.evidence_ids)
-    elif lookup_role(prior["question"]) in {
+    elif not combined and lookup_role(prior["question"]) in {
         "contact_channel",
         "payment_channel",
         "arrangement_procedure",
@@ -430,8 +441,9 @@ def resolve_recovery(
     if reply.answer == "no":
         outcome["denial_rule_ids"] = sorted(new_ids)
         if denial_review is None:
-            return {**outcome, "reason": "denial_review_required"}
-        request = _denial_request(followup, outcome)
+            reason = "combined_denial_review_required" if combined else "denial_review_required"
+            return {**outcome, "reason": reason}
+        request = _denial_request(followup, outcome, combined=combined)
         if denial_review.request_bytes != io._canonical(request):
             raise ValueError("denial review does not match its reconstructed request")
         io.verify_capture_receipt(

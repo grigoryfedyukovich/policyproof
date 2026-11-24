@@ -66,7 +66,14 @@ def denial_capture(request, *, kind=None, quote=None):
             "fact_quote": context["quote"] if kind == "failed_prerequisite" else None,
         }
     packet = io._canonical(request)
-    raw = io._canonical({"blocker": proof, "reason": "Authored test judgment."})
+    reply = {"blocker": proof, "reason": "Authored test judgment."}
+    if request["protocol"] == denial_support.COMBINED_PROTOCOL:
+        reply.update(
+            question_id=context["citation_id"],
+            question_quote=context["quote"],
+            yes_means="The applicant can file by email.",
+        )
+    raw = io._canonical(reply)
     return source.SourceReviewCapture(packet, raw, io._capture_receipt(io._digest(packet), raw))
 
 
@@ -667,3 +674,34 @@ def test_failed_prerequisite_cannot_substitute_policy_text_for_a_reported_fact()
         }
         with pytest.raises(ValueError, match="requires a quoted case fact"):
             denial_support.validate_reply(request, io._canonical(bad))
+
+
+@pytest.mark.parametrize("kind", [None, "exhaustive_rule"])
+def test_combined_denial_is_bound_to_the_question_and_replaces_both_review_slots(kind):
+    first, followup, rule = channel_followup(
+        "Can I file by email?",
+        "File applications by postal mail only.",
+        "no",
+    )
+    request = recovery.prepare_denial_review(
+        first, followup, operative_on=DAY, rule=rule, combined=True
+    )
+    assert request["protocol"] == denial_support.COMBINED_PROTOCOL
+    assert recovery.prepare_denial_review(first, followup, operative_on=DAY, rule=rule) is None
+    options = dict(operative_on=DAY, rule=rule, combined_denial=True)
+    held = recovery.resolve_recovery(first, followup, **options)
+    assert (held["answer"], held["reason"]) == ("abstain", "combined_denial_review_required")
+    combined = denial_capture(request, kind=kind)
+    results = recovery.resolve_recovery(first, followup, denial_review=combined, **options)
+    assert results["answer"] == ("no" if kind else "abstain")
+    assert results["denial_review_receipt"] == combined.trusted_receipt
+    assert "scope_review_receipt" not in results
+
+    malformed = recovery.qa._strict(combined.raw_reply)
+    malformed["question_quote"] = "May I check the status by email?"
+    raw = io._canonical(malformed)
+    wrong_target = source.SourceReviewCapture(
+        combined.request_bytes, raw, io._capture_receipt(io._digest(combined.request_bytes), raw)
+    )
+    with pytest.raises(ValueError, match="quote the original question"):
+        recovery.resolve_recovery(first, followup, denial_review=wrong_target, **options)

@@ -490,7 +490,7 @@ def _verify_source_adjudication_request(request: dict[str, Any]) -> None:
         source_premise.verify_request(request)
     elif request["protocol"] in reading_inventory.PROTOCOLS:
         reading_inventory.verify_request(request)
-    elif request["protocol"] == denial_support.PROTOCOL:
+    elif request["protocol"] in denial_support.PROTOCOLS:
         denial_support.verify_request(request)
     else:
         source.verify_source_review_request(request)
@@ -534,7 +534,7 @@ def _validated_answer(
         _check_reply_schema(request, raw, receipt, request_bytes)
         reading_inventory.validate_reply(request, raw)
         return reading_inventory.CAPTURE_KIND
-    if request["protocol"] == denial_support.PROTOCOL:
+    if request["protocol"] in denial_support.PROTOCOLS:
         _check_reply_schema(request, raw, receipt, request_bytes)
         review = denial_support.validate_reply(request, raw)
         return "no" if review.blocker is not None else "abstain"
