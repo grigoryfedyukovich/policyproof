@@ -17,6 +17,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal, cast
 
+from bench import answer_specific_affirmative_support as affirmative
 from bench import answer_specific_cfr_selection as cfr
 from bench import answer_specific_challenge_v31 as challenge_v31
 from bench import answer_specific_commitment_verification as verification
@@ -358,12 +359,18 @@ def _launcher_failed_before_thread(slot: Path, terminal: dict[str, Any], events:
         raise ValueError("launcher failure exit code differs from its process completion")
     if completion.get("launch_error") is not None:
         return terminal["exit_code"] is None
-    if terminal["exit_code"] != 1 or terminal.get("error") != "prediction_transport_failure":
+    if terminal.get("error") != "prediction_transport_failure":
         return False
     stderr = _checked(slot / "stderr.log", terminal["stderr_sha256"]).splitlines()
-    return bool(stderr) and stderr[-1].startswith(
-        b"Error: failed to initialize in-process app-server client: "
-    )
+    if terminal["exit_code"] == 1:
+        return bool(stderr) and stderr[-1].startswith(
+            b"Error: failed to initialize in-process app-server client: "
+        )
+    if terminal["exit_code"] == 2:
+        return b"Usage: codex exec [OPTIONS] [PROMPT]" in stderr and any(
+            line.startswith(b"error: unexpected argument ") for line in stderr
+        )
+    return False
 
 
 def _events(raw: bytes) -> list[dict[str, Any]]:
@@ -492,6 +499,8 @@ def _verify_source_adjudication_request(request: dict[str, Any]) -> None:
         reading_inventory.verify_request(request)
     elif request["protocol"] in denial_support.PROTOCOLS:
         denial_support.verify_request(request)
+    elif request["protocol"] in affirmative.PROTOCOLS:
+        affirmative.verify_request(request)
     else:
         source.verify_source_review_request(request)
 
@@ -536,8 +545,12 @@ def _validated_answer(
         return reading_inventory.CAPTURE_KIND
     if request["protocol"] in denial_support.PROTOCOLS:
         _check_reply_schema(request, raw, receipt, request_bytes)
-        review = denial_support.validate_reply(request, raw)
-        return "no" if review.blocker is not None else "abstain"
+        denial = denial_support.validate_reply(request, raw)
+        return "no" if denial.blocker is not None else "abstain"
+    if request["protocol"] in affirmative.PROTOCOLS:
+        _check_reply_schema(request, raw, receipt, request_bytes)
+        proof = affirmative.validate_reply(request, raw)
+        return "yes" if affirmative.supports_affirmative(proof) else "abstain"
     if request["protocol"] == source.SOURCE_REVIEW_PROTOCOL:
         _check_reply_schema(request, raw, receipt, request_bytes)
         review = source._check_review(

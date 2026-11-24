@@ -1,9 +1,11 @@
 """Check one-shot new-rule recovery of a bound blind source abstention."""
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
+from bench import answer_specific_affirmative_support as affirmative
 from bench import answer_specific_dated_rule_recovery as recovery
 from bench import answer_specific_denial_support as denial_support
 from bench import answer_specific_experiment_io as io
@@ -20,12 +22,10 @@ PUBLIC = {
 RULE = "The club must not charge members to search its reservation records."
 
 
-def dated_rule(text=RULE, *, published=DAY, until=None):
+def dated_rule(text=RULE, *, published=DAY, until=None, document_id="operative-rule"):
     data = text.encode()
     return records.DatedPolicyText(
-        records.DatedSourceText(
-            "operative-rule", published, data, io._digest(data), ((0, len(text)),)
-        ),
+        records.DatedSourceText(document_id, published, data, io._digest(data), ((0, len(text)),)),
         DAY,
         until,
     )
@@ -58,16 +58,17 @@ def denial_capture(request, *, kind=None, quote=None):
     cited = next(row for row in request["citation_catalog"] if row["citation_id"] == rule_id)
     proof = None
     if kind is not None:
+        uses_fact = kind in {"failed_prerequisite", "satisfied_requirement"}
         proof = {
             "kind": kind,
             "rule_id": rule_id,
             "rule_quote": quote or cited["quote"],
-            "fact_id": context["citation_id"] if kind == "failed_prerequisite" else None,
-            "fact_quote": context["quote"] if kind == "failed_prerequisite" else None,
+            "fact_id": context["citation_id"] if uses_fact else None,
+            "fact_quote": context["quote"] if uses_fact else None,
         }
     packet = io._canonical(request)
     reply = {"blocker": proof, "reason": "Authored test judgment."}
-    if request["protocol"] == denial_support.COMBINED_PROTOCOL:
+    if request["protocol"] != denial_support.PROTOCOL:
         reply.update(
             question_id=context["citation_id"],
             question_quote=context["quote"],
@@ -105,6 +106,100 @@ def test_rule_recovery_preserves_the_literal_case_and_requires_new_rule():
         recovery.resolve_recovery(first, first, operative_on=DAY, rule=rule)
 
 
+def test_multi_rule_recovery_preserves_legacy_request_and_binds_ordered_excerpts():
+    first = capture(source.prepare_source_review(PUBLIC))
+    prohibition = dated_rule()
+    scope_text = "Every member's original reservation is included in reservation records."
+    scope = dated_rule(scope_text, document_id="reservation-scope")
+    assert recovery.prepare_recovery(
+        first, operative_on=DAY, rule=prohibition
+    ) == recovery.prepare_recovery(first, operative_on=DAY, rule=(prohibition,))
+    plan = recovery.prepare_recovery(first, operative_on=DAY, rule=(scope, prohibition))
+    policy = plan.request["public"]["policy_text"]
+    assert [policy[a:b] for a, b in plan.excerpt_spans] == [scope_text, RULE]
+    followup = capture(plan.request, answer="no", basis="decisive", use="new")
+    review = recovery.prepare_denial_review(
+        first, followup, operative_on=DAY, rule=(scope, prohibition)
+    )
+    rule_id = review["eligible_rule_ids"][0]
+    assert (
+        next(c for c in review["citation_catalog"] if c["citation_id"] == rule_id)["quote"] == RULE
+    )
+    with pytest.raises(ValueError, match="reconstructed request"):
+        recovery.resolve_recovery(first, followup, operative_on=DAY, rule=(prohibition, scope))
+    changed_window = replace(scope, effective_until=date(2025, 7, 2))
+    with pytest.raises(ValueError, match="reconstructed request"):
+        recovery.resolve_recovery(
+            first, followup, operative_on=DAY, rule=(changed_window, prohibition)
+        )
+    stale_scope = dated_rule(
+        scope_text, document_id="reservation-scope", published=date(2025, 7, 2)
+    )
+    with pytest.raises(ValueError, match="published after"):
+        recovery.prepare_recovery(first, operative_on=DAY, rule=(prohibition, stale_scope))
+
+
+def test_multi_rule_recovery_does_not_count_old_text_or_generated_headings():
+    first = capture(source.prepare_source_review(PUBLIC))
+    duplicate = dated_rule(PUBLIC["policy_text"], document_id="known-portion")
+    assert recovery.prepare_recovery(first, operative_on=DAY, rule=(duplicate,)) is None
+    rules = (duplicate, dated_rule())
+    plan = recovery.prepare_recovery(first, operative_on=DAY, rule=rules)
+    for item in plan.request["citation_catalog"]:
+        if item["source"] == "policy_text" and item["quote"] != RULE:
+            weak = capture(
+                plan.request, answer="no", basis="decisive", use="new", rule_text=item["quote"]
+            )
+            assert recovery.resolve_recovery(first, weak, operative_on=DAY, rule=rules)[
+                "reason"
+            ] == ("new_rule_citation_missing")
+
+
+@pytest.mark.parametrize(
+    ("mode", "blocker"),
+    [("refutation", "express_exemption"), ("satisfied_requirement", "satisfied_requirement")],
+)
+def test_contextual_citation_needs_a_proof_quote_inside_one_operative_excerpt(mode, blocker):
+    first = capture(source.prepare_source_review(PUBLIC))
+    common = "The application must include a photo taken in the last month."
+    rules = (
+        dated_rule(
+            f"Online application instructions.\n{common}\nUse the portal for submission.",
+            document_id="published-online-version-" + "a" * 90,
+        ),
+        dated_rule(
+            f"Paper application instructions.\n{common}\nUse the paper form for submission.",
+            document_id="published-paper-version-" + "b" * 90,
+        ),
+    )
+    opts = dict(operative_on=DAY, rule=rules)
+    plan = recovery.prepare_recovery(first, **opts)
+    followup = capture(plan.request, answer="no", basis="decisive", use="new", rule_text=common)
+    assert (
+        recovery.resolve_recovery(first, followup, **opts)["reason"] == "new_rule_citation_missing"
+    )
+
+    review = recovery.prepare_denial_review(first, followup, combined=mode, **opts)
+    ident = review["eligible_rule_ids"][0]
+    row = next(row for row in review["citation_catalog"] if row["citation_id"] == ident)
+    assert row["start"] < plan.excerpt_span[0] < row["end"]
+    for quote, answer in ((common, "no"), (row["quote"], "abstain")):
+        result = recovery.resolve_recovery(
+            first,
+            followup,
+            combined_denial=mode,
+            **opts,
+            denial_review=denial_capture(review, kind=blocker, quote=quote),
+        )
+        assert result["answer"] == answer
+    if mode == "satisfied_requirement":
+        proof = denial_capture(review, kind=blocker, quote=common)
+        bad = recovery.qa._strict(proof.raw_reply)
+        bad["blocker"]["fact_quote"] = "An unreported conforming photo."
+        with pytest.raises(ValueError, match="satisfied requirement requires a quoted case fact"):
+            denial_support.validate_reply(review, io._canonical(bad))
+
+
 def test_private_case_fact_does_not_authorize_rule_lookup():
     capture_fact = capture(source.prepare_source_review(PUBLIC), basis="missing_fact")
     assert recovery.route_gap(capture_fact).action == "clarify_fact"
@@ -136,6 +231,45 @@ def test_duplicate_expired_and_future_rules_do_not_qualify():
         ("Did the agency accept a payment arrangement?", "case_decision"),
         ("Can I reclaim VAT charged on this vehicle?", "substantive_rule"),
         ("Must we post a notice for employees?", "substantive_rule"),
+        ("Will I need a new BRP, or can I simply update the address online?", "contact_channel"),
+        ("Am I eligible to apply for my new loan online?", "contact_channel"),
+        (
+            "Can we request this agreement without directly contacting out employer?",
+            "contact_channel",
+        ),
+        ("Can I apply online if I am not in UK?", "contact_channel"),
+        ("Can i claim online?", "contact_channel"),
+        ("Can we write a statement to the HMRC to detail our case?", "contact_channel"),
+        ("Can I claim the refund by mailing this form today?", "contact_channel"),
+        ("Can I use the email as evidence and obtain compensation?", "substantive_rule"),
+        ("Can I use a letter as evidence of the payment?", "substantive_rule"),
+        ("Can I pay the invoice online?", "payment_channel"),
+        ("Can I claim a refund for goods I bought online?", "substantive_rule"),
+        ("I received the decision by email. Can I appeal it?", "substantive_rule"),
+        ("If I received the decision by email, can I appeal it?", "substantive_rule"),
+        ("Can I appeal the decision I received by email?", "substantive_rule"),
+        ("Can I submit my renewal electronically?", "contact_channel"),
+        ("Can I submit my renewal on the agency website?", "contact_channel"),
+        ("Can I submit my renewal through the agency’s website?", "contact_channel"),
+        ("Can I claim for purchases made online?", "substantive_rule"),
+        ("Can I use the telephone number as proof of identity?", "substantive_rule"),
+        ("Can I file by email and provide these records as evidence?", "contact_channel"),
+        ("Can I file my appeal by email?", "contact_channel"),
+        (
+            "As the annual amount to be paid is small, can I use my personal credit card to pay it?",
+            "payment_channel",
+        ),
+        (
+            "What are the possible ways to pay the corporation tax bill to catch up with the deadline?",
+            "payment_channel",
+        ),
+        ("Where do I setup a direct debit?", "payment_channel"),
+        ("Can I claim a refund for my credit card fees?", "substantive_rule"),
+        (
+            "Can the agency refuse to pay because the hirer is unhappy with my work?",
+            "substantive_rule",
+        ),
+        ("Can I pay the remaining balance with a cheque?", "payment_channel"),
     ],
 )
 def test_lookup_role_distinguishes_action_from_topic(question, role):
@@ -705,3 +839,187 @@ def test_combined_denial_is_bound_to_the_question_and_replaces_both_review_slots
     )
     with pytest.raises(ValueError, match="quote the original question"):
         recovery.resolve_recovery(first, followup, denial_review=wrong_target, **options)
+
+
+def test_online_or_post_keeps_both_reviewed_channel_scopes_eligible():
+    first = capture(
+        source.prepare_source_review(
+            {
+                **PUBLIC,
+                "question": "Can I file my application online or by post?",
+            }
+        )
+    )
+    postal = recovery.RuleCandidate(
+        dated_rule("An applicant may file an application by post."),
+        "contact_channel",
+        frozenset({"postal"}),
+        channel_scope_complete=True,
+    )
+    web = recovery.RuleCandidate(
+        dated_rule("An applicant may file an application through the web form."),
+        "contact_channel",
+        frozenset({"web_form"}),
+        channel_scope_complete=True,
+    )
+    ranked = recovery.rank_rule_candidates(first, operative_on=DAY, candidates=(postal, web))
+    assert set(ranked) == {postal, web}
+
+
+def test_generic_heading_can_rank_an_operative_digital_action():
+    first = capture(
+        source.prepare_source_review(
+            {
+                **PUBLIC,
+                "question": "Can I apply for my loan online?",
+            }
+        )
+    )
+    actual = recovery.RuleCandidate(
+        dated_rule("Apply online\nFile your loan application using your account."),
+        "substantive_rule",
+    )
+    account = recovery.RuleCandidate(
+        dated_rule("Contact the loan team about updating your account."),
+        "contact_channel",
+    )
+    assistance = recovery.RuleCandidate(
+        dated_rule("Get help to apply online\nA help service is available for loan applicants."),
+        "substantive_rule",
+    )
+    assert recovery.rank_rule_candidates(
+        first, operative_on=DAY, candidates=(account, actual, assistance)
+    ) == (actual, account)
+
+
+def test_helpline_operation_accepts_a_generic_heading_with_call_instructions():
+    public = {**PUBLIC, "question": "Is there a service helpline he can call?"}
+    first = capture(source.prepare_source_review(public))
+    claim = recovery.RuleCandidate(
+        dated_rule("How to claim\nClaim by phone by calling the Bereavement Service helpline."),
+        "substantive_rule",
+    )
+    directory = recovery.RuleCandidate(
+        dated_rule("Service information\nContact details are in a separate document."),
+        "substantive_rule",
+    )
+    ranked = recovery.rank_rule_candidates(
+        first, operative_on=DAY, candidates=(directory, claim), ranking="weighted"
+    )
+    assert ranked == (claim,)
+
+
+@pytest.mark.parametrize("mode", [True, "literal_modality"])
+def test_affirmative_proof_binds_candidate_proposition_and_holds_open_alternatives(mode):
+    policy = "Applications may be filed through the web form by holders of a current permit."
+    first, followup, rule = channel_followup("Can I file my application online?", policy, "yes")
+    opts = dict(operative_on=DAY, rule=rule, affirmative_proof=mode)
+    held = recovery.resolve_recovery(first, followup, **opts)
+    assert (held["answer"], held["reason"]) == ("abstain", "affirmative_review_required")
+    request = recovery.prepare_affirmative_review(
+        first, followup, operative_on=DAY, rule=rule, mode=mode
+    )
+    assert request["protocol"] == (
+        affirmative.READING_PROTOCOL if mode is True else affirmative.MODALITY_PROTOCOL
+    )
+    assert (
+        request["proposition"]
+        == source.SourceReviewReply.model_validate_json(followup.raw_reply).yes_means
+    )
+    question = next(row for row in request["citation_catalog"] if row["source"] == "question")
+    rule_id = request["eligible_rule_ids"][0]
+    fields = {
+        "question_id": question["citation_id"],
+        "question_quote": question["quote"],
+        "requirements": [],
+        "support": {"rule_id": rule_id, "rule_quote": policy},
+        "reason": "An authored proof model identifies the governing rule.",
+        "alternative": None,
+    }
+    packet = io._canonical(request)
+
+    def resolve(reply, selected_mode=mode):
+        data = io._canonical(reply)
+        review = source.SourceReviewCapture(
+            packet, data, io._capture_receipt(io._digest(packet), data)
+        )
+        return recovery.resolve_recovery(
+            first,
+            followup,
+            operative_on=DAY,
+            rule=rule,
+            affirmative_proof=selected_mode,
+            affirmative_review=review,
+        )
+
+    assert resolve(fields)["answer"] == "yes"
+    other_mode = "literal_modality" if mode is True else True
+    with pytest.raises(ValueError, match="affirmative review does not match"):
+        resolve(fields, other_mode)
+    fields["alternative"] = {
+        "question_id": question["citation_id"],
+        "question_quote": question["quote"],
+        "policy_ids": [rule_id],
+        "yes_means": "The claimant is eligible under the current-permit requirement.",
+        "answer": "abstain",
+    }
+    outcome = resolve(fields)
+    assert (outcome["answer"], outcome["reason"]) == ("abstain", "affirmative_support_unconfirmed")
+
+
+def test_refutation_review_can_cite_an_exemption_to_a_stated_duty():
+    rule_text = "Public tenants are exempt from the signed deposit declaration."
+    first, followup, rule = channel_followup(
+        "Do I need the signed deposit declaration?", rule_text, "no"
+    )
+    opts = dict(operative_on=DAY, rule=rule)
+    request = recovery.prepare_denial_review(first, followup, combined="refutation", **opts)
+    assert request["protocol"] == denial_support.REFUTATION_PROTOCOL
+    assert (
+        request["proposition"]
+        == source.SourceReviewReply.model_validate_json(followup.raw_reply).yes_means
+    )
+    review = denial_capture(request, kind="express_exemption")
+    outcome = recovery.resolve_recovery(
+        first, followup, combined_denial="refutation", denial_review=review, **opts
+    )
+    assert outcome["answer"] == "no"
+    with pytest.raises(ValueError, match="denial review does not match"):
+        recovery.resolve_recovery(
+            first, followup, combined_denial=True, denial_review=review, **opts
+        )
+
+
+def test_weighted_lookup_preserves_short_policy_terms_and_uses_case_context():
+    first = capture(
+        source.prepare_source_review(
+            {**PUBLIC, "question": "Is VAT due?", "scenario": "This is a wheelchair repair."}
+        )
+    )
+    bicycle = recovery.RuleCandidate(
+        dated_rule("VAT may apply to a new bicycle."), "substantive_rule"
+    )
+    wheelchair = recovery.RuleCandidate(
+        dated_rule("VAT is exempt for a wheelchair repair."), "substantive_rule"
+    )
+    assert (
+        recovery.rank_rule_candidates(
+            first, operative_on=DAY, candidates=(bicycle, wheelchair), ranking="weighted"
+        )[0]
+        == wheelchair
+    )
+
+
+def test_duplicate_excerpts_do_not_change_weighted_term_frequencies():
+    first = capture(
+        source.prepare_source_review({**PUBLIC, "question": "Do I submit the VAT declaration?"})
+    )
+    declaration = recovery.RuleCandidate(dated_rule("The VAT declaration."), "substantive_rule")
+    unrelated = recovery.RuleCandidate(dated_rule("Please submit a statement."), "substantive_rule")
+    opts = dict(operative_on=DAY, ranking="weighted")
+    original = recovery.rank_rule_candidates(first, candidates=(declaration, unrelated), **opts)
+    repeated = recovery.rank_rule_candidates(
+        first, candidates=(*((declaration,) * 20), unrelated), **opts
+    )
+    assert original[0] == declaration
+    assert repeated == original

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Literal
 from xml.etree import ElementTree as xml
 
+from bench import answer_specific_experiment_io as io
+from bench import answer_specific_record_answer as records
 from bench.answer_specific_catalogue_records import load_xml as _read_xml
 
 Territory = Literal["E", "W", "S", "N.I."]
@@ -198,6 +200,37 @@ def read_provision(
     )
     text = "\n".join(paragraph for paragraph in paragraphs if paragraph)
     return ProvisionText(text, extent) if text else None
+
+
+def read_dated_policy_rule(
+    capture: LegislationCapture, provision: Provision, *, territory: Territory
+) -> records.DatedPolicyText | None:
+    """Project the full verified provision into evidence for its edition day.
+
+    The caller selects the provision and territory for the original question.
+    The rule identity binds the requested publisher route, raw capture, and
+    checked jurisdiction. Keep the full body so dependent clauses and their
+    governing scope remain together.
+    """
+    edition = provision.edition
+    if edition is None or edition == date.max:
+        raise ValueError("dated policy rule requires an exact edition with an exclusive end date")
+    if capture.url != provision.url:
+        raise ValueError("legislation capture belongs to another publisher route")
+    projection = read_provision(
+        capture.raw, provision, snapshot_sha256=capture.snapshot_sha256, territory=territory
+    )
+    if projection is None:
+        return None
+    text = projection.text.encode()
+    source = records.DatedSourceText(
+        f"{capture.url} [{territory}, SHA-256 {capture.snapshot_sha256}]",
+        edition,
+        text,
+        io._digest(text),
+        ((0, len(projection.text)),),
+    )
+    return records.DatedPolicyText(source, edition, edition + timedelta(days=1))
 
 
 def _normalized_text(node: xml.Element) -> str:

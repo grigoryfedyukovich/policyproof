@@ -7,6 +7,7 @@ from xml.etree import ElementTree as xml
 import pytest
 
 from bench import answer_specific_experiment_io as io
+from bench import answer_specific_record_answer as records
 from bench import answer_specific_uk_legislation as statute
 
 ACT = "/ukpga/2020/22"
@@ -196,6 +197,45 @@ ASSENT = date(2020, 8, 17)
 def captured(node, path):
     raw = xml.tostring(node, encoding="utf-8")
     return statute.LegislationCapture("https://www.legislation.gov.uk" + path + "/data.xml", raw, io._digest(raw))
+
+
+def test_verified_provision_preserves_parent_scope_and_only_qualifies_on_edition_day():
+    document = captured(publisher(), PROVISION.version_path)
+    rule = statute.read_dated_policy_rule(document, PROVISION, territory="E")
+    assert rule.source.text.decode() == (
+        "The general provision applies to the reserve.\nThe authority may remove the entry."
+    )
+    assert document.snapshot_sha256 in rule.source.document_id
+    public = {
+        "id": "c-" + "1" * 24,
+        "question": "Can the authority remove this entry?",
+        "scenario": "It is an entry in the reserve.",
+        "policy_text": "Reserve rules",
+    }
+    view, snapshot = records.prepare_dated_policy_case(public, operative_on=DAY, rules=(rule,))
+    assert view["policy_text"].endswith(rule.source.text.decode())
+    other_territory = statute.read_dated_policy_rule(document, PROVISION, territory="W")
+    assert (
+        records.prepare_dated_policy_case(public, operative_on=DAY, rules=(other_territory,))[1]
+        != snapshot
+    )
+    assert statute.read_dated_policy_rule(document, PROVISION, territory="N.I.") is None
+    with pytest.raises(ValueError, match="outside its effective period"):
+        records.prepare_dated_policy_case(public, operative_on=date(2025, 2, 4), rules=(rule,))
+
+
+def test_dated_policy_rule_requires_exact_publisher_route_and_capture_digest():
+    document = captured(publisher(), PROVISION.version_path)
+    with pytest.raises(ValueError, match="exact edition"):
+        statute.read_dated_policy_rule(document, statute.Provision(SECTION), territory="E")
+    with pytest.raises(ValueError, match="another publisher route"):
+        statute.read_dated_policy_rule(
+            replace(document, url=HOST + SECTION), PROVISION, territory="E"
+        )
+    with pytest.raises(ValueError, match="SHA-256 pin"):
+        statute.read_dated_policy_rule(
+            replace(document, snapshot_sha256="0" * 64), PROVISION, territory="E"
+        )
 
 
 def appointed_edition():

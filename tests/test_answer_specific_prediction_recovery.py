@@ -483,16 +483,23 @@ def test_first_batch_respects_archived_quota_before_dispatch(tmp_path, monkeypat
     assert not any((job.original / "attempt.json").exists() for job in slots[:-1])
 
 
-@pytest.mark.parametrize("spawn_error", [False, True])
+@pytest.mark.parametrize("failure_kind", ["initialization", "spawn", "arguments"])
 def test_prethread_launcher_failure_stops_wave_and_keeps_untouched_jobs(
-    tmp_path, monkeypatch, spawn_error
+    tmp_path, monkeypatch, failure_kind
 ):
     slots, dispatch = first_batch_fixture(tmp_path)
     first, *untouched = slots
 
     def unavailable(*args, **kwargs):
-        if spawn_error:
+        if failure_kind == "spawn":
             raise PermissionError("launcher cannot be started")
+        if failure_kind == "arguments":
+            return subprocess.CompletedProcess(
+                dispatch["argv"],
+                2,
+                b"",
+                b"error: unexpected argument '-' found\n\nUsage: codex exec [OPTIONS] [PROMPT]\n",
+            )
         return subprocess.CompletedProcess(
             dispatch["argv"],
             1,
