@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import date, datetime
 from email.parser import BytesParser
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -10,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from bench import answer_specific_experiment_io as io
 from bench.answer_specific_catalogue_records import CatalogueFact, load_json, verify_snapshot
 from bench.answer_specific_policy_qa_v1 import FactReply
+from bench.answer_specific_record_answer import DatedSourceText
 
 _PACKAGE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?")
 _WHEEL = re.compile(
@@ -18,6 +20,9 @@ _WHEEL = re.compile(
 )
 _MINIMUM = re.compile(r">=[ \t]*(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _EXCLUDED_MINOR = re.compile(r"!=[ \t]*(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.\*")
+_UTC_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z"
+)
 
 
 def _name(value: str) -> str:
@@ -88,6 +93,14 @@ def _metadata_fields(raw: bytes) -> tuple[str | None, str | None, str | None]:
     return fields[0], fields[1], fields[2]
 
 
+def _wheel_name(package: str, version: str, filename: str) -> str:
+    project = _name(package)
+    wheel = _WHEEL.fullmatch(filename) if isinstance(filename, str) else None
+    if wheel is None or _name(wheel[1]) != project or wheel[2] != version:
+        raise ValueError("wheel filename must encode the exact project and version")
+    return project
+
+
 def _wheel_project(
     package: str,
     version: str,
@@ -95,10 +108,7 @@ def _wheel_project(
     runtime: tuple[int, int, int],
     scope: str,
 ) -> str:
-    project = _name(package)
-    wheel = _WHEEL.fullmatch(filename) if isinstance(filename, str) else None
-    if wheel is None or _name(wheel[1]) != project or wheel[2] != version:
-        raise ValueError("wheel filename must encode the exact project and version")
+    project = _wheel_name(package, version, filename)
     if (
         not isinstance(runtime, tuple)
         or len(runtime) != 3
@@ -134,6 +144,50 @@ def _wheel_listing(
     if packagetype not in {None, "bdist_wheel"}:
         raise ValueError("selected PyPI file entry is not a wheel")
     return release_matches and file_url is not None and packagetype is not None, row, file_url
+
+
+def wheel_upload_source(
+    release_json: bytes,
+    *,
+    release_sha256: str,
+    release_url: str,
+    package: str,
+    version: str,
+    filename: str,
+    as_of: date,
+) -> DatedSourceText:
+    """Extract an exact wheel upload event supported by a pinned PyPI release.
+
+    The upload timestamp establishes the event at the requested date. Mutable
+    listing fields such as the current yanking status have no historical date.
+    Missing entries provide no evidence of historical absence.
+    """
+    project = _wheel_name(package, version, filename)
+    if release_url != f"https://pypi.org/pypi/{project}/{version}/json":
+        raise ValueError("expected the official version-specific PyPI release URL")
+    if type(as_of) is not date:
+        raise ValueError("an exact target date is required")
+
+    verified, row, url = _wheel_listing(release_json, release_sha256, project, version, filename)
+    if not verified:
+        raise ValueError("the exact upload is unavailable in the pinned release listing")
+    stamp = row.get("upload_time_iso_8601")
+    if not isinstance(stamp, str) or _UTC_TIMESTAMP.fullmatch(stamp) is None:
+        raise ValueError("the upload must have an explicit UTC timestamp")
+    uploaded = datetime.fromisoformat(stamp)
+    if uploaded.date() > as_of:
+        raise ValueError("the upload occurs after the target date")
+
+    text = (
+        f"PyPI project: {project}\n"
+        f"Release: {version}\n"
+        f"File: {filename}\n"
+        f"Type: {row['packagetype']}\n"
+        f"Uploaded at: {stamp}\n"
+        f"File URL: {url}"
+    )
+    raw = text.encode("utf-8")
+    return DatedSourceText(release_url, uploaded.date(), raw, io._digest(raw), ((0, len(text)),))
 
 
 def _floor_reply(floor: re.Match[str] | None, runtime: tuple[int, int, int]) -> FactReply:

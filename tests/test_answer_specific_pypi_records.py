@@ -1,9 +1,14 @@
 import hashlib
 import json
+from datetime import date
 
 import pytest
 
-from bench.answer_specific_pypi_records import wheel_listing_facts, wheel_minimum_fact
+from bench.answer_specific_pypi_records import (
+    wheel_listing_facts,
+    wheel_minimum_fact,
+    wheel_upload_source,
+)
 
 PACKAGE = "example-project"
 VERSION = "1.2.0"
@@ -58,6 +63,57 @@ def _read(release, metadata, **settings):
             **settings,
         },
     )
+
+
+def _upload(release, **overrides):
+    raw = json.dumps(release).encode()
+    return wheel_upload_source(
+        raw,
+        **{
+            "release_sha256": _digest(raw),
+            "release_url": f"https://pypi.org/pypi/{PACKAGE}/{VERSION}/json",
+            "package": PACKAGE,
+            "version": VERSION,
+            "filename": FILENAME,
+            "as_of": date(2020, 1, 2),
+            **overrides,
+        },
+    )
+
+
+def test_exact_dated_upload_excludes_mutable_status():
+    release = _json(upload_time_iso_8601="2020-01-02T11:00:00.123456Z", yanked=True)
+    source = _upload(release)
+    assert source.document_date == date(2020, 1, 2)
+    assert source.text_sha256 == _digest(source.text)
+    assert source.spans == ((0, len(source.text.decode())),)
+    assert FILENAME.encode() in source.text
+    assert b"Uploaded at: 2020-01-02T11:00:00.123456Z" in source.text
+    assert b"yank" not in source.text
+
+
+@pytest.mark.parametrize(
+    "overrides,message",
+    [
+        ({"as_of": date(2020, 1, 1)}, "after the target date"),
+        ({"filename": FILENAME.replace("any.whl", "win_arm64.whl")}, "unavailable"),
+        ({"version": "1.2.1"}, "exact project and version"),
+        ({"release_url": "https://pypi.org/project/example-project/"}, "release URL"),
+        ({"release_sha256": "a" * 64}, "SHA-256 pin"),
+    ],
+)
+def test_upload_rejects_mismatched_scope(overrides, message):
+    with pytest.raises(ValueError, match=message):
+        _upload(_json(upload_time_iso_8601="2020-01-02T11:00:00Z"), **overrides)
+
+
+def test_upload_rejects_undated_and_duplicate_rows():
+    with pytest.raises(ValueError, match="UTC timestamp"):
+        _upload(_json(upload_time_iso_8601="2020-01-02"))
+    duplicate = _json(upload_time_iso_8601="2020-01-02T11:00:00Z")
+    duplicate["urls"].append(duplicate["urls"][-1])
+    with pytest.raises(ValueError, match="duplicate entry"):
+        _upload(duplicate)
 
 
 @pytest.mark.parametrize(
