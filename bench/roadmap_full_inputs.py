@@ -80,7 +80,11 @@ def read(path: Path) -> Any:
 
 def seal(path: Path, value: Any) -> None:
     """Write an immutable artifact atomically, allowing identical retries."""
-    raw = canonical(value)
+    seal_bytes(path, canonical(value))
+
+
+def seal_bytes(path: Path, raw: bytes) -> None:
+    """Publish the exact archived bytes without exposing a partial write."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent) as temporary:
         temporary.write(raw)
@@ -88,7 +92,7 @@ def seal(path: Path, value: Any) -> None:
         try:
             os.link(temporary.name, path)
         except FileExistsError:
-            if path.read_bytes() != raw:
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != raw:
                 raise ValueError(f"sealed artifact differs: {path}") from None
 
 
