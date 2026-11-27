@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 from hashlib import sha256
 
 import pytest
@@ -316,3 +316,209 @@ def test_missing_condition_wording_cannot_produce_affirmative_text():
             policy=POLICY,
             collected=collection(NI, SCOTLAND),
         )
+
+
+COMPACT_ROUTE = {"answer": "yes", "evidence": {"source": SOURCE, "quote": PHONE}}
+
+
+def test_compact_reply_recovers_only_missing_approved_policy_spans():
+    claim = replace(reviewed(), approved_policy_conditions=GUARD)
+    answer = ReviewedAnswer(claim, ROUTE_CLAUSE, CONDITION_CLAUSES)
+    bound = render_source_bound_claim(
+        answer, certificate(*GUARD), packet=PACKET, policy=POLICY, collected=COMPACT_ROUTE
+    )
+    assert bound.check.disposition == "qualified_yes"
+    assert bound.answer_text == QUALIFIED_TEXT
+    assert asdict(bound.check)["recovered_condition_spans"] == claim.condition_spans
+    retained_ni = render_source_bound_claim(
+        answer, certificate(*GUARD), packet=PACKET, policy=POLICY, collected=collection(NI)
+    )
+    assert asdict(retained_ni.check)["recovered_condition_spans"] == {
+        OUTSIDE_SCOTLAND: claim.condition_spans[OUTSIDE_SCOTLAND]
+    }
+    retained_all = render_source_bound_claim(
+        answer,
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY,
+        collected=collection(NI, SCOTLAND),
+    )
+    assert "recovered_condition_spans" not in asdict(retained_all.check)
+
+
+def test_unapproved_recovery_holds_even_if_claimed_by_compact_reply():
+    approval = replace(reviewed(), approved_policy_conditions=frozenset({OUTSIDE_NI}))
+    result = check_source_bound_claim(
+        approval,
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY,
+        collected={**COMPACT_ROUTE, "approved_policy_conditions": sorted(GUARD)},
+    )
+    assert result.disposition == "hold"
+    assert result.reason == "missing_retained_condition_evidence"
+    assert result.supporting_guard == ()
+
+
+@pytest.mark.parametrize(
+    "collected",
+    [
+        {},
+        {"evidence": {"source": "another-source", "quote": PHONE}},
+        {"evidence": {"source": SOURCE, "quote": PHONE + " An invented exception."}},
+    ],
+)
+def test_approved_policy_conditions_cannot_supply_missing_route(collected):
+    result = check_source_bound_claim(
+        replace(reviewed(), approved_policy_conditions=GUARD),
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY,
+        collected=collected,
+    )
+    assert result.reason == "missing_retained_route_evidence"
+
+
+def test_policy_approval_respects_case_source_and_proposed_guard():
+    approved = replace(reviewed(), approved_policy_conditions=GUARD)
+    kwargs = {"packet": PACKET, "policy": POLICY, "collected": COMPACT_ROUTE}
+    broadened = check_source_bound_claim(approved, certificate(OUTSIDE_NI), **kwargs)
+    assert broadened.counterexample == "Scotland"
+    assert broadened.reason == "unsupported_promotion"
+    changed_case = check_source_bound_claim(
+        approved, certificate(*GUARD), **{**kwargs, "packet": {**PACKET, "scenario": "Unknown."}}
+    )
+    assert changed_case.reason == "reviewed_case_mismatch"
+    changed_policy = check_source_bound_claim(
+        approved, certificate(*GUARD), **{**kwargs, "policy": POLICY + "\n"}
+    )
+    assert changed_policy.reason == "reviewed_policy_mismatch"
+
+
+def test_policy_approval_preserves_personal_hold():
+    approved = replace(
+        reviewed(),
+        contract=replace(TARGET, target="submit", accepts_qualified=False),
+        approved_policy_conditions=GUARD,
+    )
+    answer = ReviewedAnswer(approved, ROUTE_CLAUSE, CONDITION_CLAUSES)
+    rendered = render_source_bound_claim(
+        answer,
+        certificate(*GUARD, target="submit"),
+        packet=PACKET,
+        policy=POLICY,
+        collected=COMPACT_ROUTE,
+    )
+    assert rendered.check.disposition == "hold"
+    assert rendered.answer_text == (
+        "The scenario leaves this person's ability to use the route unresolved. " + QUALIFIED_TEXT
+    )
+
+
+def test_policy_approval_requires_an_existing_reviewed_span():
+    approved = replace(reviewed(), approved_policy_conditions=GUARD | {"timeliness"})
+    with pytest.raises(ValueError, match="invalid reviewed condition spans"):
+        check_source_bound_claim(
+            approved, certificate(*GUARD), packet=PACKET, policy=POLICY, collected=COMPACT_ROUTE
+        )
+
+
+ALTERNATIVE_ROUTE = "The ordinary telephone service also accepts these claims."
+TOPIC_ONLY = "The guide also explains postal claims."
+POLICY_WITH_ALTERNATIVE = POLICY + "\n" + ALTERNATIVE_ROUTE
+
+
+def review_alternative(policy=POLICY_WITH_ALTERNATIVE):
+    start = policy.index(ALTERNATIVE_ROUTE)
+    return replace(
+        reviewed(policy),
+        alternative_route_spans=((start, start + len(ALTERNATIVE_ROUTE)),),
+    )
+
+
+def test_alternative_route_needs_explicit_review_and_preserves_condition_proof():
+    approval = review_alternative()
+    candidate = {"evidence": {"source": SOURCE, "quote": ALTERNATIVE_ROUTE}}
+    args = {"packet": PACKET, "policy": POLICY_WITH_ALTERNATIVE, "collected": candidate}
+    legacy = check_source_bound_claim(
+        replace(approval, alternative_route_spans=()), certificate(*GUARD), **args
+    )
+    assert legacy.reason == "missing_retained_route_evidence"
+    route_only = check_source_bound_claim(approval, certificate(*GUARD), **args)
+    assert route_only.reason == "missing_retained_condition_evidence"
+
+    bound = replace(approval, approved_policy_conditions=GUARD)
+    result = render_source_bound_claim(
+        ReviewedAnswer(bound, ROUTE_CLAUSE, CONDITION_CLAUSES), certificate(*GUARD), **args
+    )
+    assert result.answer_text == QUALIFIED_TEXT
+    assert asdict(result.check)["matched_route_span"] == bound.alternative_route_spans[0]
+    assert asdict(result.check)["recovered_condition_spans"] == bound.condition_spans
+
+
+def test_primary_route_remains_preferred_when_both_are_retained():
+    candidate = {
+        **collection(NI, SCOTLAND),
+        "evidence": {"source": SOURCE, "quote": ALTERNATIVE_ROUTE},
+    }
+    result = check_source_bound_claim(
+        review_alternative(),
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY_WITH_ALTERNATIVE,
+        collected=candidate,
+    )
+    assert result.disposition == "qualified_yes"
+    assert "matched_route_span" not in asdict(result)
+
+
+@pytest.mark.parametrize(
+    "source, quote",
+    [
+        (SOURCE, TOPIC_ONLY),
+        (SOURCE, SCOTLAND),
+        ("another-policy", ALTERNATIVE_ROUTE),
+    ],
+)
+def test_decoy_quotes_cannot_match_alternative_route(source, quote):
+    candidate = {"evidence": {"source": source, "quote": quote}}
+    result = check_source_bound_claim(
+        replace(review_alternative(), approved_policy_conditions=GUARD),
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY_WITH_ALTERNATIVE,
+        collected=candidate,
+    )
+    assert result.reason == "missing_retained_route_evidence"
+
+
+def test_ambiguous_alternative_quote_requires_position_context():
+    policy = POLICY_WITH_ALTERNATIVE + "\n\n" + ALTERNATIVE_ROUTE
+    bound = replace(review_alternative(policy), approved_policy_conditions=GUARD)
+    retained = {"evidence": {"source": SOURCE, "quote": ALTERNATIVE_ROUTE}}
+    result = check_source_bound_claim(
+        bound, certificate(*GUARD), packet=PACKET, policy=policy, collected=retained
+    )
+    assert result.reason == "missing_retained_route_evidence"
+    unambiguous = {"evidence": {"source": SOURCE, "quote": f"{TOPIC_ONLY}\n{ALTERNATIVE_ROUTE}"}}
+    result = check_source_bound_claim(
+        bound, certificate(*GUARD), packet=PACKET, policy=policy, collected=unambiguous
+    )
+    assert result.disposition == "qualified_yes"
+
+
+def test_alternative_citation_does_not_validate_broadened_guard():
+    candidate = {"evidence": {"source": SOURCE, "quote": ALTERNATIVE_ROUTE}}
+    result = render_source_bound_claim(
+        ReviewedAnswer(
+            replace(review_alternative(), approved_policy_conditions=GUARD),
+            ROUTE_CLAUSE,
+            CONDITION_CLAUSES,
+        ),
+        certificate(OUTSIDE_NI),
+        packet=PACKET,
+        policy=POLICY_WITH_ALTERNATIVE,
+        collected=candidate,
+    )
+    assert result.check.reason == "unsupported_promotion"
+    assert result.check.counterexample == "Scotland" and result.answer_text is None

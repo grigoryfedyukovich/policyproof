@@ -1,7 +1,7 @@
-"""Count and capture a two-response conditional-claim diagnostic.
+"""Count and capture a registered two-response PolicyProof diagnostic.
 
-The four HTTP requests include two provider token counts. The two other
-frozen controls remain in the denominator. Run directories are single use.
+The four HTTP requests include two provider token counts. Run directories are
+single use.
 """
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ MODEL = "gpt-6.2-sol"
 ENDPOINT = "https://api.openai.com/v1/responses"
 SLOTS = ("literal", "submission", "broadened", "known-region")
 GENERATE = ("literal", "broadened")
+COMPACT_ROUTE_PAIR = "compact-route-pair-v1"
+COMPACT_SLOTS = ("baseline", "route")
 LIMITS = {
     "requests": 4,
     "workers": 1,
@@ -52,13 +54,21 @@ def prepare(root: Path) -> dict[str, Any]:
     if manifest["model"] != MODEL or canonical(manifest["limits"]) != canonical(LIMITS):
         raise ValueError("unexpected model or budget in the frozen manifest")
     jobs = manifest["jobs"]
-    if tuple(job["slot"] for job in jobs) != SLOTS:
+    experiment = manifest.get("experiment")
+    slots: tuple[str, ...]
+    if experiment == COMPACT_ROUTE_PAIR:
+        slots, generation_slots = COMPACT_SLOTS, COMPACT_SLOTS
+    elif experiment is None:
+        slots, generation_slots = SLOTS, GENERATE
+    else:
+        raise ValueError("unexpected experiment in the frozen manifest")
+    if tuple(job["slot"] for job in jobs) != slots:
         raise ValueError("unexpected frozen slots")
     plan: dict[str, Any] = {
         "protocol": "responses-pair-v1",
         "manifest_sha256": digest(raw_manifest),
-        "output_reservation": len(GENERATE) * OUTPUT_PER_RESPONSE,
-        "http_request_reservation": 2 * len(GENERATE),
+        "output_reservation": len(generation_slots) * OUTPUT_PER_RESPONSE,
+        "http_request_reservation": 2 * len(generation_slots),
         "slots": {},
     }
     for job in jobs:
@@ -67,8 +77,8 @@ def prepare(root: Path) -> dict[str, Any]:
         wire = _read(root / request_path)
         if (job["request"], job["bytes"], job["sha256"]) != (request_path, len(wire), digest(wire)):
             raise ValueError(f"frozen request mismatch for {slot}")
-        row = {"source_request_sha256": digest(wire), "planned": slot in GENERATE}
-        if slot in GENERATE:
+        row = {"source_request_sha256": digest(wire), "planned": slot in generation_slots}
+        if slot in generation_slots:
             count = {
                 "model": MODEL,
                 "input": wire.decode("utf-8"),
@@ -120,13 +130,14 @@ def run(root: Path, client: httpx.Client) -> dict[str, Any]:
         raise ValueError("the API run plan must be frozen before dispatch")
     out = root / RUN_NAME
     out.mkdir()
+    generate = tuple(slot for slot, spec in plan["slots"].items() if spec["planned"])
     rows: dict[str, dict[str, Any]] = {
-        slot: {"status": "undispatched" if slot in GENERATE else "outside_api_pair"}
-        for slot in SLOTS
+        slot: {"status": "undispatched" if slot in generate else "outside_api_pair"}
+        for slot in plan["slots"]
     }
     result: dict[str, Any] = {"attempted_http_requests": 0, "slots": rows}
     try:
-        for slot in GENERATE:
+        for slot in generate:
             row = rows[slot]
             row["status"] = "input_count_attempted"
             result["attempted_http_requests"] += 1
@@ -145,7 +156,7 @@ def run(root: Path, client: httpx.Client) -> dict[str, Any]:
                 raise ValueError("invalid provider input count")
             row.update(status="input_counted", reserved_input_tokens=count)
 
-        input_reserve = sum(rows[slot]["reserved_input_tokens"] for slot in GENERATE)
+        input_reserve = sum(rows[slot]["reserved_input_tokens"] for slot in generate)
         if input_reserve > LIMITS["input_tokens_including_cached"]:
             raise ValueError("provider counts exceed the input reservation ceiling")
         seal(
@@ -157,7 +168,7 @@ def run(root: Path, client: httpx.Client) -> dict[str, Any]:
             },
         )
 
-        for slot in GENERATE:
+        for slot in generate:
             row = rows[slot]
             row["status"] = "generation_attempted"
             result["attempted_http_requests"] += 1

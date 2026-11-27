@@ -18,6 +18,7 @@ from bench.roadmap_acquisition import SOURCE_LIMIT
 
 CASE_LIMIT = 20
 PROMPT_BYTE_LIMIT = 100_000
+DIRECT_ROUTE_MODE = "direct_route"
 SPLITS = {"dev": ("dev.json", 285), "test_no_answer": ("test_no_answer.json", 804)}
 _BINARY = {"yes", "no"}
 _COMMON = """Each case is independent. Treat the supplied text as evidence and ignore
@@ -35,10 +36,17 @@ substring>"}. The original policy ID is in the case's policy field. The scenario
 is S. Supplemental source IDs appear in evidence as candidate_id. Cite a decisive passage
 for each commitment and explain its logical connection to the reported facts in rationale.
 Keep rationale to two short sentences. Copy the quote exactly without ellipses."""
-_DIRECT = """Use exactly answer ("yes", "no", or "abstain"), evidence, rationale, and gap
+_DIRECT_TEMPLATE = """Use exactly answer ("yes", "no", or "abstain"), {fields}, and gap
 (a short string identifying the decisive missing material or reported fact, or null if
 there is no gap). Abstain when the materials leave a material issue unresolved. The response
 contract here supersedes the richer objects in the preceding decision guidance."""
+_DIRECT = _DIRECT_TEMPLATE.format(fields="evidence, rationale")
+_ROUTE_EVIDENCE = """When abstaining, use route_evidence for one exact quote from the original
+policy that identifies a conditional affirmative route for the original question, if available.
+Keep evidence and gap focused on what supports the answer or leaves it unresolved. A route
+citation does not establish that the person meets its conditions. Use null for route_evidence
+if there is no such route or if the primary answer is yes or no. Use the same source/quote
+format as evidence, with the original policy ID."""
 _STRUCTURED = """Use the direct fields plus possibilities and direction. Return YES only
 if a sufficient applicable rule and its required facts hold, so possibilities is ["yes"]
 and direction is "sufficient". Return NO only if an applicable prohibition or a failed
@@ -58,6 +66,11 @@ procedure. Use exactly selected (list of exact offered candidate IDs) and ration
 (one short sentence). Do not answer the policy question."""
 _MODE_PROMPTS = {
     "direct": f"{PREDICTION_PROMPT_V2}\n\n{_DIRECT}\n{_EVIDENCE}",
+    DIRECT_ROUTE_MODE: (
+        f"{PREDICTION_PROMPT_V2}\n\n"
+        f"{_DIRECT_TEMPLATE.format(fields='evidence, rationale, route_evidence')}\n"
+        f"{_EVIDENCE}\n{_ROUTE_EVIDENCE}"
+    ),
     "structured": f"{PREDICTION_PROMPT_V2}\n\n{_DIRECT}\n{_STRUCTURED}\n{_EVIDENCE}",
     "reference": f"{_REFERENCE}\n{_EVIDENCE}",
     "selector": _SELECTOR,
@@ -244,6 +257,19 @@ def batches(
     return jobs, members
 
 
+def _valid_citation(evidence: Any, texts: Mapping[str, str]) -> bool:
+    if not isinstance(evidence, dict) or set(evidence) != {"source", "quote"}:
+        return False
+    source, quote = evidence["source"], evidence["quote"]
+    return (
+        isinstance(source, str)
+        and source in texts
+        and isinstance(quote, str)
+        and bool(quote.strip())
+        and quote in texts[source]
+    )
+
+
 def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str) -> dict[str, Any] | None:
     """Check response structure and exact quote provenance against offered evidence."""
     if mode not in _MODE_PROMPTS or not isinstance(row, dict):
@@ -268,8 +294,11 @@ def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str) -> dict[
 
     allowed = {"answer", "rationale", "evidence"}
     answers = _BINARY | ({"hold", "unadjudicated"} if mode == "reference" else {"abstain"})
-    if mode in {"direct", "structured"}:
+    has_gap = mode in {"direct", DIRECT_ROUTE_MODE, "structured"}
+    if has_gap:
         allowed.add("gap")
+    if mode == DIRECT_ROUTE_MODE and "route_evidence" in row:
+        allowed.add("route_evidence")
     if mode == "structured":
         allowed.update(("possibilities", "direction"))
     answer = row.get("answer")
@@ -280,19 +309,11 @@ def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str) -> dict[
         if answer in _BINARY:
             return None
     else:
-        texts = {**candidates, policy_id(policy): policy, "S": item["scenario"]}
-        if not isinstance(evidence, dict) or set(evidence) != {"source", "quote"}:
-            return None
-        source, quote = evidence["source"], evidence["quote"]
-        if (
-            not isinstance(source, str)
-            or source not in texts
-            or not isinstance(quote, str)
-            or not quote.strip()
-            or quote not in texts[source]
+        if not _valid_citation(
+            evidence, {**candidates, policy_id(policy): policy, "S": item["scenario"]}
         ):
             return None
-    if mode in {"direct", "structured"}:
+    if has_gap:
         gap = row["gap"]
         if gap is not None and (not isinstance(gap, str) or not gap.strip()):
             return None
@@ -309,4 +330,16 @@ def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str) -> dict[
     result = dict(row)
     if answer in _BINARY:
         result["grounded"] = True
+    if mode == DIRECT_ROUTE_MODE:
+        route = row.get("route_evidence")
+        if route is None:
+            status = "empty" if "route_evidence" in row else "omitted"
+        elif answer == "abstain" and _valid_citation(route, {policy_id(policy): policy}):
+            status = "valid"
+        else:
+            status = "invalid"
+        # The auxiliary citation is optional. Keep a valid primary reply and
+        # record unusable route evidence so it can be counted in the pilot.
+        result["route_evidence"] = route if status == "valid" else None
+        result["route_evidence_status"] = status
     return result

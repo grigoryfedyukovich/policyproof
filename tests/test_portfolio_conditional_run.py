@@ -8,6 +8,8 @@ import httpx
 import pytest
 
 from bench.portfolio_conditional_run import (
+    COMPACT_ROUTE_PAIR,
+    COMPACT_SLOTS,
     ENDPOINT,
     GENERATE,
     LIMITS,
@@ -167,3 +169,36 @@ def test_first_http_error_is_captured_without_retry(bundle: Path):
     assert (
         bundle / RUN_NAME / "literal-count" / "response.json"
     ).read_bytes() == b'{"error":"rate limit"}'
+
+
+def test_compact_route_pair_counts_both_arms_before_generating(tmp_path: Path):
+    jobs = []
+    for slot in COMPACT_SLOTS:
+        path = tmp_path / f"{slot}.stdin.txt"
+        wire = f"Frozen compact batch for {slot}\n".encode()
+        path.write_bytes(wire)
+        jobs.append(
+            {"slot": slot, "request": path.name, "bytes": len(wire), "sha256": digest(wire)}
+        )
+    seal(
+        tmp_path / "manifest.json",
+        {"experiment": COMPACT_ROUTE_PAIR, "jobs": jobs, "model": MODEL, "limits": LIMITS},
+    )
+    seal(tmp_path / "responses-pair-v1-plan.json", prepare(tmp_path))
+    client, seen = mock_api(
+        lambda request: (
+            count_response()
+            if request.url.path.endswith("/input_tokens")
+            else generation_response()
+        )
+    )
+    with client:
+        result = run(tmp_path, client)
+    assert list(result["slots"]) == list(COMPACT_SLOTS)
+    assert all(row["status"] == "completed" for row in result["slots"].values())
+    assert [str(request.url) for request in seen] == [ENDPOINT + "/input_tokens"] * 2 + [
+        ENDPOINT
+    ] * 2
+    assert [json.loads(request.content)["input"] for request in seen] == [
+        f"Frozen compact batch for {slot}\n" for slot in COMPACT_SLOTS * 2
+    ]

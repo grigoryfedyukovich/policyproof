@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 from typing import Any, Literal
 
@@ -35,6 +35,20 @@ class ClaimCheck:
     counterexample: str | None = None
 
 
+@dataclass(frozen=True, kw_only=True)
+class PolicyConditionCheck(ClaimCheck):
+    """A check that used reviewed policy spans in addition to retained citations."""
+
+    recovered_condition_spans: Mapping[str, tuple[int, int]]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AlternativeRouteCheck(PolicyConditionCheck):
+    """A check supported by an approved alternative route citation."""
+
+    matched_route_span: tuple[int, int]
+
+
 @dataclass(frozen=True)
 class ReviewedClaim:
     """A reviewed claim tied to exact case text and offsets in one pinned policy."""
@@ -46,6 +60,8 @@ class ReviewedClaim:
     policy_sha256: str
     route_span: tuple[int, int]
     condition_spans: Mapping[str, tuple[int, int]]
+    approved_policy_conditions: frozenset[str] = frozenset()
+    alternative_route_spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -113,10 +129,13 @@ def check_source_bound_claim(
     policy: str,
     collected: Mapping[str, Any],
 ) -> ClaimCheck:
-    """Check the reviewed case and retained policy citations before exposing a route.
+    """Check the case, cited route, and operative conditions before exposing a route.
 
     The caller supplies a collected result from the given packet. Reviewed spans
     refer to character offsets in that packet's original, unaugmented policy.
+    Only conditions explicitly approved by the reviewer can use those spans in
+    place of a candidate citation. Alternative route spans must identify the
+    same reviewed claim and must still be cited in the collected result.
     """
     if (packet.get("question"), packet.get("scenario")) != (reviewed.question, reviewed.scenario):
         return ClaimCheck("reject", "reviewed_case_mismatch", ())
@@ -129,9 +148,11 @@ def check_source_bound_claim(
     if (
         reviewed.condition_spans.keys() - reviewed.contract.required
         or set(result.supporting_guard) - reviewed.condition_spans.keys()
+        or reviewed.approved_policy_conditions - reviewed.condition_spans.keys()
     ):
         raise ValueError("invalid reviewed condition spans")
-    for start, end in (reviewed.route_span, *reviewed.condition_spans.values()):
+    route_spans = (reviewed.route_span, *reviewed.alternative_route_spans)
+    for start, end in (*route_spans, *reviewed.condition_spans.values()):
         if not (
             type(start) is int
             and type(end) is int
@@ -146,6 +167,9 @@ def check_source_bound_claim(
     primary = collected.get("evidence")
     if primary is not None:
         citations.append(primary)
+    route = collected.get("route_evidence")
+    if collected.get("answer") == "abstain" and isinstance(route, Mapping):
+        citations.append(route)
     retained = []
     for citation in citations:
         if citation.get("source") != reviewed.source:
@@ -161,10 +185,22 @@ def check_source_bound_claim(
         start, end = span
         return any(left <= start and end <= right for left, right in retained)
 
-    if not supported(reviewed.route_span):
+    matched_route = next((span for span in route_spans if supported(span)), None)
+    if matched_route is None:
         return ClaimCheck("hold", "missing_retained_route_evidence", ())
-    if not all(supported(reviewed.condition_spans[name]) for name in result.supporting_guard):
+    recovered = {
+        name: reviewed.condition_spans[name]
+        for name in result.supporting_guard
+        if not supported(reviewed.condition_spans[name])
+    }
+    if recovered.keys() - reviewed.approved_policy_conditions:
         return ClaimCheck("hold", "missing_retained_condition_evidence", ())
+    if matched_route != reviewed.route_span:
+        return AlternativeRouteCheck(
+            **asdict(result), recovered_condition_spans=recovered, matched_route_span=matched_route
+        )
+    if recovered:
+        return PolicyConditionCheck(**asdict(result), recovered_condition_spans=recovered)
     return result
 
 
