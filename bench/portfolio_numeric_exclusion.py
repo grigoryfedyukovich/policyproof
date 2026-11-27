@@ -65,6 +65,32 @@ def _outside_values(text: str, spans: set[tuple[int, int]]) -> tuple[str, ...]:
     return tuple(pieces)
 
 
+def threshold_pattern(requirement: ReviewedThreshold) -> tuple[Decimal, str]:
+    """Read one explicit bound from a reviewed clause and build its value pattern."""
+    if not requirement.before_value or not requirement.after_value:
+        raise ValueError("the reviewed value needs context on both sides")
+    value = rf"({_NUMBER})"
+    if requirement.unit:
+        value += rf"[ \t]*{re.escape(requirement.unit)}"
+    bounds = re.findall(rf"(?<![\w.,+\-]){value}(?![\w+\-]|[.,][0-9])", requirement.rule)
+    if len(bounds) != 1:
+        raise ValueError("the reviewed clause must contain exactly one threshold literal")
+    observation = re.escape(requirement.before_value) + value + re.escape(requirement.after_value)
+    return Decimal(bounds[0]), observation
+
+
+def compare_threshold(rule: ReviewedThreshold, text: str, quote: str) -> ThresholdCheck | None:
+    """Recompute a locally bound comparison after its semantic review."""
+    threshold, observation = threshold_pattern(rule)
+    readings = list(re.finditer(observation, text))
+    if len(readings) != 1 or readings[0].group(0) not in quote:
+        return None
+    value = Decimal(readings[0].group(1))
+    return ThresholdCheck(
+        rule.rule, value, threshold, _COMPARISONS[rule.comparison](value, threshold)
+    )
+
+
 def check_numeric_exclusion(
     proposal: ExclusionProposal,
     packet: Mapping[str, str],
@@ -103,19 +129,9 @@ def check_numeric_exclusion(
     current_values: set[tuple[int, int]] = set()
     comparisons = []
     for requirement in review.requirements:
-        if not requirement.before_value or not requirement.after_value:
-            raise ValueError("the reviewed value needs context on both sides")
         if policy.count(requirement.rule) != 1:
             raise ValueError("the reviewed threshold must identify a unique policy clause")
-        value = rf"({_NUMBER})"
-        if requirement.unit:
-            value += rf"[ \t]*{re.escape(requirement.unit)}"
-        bounds = re.findall(rf"(?<![\w.,+\-]){value}(?![\w+\-]|[.,][0-9])", requirement.rule)
-        if len(bounds) != 1:
-            raise ValueError("the reviewed clause must contain exactly one threshold literal")
-        observation = (
-            re.escape(requirement.before_value) + value + re.escape(requirement.after_value)
-        )
+        threshold, observation = threshold_pattern(requirement)
         reviewed_readings = list(re.finditer(observation, original))
         if len(reviewed_readings) != 1:
             raise ValueError("the review must identify a unique original measurement")
@@ -130,7 +146,6 @@ def check_numeric_exclusion(
         ):
             continue
         observed = Decimal(readings[0].group(1))
-        threshold = Decimal(bounds[0])
         comparisons.append(
             ThresholdCheck(
                 requirement.rule,
