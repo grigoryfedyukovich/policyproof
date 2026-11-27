@@ -1,8 +1,17 @@
 from dataclasses import replace
+from hashlib import sha256
 
 import pytest
 
-from bench.portfolio_conditional_claim import ClaimCertificate, ClaimContract, check_claim
+from bench.portfolio_conditional_claim import (
+    ClaimCertificate,
+    ClaimContract,
+    ReviewedAnswer,
+    ReviewedClaim,
+    check_claim,
+    check_source_bound_claim,
+    render_source_bound_claim,
+)
 
 ELIGIBILITY = "eligibility_given"
 OUTSIDE_NI = "outside_ni"
@@ -72,3 +81,238 @@ def test_no_applicable_ordinary_route_does_not_disprove_a_helpline():
     assert result.supporting_guard == ()
     with pytest.raises(ValueError, match="admissible"):
         check_claim(replace(TARGET, alternatives={}), certificate(*GUARD))
+
+
+PHONE = "Use the helpline for ordinary phone claims."
+NI = "Northern Ireland uses a different procedure."
+SCOTLAND = "Scotland uses a replacement scheme."
+POLICY = "\n".join((PHONE, NI, SCOTLAND, "The guide also explains postal claims."))
+PACKET = {
+    "question": "Is there a helpline he can call?",
+    "scenario": "He is eligible and lives in the UK.",
+}
+SOURCE = "original-policy"
+
+
+def reviewed(policy=POLICY):
+    def span(quote):
+        start = policy.index(quote)
+        return start, start + len(quote)
+
+    return ReviewedClaim(
+        TARGET,
+        PACKET["question"],
+        PACKET["scenario"],
+        SOURCE,
+        sha256(policy.encode()).hexdigest(),
+        span(PHONE),
+        {OUTSIDE_NI: span(NI), OUTSIDE_SCOTLAND: span(SCOTLAND)},
+    )
+
+
+def collection(*scope_quotes, source=SOURCE):
+    return {
+        "answer": "abstain",
+        "decisive_grounds": [{"evidence": [{"source": SOURCE, "quote": PHONE}]}],
+        "scope_evidence": {
+            "other_grounds": [
+                {"evidence": [{"source": source, "quote": quote}]} for quote in scope_quotes
+            ]
+        },
+    }
+
+
+def test_source_bound_contact_requires_both_retained_geographic_passages():
+    retained = collection(NI, SCOTLAND)
+    bound = reviewed()
+    check = check_source_bound_claim(
+        bound, certificate(*GUARD), packet=PACKET, policy=POLICY, collected=retained
+    )
+    assert check.disposition == "qualified_yes"
+    assert set(check.supporting_guard) == GUARD
+    personal = replace(bound, contract=replace(TARGET, target="submit", accepts_qualified=False))
+    bound_hold = check_source_bound_claim(
+        personal,
+        certificate(*GUARD, target="submit"),
+        packet=PACKET,
+        policy=POLICY,
+        collected=retained,
+    )
+    assert bound_hold.disposition == "hold"
+    assert set(bound_hold.supporting_guard) == GUARD
+
+
+@pytest.mark.parametrize(
+    "other_evidence",
+    [
+        collection(NI),
+        collection(NI, SCOTLAND, source="supplement"),
+        collection(NI, SCOTLAND + " Unsupported suffix."),
+    ],
+)
+def test_missing_or_misattributed_scope_cannot_expose_supported_route(other_evidence):
+    result = check_source_bound_claim(
+        reviewed(),
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY,
+        collected={**other_evidence, "rationale": SCOTLAND},
+    )
+    assert result.disposition == "hold"
+    assert result.reason == "missing_retained_condition_evidence"
+    assert result.supporting_guard == ()
+
+
+def test_retained_guard_cannot_repair_broadened_certificate_or_substituted_target():
+    kwargs = {"packet": PACKET, "policy": POLICY, "collected": collection(NI, SCOTLAND)}
+    broadened = check_source_bound_claim(reviewed(), certificate(OUTSIDE_NI), **kwargs)
+    assert broadened.disposition == "reject" and broadened.counterexample == "Scotland"
+    wrong_target = check_source_bound_claim(
+        reviewed(), certificate(*GUARD, target="submit"), **kwargs
+    )
+    assert wrong_target.reason == "claim_substitution"
+
+
+def test_review_is_bound_to_exact_question_scenario_and_policy():
+    for packet in (
+        {**PACKET, "question": "Can he submit a claim through the helpline?"},
+        {**PACKET, "scenario": "He lives in England."},
+    ):
+        result = check_source_bound_claim(
+            reviewed(),
+            certificate(*GUARD),
+            packet=packet,
+            policy=POLICY,
+            collected=collection(NI, SCOTLAND),
+        )
+        assert result.reason == "reviewed_case_mismatch"
+    changed_policy = check_source_bound_claim(
+        reviewed(),
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY + "\n",
+        collected=collection(NI, SCOTLAND),
+    )
+    assert changed_policy.reason == "reviewed_policy_mismatch"
+
+
+def test_ambiguous_quote_needs_context_to_bind_reviewed_occurrence():
+    duplicate = POLICY + "\n" + SCOTLAND
+    bound = reviewed(duplicate)
+    kwargs = {"packet": PACKET, "policy": duplicate}
+    ambiguous = check_source_bound_claim(
+        bound, certificate(*GUARD), collected=collection(NI, SCOTLAND), **kwargs
+    )
+    assert ambiguous.reason == "missing_retained_condition_evidence"
+    unique = check_source_bound_claim(
+        bound, certificate(*GUARD), collected=collection(NI, f"{NI}\n{SCOTLAND}"), **kwargs
+    )
+    assert unique.disposition == "qualified_yes"
+
+
+def test_known_region_discharges_omission_but_route_still_needs_citation():
+    england = "He is eligible and lives in England."
+    contract = replace(TARGET, alternatives={"England": TARGET.alternatives["England or Wales"]})
+    bound = replace(reviewed(), contract=contract, scenario=england)
+    kwargs = {"packet": {**PACKET, "scenario": england}, "policy": POLICY}
+    missing = check_source_bound_claim(bound, certificate(), collected={}, **kwargs)
+    assert missing.reason == "missing_retained_route_evidence"
+    definite = check_source_bound_claim(bound, certificate(), collected=collection(), **kwargs)
+    assert definite.disposition == "yes"
+    assert set(definite.discharged_omissions) == TARGET.required
+
+
+def test_out_of_bounds_review_span_is_rejected():
+    with pytest.raises(ValueError, match="invalid reviewed policy span"):
+        check_source_bound_claim(
+            replace(reviewed(), route_span=(0, len(POLICY) + 1)),
+            certificate(*GUARD),
+            packet=PACKET,
+            policy=POLICY,
+            collected=collection(NI, SCOTLAND),
+        )
+
+
+ROUTE_CLAUSE = "the guide lists a helpline for ordinary phone claims"
+CONDITION_CLAUSES = {
+    OUTSIDE_NI: "he lives outside Northern Ireland",
+    OUTSIDE_SCOTLAND: "he lives outside Scotland",
+}
+QUALIFIED_TEXT = (
+    "If he lives outside Northern Ireland and he lives outside Scotland, "
+    "the guide lists a helpline for ordinary phone claims."
+)
+
+
+def test_renderer_keeps_every_unresolved_condition_in_the_same_sentence():
+    answer = ReviewedAnswer(reviewed(), ROUTE_CLAUSE, CONDITION_CLAUSES)
+    result = render_source_bound_claim(
+        answer,
+        certificate(*GUARD),
+        packet=PACKET,
+        policy=POLICY,
+        collected={**collection(NI, SCOTLAND), "rationale": "He may file through every procedure."},
+    )
+    assert result.check.disposition == "qualified_yes"
+    assert result.answer_text == QUALIFIED_TEXT
+
+
+def test_renderer_holds_personal_applicability_and_keeps_qualified_route_visible():
+    bound = replace(reviewed(), contract=replace(TARGET, target="submit", accepts_qualified=False))
+    answer = ReviewedAnswer(bound, ROUTE_CLAUSE, CONDITION_CLAUSES)
+    result = render_source_bound_claim(
+        answer,
+        certificate(*GUARD, target="submit"),
+        packet=PACKET,
+        policy=POLICY,
+        collected=collection(NI, SCOTLAND),
+    )
+    assert result.check.disposition == "hold"
+    assert result.answer_text == (
+        "The scenario leaves this person's ability to use the route unresolved. " + QUALIFIED_TEXT
+    )
+
+
+def test_renderer_exposes_no_route_for_missing_citations_or_broadened_guard():
+    answer = ReviewedAnswer(reviewed(), ROUTE_CLAUSE, CONDITION_CLAUSES)
+    held = render_source_bound_claim(
+        answer, certificate(*GUARD), packet=PACKET, policy=POLICY, collected=collection(NI)
+    )
+    assert held.check.reason == "missing_retained_condition_evidence"
+    assert held.answer_text == "The available evidence leaves the answer unresolved."
+    rejected = render_source_bound_claim(
+        answer,
+        certificate(OUTSIDE_NI),
+        packet=PACKET,
+        policy=POLICY,
+        collected=collection(NI, SCOTLAND),
+    )
+    assert rejected.check.counterexample == "Scotland"
+    assert rejected.answer_text is None
+
+
+def test_renderer_omits_conditions_discharged_by_the_reviewed_scenario():
+    england = "He is eligible and lives in England."
+    contract = replace(TARGET, alternatives={"England": TARGET.alternatives["England or Wales"]})
+    bound = replace(reviewed(), contract=contract, scenario=england)
+    result = render_source_bound_claim(
+        ReviewedAnswer(bound, ROUTE_CLAUSE, {}),
+        certificate(),
+        packet={**PACKET, "scenario": england},
+        policy=POLICY,
+        collected=collection(),
+    )
+    assert result.check.disposition == "yes"
+    assert result.answer_text == "The guide lists a helpline for ordinary phone claims."
+
+
+def test_missing_condition_wording_cannot_produce_affirmative_text():
+    answer = ReviewedAnswer(reviewed(), ROUTE_CLAUSE, {OUTSIDE_NI: CONDITION_CLAUSES[OUTSIDE_NI]})
+    with pytest.raises(ValueError, match="reviewed wording is missing"):
+        render_source_bound_claim(
+            answer,
+            certificate(*GUARD),
+            packet=PACKET,
+            policy=POLICY,
+            collected=collection(NI, SCOTLAND),
+        )
