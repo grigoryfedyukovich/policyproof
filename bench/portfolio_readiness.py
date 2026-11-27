@@ -6,7 +6,7 @@ import argparse
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -436,15 +436,26 @@ def qualification_gate(
 
 
 def execute(
-    root: Path, plan: Mapping[str, Any], policies: Mapping[str, str], call: Call
+    root: Path,
+    plan: Mapping[str, Any],
+    policies: Mapping[str, str],
+    call: Call,
+    *,
+    checkpoint: Callable[[str, Mapping[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
+    def record(name: str, value: Mapping[str, Any]) -> None:
+        if checkpoint is not None:
+            checkpoint(name, value)
+        else:
+            seal(root / name, value)
+
     inputs = plan["cases"]
     references = {
         key: _blind_reference(key, _packet(case, policies), call) for key, case in inputs.items()
     }
-    seal(root / "references.json", references)
+    record("references.json", references)
     candidate = run_cases(inputs, policies, call, **plan["parameters"])
-    seal(root / "candidate.json", candidate)
+    record("candidate.json", candidate)
     rows = candidate["by_case"]
     judgments = {}
     for key, case in inputs.items():
@@ -456,7 +467,7 @@ def execute(
             if ref is not None
             else None
         )
-    seal(root / "assessments.json", judgments)
+    record("assessments.json", judgments)
     return {"candidate": candidate, "assessments": judgments, "references": references}
 
 
