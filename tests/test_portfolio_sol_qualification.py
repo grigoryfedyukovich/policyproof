@@ -6,7 +6,9 @@ from bench import portfolio_sol_qualification as sol
 from bench.roadmap_full_inputs import canonical, digest, read, seal, seal_bytes
 
 
-def registration(tmp_path, monkeypatch, *, cases=None, session_cap=40, token_stop=1_000_000):
+def registration(
+    tmp_path, monkeypatch, *, cases=None, session_cap=40, token_stop=1_000_000, recovery_cap=0
+):
     cases = cases or {"q-aa": {"url": "source", "question": "May I apply?", "scenario": "I am 18."}}
     policies = {
         case["url"]: "You can apply if you are at least 18."
@@ -28,7 +30,7 @@ def registration(tmp_path, monkeypatch, *, cases=None, session_cap=40, token_sto
                 key: {"sha256": digest(raw), "cases": members[key]} for key, raw in prompts.items()
             },
             "qualification_cap": 1_000_000,
-            "parameters": {"refinement_cap": 1, "augment_cap": 48, "recovery_cap": 0},
+            "parameters": {"refinement_cap": 1, "augment_cap": 48, "recovery_cap": recovery_cap},
         },
     )
     for key, raw in prompts.items():
@@ -38,7 +40,7 @@ def registration(tmp_path, monkeypatch, *, cases=None, session_cap=40, token_sto
     return out
 
 
-def write_journal(root, key, tmp_path, reply, *, changed_part=False, usage=True):
+def write_journal(root, key, tmp_path, reply, *, changed_part=False, usage=True, handoff="exact"):
     path = root / "jobs" / key
     attempt = read(path / "attempt.json")
     parts = [x.read_text() for x in sorted(path.glob("part-*.txt"))]
@@ -63,6 +65,31 @@ def write_journal(root, key, tmp_path, reply, *, changed_part=False, usage=True)
         },
     )
     add("turn_context", {"model": "gpt-6.2-sol", "effort": "low"})
+    spec = read(path / "handoff.json")
+    recipient = attempt["agent_path"]
+    body = (
+        {"type": "encrypted_content", "encrypted_content": "opaque"}
+        if handoff == "opaque"
+        else {
+            "type": "input_text",
+            "text": spec["message"] + (" Extra instruction." if handoff == "changed" else ""),
+        }
+    )
+    add(
+        "response_item",
+        {
+            "type": "agent_message",
+            "author": "/root",
+            "recipient": recipient,
+            "content": [
+                {
+                    "type": "input_text",
+                    "text": f"Message Type: NEW_TASK\nTask name: {recipient}\nSender: /root\nPayload:\n",
+                },
+                body,
+            ],
+        },
+    )
     for part in parts:
         add("response_item", {"type": "custom_tool_call"})
         add(
@@ -374,3 +401,48 @@ def test_48_case_rehearsal_batches_every_phase_without_losing_cases(tmp_path, mo
         "paired-assessment": 48,
         "second-paired-assessment": 48,
     }
+
+
+@pytest.mark.parametrize(("handoff", "expected"), [("changed", "mismatch"), ("opaque", "opaque")])
+def test_changed_or_opaque_handoff_is_quarantined(tmp_path, monkeypatch, handoff, expected):
+    root = registration(tmp_path, monkeypatch)
+    (key,) = sol.advance(root, tmp_path)["waiting"]
+    spec = sol.reserve(root, key, "parent")
+    sol.verify_handoff(root, key, spec)
+    with pytest.raises(ValueError, match="differ"):
+        sol.verify_handoff(
+            root, key, spec | {"message": spec["message"] + " Additional direction."}
+        )
+    raw = b'{"results":{"q-aa-source-reference":{"answer":"unresolved"}}}'
+    receipt = sol.collect(root, key, write_journal(root, key, tmp_path, raw, handoff=handoff))
+    assert receipt["verified_input"] and receipt["handoff"] == expected
+    assert receipt["collected_rows"] == 0
+    (following,) = sol.advance(root, tmp_path)["waiting"]
+    with pytest.raises(ValueError, match="not independently verified"):
+        sol.reserve(root, following, "parent")
+
+
+def test_pending_compact_stops_before_recovery_and_actual_failure_has_opaque_id(
+    tmp_path, monkeypatch
+):
+    root = registration(tmp_path, monkeypatch, recovery_cap=1)
+
+    def complete(state, results):
+        (key,) = state["waiting"]
+        sol.reserve(root, key, "parent")
+        sol.collect(root, key, write_journal(root, key, tmp_path, canonical(results)))
+
+    complete(sol.advance(root, tmp_path), {"results": {}})
+    compact = sol.advance(root, tmp_path)
+    assert compact["phase"] == "compact"
+    assert {p.name for p in (root / "phases").iterdir()} == {
+        "00-source-reference.json",
+        "01-compact.json",
+    }
+    complete(compact, {"results": {}})
+    recovery = sol.advance(root, tmp_path)
+    assert recovery["phase"] == "failure-recovery"
+    (key,) = recovery["waiting"]
+    prompt = (root / "jobs" / key / "part-00.txt").read_bytes()
+    request = json.loads(prompt.split(b"\n\n", 1)[1])
+    assert request["public"]["id"].startswith("c-")

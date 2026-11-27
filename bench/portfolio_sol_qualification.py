@@ -259,7 +259,7 @@ def _completed(
 ) -> tuple[dict[str, tuple[str, dict[str, Any] | None]], dict[str, Any]]:
     logical: dict[str, tuple[str, dict[str, Any] | None]] = {}
     tokens = dict.fromkeys(_METER, 0)
-    dispatched, inflight, unknown = [], [], []
+    dispatched, inflight, unknown, unverified_handoffs = [], [], [], []
     for key, job in jobs.items():
         path = root / "jobs" / key
         if not (path / "attempt.json").exists():
@@ -271,6 +271,13 @@ def _completed(
         receipt = read(path / "receipt.json")
         if receipt["wire_sha256"] != job["wire_sha256"]:
             raise ValueError("receipt belongs to a different request")
+        if receipt.get("handoff") != "exact":
+            unverified_handoffs.append(key)
+        else:
+            spec = read(path / "handoff.json")
+            verify_handoff(root, key, spec)
+            if receipt["handoff_sha256"] != digest(canonical(spec)):
+                raise ValueError("receipt belongs to a different handoff")
         usage = receipt["usage"]
         if usage is None:
             unknown.append(key)
@@ -282,7 +289,7 @@ def _completed(
             raise ValueError("recorded first reply bytes changed")
         rows = (
             _items(raw, job)
-            if receipt["verified_input"]
+            if receipt["verified_input"] and receipt.get("handoff") == "exact"
             else dict.fromkeys(job["logical_requests"])
         )
         for logical_key, answer in rows.items():
@@ -293,6 +300,7 @@ def _completed(
         "sessions_dispatched": len(dispatched),
         "inflight": inflight,
         "unverified_usage": unknown,
+        "unverified_handoffs": unverified_handoffs,
         "observed_usage": tokens,
     }
 
@@ -366,6 +374,10 @@ def advance(root: Path, corpus: Path) -> dict[str, Any]:
             if pending:
                 raise Pending
             seal(root / name, value)
+            if name == "references.json":
+                pending.update({key: wire for key, wire in compact.items() if key not in completed})
+                if pending:
+                    raise Pending
 
         try:
             result = execute(root, plan, policies, call, checkpoint=checkpoint)
@@ -412,6 +424,8 @@ def reserve(root: Path, key: str, parent: str) -> dict[str, Any]:
         _, counts = _completed(root, jobs)
         if counts["inflight"] or counts["unverified_usage"]:
             raise ValueError("one session at a time; finish capture before another handoff")
+        if counts["unverified_handoffs"]:
+            raise ValueError("a completed handoff was not independently verified")
         if (
             counts["sessions_dispatched"] >= reg["session_cap"]
             or counts["observed_usage"]["total_tokens"] >= reg["observed_token_stop"]
@@ -424,15 +438,6 @@ def reserve(root: Path, key: str, parent: str) -> dict[str, Any]:
         ]:
             raise ValueError("frozen request chunks changed")
         name = "sol_" + key[2:]
-        seal(
-            path / "attempt.json",
-            {
-                "parent_thread_id": parent,
-                "agent_path": "/root/" + name,
-                "wire_sha256": job["wire_sha256"],
-                "ordinal": counts["sessions_dispatched"] + 1,
-            },
-        )
         readers = [
             "const r = await tools.exec_command({cmd: "
             + json.dumps("cat " + shlex.quote(str(part.resolve())))
@@ -440,7 +445,7 @@ def reserve(root: Path, key: str, parent: str) -> dict[str, Any]:
             for part in paths
         ]
         instructions = "\n".join(f"{idx + 1}. {line}" for idx, line in enumerate(readers))
-        return {
+        spec = {
             "task_name": name,
             "model": reg["model"],
             "reasoning_effort": reg["effort"],
@@ -457,6 +462,50 @@ def reserve(root: Path, key: str, parent: str) -> dict[str, Any]:
                 "Return one plain JSON object in your first final. No other tool calls or file writes."
             ),
         }
+        seal(path / "handoff.json", spec)
+        seal(
+            path / "attempt.json",
+            {
+                "parent_thread_id": parent,
+                "agent_path": "/root/" + name,
+                "wire_sha256": job["wire_sha256"],
+                "handoff_sha256": digest(canonical(spec)),
+                "ordinal": counts["sessions_dispatched"] + 1,
+            },
+        )
+        return spec
+
+
+def verify_handoff(root: Path, key: str, spec: Mapping[str, Any]) -> None:
+    """Preflight the actual tool arguments against the sealed dispatch spec."""
+    if not _ID.fullmatch(key):
+        raise ValueError("invalid frozen job ID")
+    path = root / "jobs" / key
+    frozen = (path / "handoff.json").read_bytes()
+    if digest(frozen) != read(path / "attempt.json")["handoff_sha256"] or canonical(spec) != frozen:
+        raise ValueError("submitted subagent arguments differ from the frozen handoff")
+
+
+def _handoff_status(
+    responses: list[dict[str, Any]], attempt: Mapping[str, Any], message: str
+) -> str:
+    handoffs = [row for row in responses if row.get("type") == "agent_message"]
+    if len(handoffs) != 1:
+        return "missing" if not handoffs else "multiple"
+    handoff = handoffs[0]
+    recipient = attempt["agent_path"]
+    if handoff.get("author") != "/root" or handoff.get("recipient") != recipient:
+        return "mismatch"
+    content = handoff["content"]
+    header = f"Message Type: NEW_TASK\nTask name: {recipient}\nSender: /root\nPayload:\n"
+    if any(part.get("type") == "encrypted_content" for part in content):
+        return "opaque"
+    if any(
+        part.get("type") != "input_text" or not isinstance(part.get("text"), str)
+        for part in content
+    ):
+        return "mismatch"
+    return "exact" if "".join(part["text"] for part in content) == header + message else "mismatch"
 
 
 def _meter(entries: list[dict[str, Any]]) -> dict[str, int] | None:
@@ -491,6 +540,8 @@ def collect(root: Path, key: str, journal: Path) -> dict[str, Any]:
             raise ValueError("unknown frozen job")
         path = root / "jobs" / key
         attempt = read(path / "attempt.json")
+        spec = read(path / "handoff.json")
+        verify_handoff(root, key, spec)
         entries = [json.loads(line) for line in journal.read_bytes().splitlines()]
         (session,) = [row["payload"] for row in entries if row["type"] == "session_meta"]
         origin = session["source"].get("subagent", {}).get("thread_spawn", {})
@@ -503,6 +554,7 @@ def collect(root: Path, key: str, journal: Path) -> dict[str, Any]:
             raise ValueError("session capture is still pending")
         contexts = [row["payload"] for row in entries if row["type"] == "turn_context"]
         responses = [row["payload"] for row in entries if row["type"] == "response_item"]
+        handoff = _handoff_status(responses, attempt, spec["message"])
         outputs = [row for row in responses if row.get("type") == "custom_tool_call_output"]
         calls = [
             row for row in responses if row.get("type") in {"custom_tool_call", "function_call"}
@@ -527,7 +579,7 @@ def collect(root: Path, key: str, journal: Path) -> dict[str, Any]:
             and (contexts[0]["model"], contexts[0]["effort"]) == (reg["model"], reg["effort"])
         )
         seal_bytes(path / "first-reply.txt", first)
-        answers = _items(first, job) if verified else {}
+        answers = _items(first, job) if verified and handoff == "exact" else {}
         result = {
             "session_id": session["id"],
             "wire_sha256": job["wire_sha256"],
@@ -535,6 +587,8 @@ def collect(root: Path, key: str, journal: Path) -> dict[str, Any]:
             "first_reply_sha256": digest(first),
             "final_count": len(finals),
             "verified_input": verified,
+            "handoff": handoff,
+            "handoff_sha256": attempt["handoff_sha256"],
             "usage": _meter(entries),
             "collected_rows": sum(answer is not None for answer in answers.values()),
         }
@@ -544,7 +598,7 @@ def collect(root: Path, key: str, journal: Path) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("init", "advance", "reserve", "collect"))
+    parser.add_argument("mode", choices=("init", "advance", "reserve", "verify-handoff", "collect"))
     parser.add_argument("--root", required=True, type=Path)
     parser.add_argument("--registration", type=Path)
     parser.add_argument("--session-cap", type=int)
@@ -553,6 +607,7 @@ def main() -> None:
     parser.add_argument("--job")
     parser.add_argument("--parent")
     parser.add_argument("--journal", type=Path)
+    parser.add_argument("--submitted", type=Path)
     args = parser.parse_args()
     if args.mode == "init":
         if (
@@ -576,6 +631,11 @@ def main() -> None:
         if not args.job or not args.parent:
             parser.error("reserve requires job and parent thread IDs")
         result = reserve(args.root, args.job, args.parent)
+    elif args.mode == "verify-handoff":
+        if not args.job or args.submitted is None:
+            parser.error("verify-handoff requires job and submitted arguments")
+        verify_handoff(args.root, args.job, read(args.submitted))
+        result = {"handoff": "exact"}
     else:
         if not args.job or args.journal is None:
             parser.error("collect requires job and journal")

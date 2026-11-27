@@ -507,7 +507,8 @@ def run_cases(
     for alias in failed[:recovery_cap]:
         case = cases[alias]
         policy = sources[case["url"]]
-        wire = prompt(prepare(alias, case, policy))
+        opaque = "c-" + digest(canonical(["failure-recovery", alias]))[:24]
+        wire = prompt(prepare(opaque, case, policy))
         reply = call(f"{alias}-failure-recovery", wire, 1100)
         if reply is not None:
             recovered = _outcome({"status": "completed", "reply": reply}, wire, case, policy)
