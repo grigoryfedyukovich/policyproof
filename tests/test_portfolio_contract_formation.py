@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from bench.portfolio_contract_formation import (
     ContractProposal,
     CriteriaProposal,
+    ExclusionProposal,
     binding_errors,
     proposal_request,
 )
@@ -121,3 +122,62 @@ def test_criteria_can_be_known_when_applicability_is_unknown():
     raw["criteria"] = []
     with pytest.raises(ValidationError):
         CriteriaProposal.model_validate(raw)
+
+
+AGE_FACT = "I am 17 years old."
+AGE_RULE = "Applicants must be over 18."
+AGE_PACKET = {
+    "question": "Can I apply at my age?",
+    "scenario": AGE_FACT,
+    "policy": AGE_RULE,
+}
+EXCLUSION = {
+    "target": PROPOSAL["target"] | {"scope": "age requirement to apply"},
+    "disposition": "excluded",
+    "reason": "exclusion",
+    "explanation": "The applicant is below the required age.",
+    "blocker": {
+        "requirement": "age over 18",
+        "policy_quote": AGE_RULE,
+        "fact": {"field": "scenario", "quote": AGE_FACT},
+        "materiality": "Age 17 fails the applicant-wide requirement.",
+    },
+    "limits": [],
+}
+
+
+@pytest.mark.parametrize(
+    ("packet", "errors"),
+    [
+        (AGE_PACKET, ()),
+        (AGE_PACKET | {"scenario": "I am 19 years old."}, ("blocker.fact",)),
+        (AGE_PACKET | {"scenario": ""}, ("blocker.fact",)),
+        (AGE_PACKET | {"scenario": f"{AGE_FACT} {AGE_FACT}"}, ("blocker.fact",)),
+        (AGE_PACKET | {"question": AGE_FACT, "scenario": ""}, ("blocker.fact",)),
+        (AGE_PACKET | {"policy": "Applicants must be over 16."}, ("blocker.policy_quote",)),
+    ],
+)
+def test_exclusion_requires_both_bound_quotes(packet, errors):
+    proposal = ExclusionProposal.model_validate(EXCLUSION)
+    assert binding_errors(proposal, packet, require_exclusion_fact=True) == errors
+
+
+def test_strict_exclusion_rejects_the_legacy_policy_only_form():
+    raw = {key: value for key, value in EXCLUSION.items() if key != "blocker"} | {
+        "routes": [],
+        "limits": [{"issue": "age requirement", "policy_quote": AGE_RULE}],
+    }
+    legacy = ContractProposal.model_validate(raw)
+    assert binding_errors(legacy, AGE_PACKET) == ()
+    assert binding_errors(legacy, AGE_PACKET, require_exclusion_fact=True) == (
+        "missing_bound_exclusion",
+    )
+    with pytest.raises(ValidationError):
+        ExclusionProposal.model_validate(
+            EXCLUSION | {"blocker": EXCLUSION["blocker"] | {"fact": None}}
+        )
+    original = proposal_request({"a": AGE_PACKET}, allow_criteria=True)
+    strict = proposal_request({"a": AGE_PACKET}, allow_criteria=True, require_exclusion_fact=True)
+    assert b"blocker: {requirement, policy_quote, fact, materiality}" in strict
+    assert b"blocker: {requirement, policy_quote, fact, materiality}" not in original
+    assert original.split(b"\nINPUT:\n")[1] == strict.split(b"\nINPUT:\n")[1]

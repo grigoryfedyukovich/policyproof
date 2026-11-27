@@ -89,6 +89,25 @@ object meets the criteria. Use the unresolved route contract if the source
 cannot establish the applicable list.
 """
 
+_EXCLUSION_WIRE = """
+For disposition excluded, use this contract instead of the route contract:
+  target: {subject, action, scope, modality, quantifier, yes_means}
+  disposition: excluded
+  reason: exclusion
+  explanation: short, specific explanation
+  blocker: {requirement, policy_quote, fact, materiality}
+    requirement: the operative policy requirement that fails for this case
+    policy_quote: exact text establishing that requirement
+    fact: {field, quote}, an exact question or scenario quote establishing the failure
+    materiality: explain why this fact defeats the requirement and why an
+                 applicable exception or other route cannot preserve the target
+  limits: list as above
+An omission or assumed fact cannot establish a blocker. If the failed
+requirement only defeats one route, assess the remaining routes before choosing
+a disposition. Use the unresolved route contract when the available facts or
+policy do not establish an exclusion or an affirmative answer.
+"""
+
 
 class _Strict(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
@@ -168,8 +187,29 @@ class CriteriaProposal(_Strict):
     limits: list[Limit]
 
 
+class ExclusionBlocker(_Strict):
+    requirement: Text
+    policy_quote: Text
+    fact: Fact
+    materiality: Text
+
+
+class ExclusionProposal(_Strict):
+    """An exclusion backed by an operative policy rule and an explicit case fact."""
+
+    target: Target
+    disposition: Literal["excluded"]
+    reason: Literal["exclusion"]
+    explanation: Text
+    blocker: ExclusionBlocker
+    limits: list[Limit]
+
+
 def proposal_request(
-    packets: Mapping[str, Mapping[str, str]], *, allow_criteria: bool = False
+    packets: Mapping[str, Mapping[str, str]],
+    *,
+    allow_criteria: bool = False,
+    require_exclusion_fact: bool = False,
 ) -> bytes:
     inputs = {
         case: {key: packet[key] for key in ("question", "scenario", "policy")}
@@ -177,7 +217,8 @@ def proposal_request(
     }
     payload = json.dumps(inputs, ensure_ascii=False, sort_keys=True, allow_nan=False)
     criteria_wire = _CRITERIA_WIRE if allow_criteria else ""
-    return f"{PROCEDURE}{_WIRE}{criteria_wire}\nINPUT:\n{payload}\n".encode()
+    exclusion_wire = _EXCLUSION_WIRE if require_exclusion_fact else ""
+    return f"{PROCEDURE}{_WIRE}{criteria_wire}{exclusion_wire}\nINPUT:\n{payload}\n".encode()
 
 
 def _exact(text: str, quote: str) -> bool:
@@ -186,11 +227,23 @@ def _exact(text: str, quote: str) -> bool:
 
 
 def binding_errors(
-    proposal: ContractProposal | CriteriaProposal, packet: Mapping[str, str]
+    proposal: ContractProposal | CriteriaProposal | ExclusionProposal,
+    packet: Mapping[str, str],
+    *,
+    require_exclusion_fact: bool = False,
 ) -> tuple[str, ...]:
-    """Locate structural and citation defects. Semantic fidelity requires review."""
+    """Check exact citations and structure. Use the request's legacy or strict mode."""
     if isinstance(proposal, CriteriaProposal):
         return _criteria_binding_errors(proposal, packet)
+    if isinstance(proposal, ExclusionProposal):
+        blocker = proposal.blocker
+        errors = []
+        if not _exact(packet["policy"], blocker.policy_quote):
+            errors.append("blocker.policy_quote")
+        if not _exact(packet[blocker.fact.field], blocker.fact.quote):
+            errors.append("blocker.fact")
+        errors.extend(_limit_binding_errors(proposal.limits, packet["policy"]))
+        return tuple(errors)
 
     errors = []
     allowed_reasons = {
@@ -224,13 +277,12 @@ def binding_errors(
                 fact is not None and not _exact(packet[fact.field], fact.quote)
             ):
                 errors.append(f"{path}.fact")
-    for index, limit in enumerate(proposal.limits):
-        if limit.policy_quote is not None and not _exact(policy, limit.policy_quote):
-            errors.append(f"limits[{index}].policy_quote")
-    if proposal.disposition == "excluded" and not any(
-        limit.policy_quote is not None for limit in proposal.limits
-    ):
-        errors.append("missing_exclusion_evidence")
+    errors.extend(_limit_binding_errors(proposal.limits, policy))
+    if proposal.disposition == "excluded":
+        if require_exclusion_fact:
+            errors.append("missing_bound_exclusion")
+        elif not any(limit.policy_quote is not None for limit in proposal.limits):
+            errors.append("missing_exclusion_evidence")
     return tuple(errors)
 
 
@@ -248,7 +300,13 @@ def _criteria_binding_errors(
         fact = condition.fact
         if condition.status != "met" or fact is None or not _exact(packet[fact.field], fact.quote):
             errors.append(f"scope_facts[{index}].fact")
-    for index, limit in enumerate(proposal.limits):
-        if limit.policy_quote is not None and not _exact(policy, limit.policy_quote):
-            errors.append(f"limits[{index}].policy_quote")
+    errors.extend(_limit_binding_errors(proposal.limits, policy))
     return tuple(errors)
+
+
+def _limit_binding_errors(limits: list[Limit], policy: str) -> list[str]:
+    return [
+        f"limits[{index}].policy_quote"
+        for index, limit in enumerate(limits)
+        if limit.policy_quote is not None and not _exact(policy, limit.policy_quote)
+    ]
