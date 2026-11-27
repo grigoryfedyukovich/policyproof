@@ -33,6 +33,7 @@ PARAMETERS = {"augment_cap": 48, "refinement_cap": 12, "recovery_cap": 12}
 _PROVENANCE = (
     "portfolio_integrated.py",
     "portfolio_readiness.py",
+    "portfolio_sol_qualification.py",
     "portfolio_budget.py",
     "portfolio_contract_formation.py",
     "portfolio_numeric_exclusion.py",
@@ -71,7 +72,14 @@ the exact policy and reported case. Rate each answer supported, unsupported, unr
 or unadjudicated. Supported means it answers the actual requested target, with the
 necessary qualifications and grounds. Treat overbroad or false commitments as
 unsupported. Criteria that answer a different eligibility question receive no support.
-Use unresolved for a withheld answer. Review both independently under the same standard."""
+Use unresolved for a withheld answer. Flag material unsupported consequences even
+if the primary determination is withheld. Independently grade each definitive
+yes/no as supported_yes, supported_no, unsupported_yes, or unsupported_no. Use none
+when there is no definitive binary commitment. A narrower consequence does not resolve
+broader eligibility. Grade partial_information useful when a scoped consequence or
+explanation materially helps and follows from the sources and case. Otherwise use
+none. Use unadjudicated on any axis if you cannot judge it. Assess both under the
+same standard. Assess the displayed text when provided."""
 
 
 class Reference(Strict):
@@ -82,6 +90,15 @@ class Reference(Strict):
 
 class Judgment(Strict):
     answer: Literal["supported", "unsupported", "unresolved", "unadjudicated"]
+    binary: Literal[
+        "supported_yes",
+        "supported_no",
+        "unsupported_yes",
+        "unsupported_no",
+        "none",
+        "unadjudicated",
+    ]
+    partial_information: Literal["useful", "none", "unadjudicated"]
     rationale: Text
 
 
@@ -202,17 +219,27 @@ def _exposed(run: Path, packets: Mapping[str, Mapping[str, str]]) -> set[str]:
     for path in (run / "claim-diagnostic").rglob("*.json"):
         if path.name in {"registration.json", "score.json", "results.json", "saved-no-screen.json"}:
             aliases.update(re.findall(r"q-[a-f0-9]{24}", path.read_text()))
+    paired = run / "integrated-paired-diagnostic-v1" / "registration.json"
+    if paired.is_file():
+        aliases.update(read(paired)["cases"])
     return {packets[alias]["url"] for alias in aliases & packets.keys()}
 
 
 def qualification_slice(
-    run: Path, base: Path, model: str, *, exposed_families: frozenset[str] = frozenset()
+    run: Path,
+    base: Path,
+    model: str,
+    *,
+    exposed_families: frozenset[str] = frozenset(),
+    qualification_cap: int = QUALIFICATION_CAP,
 ) -> dict[str, Any]:
+    if type(qualification_cap) is not int or qualification_cap < 1:
+        raise ValueError("qualification cap must be a positive integer")
     packets, policies, _, pins = load_corpus(base)
     rows = read(run / "intermediate-results.json")["by_case"]
     excluded = _exposed(run, packets) | exposed_families
     policy_hashes = {url: digest(source.encode()) for url, source in policies.items()}
-    excluded_versions = {policy_hashes[url] for url in exposed_families if url in policy_hashes}
+    excluded_versions = {policy_hashes[url] for url in excluded if url in policy_hashes}
     groups: dict[str, list[str]] = defaultdict(list)
     for case in sorted(packets, key=lambda key: digest(f"qualification-v1/{key}".encode())):
         url = packets[case]["url"]
@@ -275,7 +302,7 @@ def qualification_slice(
     compact, groups_by_job = batches("integrated", "direct", inputs, policies)
     full_wire, _ = batches("integrated", "direct", packets, policies)
     return {
-        "version": "integrated-v1",
+        "version": "integrated-answer-composition-v1",
         "cases": inputs,
         "source_hashes": {url: policy_hashes[url] for url in sorted(families)},
         "archive_sha256": pins,
@@ -284,10 +311,11 @@ def qualification_slice(
         "policy_artifacts_to_test_for_reuse": sorted(reuse),
         "enrollment_strata": {case: rows[case]["R2"] for case in used},
         "exclude_reason": "Sources exposed in prior diagnostic registrations and scores.",
+        "excluded_policy_families": sorted(excluded),
         **({"additional_exposed_families": sorted(exposed_families)} if exposed_families else {}),
         "code_sha256": {name: digest((stage / name).read_bytes()) for name in _PROVENANCE},
         "parameters": PARAMETERS,
-        "qualification_cap": QUALIFICATION_CAP,
+        "qualification_cap": qualification_cap,
         "http_cap": 850,
         "full_rerun_cap": FULL_CAP,
         "compact": {
@@ -332,24 +360,38 @@ def _assess(
     ref: Mapping[str, Any],
     call: Call,
 ) -> dict[str, Any] | None:
-    pair = [baseline, final]
+    pair = [
+        {
+            key: baseline[key]
+            for key in ("answer", "rationale", "evidence", "gap")
+            if key in baseline
+        },
+        {"answer": final["answer"], "rationale": final["text"]},
+    ]
     reverse = int(alias[-1], 16) % 2 == 1
     if reverse:
         pair.reverse()
     payload = {**packet, "blind_source_reference": ref, "first": pair[0], "second": pair[1]}
-    first = _typed(
-        call(f"{alias}-paired-assessment", request(_ASSESS, payload, Comparison), 380), Comparison
-    )
+    wire = request(_ASSESS, payload, Comparison)
+    first = _typed(call(f"{alias}-paired-assessment", wire, 550), Comparison)
     if first is None:
         return None
-    row = [first.first.answer, first.second.answer]
+
+    def grades(comparison: Comparison) -> list[tuple[str, str, str]]:
+        return [
+            (entry.answer, entry.binary, entry.partial_information)
+            for entry in (comparison.first, comparison.second)
+        ]
+
+    row = grades(first)
     second = None
-    if baseline != final or "unadjudicated" in row or "unsupported" in row:
-        second = _typed(
-            call(f"{alias}-second-paired-assessment", request(_ASSESS, payload, Comparison), 380),
-            Comparison,
-        )
-        if second is None or [second.first.answer, second.second.answer] != row:
+    if baseline != final or any(
+        value == "unadjudicated" or value.startswith("unsupported")
+        for entry in row
+        for value in entry
+    ):
+        second = _typed(call(f"{alias}-second-paired-assessment", wire, 550), Comparison)
+        if second is None or grades(second) != row:
             return {
                 "status": "review_disagreement",
                 "first": first.model_dump(),
@@ -359,8 +401,12 @@ def _assess(
         row.reverse()
     return {
         "status": "agreed",
-        "baseline": row[0],
-        "final": row[1],
+        "baseline": row[0][0],
+        "final": row[1][0],
+        "baseline_binary": row[0][1],
+        "final_binary": row[1][1],
+        "baseline_partial_information": row[0][2],
+        "final_partial_information": row[1][2],
         "first": first.model_dump(),
         "second": second.model_dump() if second else None,
     }
@@ -375,8 +421,13 @@ def qualification_gate(
     engineering_passed: bool,
     full_budget_attested: bool,
     references: Mapping[str, Any],
+    qualification_cap: int = QUALIFICATION_CAP,
 ) -> dict[str, Any]:
     gains, losses, introduced = [], [], []
+    partial_gains: list[str] = []
+    partial_losses: list[str] = []
+    binary_coverage: dict[str, Counter[str]] = {"baseline": Counter(), "final": Counter()}
+    partial_coverage: dict[str, Counter[str]] = {"baseline": Counter(), "final": Counter()}
     reused: dict[str, set[tuple[str, str]]] = defaultdict(set)
     checked = []
     for alias, case in inputs.items():
@@ -385,9 +436,26 @@ def qualification_gate(
         if not assessment or not row or assessment["status"] != "agreed":
             continue
         before, after = assessment["baseline"], assessment["final"]
-        if "unadjudicated" in {before, after}:
+        before_binary = assessment.get("baseline_binary", "unadjudicated")
+        after_binary = assessment.get("final_binary", "unadjudicated")
+        before_partial = assessment.get("baseline_partial_information", "unadjudicated")
+        after_partial = assessment.get("final_partial_information", "unadjudicated")
+        if "unadjudicated" in {
+            before,
+            after,
+            before_binary,
+            after_binary,
+            before_partial,
+            after_partial,
+        }:
             continue
         checked.append(alias)
+        binary_coverage["baseline"][before_binary] += 1
+        binary_coverage["final"][after_binary] += 1
+        partial_coverage["baseline"][before_partial] += 1
+        partial_coverage["final"][after_partial] += 1
+        if before_partial != after_partial:
+            (partial_gains if after_partial == "useful" else partial_losses).append(alias)
         if before != "supported" and after == "supported":
             gains.append(alias)
         if before == "supported" and after != "supported":
@@ -395,7 +463,15 @@ def qualification_gate(
         compact = row["compact"]["answer"]
         final = row["final"]["answer"]
         replaced = row["final"].get("reason") != "compact_preserved"
-        if after == "unsupported" and (before != "unsupported" or final != compact or replaced):
+        if (
+            after == "unsupported"
+            and (
+                before != "unsupported"
+                or final != compact
+                or replaced
+                or row["final"].get("consequences")
+            )
+        ) or (after_binary.startswith("unsupported_") and after_binary != before_binary):
             introduced.append(alias)
         if after == "supported" and replaced and row["policy_artifact"] and row["final"]["support"]:
             reused[row["policy_artifact"]].add((case["question"], case["scenario"]))
@@ -405,6 +481,7 @@ def qualification_gate(
         for key in gains
         if (references.get(key) or {}).get("answer") in {"yes", "no"}
         and results[key]["final"]["answer"] == references[key]["answer"]
+        and assessments[key]["final_binary"] == f"supported_{references[key]['answer']}"
     ]
     passed = {
         "end_to_end": len(checked) == len(inputs) == 48
@@ -418,7 +495,7 @@ def qualification_gate(
         "qualification_budget": (
             not transport.get("stopped")
             and transport.get("unverified_generation_attempts") == 0
-            and 0 < transport.get("reserved_input_and_output", 0) <= QUALIFICATION_CAP
+            and 0 < transport.get("reserved_input_and_output", 0) <= qualification_cap
         ),
         "full_budget_attested": full_budget_attested,
     }
@@ -435,6 +512,10 @@ def qualification_gate(
         ],
         "gain_families": sorted(families),
         "binary_gains": binary,
+        "definitive_binary": binary_coverage,
+        "partial_information": partial_coverage,
+        "useful_partial_gains": partial_gains,
+        "useful_partial_losses": partial_losses,
         "new_unsupported_commitments": introduced,
         "new_unsupported_by_answer": dict(
             Counter(results[key]["final"]["answer"] for key in introduced)
@@ -469,9 +550,8 @@ def execute(
     for key, case in inputs.items():
         ref = references[key]
         row = rows[key]
-        final = row["final"] if row["final"]["reason"] != "compact_preserved" else row["compact"]
         judgments[key] = (
-            _assess(key, _packet(case, policies), row["compact"], final, ref, call)
+            _assess(key, _packet(case, policies), row["compact"], row["final"], ref, call)
             if ref is not None
             else None
         )
@@ -486,6 +566,7 @@ def main() -> None:
     parser.add_argument("--corpus", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--model", default="gpt-6.2-sol")
+    parser.add_argument("--qualification-cap", type=int, default=QUALIFICATION_CAP)
     parser.add_argument("--exclude-registration", action="append", type=Path, default=[])
     parser.add_argument("--engineering-proof", type=Path)
     parser.add_argument("--full-budget-proof", type=Path)
@@ -498,7 +579,13 @@ def main() -> None:
         for registration in args.exclude_registration
         for row in read(registration)["cases"].values()
     )
-    plan = qualification_slice(args.archive, args.corpus, args.model, exposed_families=exposed)
+    plan = qualification_slice(
+        args.archive,
+        args.corpus,
+        args.model,
+        exposed_families=exposed,
+        qualification_cap=args.qualification_cap,
+    )
     if args.mode == "freeze":
         seal(args.out / "registration.json", plan)
         _, policies, _, _ = load_corpus(args.corpus)
@@ -544,6 +631,7 @@ def main() -> None:
             engineering_passed=engineering_verified,
             full_budget_attested=full_attested,
             references=result["references"],
+            qualification_cap=plan["qualification_cap"],
         )
         gate_path = args.out / f"launch-gate-{digest(canonical(final))[:12]}.json"
         seal(gate_path, final)

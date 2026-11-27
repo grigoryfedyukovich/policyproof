@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -56,19 +57,29 @@ the rule's outcome equals the original target. route means it addresses only a n
 supporting route. Don't manufacture a binding if there is no fit. Mark each used predicate
 met, failed or unknown. Quote exact unique question or scenario text for each definite
 status; predicates in policy do not supply evidence that the case meets them. Preserve
-quantity, units, entity and time basis. Use conditional only when the question asks about
-available routes or possible qualification and stating the conditions answers it. Report a
+quantity, units, entity and time basis. Preserve bindings to useful narrower routes and
+sufficient rules with unknown premises, including when the personal decision remains
+unresolved. Use exact only for a rule that matches the original target. Report a
 single gap when the available inputs cannot settle the target. For a definite numeric
 finding supply the exact text immediately before and after the case value. Include
 that context in the fact quote, along with the number and its unit."""
-_CASE_REVIEW = """Independently assess each proposed case binding against the exact question,
-scenario and policy without using a compact answer or labeled reference. Approve only
-bindings whose exact or route relation holds, applicable branch is established, and every
-definite status is warranted by the cited case fact. Check condition and exception scope,
-as well as quantities, units, entity and time basis. Independently distinguish an
-available route from individual eligibility or a requested outcome. For conditional answers verify that
-stating the remaining conditions resolves the original question. Inspect the binding's
-unknown statuses for consequential omissions. Do not add facts or edit the binding."""
+_CASE_REVIEW = """Assess each proposed case binding against the exact question,
+scenario and policy. For each binding check that its exact or narrower route relation
+holds and that every definite finding follows from its cited fact. Check rule and exception
+scope, entity, quantity, units and time basis. Unknown premises can support a conditional
+consequence when the rule is sufficient and every missing selecting condition remains
+explicit. Approve only if the rule and those remaining premises support the stated scope.
+A narrower or conditional consequence can be useful when personal applicability remains
+unresolved. It must not be treated as a definitive answer. Do not edit any rule or binding.
+If no binding can support the answer, explain the material fact or scope that remains
+unresolved in the review rationale.
+
+Review the proposed bindings first, independently of compact. Then, if a compact
+commitment is supplied, report compact_concern only if its actual wording makes a
+material unsupported inference about the original target. Cite the exact compact
+rationale words and a unique exact policy quote, and name the missing or contradicted
+premise. Do not challenge a well-qualified answer solely because its envelope says yes
+or no, or because the verifier lacks coverage. No labeled reference is supplied."""
 _REFINEMENTS = {
     "target_ambiguous": "Re-read the original question and context. Resolve whether it asks about an available route, personal applicability, or a different target.",
     "missing_rule": "Look for the missing governing passage in the provided policy; use only approved rules.",
@@ -113,6 +124,16 @@ class Review(Strict):
     rationale: Text
 
 
+class CompactConcern(Strict):
+    commitment_quote: Text
+    policy_quote: Text
+    explanation: Text
+
+
+class CaseReview(Review):
+    compact_concern: CompactConcern | None = None
+
+
 class Finding(Strict):
     status: Literal["met", "failed", "unknown"]
     fact: Fact | None
@@ -140,11 +161,24 @@ class Bindings(Strict):
 
 
 @dataclass(frozen=True)
+class Consequence:
+    kind: Literal["conditional", "scoped_yes", "scoped_no"]
+    outcome: str
+    relation: Literal["exact", "route"]
+    remaining: tuple[str, ...]
+    proof: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class Decision:
     answer: Kind
     reason: str
     support: tuple[dict[str, Any], ...] = ()
     obligations: tuple[str, ...] = ()
+    consequences: tuple[Consequence, ...] = ()
+    compact_concern: dict[str, str] | None = None
+    rejected_bindings: tuple[tuple[str, str], ...] = ()
+    review_limitation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -152,10 +186,16 @@ class PolicyArtifact:
     source_sha256: str
     proposal: Interpretation
     review: Review
+    rejected_rules: tuple[tuple[str, str], ...] = ()
 
     @property
     def rules(self) -> dict[str, Rule]:
-        return {rule.id: rule for rule in self.proposal.rules if rule.id in self.review.approved}
+        rejected = {key for key, _ in self.rejected_rules}
+        return {
+            rule.id: rule
+            for rule in self.proposal.rules
+            if rule.id in self.review.approved and rule.id not in rejected
+        }
 
 
 class Refinements:
@@ -192,36 +232,61 @@ def _typed[T: Strict](response: Any, schema: type[T]) -> T | None:
 
 
 def _valid_rule(rule: Rule, policy: str) -> bool:
+    return _rule_issue(rule, policy) is None
+
+
+def _rule_issue(rule: Rule, policy: str) -> str | None:
     ids = {predicate.id for predicate in rule.predicates}
     requirements = any(predicate.role == "requirement" for predicate in rule.predicates)
-    return (
-        _exact(policy, rule.quote)
-        and len(ids) == len(rule.predicates)
-        and all(_exact(policy, predicate.quote) for predicate in rule.predicates)
-        and (
-            not requirements
-            if rule.direction == "criteria"
-            else rule.direction != "necessary" or requirements
-        )
-    )
+    if not _exact(policy, rule.quote):
+        return "unbound_rule_citation"
+    if len(ids) != len(rule.predicates):
+        return "duplicate_predicates"
+    for predicate in rule.predicates:
+        if not _exact(policy, predicate.quote):
+            return f"unbound_predicate_citation:{predicate.id}"
+    if (rule.direction == "criteria" and requirements) or (
+        rule.direction == "necessary" and not requirements
+    ):
+        return "invalid_implication"
+    return None
 
 
 def compile_policy(policy: str, call: Call) -> PolicyArtifact | None:
     """Use the policy text alone and a distinct review stage for reusable rules."""
     version = policy_id(policy)
-    proposal = _typed(
-        call(f"{version}-interpret", request(_POLICY, {"policy": policy}, Interpretation), 1700),
-        Interpretation,
+    raw = call(f"{version}-interpret", request(_POLICY, {"policy": policy}, Interpretation), 1700)
+    if (
+        raw is None
+        or raw.keys() != {"rules"}
+        or not isinstance(raw["rules"], list)
+        or len(raw["rules"]) > 6
+    ):
+        return None
+    counts = Counter(
+        item["id"]
+        for item in raw["rules"]
+        if isinstance(item, dict) and isinstance(item.get("id"), str)
     )
-    if proposal is None:
-        return None
-    ids = {rule.id for rule in proposal.rules}
-    if len(ids) != len(proposal.rules):
-        return None
-    valid = {rule.id for rule in proposal.rules if _valid_rule(rule, policy)}
+    rejected: dict[str, str] = {}
+    rules = []
+    for index, item in enumerate(raw["rules"]):
+        rule = _typed(item, Rule)
+        if rule is None:
+            rejected[f"row:{index}"] = "invalid_rule_schema"
+            continue
+        rules.append(rule)
+        issue = "duplicate_rule_id" if counts[rule.id] > 1 else _rule_issue(rule, policy)
+        if issue is not None:
+            rejected[rule.id] = issue
+    proposal = Interpretation(rules=rules)
+    valid = {rule.id for rule in rules} - rejected.keys()
     if not valid:
         return PolicyArtifact(
-            digest(policy.encode()), proposal, Review(approved=[], rationale="No bindable rules.")
+            digest(policy.encode()),
+            proposal,
+            Review(approved=[], rationale="No bindable rules."),
+            tuple(rejected.items()),
         )
     review = _typed(
         call(
@@ -240,13 +305,12 @@ def compile_policy(policy: str, call: Call) -> PolicyArtifact | None:
         ),
         Review,
     )
-    if (
-        review is None
-        or not set(review.approved) <= valid
-        or len(set(review.approved)) != len(review.approved)
-    ):
+    if review is None:
         return None
-    return PolicyArtifact(digest(policy.encode()), proposal, review)
+    for key in review.approved:
+        if key not in valid:
+            rejected.setdefault(key, "review_approved_unsubmitted_rule")
+    return PolicyArtifact(digest(policy.encode()), proposal, review, tuple(rejected.items()))
 
 
 def _local_binding(binding: Binding, rule: Rule, packet: Packet) -> bool:
@@ -296,13 +360,15 @@ def _decision(binding: Binding, bindings: Bindings, rule: Rule) -> Decision:
     unknown = tuple(
         p.meaning for p in rule.predicates if binding.findings[p.id].status == "unknown"
     )
-    if any(binding.findings[p.id].status != "met" for p in branches):
-        return Decision("unresolved", "branch_unbound", obligations=unknown)
+    branch_missing = any(binding.findings[p.id].status == "unknown" for p in branches)
+    if any(binding.findings[p.id].status == "failed" for p in branches):
+        return Decision("unresolved", "branch_does_not_apply")
     failures = [p for p in conditions if binding.findings[p.id].status == "failed"]
     proof = (
         {
             "rule_id": rule.id,
             "direction": rule.direction,
+            "outcome": rule.outcome,
             "source_quote": rule.quote,
             "conclusion": rule.conclusion,
             "relation": binding.relation,
@@ -312,18 +378,33 @@ def _decision(binding: Binding, bindings: Bindings, rule: Rule) -> Decision:
     )
     exact = binding.relation == "exact"
     if bindings.target == "criteria":
-        if rule.direction == "criteria" and exact:
+        if rule.direction == "criteria" and exact and not branch_missing:
             return Decision("criteria", "reviewed_criteria_branch", proof)
+        if branch_missing:
+            return Decision("unresolved", "branch_unbound", obligations=unknown)
         return Decision("unresolved", "criteria_scope_mismatch")
-    if rule.direction == "necessary" and failures:
+    if rule.direction == "necessary" and failures and not branch_missing:
         if exact:
             return Decision("no", "reviewed_necessary_condition_failed", proof)
-        return Decision("unresolved", "other_routes_unresolved", proof)
-    if rule.direction == "sufficient" and not failures and exact:
-        if bindings.target in {"route_availability", "possible_qualification"} and unknown:
-            return Decision("conditional", "reviewed_conditional_route", proof, unknown)
-        if not unknown:
+        residual = Consequence("scoped_no", rule.outcome, binding.relation, (), proof[0])
+        return Decision("unresolved", "other_routes_unresolved", consequences=(residual,))
+    if rule.direction == "sufficient" and not failures:
+        if unknown:
+            residual = Consequence("conditional", rule.outcome, binding.relation, unknown, proof[0])
+            if exact and bindings.target in {"route_availability", "possible_qualification"}:
+                return Decision(
+                    "conditional", "reviewed_conditional_route", proof, unknown, (residual,)
+                )
+            return Decision(
+                "unresolved",
+                "branch_unbound" if branch_missing else "missing_personal_fact",
+                obligations=unknown,
+                consequences=(residual,),
+            )
+        if exact:
             return Decision("yes", "reviewed_sufficient_rule_met", proof)
+        residual = Consequence("scoped_yes", rule.outcome, binding.relation, (), proof[0])
+        return Decision("unresolved", "other_routes_unresolved", consequences=(residual,))
     return Decision(
         "unresolved",
         "missing_personal_fact" if unknown else "no_decisive_rule",
@@ -338,20 +419,26 @@ def _checked(
     formation: Bindings,
     call: Call,
     stage: str,
-) -> tuple[Decision, Review | None]:
+    compact: Mapping[str, Any],
+) -> tuple[Decision, CaseReview | None]:
     rules = artifact.rules
-    keys = [binding.rule_id for binding in formation.bindings]
-    if len(set(keys)) != len(keys):
-        return Decision("unresolved", "duplicate_rule_binding"), None
-    valid = {
-        item.rule_id: (item, _decision(item, formation, rules[item.rule_id]))
-        for item in formation.bindings
-        if item.rule_id in rules and _local_binding(item, rules[item.rule_id], packet)
-    }
+    counts = Counter(binding.rule_id for binding in formation.bindings)
+    rejected = {}
+    valid = {}
+    for item in formation.bindings:
+        key = item.rule_id
+        if counts[key] > 1:
+            rejected[key] = "duplicate_rule_binding"
+        elif key not in rules:
+            rejected[key] = "rule_unavailable"
+        elif not _local_binding(item, rules[key], packet):
+            rejected[key] = "invalid_fact_binding"
+        else:
+            valid[key] = item, _decision(item, formation, rules[key])
     reviewable = {
         key: item
         for key, item in valid.items()
-        if item[1].answer != "unresolved" or item[1].reason == "other_routes_unresolved"
+        if item[1].answer != "unresolved" or item[1].consequences
     }
     if not reviewable:
         pending = [decision for _, decision in valid.values()]
@@ -361,7 +448,10 @@ def _checked(
             if formation.gap != "none"
             else next((row.reason for row in pending), "no_checked_binding")
         )
-        return Decision("unresolved", reason, obligations=remainder), None
+        return Decision(
+            "unresolved", reason, obligations=remainder, rejected_bindings=tuple(rejected.items())
+        ), None
+    commitment = compact.get("rationale") if compact["answer"] in {"yes", "no"} else None
     audit = _typed(
         call(
             f"{case}-{stage}-case-review",
@@ -375,29 +465,58 @@ def _checked(
                         {"rule": rules[key].model_dump(), "binding": item.model_dump()}
                         for key, (item, _) in reviewable.items()
                     ],
+                    **(
+                        {
+                            "compact_commitment": {
+                                "answer": compact["answer"],
+                                "rationale": commitment,
+                                "evidence": compact.get("evidence"),
+                            }
+                        }
+                        if isinstance(commitment, str) and commitment.strip()
+                        else {}
+                    ),
                 },
-                Review,
+                CaseReview,
             ),
             400,
         ),
-        Review,
+        CaseReview,
     )
-    if (
-        audit is None
-        or not set(audit.approved) <= reviewable.keys()
-        or len(set(audit.approved)) != len(audit.approved)
+    if audit is None:
+        return Decision(
+            "unresolved", "case_review_unavailable", rejected_bindings=tuple(rejected.items())
+        ), None
+    for key in audit.approved:
+        if key not in reviewable:
+            rejected.setdefault(key, "review_approved_unsubmitted_binding")
+    concern = audit.compact_concern
+    if concern is not None and (
+        not isinstance(commitment, str)
+        or not _exact(commitment, concern.commitment_quote)
+        or not _exact(packet["policy"], concern.policy_quote)
+        or not concern.explanation.strip()
     ):
-        return Decision("unresolved", "case_review_unavailable"), None
-    accepted = [reviewable[key][1] for key in audit.approved]
+        rejected["compact_concern"] = "unbound_compact_challenge"
+        concern = None
+    challenge = concern.model_dump() if concern is not None else None
+    accepted = [reviewable[key][1] for key in dict.fromkeys(audit.approved) if key in reviewable]
     polarities = {decision.answer for decision in accepted}
     if {"yes", "no"} <= polarities or {"conditional", "no"} <= polarities:
         return Decision(
             "unresolved",
             "checked_contradiction",
-            tuple(support for row in accepted for support in row.support),
+            compact_concern=challenge,
+            rejected_bindings=tuple(rejected.items()),
         ), audit
     if not accepted:
-        return Decision("unresolved", "case_review_rejected"), audit
+        return Decision(
+            "unresolved",
+            "case_review_rejected",
+            compact_concern=challenge,
+            rejected_bindings=tuple(rejected.items()),
+            review_limitation=audit.rationale,
+        ), audit
     # A decisive personal answer has priority over conditional information.
     strongest = next(
         kind
@@ -405,11 +524,24 @@ def _checked(
         if kind in polarities
     )
     selected = [row for row in accepted if row.answer == strongest]
-    return Decision(
-        selected[0].answer,
-        selected[0].reason,
-        tuple(proof for row in selected for proof in row.support),
-        tuple(dict.fromkeys(fact for row in selected for fact in row.obligations)),
+    consequences = tuple(
+        item
+        for row in accepted
+        for item in row.consequences
+        if strongest != "no" or item.relation != "exact"
+    )
+    return replace(
+        selected[0],
+        support=tuple(proof for row in selected for proof in row.support),
+        obligations=tuple(
+            dict.fromkeys(
+                [fact for row in selected for fact in row.obligations]
+                + [premise for part in consequences for premise in part.remaining]
+            )
+        ),
+        consequences=consequences,
+        compact_concern=challenge,
+        rejected_bindings=tuple(rejected.items()),
     ), audit
 
 
@@ -418,14 +550,92 @@ def admit(compact: Mapping[str, Any], proposed: Decision) -> Decision:
     if proposed.answer != "unresolved" or proposed.reason == "checked_contradiction":
         return proposed
     original = compact["answer"]
+    if proposed.compact_concern is not None and original in {"yes", "no"}:
+        return replace(proposed, reason="compact_challenged")
     if original in {"yes", "no", "failure"}:
-        return Decision(
-            original,
-            "compact_preserved",
-            support=proposed.support,
-            obligations=proposed.obligations,
-        )
+        return replace(proposed, answer=original, reason="compact_preserved", support=())
     return proposed
+
+
+def _compose(
+    compact: Mapping[str, Any], final: Decision, question: str, reading: Mapping[str, str] | None
+) -> dict[str, Any]:
+    """Render only the admitted primary decision and scoped reviewed consequences."""
+    result = asdict(final)
+    result["target"] = {"question": question, "proposed_reading": reading}
+    retained = compact.get("rationale")
+    if final.reason == "compact_preserved" and final.answer in {"yes", "no"}:
+        assurance = "compact_only"
+        sentences = [f"Unverified conclusion. {final.answer.capitalize()}."]
+        if isinstance(retained, str) and retained.strip():
+            sentences.append(retained)
+    elif final.answer in {"yes", "no", "criteria", "conditional"}:
+        assurance = "checked"
+        sentences = []
+        if final.answer == "yes":
+            sentences.append("Yes.")
+        elif final.answer == "no":
+            failed = tuple(
+                dict.fromkeys(
+                    predicate["meaning"]
+                    for proof in final.support
+                    for predicate in proof["predicates"]
+                    if proof["facts"][predicate["id"]]["status"] == "failed"
+                )
+            )
+            sentences.append("No. The case fails these required conditions.")
+            sentences.extend(f"{meaning.rstrip('.')}." for meaning in failed)
+        if final.answer in {"criteria", "yes"}:
+            sentences.extend(dict.fromkeys(proof["conclusion"] for proof in final.support))
+    elif final.answer == "failure":
+        assurance = "unavailable"
+        sentences = ["The answer could not be generated."]
+    else:
+        assurance = "unresolved"
+        sentences = ["The available facts leave the requested determination unresolved."]
+        if final.reason == "checked_contradiction":
+            sentences.append("The checked rules conflict at the requested scope.")
+    if final.compact_concern is not None and assurance != "checked":
+        sentences.append("The original inference has a source-grounded concern.")
+        sentences.append(final.compact_concern["explanation"])
+    if final.review_limitation is not None:
+        sentences.extend(["The source review identified a limitation.", final.review_limitation])
+    for item in final.consequences:
+        if item.kind == "conditional":
+            scope = "narrower " if item.relation == "route" else ""
+            sentences.append(
+                f"The policy supports this {scope}outcome if the remaining conditions hold."
+            )
+            sentences.append(f"{item.outcome.rstrip('.')}.")
+            sentences.append("These conditions are still open.")
+            sentences.extend(f"{premise.rstrip('.')}." for premise in item.remaining)
+        elif item.kind == "scoped_yes":
+            sentences.extend(
+                ["The policy supports this narrower outcome.", f"{item.outcome.rstrip('.')}."]
+            )
+        else:
+            sentences.extend(
+                ["The policy rules out this narrower outcome.", f"{item.outcome.rstrip('.')}."]
+            )
+    if final.answer == "unresolved":
+        if compact["answer"] == "abstain":
+            context = {
+                key: compact[key]
+                for key in ("rationale", "evidence", "gap")
+                if compact.get(key) is not None
+            }
+            if context:
+                result["retained_compact_context"] = context
+            if isinstance(retained, str) and retained.strip():
+                sentences.extend(["Unverified context from the original answer.", retained])
+        premises = {fact for item in final.consequences for fact in item.remaining}
+        remaining = [fact for fact in final.obligations if fact not in premises]
+        if remaining:
+            sentences.append("These facts are still needed.")
+            sentences.extend(f"{fact.rstrip('.')}." for fact in remaining)
+    result["assurance"] = assurance
+    result["text"] = " ".join(sentences)
+    return result
 
 
 def answer_case(
@@ -440,6 +650,7 @@ def answer_case(
     if artifact is not None and artifact.source_sha256 != digest(packet["policy"].encode()):
         raise ValueError("policy artifact belongs to different source bytes")
     attempts = []
+    reading = None
     proposed = Decision("unresolved", "no_reviewed_policy_rule")
     if artifact is not None and artifact.rules:
         data = {
@@ -463,7 +674,10 @@ def answer_case(
             if formation is None:
                 proposed, review = Decision("unresolved", "binding_unavailable"), None
             else:
-                proposed, review = _checked(alias, packet, artifact, formation, call, stage)
+                reading = {"kind": formation.target, "proposition": formation.proposition}
+                proposed, review = _checked(
+                    alias, packet, artifact, formation, call, stage, compact
+                )
             attempts.append(
                 {
                     "stage": stage,
@@ -475,18 +689,13 @@ def answer_case(
             if (
                 stage == "refinement"
                 or proposed.answer != "unresolved"
+                or proposed.consequences
+                or proposed.compact_concern
+                or proposed.reason == "checked_contradiction"
                 or not refinements.take(alias, proposed.reason)
             ):
                 break
-    final = asdict(admit(compact, proposed))
-    if final["answer"] == "unresolved" and compact["answer"] == "abstain":
-        retained = {
-            key: compact[key]
-            for key in ("rationale", "evidence", "gap")
-            if compact.get(key) is not None
-        }
-        if retained:
-            final["retained_compact_context"] = retained
+    final = _compose(compact, admit(compact, proposed), packet.get("question", ""), reading)
     return {
         "compact": dict(compact),
         "attempts": attempts,
@@ -554,7 +763,9 @@ def run_cases(
             alias, packet, baseline[alias], artifacts[version], call, refinements
         )
     for alias in cases.keys() - output.keys():
-        output[alias] = answer_case(alias, {}, baseline[alias], None, call, refinements)
+        output[alias] = answer_case(
+            alias, {"question": cases[alias]["question"]}, baseline[alias], None, call, refinements
+        )
     for alias, row in output.items():
         row["first_compact"] = initial[alias]
         row["failure_recovery"] = recovery.get(alias)
@@ -567,6 +778,7 @@ def run_cases(
                 "provenance": "model_proposed_separately_model_reviewed",
                 "proposal": value.proposal.model_dump(),
                 "review": value.review.model_dump(),
+                "rejected_rules": dict(value.rejected_rules),
             }
             if value
             else None

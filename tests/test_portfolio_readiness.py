@@ -291,6 +291,10 @@ def test_launch_gate_needs_all_48_and_counts_source_supported_changes():
             "status": "agreed",
             "baseline": "unresolved" if index < 4 else "supported",
             "final": "supported",
+            "baseline_binary": "none" if index < 4 else "supported_no",
+            "final_binary": "supported_yes" if index < 4 else "supported_no",
+            "baseline_partial_information": "none",
+            "final_partial_information": "useful" if index < 4 else "none",
         }
     usage = {
         "stopped": None,
@@ -305,11 +309,17 @@ def test_launch_gate_needs_all_48_and_counts_source_supported_changes():
     result = qualification_gate(cases, rows, assessments, usage, **kwargs)
     assert result["checks"]["reuse"] and result["checks"]["binary_relevance"]
     assert not result["checks"]["useful_improvement"]
+    assert result["definitive_binary"]["final"] == {"supported_yes": 4, "supported_no": 44}
+    assert len(result["useful_partial_gains"]) == 4
     extra = deepcopy(assessments)
     extra["q-04"]["baseline"] = "unresolved"
     assert qualification_gate(cases, rows, extra, usage, **kwargs)["passed"]
     extra["q-01"]["status"] = "review_disagreement"
     assert not qualification_gate(cases, rows, extra, usage, **kwargs)["passed"]
+    extra["q-01"] = assessments["q-01"] | {"final_binary": "unsupported_yes"}
+    invalid = qualification_gate(cases, rows, extra, usage, **kwargs)
+    assert "q-01" in invalid["new_unsupported_commitments"]
+    assert "q-01" not in invalid["binary_gains"]
 
 
 def test_qualification_seals_blind_references_before_candidate(tmp_path):
@@ -327,7 +337,12 @@ def test_qualification_seals_blind_references_before_candidate(tmp_path):
             }
         if "paired-assessment" in job:
             return {
-                direction: {"answer": "unresolved", "rationale": "Fixture assessment."}
+                direction: {
+                    "answer": "unresolved",
+                    "binary": "none",
+                    "partial_information": "none",
+                    "rationale": "Fixture assessment.",
+                }
                 for direction in ("first", "second")
             }
         assert (tmp_path / "references.json").is_file()
@@ -399,9 +414,97 @@ def test_ambiguous_target_refines_without_assuming_personal_qualification():
     # A verified rule for this case does not imply the person meets its
     # conditions when the original target is current eligibility.
     def personal(job, wire, cap):
-        assert job.endswith("-bind")
-        return binding("q-d", "eligible") | {"target": "individual_eligibility"}
+        if job.endswith("-bind"):
+            return binding("q-d", "eligible") | {"target": "individual_eligibility"}
+        return {"approved": ["eligible"], "rationale": "The policy supports the conditional route."}
 
     result = answer_case("q-d", packet, ABSTAIN, artifact, personal, Refinements(0))
     assert result["final"]["answer"] == "unresolved"
     assert result["final"]["reason"] == "missing_personal_fact"
+    assert result["final"]["target"]["proposed_reading"]["kind"] == "individual_eligibility"
+    assert result["final"]["consequences"][0]["remaining"] == ("applicant holds a permit",)
+    assert ABSTAIN["rationale"] in result["final"]["text"]
+
+
+@pytest.mark.parametrize("branch_status", ["unknown", "failed"])
+def test_unknown_selecting_condition_survives_local_rejections(branch_status):
+    rules = deepcopy(RULES)
+    rules["rules"][1]["predicates"][1]["role"] = "branch"
+    rules["rules"][2]["quote"] = "missing quotation"
+
+    def formation(job, wire, cap):
+        if job.endswith("-interpret"):
+            return rules
+        if job.startswith("p-"):
+            payload = json.loads(wire.split(b"\nINPUT:\n", 1)[1])
+            assert {rule["id"] for rule in payload["proposed_rules"]} == {"age", "eligible"}
+            return {"approved": ["age", "eligible", "docs"], "rationale": "Review."}
+        if job.endswith("-bind"):
+            raw = binding("q-d", "eligible") | {"target": "individual_eligibility"}
+            raw["bindings"].append({"rule_id": "docs", "relation": "route", "findings": {}})
+            if branch_status == "failed":
+                raw["bindings"][0]["findings"]["permit"] = {
+                    "status": "failed",
+                    "fact": {"field": "scenario", "quote": "I have no permit."},
+                }
+            return raw
+        assert branch_status == "unknown" and "refinement" not in job
+        return {"approved": ["eligible", "docs"], "rationale": "A narrower route."}
+
+    artifact = compile_policy(POLICY, formation)
+    assert artifact is not None
+    assert dict(artifact.rejected_rules) == {"docs": "unbound_rule_citation"}
+    assert set(artifact.rules) == {"age", "eligible"}
+    packet = CASES["q-d"] | {"policy": POLICY}
+    if branch_status == "failed":
+        packet["scenario"] += " I have no permit."
+    result = answer_case("q-d", packet, ABSTAIN, artifact, formation, Refinements(1))
+    final = result["final"]
+    assert final["answer"] == "unresolved"
+    assert dict(final["rejected_bindings"]) == {"docs": "rule_unavailable"}
+    if branch_status == "unknown":
+        (consequence,) = final["consequences"]
+        assert consequence["remaining"] == ("applicant holds a permit",)
+        assert len(result["attempts"]) == 1
+    else:
+        assert not final["consequences"]
+
+
+@pytest.mark.parametrize(
+    ("claim", "expected"),
+    [("Being an adult is sufficient.", "unresolved"), ("invented commitment", "yes")],
+)
+def test_compact_concern_requires_actual_words_and_keeps_reviewed_conditional(claim, expected):
+    artifact = compile_policy(POLICY, transport)
+    compact = {"answer": "yes", "rationale": "Being an adult is sufficient."}
+
+    def model(job, wire, cap):
+        if job.endswith("-bind"):
+            return binding("q-d", "eligible") | {"target": "individual_eligibility"}
+        payload = json.loads(wire.split(b"\nINPUT:\n", 1)[1])
+        assert payload["compact_commitment"]["rationale"] == compact["rationale"]
+        return {
+            "approved": ["eligible"],
+            "rationale": "The remaining premise must hold.",
+            "compact_concern": {
+                "commitment_quote": claim,
+                "policy_quote": PERMIT["quote"],
+                "explanation": "The rule also requires a permit.",
+            },
+        }
+
+    row = answer_case(
+        "q-d", CASES["q-d"] | {"policy": POLICY}, compact, artifact, model, Refinements(0)
+    )
+    json.dumps(row)
+    assert row["compact"] == compact
+    final = row["final"]
+    assert final["answer"] == expected
+    assert final["consequences"][0]["remaining"] == ("applicant holds a permit",)
+    assert final["support"] == ()
+    if expected == "unresolved":
+        assert final["reason"] == "compact_challenged"
+        assert "The rule also requires a permit." in final["text"]
+    else:
+        assert final["assurance"] == "compact_only"
+        assert dict(final["rejected_bindings"]) == {"compact_concern": "unbound_compact_challenge"}

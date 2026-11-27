@@ -48,6 +48,7 @@ _CHUNK_BYTES = 18_000
 _BATCH_ROWS = 8
 _ID = re.compile(r"s-[0-9a-f]{24}")
 _METER = ("input_tokens", "cached_input_tokens", "output_tokens", "total_tokens")
+_HANDOFF_POLICIES = ("exact", "observed")
 
 
 def _phase(key: str) -> int:
@@ -192,6 +193,7 @@ def initialize(
     *,
     session_cap: int,
     observed_token_stop: int,
+    handoff_policy: str = "exact",
 ) -> None:
     if (
         type(session_cap) is not int
@@ -203,6 +205,8 @@ def initialize(
     base = read(registration)
     if not base["model"].endswith("-sol") or observed_token_stop > base["qualification_cap"]:
         raise ValueError("Sol model and original qualification budget required")
+    if handoff_policy not in _HANDOFF_POLICIES:
+        raise ValueError("unknown handoff assurance policy")
     raw = registration.read_bytes()
     for key, info in base["compact"].items():
         prompt = registration.parent / "compact-requests" / f"{key}.txt"
@@ -217,6 +221,7 @@ def initialize(
                 "transport": "isolated-sol-subagents",
                 "model": base["model"],
                 "effort": "low",
+                "handoff_policy": handoff_policy,
                 "baseline_registration_sha256": digest(raw),
                 "code_sha256": _versions(),
                 "session_cap": session_cap,
@@ -254,12 +259,17 @@ def _jobs(root: Path) -> dict[str, dict[str, Any]]:
     return found
 
 
+def _accepts_handoff(policy: str, status: Any, verified_input: bool) -> bool:
+    return status == "exact" or (policy == "observed" and status == "opaque" and verified_input)
+
+
 def _completed(
-    root: Path, jobs: Mapping[str, Any]
+    root: Path, jobs: Mapping[str, Any], handoff_policy: str
 ) -> tuple[dict[str, tuple[str, dict[str, Any] | None]], dict[str, Any]]:
     logical: dict[str, tuple[str, dict[str, Any] | None]] = {}
     tokens = dict.fromkeys(_METER, 0)
     dispatched, inflight, unknown, unverified_handoffs = [], [], [], []
+    opaque_handoffs: list[str] = []
     for key, job in jobs.items():
         path = root / "jobs" / key
         if not (path / "attempt.json").exists():
@@ -271,13 +281,16 @@ def _completed(
         receipt = read(path / "receipt.json")
         if receipt["wire_sha256"] != job["wire_sha256"]:
             raise ValueError("receipt belongs to a different request")
-        if receipt.get("handoff") != "exact":
+        handoff = receipt.get("handoff")
+        spec = read(path / "handoff.json")
+        verify_handoff(root, key, spec)
+        if receipt["handoff_sha256"] != digest(canonical(spec)):
+            raise ValueError("receipt belongs to a different handoff")
+        if handoff == "opaque":
+            opaque_handoffs.append(key)
+        accepted = _accepts_handoff(handoff_policy, handoff, receipt["verified_input"])
+        if not accepted:
             unverified_handoffs.append(key)
-        else:
-            spec = read(path / "handoff.json")
-            verify_handoff(root, key, spec)
-            if receipt["handoff_sha256"] != digest(canonical(spec)):
-                raise ValueError("receipt belongs to a different handoff")
         usage = receipt["usage"]
         if usage is None:
             unknown.append(key)
@@ -289,7 +302,7 @@ def _completed(
             raise ValueError("recorded first reply bytes changed")
         rows = (
             _items(raw, job)
-            if receipt["verified_input"] and receipt.get("handoff") == "exact"
+            if receipt["verified_input"] and accepted
             else dict.fromkeys(job["logical_requests"])
         )
         for logical_key, answer in rows.items():
@@ -301,6 +314,8 @@ def _completed(
         "inflight": inflight,
         "unverified_usage": unknown,
         "unverified_handoffs": unverified_handoffs,
+        "opaque_handoffs": opaque_handoffs,
+        "handoff_policy": handoff_policy,
         "observed_usage": tokens,
     }
 
@@ -346,7 +361,7 @@ def advance(root: Path, corpus: Path) -> dict[str, Any]:
         }:
             raise ValueError("the compact prompts changed")
         jobs = _jobs(root)
-        completed, counts = _completed(root, jobs)
+        completed, counts = _completed(root, jobs, reg["handoff_policy"])
         ready = [
             key
             for key, job in jobs.items()
@@ -399,6 +414,7 @@ def advance(root: Path, corpus: Path) -> dict[str, Any]:
             engineering_passed=False,
             full_budget_attested=False,
             references=result["references"],
+            qualification_cap=plan["qualification_cap"],
         )
         result["launch_gate"]["budget_evidence"] = (
             "Sol observed usage only; no provider token ceiling."
@@ -421,7 +437,7 @@ def reserve(root: Path, key: str, parent: str) -> dict[str, Any]:
         path = root / "jobs" / key
         if (path / "attempt.json").exists():
             raise ValueError("job already claimed; collect its first attempt")
-        _, counts = _completed(root, jobs)
+        _, counts = _completed(root, jobs, reg["handoff_policy"])
         if counts["inflight"] or counts["unverified_usage"]:
             raise ValueError("one session at a time; finish capture before another handoff")
         if counts["unverified_handoffs"]:
@@ -579,7 +595,8 @@ def collect(root: Path, key: str, journal: Path) -> dict[str, Any]:
             and (contexts[0]["model"], contexts[0]["effort"]) == (reg["model"], reg["effort"])
         )
         seal_bytes(path / "first-reply.txt", first)
-        answers = _items(first, job) if verified and handoff == "exact" else {}
+        accepted = _accepts_handoff(reg["handoff_policy"], handoff, verified)
+        answers = _items(first, job) if verified and accepted else {}
         result = {
             "session_id": session["id"],
             "wire_sha256": job["wire_sha256"],
@@ -588,6 +605,7 @@ def collect(root: Path, key: str, journal: Path) -> dict[str, Any]:
             "final_count": len(finals),
             "verified_input": verified,
             "handoff": handoff,
+            "independently_verified_launch_text": handoff == "exact",
             "handoff_sha256": attempt["handoff_sha256"],
             "usage": _meter(entries),
             "collected_rows": sum(answer is not None for answer in answers.values()),
@@ -603,6 +621,7 @@ def main() -> None:
     parser.add_argument("--registration", type=Path)
     parser.add_argument("--session-cap", type=int)
     parser.add_argument("--observed-token-stop", type=int)
+    parser.add_argument("--handoff-policy", choices=_HANDOFF_POLICIES, default="exact")
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--job")
     parser.add_argument("--parent")
@@ -621,6 +640,7 @@ def main() -> None:
             args.registration,
             session_cap=args.session_cap,
             observed_token_stop=args.observed_token_stop,
+            handoff_policy=args.handoff_policy,
         )
         return
     if args.mode == "advance":

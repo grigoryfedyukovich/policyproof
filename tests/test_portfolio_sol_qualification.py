@@ -7,7 +7,14 @@ from bench.roadmap_full_inputs import canonical, digest, read, seal, seal_bytes
 
 
 def registration(
-    tmp_path, monkeypatch, *, cases=None, session_cap=40, token_stop=1_000_000, recovery_cap=0
+    tmp_path,
+    monkeypatch,
+    *,
+    cases=None,
+    session_cap=40,
+    token_stop=1_000_000,
+    recovery_cap=0,
+    handoff_policy="exact",
 ):
     cases = cases or {"q-aa": {"url": "source", "question": "May I apply?", "scenario": "I am 18."}}
     policies = {
@@ -36,7 +43,13 @@ def registration(
     for key, raw in prompts.items():
         seal_bytes(original.parent / "compact-requests" / f"{key}.txt", raw)
     out = tmp_path / "run"
-    sol.initialize(out, original, session_cap=session_cap, observed_token_stop=token_stop)
+    sol.initialize(
+        out,
+        original,
+        session_cap=session_cap,
+        observed_token_stop=token_stop,
+        handoff_policy=handoff_policy,
+    )
     return out
 
 
@@ -269,8 +282,18 @@ def test_run_case_through_all_sol_stages_and_resume(tmp_path, monkeypatch):
             row = answers.get(
                 name,
                 {
-                    "first": {"answer": "unresolved", "rationale": "First withheld."},
-                    "second": {"answer": "supported", "rationale": "Second checked."},
+                    "first": {
+                        "answer": "unresolved",
+                        "binary": "none",
+                        "partial_information": "none",
+                        "rationale": "First withheld.",
+                    },
+                    "second": {
+                        "answer": "supported",
+                        "binary": "supported_yes",
+                        "partial_information": "none",
+                        "rationale": "Second checked.",
+                    },
                 },
             )
             response = {"results": dict.fromkeys(job["logical_requests"], row)}
@@ -297,8 +320,18 @@ def test_48_case_rehearsal_batches_every_phase_without_losing_cases(tmp_path, mo
     root = registration(tmp_path, monkeypatch, cases=cases, session_cap=50)
     quote = "You can apply if you are at least 18."
     review = {"approved": ["age"], "rationale": "Fixture evaluator approved the rule."}
-    assessed = {"answer": "supported", "rationale": "Fixture source review."}
-    abstention = {"answer": "unresolved", "rationale": "The answer was withheld."}
+    assessed = {
+        "answer": "supported",
+        "binary": "supported_yes",
+        "partial_information": "none",
+        "rationale": "Fixture source review.",
+    }
+    abstention = {
+        "answer": "unresolved",
+        "binary": "none",
+        "partial_information": "none",
+        "rationale": "The answer was withheld.",
+    }
     responses = {
         "source-reference": {
             "answer": "yes",
@@ -420,6 +453,46 @@ def test_changed_or_opaque_handoff_is_quarantined(tmp_path, monkeypatch, handoff
     (following,) = sol.advance(root, tmp_path)["waiting"]
     with pytest.raises(ValueError, match="not independently verified"):
         sol.reserve(root, following, "parent")
+
+
+@pytest.mark.parametrize(
+    ("handoff", "changed_part", "accepted"),
+    [("opaque", False, True), ("opaque", True, False), ("changed", False, False)],
+)
+def test_prospective_observed_policy_requires_matching_delivered_bytes(
+    tmp_path, monkeypatch, handoff, changed_part, accepted
+):
+    root = registration(tmp_path, monkeypatch, handoff_policy="observed")
+    (key,) = sol.advance(root, tmp_path)["waiting"]
+    spec = sol.reserve(root, key, "parent")
+    sol.verify_handoff(root, key, spec)
+    raw = canonical(
+        {
+            "results": {
+                "q-aa-source-reference": {
+                    "answer": "unresolved",
+                    "rationale": "The source leaves the target open.",
+                    "policy_quote": None,
+                }
+            }
+        }
+    )
+    receipt = sol.collect(
+        root,
+        key,
+        write_journal(root, key, tmp_path, raw, handoff=handoff, changed_part=changed_part),
+    )
+    state = sol.advance(root, tmp_path)
+    assert not receipt["independently_verified_launch_text"]
+    assert receipt["collected_rows"] == int(accepted)
+    assert state["opaque_handoffs"] == ([key] if handoff == "opaque" else [])
+    (following,) = state["waiting"]
+    if accepted:
+        assert read(root / "references.json")["q-aa"]["answer"] == "unresolved"
+        sol.reserve(root, following, "parent")
+    else:
+        with pytest.raises(ValueError, match="not independently verified"):
+            sol.reserve(root, following, "parent")
 
 
 def test_pending_compact_stops_before_recovery_and_actual_failure_has_opaque_id(
