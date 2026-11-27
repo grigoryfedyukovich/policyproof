@@ -359,3 +359,49 @@ def test_transport_interrupted_count_cannot_dispatch_on_resume(tmp_path):
         assert engine("two", b"second", 24) is None
         assert engine.summary()["stopped"]["reason"] == "interrupted_first_attempt"
     assert len(requests) == 1
+
+
+def test_unresolved_answer_keeps_compact_explanation_separate_from_proof():
+    packet = CASES["q-a"] | {"policy": POLICY}
+    compact = ABSTAIN | {"evidence": {"source": "S", "quote": "I hold a permit."}}
+    row = answer_case("q-a", packet, compact, None, transport, Refinements(0))
+    assert row["final"]["answer"] == "unresolved"
+    assert row["final"]["support"] == ()
+    assert row["final"]["retained_compact_context"] == {
+        key: compact[key] for key in ("rationale", "evidence", "gap")
+    }
+
+
+def test_ambiguous_target_refines_without_assuming_personal_qualification():
+    artifact = compile_policy(POLICY, transport)
+    refinements = Refinements(1)
+    packet = CASES["q-d"] | {"policy": POLICY}
+
+    def model(job, wire, cap):
+        if job.endswith("-bind"):
+            proposed = binding("q-d", "eligible")
+            if "refinement" not in job:
+                return proposed | {"gap": "target_ambiguous", "bindings": []}
+            data = json.loads(wire.split(b"\nINPUT:\n", 1)[1])
+            assert data["outstanding_obligation"] == "target_ambiguous"
+            assert "available route, personal applicability" in data["refinement"]
+            return proposed
+        return {
+            "approved": ["eligible"],
+            "rationale": "The conditional route matches the question.",
+        }
+
+    row = answer_case("q-d", packet, ABSTAIN, artifact, model, refinements)
+    assert row["final"]["answer"] == "conditional"
+    assert row["final"]["obligations"] == ("applicant holds a permit",)
+    assert [attempt["stage"] for attempt in row["attempts"]] == ["initial", "refinement"]
+
+    # A verified rule for this case does not imply the person meets its
+    # conditions when the original target is current eligibility.
+    def personal(job, wire, cap):
+        assert job.endswith("-bind")
+        return binding("q-d", "eligible") | {"target": "individual_eligibility"}
+
+    result = answer_case("q-d", packet, ABSTAIN, artifact, personal, Refinements(0))
+    assert result["final"]["answer"] == "unresolved"
+    assert result["final"]["reason"] == "missing_personal_fact"

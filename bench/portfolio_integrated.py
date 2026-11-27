@@ -45,6 +45,12 @@ premises and exceptions. For criteria, check the wording and completeness within
 reviewed branch. Reject rules that confuse necessity with sufficiency or omit alternatives
 that defeat their purported necessity. No cases or answer labels are supplied."""
 _BIND = """Bind the original question and case facts to the approved source-only rules.
+Determine the target before deciding whether any conditions are missing. A question
+about an available procedure can be resolved by giving its conditions even if a
+personal fact is missing. A question about current authorization, eligibility or
+outcome still needs the applicable personal facts. Do not strengthen the former into
+the latter because a rule has conditions. "Can I" alone does not select either reading.
+Report target_ambiguous when context cannot resolve a consequential difference.
 Keep the target, actor, modality, scope and timing. For each proposed binding, exact means
 the rule's outcome equals the original target. route means it addresses only a narrower
 supporting route. Don't manufacture a binding if there is no fit. Mark each used predicate
@@ -59,10 +65,12 @@ _CASE_REVIEW = """Independently assess each proposed case binding against the ex
 scenario and policy without using a compact answer or labeled reference. Approve only
 bindings whose exact or route relation holds, applicable branch is established, and every
 definite status is warranted by the cited case fact. Check condition and exception scope,
-as well as quantities, units, entity and time basis. For conditional answers verify that
+as well as quantities, units, entity and time basis. Independently distinguish an
+available route from individual eligibility or a requested outcome. For conditional answers verify that
 stating the remaining conditions resolves the original question. Inspect the binding's
 unknown statuses for consequential omissions. Do not add facts or edit the binding."""
 _REFINEMENTS = {
+    "target_ambiguous": "Re-read the original question and context. Resolve whether it asks about an available route, personal applicability, or a different target.",
     "missing_rule": "Look for the missing governing passage in the provided policy; use only approved rules.",
     "branch_unbound": "Resolve the selecting branch premise from the case evidence.",
     "quantity_unbound": "Recheck the measured entity, quantity, unit and time basis.",
@@ -470,12 +478,21 @@ def answer_case(
                 or not refinements.take(alias, proposed.reason)
             ):
                 break
+    final = asdict(admit(compact, proposed))
+    if final["answer"] == "unresolved" and compact["answer"] == "abstain":
+        retained = {
+            key: compact[key]
+            for key in ("rationale", "evidence", "gap")
+            if compact.get(key) is not None
+        }
+        if retained:
+            final["retained_compact_context"] = retained
     return {
         "compact": dict(compact),
         "attempts": attempts,
         "policy_artifact": artifact.source_sha256 if artifact and artifact.rules else None,
         "last_checked": asdict(proposed),
-        "final": asdict(admit(compact, proposed)),
+        "final": final,
     }
 
 

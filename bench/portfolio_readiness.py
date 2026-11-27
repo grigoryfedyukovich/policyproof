@@ -205,15 +205,22 @@ def _exposed(run: Path, packets: Mapping[str, Mapping[str, str]]) -> set[str]:
     return {packets[alias]["url"] for alias in aliases & packets.keys()}
 
 
-def qualification_slice(run: Path, base: Path, model: str) -> dict[str, Any]:
+def qualification_slice(
+    run: Path, base: Path, model: str, *, exposed_families: frozenset[str] = frozenset()
+) -> dict[str, Any]:
     packets, policies, _, pins = load_corpus(base)
     rows = read(run / "intermediate-results.json")["by_case"]
-    excluded = _exposed(run, packets)
+    excluded = _exposed(run, packets) | exposed_families
     policy_hashes = {url: digest(source.encode()) for url, source in policies.items()}
+    excluded_versions = {policy_hashes[url] for url in exposed_families if url in policy_hashes}
     groups: dict[str, list[str]] = defaultdict(list)
     for case in sorted(packets, key=lambda key: digest(f"qualification-v1/{key}".encode())):
         url = packets[case]["url"]
-        if url not in excluded and rows[case]["R2"] in SLOTS:
+        if (
+            url not in excluded
+            and policy_hashes[url] not in excluded_versions
+            and rows[case]["R2"] in SLOTS
+        ):
             groups[url].append(case)
     used: list[str] = []
     remaining = dict(SLOTS)
@@ -277,6 +284,7 @@ def qualification_slice(run: Path, base: Path, model: str) -> dict[str, Any]:
         "policy_artifacts_to_test_for_reuse": sorted(reuse),
         "enrollment_strata": {case: rows[case]["R2"] for case in used},
         "exclude_reason": "Sources exposed in prior diagnostic registrations and scores.",
+        **({"additional_exposed_families": sorted(exposed_families)} if exposed_families else {}),
         "code_sha256": {name: digest((stage / name).read_bytes()) for name in _PROVENANCE},
         "parameters": PARAMETERS,
         "qualification_cap": QUALIFICATION_CAP,
@@ -478,13 +486,19 @@ def main() -> None:
     parser.add_argument("--corpus", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--model", default="gpt-6.2-sol")
+    parser.add_argument("--exclude-registration", action="append", type=Path, default=[])
     parser.add_argument("--engineering-proof", type=Path)
     parser.add_argument("--full-budget-proof", type=Path)
     args = parser.parse_args()
     if args.mode == "archive":
         seal(args.out / "archive-ledger.json", archive_replay(args.archive))
         return
-    plan = qualification_slice(args.archive, args.corpus, args.model)
+    exposed = frozenset(
+        row["url"]
+        for registration in args.exclude_registration
+        for row in read(registration)["cases"].values()
+    )
+    plan = qualification_slice(args.archive, args.corpus, args.model, exposed_families=exposed)
     if args.mode == "freeze":
         seal(args.out / "registration.json", plan)
         _, policies, _, _ = load_corpus(args.corpus)
