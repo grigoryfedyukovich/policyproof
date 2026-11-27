@@ -137,6 +137,16 @@ def check_source_bound_claim(
     place of a candidate citation. Alternative route spans must identify the
     same reviewed claim and must still be cited in the collected result.
     """
+    return _check_bound_claim(reviewed, certificate, packet, policy, collected)
+
+
+def _check_bound_claim(
+    reviewed: ReviewedClaim,
+    certificate: ClaimCertificate,
+    packet: Mapping[str, str],
+    policy: str,
+    collected: Mapping[str, Any] | None,
+) -> ClaimCheck:
     if (packet.get("question"), packet.get("scenario")) != (reviewed.question, reviewed.scenario):
         return ClaimCheck("reject", "reviewed_case_mismatch", ())
     if sha256(policy.encode("utf-8")).hexdigest() != reviewed.policy_sha256:
@@ -160,6 +170,15 @@ def check_source_bound_claim(
             and policy[start:end].strip()
         ):
             raise ValueError("invalid reviewed policy span")
+
+    if collected is None:
+        # Reviewed offsets identify the route even when its text appears twice.
+        return PolicyConditionCheck(
+            **asdict(result),
+            recovered_condition_spans={
+                name: reviewed.condition_spans[name] for name in result.supporting_guard
+            },
+        )
 
     scope = collected.get("scope_evidence", {})
     grounds = [*collected.get("decisive_grounds", []), *scope.get("other_grounds", [])]
@@ -216,6 +235,23 @@ def render_source_bound_claim(
     check = check_source_bound_claim(
         reviewed.claim, certificate, packet=packet, policy=policy, collected=collected
     )
+    return _render_claim(reviewed, check)
+
+
+def render_reviewed_claim(
+    reviewed: ReviewedAnswer,
+    certificate: ClaimCertificate,
+    *,
+    packet: Mapping[str, str],
+    policy: str,
+) -> RenderedClaim:
+    """Render the reviewed policy-span control independently of saved model citations."""
+    return _render_claim(
+        reviewed, _check_bound_claim(reviewed.claim, certificate, packet, policy, None)
+    )
+
+
+def _render_claim(reviewed: ReviewedAnswer, check: ClaimCheck) -> RenderedClaim:
     if check.disposition == "reject":
         return RenderedClaim(check, None)
     if check.disposition == "hold" and check.reason != "personal_applicability_unresolved":

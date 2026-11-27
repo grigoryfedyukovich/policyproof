@@ -10,6 +10,7 @@ from bench.portfolio_conditional_claim import (
     ReviewedClaim,
     check_claim,
     check_source_bound_claim,
+    render_reviewed_claim,
     render_source_bound_claim,
 )
 
@@ -522,3 +523,24 @@ def test_alternative_citation_does_not_validate_broadened_guard():
     )
     assert result.check.reason == "unsupported_promotion"
     assert result.check.counterexample == "Scotland" and result.answer_text is None
+
+
+def test_reviewed_only_control_uses_pinned_offsets_and_same_guard_check():
+    policy = f"{POLICY}\n{POLICY}"
+    bound = reviewed(policy)
+    answer = ReviewedAnswer(bound, ROUTE_CLAUSE, CONDITION_CLAUSES)
+    result = render_reviewed_claim(answer, certificate(*GUARD), packet=PACKET, policy=policy)
+    assert result.answer_text == QUALIFIED_TEXT
+    assert result.check.disposition == "qualified_yes"
+    assert (
+        render_reviewed_claim(
+            answer, certificate(OUTSIDE_NI), packet=PACKET, policy=policy
+        ).check.reason
+        == "unsupported_promotion"
+    )
+    assert (
+        render_reviewed_claim(
+            answer, certificate(*GUARD), packet=PACKET, policy=POLICY
+        ).check.reason
+        == "reviewed_policy_mismatch"
+    )
