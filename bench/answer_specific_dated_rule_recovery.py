@@ -437,9 +437,12 @@ def prepare_scope_review(
     *,
     operative_on: date,
     rule: RuleEvidence,
+    require_scope: bool = False,
 ) -> dict[str, Any] | None:
     """Request an independent first response only for an eligible procedure binary."""
-    outcome = resolve_recovery(first, followup, operative_on=operative_on, rule=rule)
+    outcome = resolve_recovery(
+        first, followup, operative_on=operative_on, rule=rule, require_scope=require_scope
+    )
     if outcome["reason"] != "procedure_scope_required" or followup is None:
         return None
     return _scope_request(first, followup)
@@ -487,6 +490,7 @@ def prepare_denial_review(
     scope: source.ScopeAssessment | None = None,
     scope_review: source.SourceReviewCapture | None = None,
     combined: CombinedDenial = False,
+    require_scope: bool = False,
 ) -> dict[str, Any] | None:
     """Request a sourced blocker only after a recovered NO clears the earlier checks."""
     outcome = resolve_recovery(
@@ -497,6 +501,7 @@ def prepare_denial_review(
         scope=scope,
         scope_review=scope_review,
         combined_denial=combined,
+        require_scope=require_scope,
     )
     if (
         outcome["reason"] not in {"denial_review_required", "combined_denial_review_required"}
@@ -595,6 +600,7 @@ def resolve_recovery(
     combined_denial: CombinedDenial = False,
     affirmative_proof: Literal[False] | AffirmativeMode = False,
     affirmative_review: source.SourceReviewCapture | None = None,
+    require_scope: bool = False,
 ) -> dict[str, Any]:
     """Require new, applicable citations before releasing a recovered binary.
 
@@ -694,11 +700,11 @@ def resolve_recovery(
         if scope.scope != "full_question" or new_ids.isdisjoint(scope.evidence_ids):
             return {**outcome, "reason": "rule_scope_unconfirmed"}
         new_ids.intersection_update(scope.evidence_ids)
-    elif not combined and lookup_role(prior["question"]) in {
-        "contact_channel",
-        "payment_channel",
-        "arrangement_procedure",
-    }:
+    elif not combined and (
+        require_scope
+        or lookup_role(prior["question"])
+        in {"contact_channel", "payment_channel", "arrangement_procedure"}
+    ):
         if scope_review is None:
             return {**outcome, "reason": "procedure_scope_required"}
         independent = _blind_review(scope_review, _scope_request(first, followup))
