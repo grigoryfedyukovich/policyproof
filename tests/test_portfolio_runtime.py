@@ -1,6 +1,9 @@
 import json
 
-from bench.portfolio_runtime import Packet, evaluate, request, run
+import pytest
+
+from bench.portfolio_runtime import Packet, collect, evaluate, main, request, run
+from bench.roadmap_full_inputs import digest
 
 
 def key(**updates):
@@ -153,3 +156,80 @@ def test_recorded_transport_is_bounded_and_ignores_case_identifiers():
     assert set(extra["inputs"]) == {"question", "scenario", "policy"}
     assert run(p, transport, packet_bytes=1)["captures"][0]["status"] == "packet_limit"
     assert len(captured) == 1
+
+
+def test_invalid_optional_binding_preserves_direct_reply_without_refinement():
+    packet = Packet(question="Can I appeal?", scenario="", policy="Appeals are accepted.")
+    raw = b'{"answer":"yes","rationale":"Appeals are accepted.","binding":{"target":"appeal"}}'
+    sent = []
+
+    def transport(wire):
+        sent.append(wire)
+        return raw
+
+    result = run(packet, transport, max_calls=2)
+    assert sent == [request(packet)]
+    assert result["answer"] == "yes"
+    assert result["rationale"] == "Appeals are accepted."
+    assert result["verification"] == "unavailable_bindings"
+    (capture,) = result["captures"]
+    assert capture["status"] == "completed_with_invalid_binding"
+    assert capture["request_sha256"] == digest(sent[0])
+    assert capture["response_sha256"] == digest(raw)
+    assert capture["response"] == raw.decode()
+    assert {"field": "binding.target", "type": "model_type"} in capture["binding_errors"]
+
+
+def test_invalid_direct_reply_is_not_salvaged_with_invalid_binding():
+    packet = Packet(question="Can I appeal?", scenario="", policy="Appeals are accepted.")
+    invalid_replies = (
+        b'{"answer":"yes","rationale":"  ","binding":"invalid"}',
+        b'{"answer":"maybe","rationale":"There is an appeal route.","binding":"invalid"}',
+    )
+    for raw in invalid_replies:
+        result = collect(request(packet), raw)
+        assert result["answer"] == "failure"
+        assert result["captures"][0]["status"] == "invalid_reply"
+
+
+def test_request_and_collect_cli_keep_canonical_bytes(tmp_path, monkeypatch, capsysbinary):
+    packet = Packet(question="Can I appeal?", scenario="", policy="Appeals are accepted.")
+    case_file = tmp_path / "case.json"
+    request_file = tmp_path / "request.json"
+    response_file = tmp_path / "first-reply.json"
+    result_file = tmp_path / "result.json"
+    case_file.write_text(json.dumps(packet.model_dump()))
+    response_file.write_bytes(b'{"answer":"yes","rationale":"Appeals are accepted."}')
+    monkeypatch.setattr("sys.argv", ["portfolio_runtime", "request", "--input", str(case_file)])
+    main()
+    assert capsysbinary.readouterr().out == request(packet)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["portfolio_runtime", "request", "--input", str(case_file), "--output", str(request_file)],
+    )
+    main()
+    wire = request_file.read_bytes()
+    assert wire == request(packet)
+    assert json.loads(wire)["schema"]["$defs"]["Binding"]["properties"]["target"] == {
+        "$ref": "#/$defs/Key"
+    }
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "portfolio_runtime",
+            "collect",
+            "--input",
+            str(request_file),
+            "--response",
+            str(response_file),
+            "--output",
+            str(result_file),
+        ],
+    )
+    main()
+    result = json.loads(result_file.read_bytes())
+    assert result["answer"] == "yes"
+    assert result["evidence_mode"] == "supplied_canonical_request_and_reply_delivery_unverified"
+    assert result["captures"][0]["request_sha256"] == digest(wire)
+    with pytest.raises(ValueError, match="canonical runtime request"):
+        collect(wire + b"\n", response_file.read_bytes())

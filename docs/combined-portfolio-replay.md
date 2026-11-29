@@ -32,11 +32,14 @@ Use a JSON input with `question`, `scenario`, and `policy`. Optional `direct` ho
 
 ```sh
 python -m bench.portfolio_runtime request --input case.json --output request.json
+python -m bench.portfolio_runtime collect --input request.json --response first-reply.json --output decision.json
 python -m bench.portfolio_runtime check --input bound-case.json --output decision.json
 python -m bench.portfolio_runtime recorded --input captured-case.json --output recorded-decision.json
 ```
 
-For `check`, provide `replies` in priority order or one `direct` reply. A new reply uses the schema in the emitted combined request. Legacy replies can provide an uncovered answer and retain their explanations. For `recorded`, provide one or two `captures` with `request_sha256`, `response_sha256`, and exact `response` text. The runner verifies both digests. The Python `run` entry point accepts a byte transport. Its default is one call and it permits a second only for a specific supported refinement obligation. It bounds request and response bytes. A live operator must meter the selected transport and enforce any overall allowance separately.
+For a live handoff, give the isolated Luna worker the exact generated `request.json` as its task input. The file includes the full response schema and original policy text. Save the worker's first output verbatim as `first-reply.json`. The `collect` command verifies the local request against the current generator, records both digests, and checks the reply. Its result labels transport delivery as unverified. Use the transport's own records to establish what reached the worker.
+
+The collector preserves a valid answer and rationale when validation fails only in the optional binding. It records the binding errors and retains the answer with `unavailable_bindings`. This outcome supplies no grounds for automatic refinement. For `check`, provide `replies` in priority order or one `direct` reply. For `recorded`, provide one or two `captures` with `request_sha256`, `response_sha256`, and exact `response` text. The runner checks both digests against the active request version. The Python `run` entry point accepts a byte transport. Its default is one call and it permits a second only for a specific supported refinement obligation. It bounds request and response bytes. A live operator must meter the selected transport and enforce any overall allowance separately.
 
 The checker shares the archived admission verifier for Boolean consequences. It binds clauses and scenario quotes to the supplied exact text and recomputes supported date and quantity relations. Subject, operation, route, time, jurisdiction, quantity, modality, and condition form the claim key. Equivalence outside identical normalized coordinates remains a semantic judgment. Measured comparisons support common literal operators and units. Unsupported syntax remains uncovered. A typed contradiction, material unknown, failed ground or target mismatch prevents a fallback commitment where independent checked grounds are unavailable.
 
