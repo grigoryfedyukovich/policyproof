@@ -26,6 +26,11 @@ class Candidate:
 MISSING = Candidate("missing", None)
 
 
+def complete(capture: Candidate) -> bool:
+    rationale = (capture.result or {}).get("rationale")
+    return capture.status == "completed" and isinstance(rationale, str) and bool(rationale.strip())
+
+
 def candidate(row: Any) -> Candidate:
     """Isolate one absent, malformed, failed or complete capture."""
     if row is None:
@@ -90,6 +95,7 @@ def aggregate(
     findings: tuple[Finding, ...] = (),
     *,
     compact_origin: str = "R2",
+    require_response: bool = True,
 ) -> dict[str, Any]:
     """Use fixed priority, except where a bound check defeats a candidate's commitment.
 
@@ -110,7 +116,16 @@ def aggregate(
         if (result := cases.get(lane, MISSING).result) is not None
         and result_pin(result) in blocked_pins
     )
-    answer, chosen = choose(cases, CHECKED_ORDER, blocked)
+    incomplete = (
+        frozenset(
+            lane
+            for lane in CHECKED_ORDER
+            if (capture := cases.get(lane, MISSING)).answer in BINARY and not complete(capture)
+        )
+        if require_response
+        else frozenset()
+    )
+    answer, chosen = choose(cases, CHECKED_ORDER, blocked | incomplete)
     sidecars = [asdict(item) for item in bound if item.status in {"qualified", "criteria"}]
     if answer == "abstain" and sidecars:
         reason = "checked_conditional_or_criteria"
@@ -118,6 +133,8 @@ def aggregate(
         reason = "candidate_blocked_by_bound_check"
     elif answer in BINARY:
         reason = "first_eligible_archived_candidate"
+    elif incomplete:
+        reason = "incomplete_response_withheld"
     elif chosen:
         reason = "preserved_archived_abstention"
     else:
@@ -126,7 +143,7 @@ def aggregate(
     remaining = {
         value.answer
         for lane, value in cases.items()
-        if lane not in blocked and value.answer in BINARY
+        if lane not in blocked | incomplete and value.answer in BINARY
     }
     return {
         "answer": answer,
@@ -134,6 +151,7 @@ def aggregate(
         "selected_capture_lane": compact_origin if chosen == "compact_first" else chosen,
         "reason": reason,
         "blocked_lanes": sorted(blocked),
+        "incomplete_lanes": sorted(incomplete),
         "archived_polarity_conflict": len(variants) > 1,
         "unresolved_polarity_conflict": len(remaining) > 1,
         "findings": [asdict(item) for item in bound],

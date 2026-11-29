@@ -27,6 +27,8 @@ from bench.portfolio_aggregate import (
 from bench.portfolio_aggregate_reviews import ArchiveReviews
 from bench.portfolio_evidence_acquisition import AddedRule, evaluate
 from bench.portfolio_replay import BINARY
+from bench.portfolio_runtime import Packet
+from bench.portfolio_runtime import evaluate as evaluate_ordinary
 from bench.portfolio_scoring import _metric, _source_metrics
 from bench.roadmap_full_inputs import digest, load_corpus, policy_id, seal
 
@@ -37,6 +39,8 @@ ORDERS = {
     "same_pool_without_checks": ORDER,
 }
 EXPECTED_PUBLISHED = {
+    "archive_integrated": (81, 10, 15, 0),
+    "integrated": (81, 9, 16, 0),
     "compact_first": (60, 8, 38, 0),
     "A>B>C": (75, 7, 24, 0),
     "A>nov17>B>C": (79, 9, 18, 0),
@@ -300,6 +304,9 @@ def _preservation(rows: Rows, baseline: str) -> dict[str, Any]:
                 "why": decision["reason"],
                 "selected_lane": decision["selected_capture_lane"],
                 "blocked_lanes": decision["blocked_lanes"],
+                "incomplete_lanes": decision["incomplete_lanes"],
+                "before_archive_lane": row["archive_integrated"]["selected_capture_lane"],
+                "after_archive_lane": decision["selected_capture_lane"],
                 "conditional_or_criteria": bool(decision["qualified_or_criteria"]),
             }
         )
@@ -391,6 +398,12 @@ def replay(corpus: Path, november26: Files, november25: Files) -> dict[str, Any]
         integrated = aggregate(
             pool, tuple(archive.findings.get(alias, ())), compact_origin=recovery
         )
+        archived = aggregate(
+            pool,
+            tuple(archive.findings.get(alias, ())),
+            compact_origin=recovery,
+            require_response=False,
+        )
         comparisons = {method: choose(pool, order)[0] for method, order in ORDERS.items()}
         selected = integrated["selected_capture_lane"]
         policy = policies[public["url"]]
@@ -400,6 +413,22 @@ def replay(corpus: Path, november26: Files, november25: Files) -> dict[str, Any]
             if arm != "compact_first"
         }
         integrated["selected_support"] = evidence.get(selected)
+        # Keep the ordinary path blind to all historic reviews, including the
+        # reviewed publisher recovery. Legacy replies lack the new bindings.
+        ordinary = evaluate_ordinary(
+            Packet(question=public["question"], scenario=public["scenario"], policy=policy),
+            [pool[arm].result for arm in ORDER if pool[arm].result is not None],
+        )
+        ordinary_summary = {
+            key: ordinary[key]
+            for key in (
+                "answer",
+                "unchecked_answer",
+                "verification",
+                "trace",
+                "conditions",
+            )
+        }
         ledger[alias] = {
             "index_id": label["index_id"],
             "split": label["split"],
@@ -414,17 +443,20 @@ def replay(corpus: Path, november26: Files, november25: Files) -> dict[str, Any]
             },
             "candidate_evidence": evidence,
             "reviewed_rule_recovery": recovery_decisions.get(alias),
+            "archive_integrated": archived,
             "integrated": integrated,
+            "ordinary_cached": ordinary_summary,
             "answers": {
                 **comparisons,
                 "compact_first": base.answer or "missing",
                 "integrated": integrated["answer"],
+                "archive_integrated": archived["answer"],
             },
         }
     if changes != saved_changes:
         raise ValueError("execution-only compact recovery differs from saved replay")
 
-    methods = ("compact_first", *ORDERS, "integrated")
+    methods = ("compact_first", *ORDERS, "archive_integrated", "integrated")
     comparison = {method: _published(ledger, method) for method in methods}
     for method, expected in EXPECTED_PUBLISHED.items():
         actual = comparison[method]
@@ -457,6 +489,13 @@ def replay(corpus: Path, november26: Files, november25: Files) -> dict[str, Any]
             arm: dict(Counter(row["candidates"][arm]["status"] for row in ledger.values()))
             for arm in lanes
         },
+        "ordinary_cached": {
+            "positions": len(ledger),
+            "fresh_executions": 0,
+            "verification_counts": dict(
+                Counter(row["ordinary_cached"]["verification"] for row in ledger.values())
+            ),
+        },
         "checked_consequence_counts": dict(
             Counter(
                 item["status"] for row in ledger.values() for item in row["integrated"]["findings"]
@@ -468,6 +507,7 @@ def replay(corpus: Path, november26: Files, november25: Files) -> dict[str, Any]
                 "compact_first",
                 "A>nov17>B>C",
                 "same_pool_without_checks",
+                "archive_integrated",
             )
         },
         "new_replay_model_sessions": 0,

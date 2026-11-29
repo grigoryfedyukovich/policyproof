@@ -12,7 +12,9 @@ from bench.roadmap_full_inputs import policy_id
 
 
 def capture(answer, **fields):
-    return candidate({"status": "completed", "result": {"answer": answer, **fields}})
+    return candidate(
+        {"status": "completed", "result": {"answer": answer, "rationale": "Saved reply.", **fields}}
+    )
 
 
 def pool(**lanes):
@@ -98,3 +100,12 @@ def test_primary_and_alternative_citations_are_retained_only_when_bound():
         "Different wording.",
     ]
     assert bound["unbound_citations"] == [{"source": "external", "quote": "Absent text."}]
+
+
+def test_outcome_only_record_is_available_to_comparison_but_not_production():
+    from bench.portfolio_aggregate import Candidate
+
+    lanes = pool(A=Candidate("archived_outcome_only", "no"))
+    assert aggregate(lanes, require_response=False)["answer"] == "no"
+    assert aggregate(lanes)["answer"] == "abstain"
+    assert aggregate(lanes | {"B": capture("yes")})["selected_lane"] == "B"
