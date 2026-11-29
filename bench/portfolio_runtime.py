@@ -11,10 +11,20 @@ import sys
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
 
 from bench.answer_specific_policy_qa_v1 import _strict
 from bench.portfolio_admission import _completions, _formula, _materiality, validate_admission
@@ -22,6 +32,7 @@ from bench.portfolio_aggregate import candidate, complete
 from bench.roadmap_full_inputs import canonical, digest, policy_id, read, seal, seal_bytes
 
 Text = Annotated[str, Field(min_length=1, max_length=2000)]
+DNF = Annotated[list[list[str]], Field(min_length=1, max_length=8)]
 Mode = Literal[
     "criteria", "route_availability", "conditional", "route_eligibility", "personal_eligibility"
 ]
@@ -44,7 +55,21 @@ PHRASES = {
     "eq": r"exactly|equal to",
 }
 SUFFIXES = {"le": r"or less|or fewer", "ge": r"or more"}
+OBSERVED_BOUNDS = {
+    "lt": r"less than|under|fewer than",
+    "le": r"at most|up to|no more than",
+    "gt": r"more than|over|greater than|exceeds?|exceeded",
+    "ge": r"at least|no less than",
+}
+OBSERVED_QUALIFIER = (
+    r"(?:\b(?:about|around|roughly|at least|at most|no more than|more than|fewer than|"
+    r"less than|up to|before|after|between|under|over|approximately|exceeds?|exceeded|"
+    r"greater than|no less than|estimated at|nearly|no|not)|\d\s*(?:to|–|-)|[<>≤≥~])\s*$"
+)
 MONTHS = {name.casefold(): i for i, name in enumerate(calendar.month_name) if name}
+CURRENCY_SYMBOLS = {"GBP": "£", "USD": "$", "EUR": "€"}
+CALENDAR_DURATION = {"month": 1, "months": 1, "year": 12, "years": 12}
+QUANTITY_NUMBER = r"-?(?:[0-9]{1,3}(?:,[0-9]{3}){1,5}|[0-9]{1,18})(?:\.[0-9]{1,18})?"
 
 
 class Strict(BaseModel):
@@ -73,6 +98,8 @@ class Comparison(Strict):
     unit: str
     operator: Op
     rule_span: Text
+    observed_bound: Literal["lt", "le", "gt", "ge"] | None = None
+    observed_unit: Text | None = None
 
 
 class Fact(Strict):
@@ -83,16 +110,46 @@ class Fact(Strict):
     comparison: Comparison | None = None
 
 
+class ExceptionBinding(Strict):
+    quote: Text
+    when: DNF
+
+
 class Ground(Strict):
     claim: Key
     argument: Text
     polarity: Literal["yes", "no"]
+    formula_for: Literal["yes", "no"]
     scope: Literal["target", "route"]
     direction: Literal["sufficient", "necessary", "exhaustive"]
     clauses: Annotated[list[Text], Field(min_length=1, max_length=4)]
-    formula: Annotated[list[list[str]], Field(min_length=1, max_length=8)]
+    formula: DNF
     facts: Annotated[dict[str, Fact], Field(max_length=8)]
-    exceptions: Annotated[list[Text], Field(max_length=4)] = Field(default_factory=list)
+    exceptions: Annotated[
+        list[ExceptionBinding | SkipJsonSchema[Text]], Field(max_length=4)
+    ] = Field(default_factory=list)
+
+    @field_validator("exceptions")
+    @classmethod
+    def require_exception_conditions(
+        cls, entries: list[ExceptionBinding | str], info: ValidationInfo
+    ) -> list[ExceptionBinding | str]:
+        if not (info.context or {}).get("legacy_reply") and any(
+            isinstance(entry, str) for entry in entries
+        ):
+            raise ValueError("an exception needs a quote and a when formula")
+        return entries
+
+    @model_validator(mode="before")
+    @classmethod
+    def allow_legacy_orientation(cls, data: Any, info: ValidationInfo) -> Any:
+        if (
+            isinstance(data, dict)
+            and "formula_for" not in data
+            and (info.context or {}).get("legacy_reply")
+        ):
+            return data | {"formula_for": "yes"}
+        return data
 
 
 class Binding(Strict):
@@ -133,14 +190,51 @@ equivalent claims and distinguish general rules, personal instances and independ
 The binding.target and binding.answered fields must each be a complete Key object, not
 a string. Every grounds[].claim is also a Key object. Use null binding if you cannot
 produce that structure. Still give the direct answer and rationale.
+Use a Key to name the proposition in the original question, independent of the answer's
+polarity and any caveats. If you address that proposition, copy the complete target
+object into answered and into the claim of each ground about that proposition. Do not
+replace a quantity, modality, or condition in those copies with your conclusion, an
+unreported fact, a threshold, or an assumption. Put caveats and unresolved premises
+in conditions and facts. Use a different key only for a genuinely different proposition.
 Use empty strings for inapplicable coordinates. Keep the original question wording in
-question_span. Give up to four independent grounds. A necessary or exhaustive rule for
-an overall NO must cover the exact target, including applicable alternatives. A failed
-local route cannot establish an overall NO. State relevant exceptions and include
-operative ones in the rule formula. Use DNF (list of conjunction lists) with atoms a-h
-and ! for negation. Record an unreported fact as unknown. Copy exact fact and policy
-quotes. For numeric/date facts provide a comparison with the exact literals, same
-unit for quantities, and a rule span containing the comparator. Use one specific
+question_span. Use route_availability for a right or route offered by the policy and
+route_eligibility or personal_eligibility when the question asks whether the person
+meets its requirements. For general availability, state who can use the route without
+requiring the questioner to have already met its conditions.
+Give up to four independent grounds. Every ground must explicitly include formula_for.
+It names the answer the formula describes. Use sufficient if the formula implies that
+answer, necessary if that answer requires the formula, and exhaustive if both directions
+hold. For a clause explicitly exempting permit holders from a filing requirement,
+use polarity "no", formula_for "no", direction "sufficient", and formula [["a"]],
+where a means the person holds the applicable permit. An overall NO must cover the
+exact target, including applicable alternatives. A failed local route cannot establish
+an overall NO. Do not encode a policy conclusion as a scenario fact. Use DNF (list of
+conjunction lists) with atoms a-h and ! for negation. An exception that defeats this
+ground needs a verbatim quote and a when formula over the ground's facts. Include
+that quote in clauses, as a separate entry if it is in a different passage. The
+ground's formula must be false whenever the exception's when formula is true.
+For example, if the rule applies when a is true, except when both b and c are true,
+use when [["b","c"]] and formula [["a","!b"],["a","!c"]]. Give any independent
+route its own ground. When an exemption itself supports a ground for NO, cite it in
+clauses and put its conditions in the ground's formula. Record an unreported fact
+as unknown with null source and quote.
+If an unreported material fact prevents a definitive answer, return abstain and explain
+the condition. Copy verbatim policy substrings into clauses and exceptions, including
+punctuation. Copy verbatim case substrings into fact quotes. Do not paraphrase or add
+ellipses in any quotation. For a quantity comparison, give only the written numbers
+in observed and limit (for example "90,000" and "85,000") and give the threshold's
+unit separately (for example "£"). Use operator for the policy comparison and make
+the fact's condition describe that same comparison. Include the typed comparison
+even when a reported bound cannot settle it. For a source that says "at least 2 years"
+and a policy threshold of "more than 24 months", use observed "2", observed_unit
+"years", observed_bound "ge", limit "24", unit "months", and operator "gt". Quote
+the source bound in full, keep its source, and set status to "unknown" because equality
+is possible. Return abstain if that unresolved comparison determines the answer.
+Omit observed_unit when the units match. If the relevant value is unreported, an
+estimate, or uses an unsupported conversion, leave the fact unknown with null source
+and quote and explain the limitation in conditions. For dates, give the exact written
+dates with an empty unit and omit the bound fields. In both cases, quote a rule span
+containing the comparator and threshold. Use one specific
 refinement obligation and identify the exact issue when helpful. Retain useful
 conditions separately from the polarity. Return the schema object only."""
 
@@ -168,21 +262,65 @@ def _dates(value: str) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
 
 
-def _literal(value: str, unit: str) -> str:
-    literal = re.escape(value)
-    if unit in {"£", "$", "€"}:
-        return re.escape(unit) + r"\s*" + literal
-    return literal + (r"\s*" + re.escape(unit) if unit else "")
+def _quantity_operand(value: str, unit: str) -> tuple[str, Decimal] | None:
+    unit = CURRENCY_SYMBOLS.get(unit, unit)
+    affix = re.escape(unit) + r"\s*" if unit in CURRENCY_SYMBOLS.values() else ""
+    suffix = "" if affix else r"\s*" + re.escape(unit)
+    pattern = rf"(?:{affix})?({QUANTITY_NUMBER})(?:{suffix})?"
+    match = re.fullmatch(pattern, value)
+    if match is None:
+        return None
+    number = match[1]
+    literal = affix + re.escape(number) + suffix if value == number else re.escape(value)
+    return literal, Decimal(number.replace(",", ""))
 
 
-def compare(fact_source: str, fact_quote: str, check: Comparison, clauses: list[str]) -> str | None:
+def _bound_outcomes(amount: Fraction, bound: str, cutoff: Fraction, op: Op) -> set[bool]:
+    # An open endpoint excludes equality only when the endpoint is the threshold.
+    endpoint = (amount > cutoff) - (amount < cutoff)
+    signs = {-1, 0, 1}
+    if bound in {"gt", "ge"}:
+        signs = {sign for sign in signs if sign >= endpoint}
+    else:
+        signs = {sign for sign in signs if sign <= endpoint}
+    if endpoint == 0 and bound in {"lt", "gt"}:
+        signs.discard(0)
+    return {OPS[op](sign, 0) for sign in signs}
+
+
+def compare(
+    fact_source: str, fact_quote: str, check: Comparison, clauses: list[str], policy: str
+) -> str | None:
     """Bind operands to their original spans and recompute the declared relation."""
-    if check.kind == "date" and check.unit or check.kind == "quantity" and not check.unit.strip():
+    if not _span(policy, check.rule_span) or not any(check.rule_span in clause for clause in clauses):
         return None
-    if not any(check.rule_span in clause for clause in clauses):
-        return None
-    seen = _literal(check.observed, check.unit)
-    threshold = _literal(check.limit, check.unit)
+    bound = check.observed_bound
+    if check.kind == "quantity":
+        observed_unit = check.unit if check.observed_unit is None else check.observed_unit
+        if not check.unit.strip() or not observed_unit.strip():
+            return None
+        observed = _quantity_operand(check.observed, observed_unit)
+        limit = _quantity_operand(check.limit, check.unit)
+        if observed is None or limit is None:
+            return None
+        (seen, amount), (threshold, cutoff) = observed, limit
+        observed_value, cutoff_value = Fraction(amount), Fraction(cutoff)
+        if CURRENCY_SYMBOLS.get(observed_unit, observed_unit) != CURRENCY_SYMBOLS.get(
+            check.unit, check.unit
+        ):
+            if observed_unit not in CALENDAR_DURATION or check.unit not in CALENDAR_DURATION:
+                return None
+            observed_value *= CALENDAR_DURATION[observed_unit]
+            cutoff_value *= CALENDAR_DURATION[check.unit]
+        a, b = (observed_value, observed_value), (cutoff_value, cutoff_value)
+    else:
+        if check.unit or check.observed_unit is not None or bound is not None:
+            return None
+        seen, threshold = re.escape(check.observed), re.escape(check.limit)
+        try:
+            a, b = _dates(check.observed), _dates(check.limit)
+        except ValueError:
+            return None
     value_pattern = r"(?<![\w.,+\-])" + seen + r"(?!\w|[.,]\d)"
     matches = list(re.finditer(value_pattern, fact_quote))
     if len(matches) != 1:
@@ -190,56 +328,69 @@ def compare(fact_source: str, fact_quote: str, check: Comparison, clauses: list[
     offset = fact_source.index(fact_quote)
     before = fact_source[: offset + matches[0].start()]
     after = fact_source[offset + matches[0].end() :]
-    if re.search(
-        r"(?:\b(?:about|around|roughly|at least|at most|no more than|more than|fewer than|"
-        r"less than|up to|before|after|between|under|over|approximately)|\d\s*(?:to|–|-)|[<>≤≥~])\s*$",
-        before,
+    if bound is not None:
+        phrase = re.search(r"\b(?:" + OBSERVED_BOUNDS[bound] + r")\s*$", before, re.I)
+        if phrase is None or phrase.start() < offset:
+            return None
+        before = before[: phrase.start()]
+    if re.search(OBSERVED_QUALIFIER, before, re.I) or re.match(
+        r"\s*(?:or (?:less|more|fewer)\b|\+|(?:to\s+|[-–—]\s*)(?:[£$€]\s*)?\d)",
+        after,
         re.I,
-    ) or re.match(r"\s*(?:or (?:less|more|fewer)\b|to\s+\d|[+–])", after, re.I):
+    ):
         return None
     if check.kind == "date" and re.fullmatch(r"[A-Za-z]+ \d{4}", check.observed):
         if re.search(r"\b\d{1,2}\s+$", before):
             return None
     pattern = r"\b(?:" + PHRASES[check.operator] + r")\s+" + threshold + r"(?!\w|[.,]\d)"
-    prefix = re.search(pattern, check.rule_span, re.I)
+    relation = re.search(pattern, check.rule_span, re.I)
     suffix = SUFFIXES.get(check.operator)
-    if not prefix and not (
-        suffix
-        and re.search(
+    if relation is None and suffix:
+        relation = re.search(
             r"(?<![\w.,])" + threshold + r"\s+(?:" + suffix + r")\b",
             check.rule_span,
             re.I,
         )
+    if relation is None:
+        return None
+    context = policy[: policy.index(check.rule_span) + relation.start()]
+    if re.search(r"\b(?:not|never)\s+$", context, re.I) or (
+        check.operator in {"lt", "gt"} and re.search(r"\b(?:on or|no)\s+$", context, re.I)
     ):
         return None
-    if (
-        prefix
-        and check.operator in {"lt", "gt"}
-        and re.search(
-            r"(?:on or|no)\s+$",
-            check.rule_span[: prefix.start()],
-            re.I,
-        )
-    ):
-        return None
-    try:
-        if check.kind == "quantity":
-            if any(
-                not re.fullmatch(r"-?\d{1,18}(?:\.\d{1,18})?", v)
-                for v in (check.observed, check.limit)
-            ):
-                return None
-            a, b = (Decimal(check.observed),) * 2, (Decimal(check.limit),) * 2
-        else:
-            a, b = _dates(check.observed), _dates(check.limit)
-    except ValueError:
-        return None
-    if check.operator == "eq":
+    if check.kind == "quantity" and bound is not None:
+        outcomes = _bound_outcomes(observed_value, bound, cutoff_value, check.operator)
+    elif check.operator == "eq":
         if a[0] == a[1] == b[0] == b[1]:
             return "true"
         return "false" if a[1] < b[0] or b[1] < a[0] else "unknown"
-    outcomes = {OPS[check.operator](x, y) for x in a for y in b}
+    else:
+        outcomes = {OPS[check.operator](x, y) for x in a for y in b}
     return "unknown" if len(outcomes) > 1 else "true" if True in outcomes else "false"
+
+
+def _exception_conflict(ground: Ground, exceptions: list[ExceptionBinding]) -> dict | None:
+    """Test the stated rule and its exceptions over the same fact assignments."""
+    facts = set(ground.facts)
+    rule = _formula(ground.formula, facts)
+    if rule is None:
+        return {"reason": "invalid_rule"}
+    undecided = dict.fromkeys(facts, "unknown")
+    atoms, results = _completions(rule, undecided)
+    for exception in exceptions:
+        evidence = {"exception": exception.model_dump()}
+        used = {atom.removeprefix("!") for branch in exception.when for atom in branch}
+        condition = _formula(exception.when, used) if used <= facts else None
+        if condition is None:
+            return evidence | {"reason": "invalid_exception_formula"}
+        _, applies = _completions(condition, undecided)
+        overlap = next((values for values in results if results[values] and applies[values]), None)
+        if overlap is not None:
+            return evidence | {
+                "reason": "exception_not_excluded",
+                "counterexample": dict(zip(atoms, overlap, strict=True)),
+            }
+    return None
 
 
 def _check(packet: Packet, target: Key, ground: Ground) -> dict:
@@ -247,6 +398,7 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
         "claim": ground.claim.model_dump(),
         "argument": ground.argument,
         "polarity": ground.polarity,
+        "formula_for": ground.formula_for,
     }
     if target.identity() != ground.claim.identity():
         return trace | {"status": "uncovered", "reason": "different_claim"}
@@ -264,10 +416,19 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
             else "uncovered",
             "reason": "local_scope",
         }
-    if any(not _span(packet.policy, text) for text in (*ground.clauses, *ground.exceptions)):
+    exception_quotes = [
+        entry if isinstance(entry, str) else entry.quote for entry in ground.exceptions
+    ]
+    if any(not _span(packet.policy, text) for text in (*ground.clauses, *exception_quotes)):
         return trace | {"status": "uncovered", "reason": "unbound_policy"}
-    if any(not any(text in clause for clause in ground.clauses) for text in ground.exceptions):
+    if any(not any(text in clause for clause in ground.clauses) for text in exception_quotes):
         return trace | {"status": "uncovered", "reason": "exception_outside_rule"}
+    exceptions = [entry for entry in ground.exceptions if isinstance(entry, ExceptionBinding)]
+    if exceptions:
+        conflict = _exception_conflict(ground, exceptions)
+        if conflict is not None:
+            return trace | {"status": "uncovered"} | conflict
+        trace = trace | {"exceptions": [entry.model_dump() for entry in exceptions]}
     source = {"S": packet.scenario, "Q": packet.question}
     facts = {}
     comparisons = {}
@@ -284,7 +445,9 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
             return trace | {"status": "uncovered", "reason": "unbound_fact"}
         status = fact.status
         if fact.comparison is not None:
-            status = compare(source[fact.source], fact.quote, fact.comparison, ground.clauses)
+            status = compare(
+                source[fact.source], fact.quote, fact.comparison, ground.clauses, packet.policy
+            )
             if status is None:
                 return trace | {"status": "uncovered", "reason": "unbound_comparison"}
             comparisons[atom] = status
@@ -300,6 +463,13 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
                 "quote": fact.quote,
             },
         ]
+    relative_answer = "yes" if ground.polarity == ground.formula_for else "no"
+    if relative_answer == "no" and ground.direction == "sufficient":
+        return trace | {
+            "status": "uncovered",
+            "reason": f"insufficient_direction_for_{ground.polarity}",
+            "comparisons": comparisons,
+        }
     review = {
         "target": "exact",
         "proposition": ground.claim.operation,
@@ -312,7 +482,7 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
         "facts": facts,
     }
     resolved = validate_admission(
-        packet.model_dump() | {"candidate": {"answer": ground.polarity}}, review, packet.policy
+        packet.model_dump() | {"candidate": {"answer": relative_answer}}, review, packet.policy
     )
     if resolved is None:
         return trace | {"status": "uncovered", "reason": "invalid_rule"}
@@ -326,14 +496,20 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
         unknown, outcomes = _completions(formula, {key: item[1] for key, item in facts.items()})
         witness = _materiality(unknown, outcomes)
         relevant = (
-            ground.polarity == "yes"
+            relative_answer == "yes"
             and ground.direction != "necessary"
-            or ground.polarity == "no"
+            or relative_answer == "no"
             and ground.direction != "sufficient"
         )
         if relevant and witness:
-            status = "material_unknown"
-        elif relevant and set(outcomes.values()) == {ground.polarity == "no"}:
+            # An unresolved premise of one sufficient route cannot rule out general availability.
+            if (
+                target.mode != "route_availability"
+                or ground.direction != "sufficient"
+                or ground.polarity != "yes"
+            ):
+                status = "material_unknown"
+        elif relevant and set(outcomes.values()) == {relative_answer == "no"}:
             status = "defeated_ground"
     return trace | {
         "status": status,
@@ -362,7 +538,9 @@ def evaluate(packet: Packet, replies: list[dict]) -> dict:
             continue
         direct.append((i, raw))
         try:
-            bound = Binding.model_validate(raw.get("binding"))
+            bound = Binding.model_validate(
+                raw.get("binding"), context={"legacy_reply": True}
+            )
         except ValidationError:
             checked.append({"reply": i, "status": "unavailable_bindings"})
             continue

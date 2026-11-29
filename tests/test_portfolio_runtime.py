@@ -42,6 +42,7 @@ def proof(clause, facts, **updates):
         "claim": key(),
         "argument": "The cited requirement applies.",
         "polarity": "yes",
+        "formula_for": "yes",
         "scope": "target",
         "direction": "sufficient",
         "clauses": [clause],
@@ -81,6 +82,260 @@ def test_recompute_units_and_operand_changes():
     )
     wrong = corrected | {"comparison": corrected["comparison"] | {"unit": "days"}}
     assert evaluate(proper, [reply(proper, proof(clause, wrong))])["verification"] == "uncovered"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "observed", "limit", "unit", "verification"),
+    [
+        ("Turnover was £90,000.", "90,000", "85,000", "£", "supported_under_bindings"),
+        ("Turnover was £90,000.", "£90,000", "£85,000", "GBP", "supported_under_bindings"),
+        ("Turnover was $90,000.", "90,000", "85,000", "GBP", "uncovered"),
+        ("Turnover exceeded £90,000.", "90,000", "85,000", "£", "uncovered"),
+        ("Turnover was about £90,000.", "90,000", "85,000", "£", "uncovered"),
+        ("Turnover was £90,000-£95,000.", "90,000", "85,000", "£", "uncovered"),
+        ("Turnover was £9,00.", "9,00", "85,000", "£", "uncovered"),
+    ],
+)
+def test_quantity_binds_formatted_currency_without_assuming_exact_bounds(
+    scenario, observed, limit, unit, verification
+):
+    clause = "Turnover must be more than £85,000."
+    packet = Packet(question="Do I qualify?", scenario=scenario, policy=clause)
+    fact = {
+        "condition": "turnover exceeds the threshold",
+        "source": "S",
+        "quote": scenario,
+        "comparison": {
+            "kind": "quantity",
+            "observed": observed,
+            "limit": limit,
+            "unit": unit,
+            "operator": "gt",
+            "rule_span": clause,
+        },
+    }
+    checked = collect(request(packet), json.dumps(reply(packet, proof(clause, fact))).encode())
+    assert checked["verification"] == verification
+    if verification == "supported_under_bindings":
+        assert checked["trace"][0]["comparisons"] == {"a": "true"}
+
+
+def test_unknown_route_requirements_preserve_general_availability_and_conditions():
+    clause = "Individuals may apply if they hold a permit."
+    packet = Packet(question="Is there a way to apply?", scenario="", policy=clause)
+    route = key(mode="route_availability", operation="apply")
+    ground = proof(clause, {"condition": "holds a permit"}, claim=route)
+    raw = reply(packet, ground, answered=route)
+    raw["binding"]["target"] = route
+
+    result = evaluate(packet, [raw])
+    assert result["answer"] == "yes"
+    assert result["verification"] == "uncovered"
+    assert result["conditions"] == raw["binding"]["conditions"]
+    assert result["trace"][0]["materiality"]["varied_atom"] == "a"
+
+
+def test_sufficient_yes_rule_cannot_be_submitted_as_a_no_ground():
+    clause = "A permit holder may apply. Other applicants cannot apply."
+    packet = Packet(question="Can I apply?", scenario="I hold a permit.", policy=clause)
+    fact = {"condition": "holds a permit", "source": "S", "quote": packet.scenario, "status": "true"}
+    ground = proof(clause, fact, polarity="no")
+    raw = reply(packet, ground, answer="no")
+
+    result = collect(request(packet), json.dumps(raw).encode())
+    assert result["answer"] == "no"
+    assert result["verification"] == "uncovered"
+    assert result["trace"][0]["reason"] == "insufficient_direction_for_no"
+
+    ground["direction"] = "exhaustive"
+    assert evaluate(packet, [raw])["verification"] == "contradiction"
+
+    ground["direction"] = "necessary"
+    ground["formula"] = [["!a"]]
+    ground["clauses"] = ["Permit holders cannot apply."]
+    packet = packet.model_copy(update={"policy": ground["clauses"][0]})
+    assert evaluate(packet, [raw])["verification"] == "supported_under_bindings"
+
+
+def test_explicit_no_formula_checks_an_exemption_and_preserves_route_scope():
+    clause = "Permit holders do not have to file."
+    packet = Packet(question="Do I have to file?", scenario="I hold a permit.", policy=clause)
+    fact = {"condition": "holds a permit", "source": "S", "quote": packet.scenario, "status": "true"}
+    ground = proof(clause, fact, polarity="no", formula_for="no")
+    raw = reply(packet, ground, answer="no")
+
+    result = collect(request(packet), json.dumps(raw).encode())
+    assert result["answer"] == "no"
+    assert result["verification"] == "supported_under_bindings"
+    assert result["trace"][0]["formula_for"] == "no"
+
+    ground["facts"]["a"] = {"condition": "holds a permit"}
+    result = evaluate(packet, [raw])
+    assert result["answer"] == "abstain"
+    assert result["verification"] == "material_unknown"
+
+    ground["facts"]["a"] = fact
+    ground["scope"] = "route"
+    result = evaluate(packet, [raw])
+    assert result["answer"] == "abstain"
+    assert result["trace"][0]["reason"] == "local_scope"
+
+
+def test_new_requests_require_orientation_and_legacy_replays_keep_it():
+    clause = "Permit holders can apply."
+    packet = Packet(question="Can I apply?", scenario="I hold a permit.", policy=clause)
+    fact = {"condition": "holds a permit", "source": "S", "quote": packet.scenario, "status": "true"}
+    ground = proof(clause, fact)
+    del ground["formula_for"]
+    raw = reply(packet, ground)
+    wire = request(packet)
+
+    assert "formula_for" in json.loads(wire)["schema"]["$defs"]["Ground"]["required"]
+    result = collect(wire, json.dumps(raw).encode())
+    assert result["answer"] == raw["answer"]
+    assert result["rationale"] == raw["rationale"]
+    assert result["verification"] == "unavailable_bindings"
+    capture = result["captures"][0]
+    assert capture["status"] == "completed_with_invalid_binding"
+    assert capture["binding_errors"] == [
+        {"field": "binding.grounds.0.formula_for", "type": "missing"}
+    ]
+
+    replay = evaluate(packet, [raw])
+    assert replay["verification"] == "supported_under_bindings"
+    assert replay["trace"][0]["formula_for"] == "yes"
+    assert "formula_for" not in ground
+
+
+def test_exception_in_a_separate_clause_must_be_excluded_in_every_rule_branch():
+    rule = "Residents qualify for relief."
+    exception = "A resident with both a waiver and a refund is excluded."
+    packet = Packet(
+        question="Do I qualify?",
+        scenario="I live here. I have a waiver. I do not have a refund.",
+        policy=rule + "\n\n" + exception,
+    )
+    ground = proof(
+        rule,
+        {"condition": "resident", "source": "S", "quote": "I live here.", "status": "true"},
+        exceptions=[{"quote": exception, "when": [["b", "c"]]}],
+        formula=[["a", "!b"], ["a", "c"]],
+    )
+    ground["facts"].update(
+        b={"condition": "has a waiver", "source": "S", "quote": "I have a waiver.", "status": "true"},
+        c={"condition": "has a refund", "source": "S", "quote": "I do not have a refund.", "status": "false"},
+    )
+    raw = reply(packet, ground)
+    wire = request(packet)
+    result = collect(wire, json.dumps(raw).encode())
+    assert result["trace"][0]["reason"] == "exception_outside_rule"
+
+    ground["clauses"].append(exception)
+    result = collect(wire, json.dumps(raw).encode())
+    assert result["answer"] == "yes"
+    assert result["verification"] == "uncovered"
+    assert result["trace"][0]["reason"] == "exception_not_excluded"
+    assert result["trace"][0]["counterexample"] == {"a": True, "b": True, "c": True}
+
+    ground["formula"] = [["a", "!b"], ["a", "!c"]]
+    result = collect(wire, json.dumps(raw).encode())
+    assert result["verification"] == "supported_under_bindings"
+    assert result["trace"][0]["exceptions"] == ground["exceptions"]
+
+    ground["exceptions"][0]["when"] = [["b", "d"]]
+    result = collect(wire, json.dumps(raw).encode())
+    assert result["trace"][0]["reason"] == "invalid_exception_formula"
+
+
+def test_legacy_exception_quotes_replay_but_new_replies_require_an_applicability_formula():
+    clause = "Residents without a waiver qualify for relief."
+    packet = Packet(question="Do I qualify?", scenario="I have no waiver.", policy=clause)
+    ground = proof(
+        clause,
+        {"condition": "has no waiver", "source": "S", "quote": packet.scenario, "status": "true"},
+        exceptions=["without a waiver"],
+    )
+    raw = reply(packet, ground)
+    wire = request(packet)
+    schema = json.loads(wire)["schema"]["$defs"]
+    assert schema["Ground"]["properties"]["exceptions"]["items"] == {
+        "$ref": "#/$defs/ExceptionBinding"
+    }
+    assert set(schema["ExceptionBinding"]["required"]) == {"quote", "when"}
+
+    result = collect(wire, json.dumps(raw).encode())
+    assert result["answer"] == "yes"
+    assert result["verification"] == "unavailable_bindings"
+    assert result["captures"][0]["status"] == "completed_with_invalid_binding"
+    assert evaluate(packet, [raw])["verification"] == "supported_under_bindings"
+
+
+@pytest.mark.parametrize(
+    ("source", "quote", "bound", "observed", "unit", "result"),
+    [
+        ("I worked over 7 years.", "over 7 years", "gt", "7", "years", "true"),
+        ("I worked over 6 months.", "over 6 months", "gt", "6", "months", "true"),
+        ("I worked at least 6 months.", "at least 6 months", "ge", "6", "months", "unknown"),
+        ("I worked under 6 months.", "under 6 months", "lt", "6", "months", "false"),
+        ("I worked over 5 months.", "over 5 months", "gt", "5", "months", "unknown"),
+        ("I worked over 7 years.", "7 years", "gt", "7", "years", None),
+        ("I worked no more than 7 years.", "more than 7 years", "gt", "7", "years", None),
+        ("I worked around 7 years.", "around 7 years", "gt", "7", "years", None),
+        ("I worked over 7 days.", "over 7 days", "gt", "7", "days", None),
+    ],
+)
+def test_bounded_duration_requires_a_cited_qualifier_and_proven_threshold(
+    source, quote, bound, observed, unit, result
+):
+    clause = "Applicants qualify with more than 6 months of work."
+    packet = Packet(question="Do I qualify?", scenario=source, policy=clause)
+    fact = {
+        "condition": "work lasted more than six months",
+        "source": "S",
+        "quote": quote,
+        "comparison": {
+            "kind": "quantity",
+            "observed": observed,
+            "observed_unit": unit,
+            "observed_bound": bound,
+            "limit": "6",
+            "unit": "months",
+            "operator": "gt",
+            "rule_span": clause,
+        },
+    }
+    checked = collect(request(packet), json.dumps(reply(packet, proof(clause, fact))).encode())
+    trace = checked["trace"][0]
+    if result is None:
+        assert trace["reason"] == "unbound_comparison"
+    else:
+        assert trace["comparisons"] == {"a": result}
+        assert checked["answer"] == ("yes" if result == "true" else "abstain")
+
+
+def test_clipping_a_rule_quote_cannot_reverse_the_policy_comparator():
+    clause = "more than 6 months"
+    packet = Packet(
+        question="Do I qualify?",
+        scenario="I worked 7 months.",
+        policy="Applicants qualify with no more than 6 months of work.",
+    )
+    fact = {
+        "condition": "work lasted more than six months",
+        "source": "S",
+        "quote": packet.scenario,
+        "comparison": {
+            "kind": "quantity",
+            "observed": "7",
+            "limit": "6",
+            "unit": "months",
+            "operator": "gt",
+            "rule_span": clause,
+        },
+    }
+    result = evaluate(packet, [reply(packet, proof(clause, fact))])
+    assert result["trace"][0]["reason"] == "unbound_comparison"
+    assert result["verification"] == "uncovered"
 
 
 def test_month_is_interval_and_strict_cutoff_is_recomputed():
