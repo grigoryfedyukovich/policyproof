@@ -208,16 +208,18 @@ def test_new_requests_require_orientation_and_legacy_replays_keep_it():
 
 
 def test_exception_in_a_separate_clause_must_be_excluded_in_every_rule_branch():
-    rule = "Residents qualify for relief."
-    exception = "A resident with both a waiver and a refund is excluded."
+    rule = "Residents must pay the fee."
+    exception = "A resident with both a waiver and a refund is exempt from the fee."
     packet = Packet(
-        question="Do I qualify?",
+        question="Do I have to pay the fee?",
         scenario="I live here. I have a waiver. I do not have a refund.",
         policy=rule + "\n\n" + exception,
     )
+    target = key(mode="personal_obligation", operation="pay the fee", modality="have to")
     ground = proof(
         rule,
         {"condition": "resident", "source": "S", "quote": "I live here.", "status": "true"},
+        claim=target,
         exceptions=[{"quote": exception, "when": [["b", "c"]]}],
         formula=[["a", "!b"], ["a", "c"]],
     )
@@ -225,7 +227,8 @@ def test_exception_in_a_separate_clause_must_be_excluded_in_every_rule_branch():
         b={"condition": "has a waiver", "source": "S", "quote": "I have a waiver.", "status": "true"},
         c={"condition": "has a refund", "source": "S", "quote": "I do not have a refund.", "status": "false"},
     )
-    raw = reply(packet, ground)
+    raw = reply(packet, ground, answered=target)
+    raw["binding"]["target"] = target
     wire = request(packet)
     result = collect(wire, json.dumps(raw).encode())
     assert result["trace"][0]["reason"] == "exception_outside_rule"
@@ -242,9 +245,71 @@ def test_exception_in_a_separate_clause_must_be_excluded_in_every_rule_branch():
     assert result["verification"] == "supported_under_bindings"
     assert result["trace"][0]["exceptions"] == ground["exceptions"]
 
+    unknown = packet.model_copy(update={"scenario": "I live here. I have a waiver."})
+    ground["facts"]["c"] = {"condition": "has a refund"}
+    result = collect(request(unknown), json.dumps(raw).encode())
+    assert result["answer"] == "abstain"
+    assert result["verification"] == "material_unknown"
+    assert result["trace"][0]["materiality"]["varied_atom"] == "c"
+
     ground["exceptions"][0]["when"] = [["b", "d"]]
     result = collect(wire, json.dumps(raw).encode())
     assert result["trace"][0]["reason"] == "invalid_exception_formula"
+
+
+def test_open_ended_criteria_cannot_be_verified_as_a_binary_answer():
+    clause = "Permit holders are exempt from the fee."
+    packet = Packet(
+        question="What are the exemption requirements?",
+        scenario="I have a permit.",
+        policy=clause,
+    )
+    target = key(mode="criteria", operation="list exemption requirements", modality="criteria")
+    ground = proof(
+        clause,
+        {"condition": "has a permit", "source": "S", "quote": packet.scenario, "status": "true"},
+        claim=target,
+    )
+    raw = reply(packet, ground, answered=target)
+    raw["binding"]["target"] = target
+    raw["binding"]["obligation"] = "missing_clause"
+    raw["binding"]["obligation_detail"] = "Find the complete exemption rule."
+    raw_bytes = json.dumps(raw).encode()
+    result = collect(request(packet), raw_bytes)
+    assert result["answer"] == "abstain"
+    assert result["unchecked_answer"] == "abstain"
+    assert result["rationale"] == raw["rationale"]
+    assert result["verification"] == "criteria_response"
+    assert result["trace"] == [{"reply": 0, "status": "criteria_response"}]
+    assert result["captures"][0]["response"] == raw_bytes.decode()
+
+    sent = []
+
+    def transport(wire):
+        sent.append(wire)
+        return raw_bytes
+
+    assert run(packet, transport, max_calls=2)["verification"] == "criteria_response"
+    assert sent == [request(packet)]
+    assert evaluate(packet, [raw])["answer"] == "yes"
+
+
+@pytest.mark.parametrize(
+    ("question", "answer"),
+    [
+        ("Which documents must I provide?", "abstain"),
+        ("List the eligibility requirements.", "abstain"),
+        ("Do I meet the eligibility requirements?", "yes"),
+        ("What are the requirements, and do I meet them?", "yes"),
+        ("What if I meet the requirements?", "yes"),
+    ],
+)
+def test_criteria_routing_respects_the_original_question_without_a_binding(question, answer):
+    packet = Packet(question=question, scenario="", policy="Permit holders can apply.")
+    raw = {"answer": "yes", "rationale": "The permit requirement applies."}
+    result = collect(request(packet), json.dumps(raw).encode())
+    assert result["answer"] == answer
+    assert result["rationale"] == raw["rationale"]
 
 
 def test_legacy_exception_quotes_replay_but_new_replies_require_an_applicability_formula():
@@ -411,6 +476,115 @@ def test_recorded_transport_is_bounded_and_ignores_case_identifiers():
     assert set(extra["inputs"]) == {"question", "scenario", "policy"}
     assert run(p, transport, packet_bytes=1)["captures"][0]["status"] == "packet_limit"
     assert len(captured) == 1
+
+
+@pytest.mark.parametrize(
+    ("max_calls", "changed_target", "echo_case", "verification"),
+    [
+        (1, False, None, "uncovered"),
+        (2, False, None, "supported_under_bindings"),
+        (2, True, None, "uncovered"),
+        (2, False, "match", "supported_under_bindings"),
+        (2, False, "wrong_atom", "uncovered"),
+        (2, False, "extra_echo_field", "uncovered"),
+        (2, False, "extra_reply_field", "uncovered"),
+    ],
+)
+def test_fact_rebinding_is_bounded_and_preserves_the_original_target(
+    max_calls, changed_target, echo_case, verification
+):
+    clause = "Temporary members who submit identification can apply."
+    packet = Packet(
+        question="What are the requirements, and can I apply?",
+        scenario="I am a temporary member. I have submitted identification.",
+        policy=clause,
+    )
+    first = proof(
+        clause,
+        {
+            "condition": "temporary member",
+            "source": "S",
+            "quote": "I am a temporary member.",
+            "status": "true",
+        },
+        formula=[["a", "b", "c"]],
+    )
+    first["facts"].update(
+        b={
+            "condition": "submitted identification",
+            "source": "S",
+            "quote": "I have submitted identification.",
+            "status": "true",
+        },
+        c={"condition": "policy requires identification", "status": "true"},
+    )
+    repaired = first | {
+        "formula": [["a", "b"]],
+        "facts": {atom: first["facts"][atom] for atom in ("a", "b")},
+    }
+    raw = reply(packet, first)
+    repaired_raw = reply(packet, repaired)
+    if changed_target:
+        different = key(operation="renew membership")
+        repaired.update(claim=different)
+        repaired_raw["binding"].update(target=different, answered=different)
+    requests = []
+    responses = []
+
+    def transport(wire):
+        payload = json.loads(wire)
+        requests.append(payload)
+        candidate = raw if len(requests) == 1 else repaired_raw
+        if len(requests) == 2 and echo_case is not None:
+            echo = payload["refinement"] | {"detail": "Moved the policy text to the rule."}
+            if echo_case == "wrong_atom":
+                echo["fact_atom"] = "a"
+            if echo_case == "extra_echo_field":
+                echo["new_atom"] = "d"
+            candidate = candidate | {"refinement": echo}
+            if echo_case == "extra_reply_field":
+                candidate["additional"] = "unexpected"
+        response = json.dumps(candidate).encode()
+        responses.append(response)
+        return response
+
+    result = run(packet, transport, max_calls=max_calls)
+    assert result["answer"] == "yes"
+    assert result["verification"] == verification
+    assert result["trace"][0]["fact_atom"] == "c"
+    assert len(requests) == max_calls
+    if max_calls == 2:
+        repair = requests[1]["refinement"]
+        assert (repair["kind"], repair["ground_index"], repair["fact_atom"]) == ("rebind_fact", 0, "c")
+        assert requests[0]["inputs"] == requests[1]["inputs"]
+    if changed_target:
+        assert result["captures"][1]["refinement_status"] == "unusable_fact_rebinding"
+        assert len(result["replies"]) == 1
+    if echo_case is not None:
+        capture = result["captures"][1]
+        assert capture["response"] == responses[1].decode()
+        assert capture["response_sha256"] == digest(responses[1])
+        if echo_case == "match":
+            assert capture["ignored_refinement_echo"] is True
+            assert len(result["replies"]) == 2
+            assert "refinement" not in result["replies"][1]
+        else:
+            assert capture["status"] == "invalid_reply"
+            assert len(result["replies"]) == 1
+
+
+def test_fact_rebinding_echo_requires_an_explicit_matching_refinement_request():
+    packet = Packet(question="Can I apply?", scenario="", policy="Permit holders can apply.")
+    echo = {"kind": "rebind_fact", "ground_index": 0, "fact_atom": "a", "detail": "Rechecked."}
+    raw = json.dumps({"answer": "yes", "rationale": "Permit holders can apply.", "refinement": echo}).encode()
+
+    initial = collect(request(packet), raw)
+    assert initial["answer"] == "failure"
+    assert initial["captures"][0]["status"] == "invalid_reply"
+
+    followup = collect(request(packet, obligation=echo | {"detail": "Recheck the fact."}), raw)
+    assert followup["answer"] == "yes"
+    assert followup["captures"][0]["ignored_refinement_echo"] is True
 
 
 def test_invalid_optional_binding_preserves_direct_reply_without_refinement():

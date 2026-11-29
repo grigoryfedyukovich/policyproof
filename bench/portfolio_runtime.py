@@ -34,12 +34,27 @@ from bench.roadmap_full_inputs import canonical, digest, policy_id, read, seal, 
 Text = Annotated[str, Field(min_length=1, max_length=2000)]
 DNF = Annotated[list[list[str]], Field(min_length=1, max_length=8)]
 Mode = Literal[
-    "criteria", "route_availability", "conditional", "route_eligibility", "personal_eligibility"
+    "criteria",
+    "personal_obligation",
+    "route_availability",
+    "conditional",
+    "route_eligibility",
+    "personal_eligibility",
 ]
 Answer = Literal["yes", "no", "abstain"]
 Op = Literal["lt", "le", "gt", "ge", "eq"]
 PACKET_BYTES = 64_000
 RESPONSE_BYTES = 12_000
+CRITERIA_REQUEST = re.compile(
+    r"^\s*(?:what(?!\s+if\b)|which|list|outline|describe|explain)\b"
+    r"[^?;]*\b(?:criteria|requirements?|conditions|rules|documents|steps)\b",
+    re.I,
+)
+POLAR_FOLLOWUP = re.compile(
+    r"(?:[?;,]|\b(?:and|or)\b)\s*"
+    r"(?:am|are|is|was|do|does|did|can|could|must|should|will|would|have|has)\b",
+    re.I,
+)
 OPS = {
     "lt": operator.lt,
     "le": operator.le,
@@ -77,7 +92,12 @@ class Strict(BaseModel):
 
 
 class Key(Strict):
-    mode: Mode
+    mode: Mode = Field(
+        description=(
+            "Use personal_obligation for a yes-or-no question about whether a duty "
+            "applies. Use criteria for an open-ended request to list requirements."
+        )
+    )
     subject: Text
     operation: Text
     route: str
@@ -104,9 +124,15 @@ class Comparison(Strict):
 
 class Fact(Strict):
     condition: Text
-    source: Literal["S", "Q"] | None = None
-    quote: Text | None = None
-    status: Literal["true", "false", "unknown"] = "unknown"
+    source: Literal["S", "Q"] | None = Field(
+        default=None, description="S is the scenario. Q is an explicitly reported question fact."
+    )
+    quote: Text | None = Field(
+        default=None, description="Exact evidence from source for a fact about the case."
+    )
+    status: Literal["true", "false", "unknown"] = Field(
+        default="unknown", description="True or false requires both source and quote."
+    )
     comparison: Comparison | None = None
 
 
@@ -177,6 +203,13 @@ class Reply(Strict):
     binding: Binding | None = None
 
 
+class _FactRebindingMetadata(Strict):
+    kind: Literal["rebind_fact"]
+    ground_index: Annotated[int, Field(ge=0, lt=4)]
+    fact_atom: Annotated[str, Field(pattern=r"^[a-h]$")]
+    detail: Text | None = None
+
+
 class Packet(Strict):
     question: Text
     scenario: str
@@ -197,10 +230,15 @@ replace a quantity, modality, or condition in those copies with your conclusion,
 unreported fact, a threshold, or an assumption. Put caveats and unresolved premises
 in conditions and facts. Use a different key only for a genuinely different proposition.
 Use empty strings for inapplicable coordinates. Keep the original question wording in
-question_span. Use route_availability for a right or route offered by the policy and
-route_eligibility or personal_eligibility when the question asks whether the person
-meets its requirements. For general availability, state who can use the route without
-requiring the questioner to have already met its conditions.
+question_span. Use personal_obligation for a yes-or-no question about whether a duty
+applies, such as "Do I have to pay the fee?" or "Must we give notice?" Use criteria
+for an open-ended question such as "What are the exemption requirements?" Set
+answer to "abstain", give the requested explanation in rationale, and omit binary
+grounds. Use route_availability for
+a right or route offered by the policy and route_eligibility or personal_eligibility
+when the question asks whether the person meets its requirements. For general
+availability, state who can use the route without requiring the questioner to have
+already met its conditions.
 Give up to four independent grounds. Every ground must explicitly include formula_for.
 It names the answer the formula describes. Use sufficient if the formula implies that
 answer, necessary if that answer requires the formula, and exhaustive if both directions
@@ -208,8 +246,13 @@ hold. For a clause explicitly exempting permit holders from a filing requirement
 use polarity "no", formula_for "no", direction "sufficient", and formula [["a"]],
 where a means the person holds the applicable permit. An overall NO must cover the
 exact target, including applicable alternatives. A failed local route cannot establish
-an overall NO. Do not encode a policy conclusion as a scenario fact. Use DNF (list of
-conjunction lists) with atoms a-h and ! for negation. An exception that defeats this
+an overall NO. Put policy requirements in clauses. Include only case conditions in
+facts. For example, if the policy requires a permit and the scenario says "I have a
+permit", the formula is [["a"]] and a is the case fact that the applicant has a permit.
+Cite the policy requirement in clauses without adding a fact that the policy requires
+a permit. Each true or false fact needs an exact quote from S or from an explicitly
+reported fact in Q. A hypothetical in Q alone does not establish a case fact.
+Use DNF (list of conjunction lists) with atoms a-h and ! for negation. An exception that defeats this
 ground needs a verbatim quote and a when formula over the ground's facts. Include
 that quote in clauses, as a separate entry if it is in a different passage. The
 ground's formula must be false whenever the exception's when formula is true.
@@ -442,7 +485,7 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
             facts[atom] = [fact.condition, "unknown", None]
             continue
         if fact.quote is None or not _span(source.get(fact.source, ""), fact.quote):
-            return trace | {"status": "uncovered", "reason": "unbound_fact"}
+            return trace | {"status": "uncovered", "reason": "unbound_fact", "fact_atom": atom}
         status = fact.status
         if fact.comparison is not None:
             status = compare(
@@ -521,8 +564,13 @@ def _check(packet: Packet, target: Key, ground: Ground) -> dict:
     }
 
 
-def evaluate(packet: Packet, replies: list[dict]) -> dict:
-    """Check one shared response pool. Keep uncovered answers distinct in the trace."""
+def evaluate(packet: Packet, replies: list[dict], *, current_contract: bool = False) -> dict:
+    """Check a response pool, with criteria routing for current requests."""
+    criteria_request = (
+        current_contract
+        and CRITERIA_REQUEST.search(packet.question) is not None
+        and POLAR_FOLLOWUP.search(packet.question) is None
+    )
     direct, checked, partial = [], [], []
     target = None
     defects = set()
@@ -535,6 +583,10 @@ def evaluate(packet: Packet, replies: list[dict]) -> dict:
         saved = candidate({"status": "completed", "result": raw})
         if not complete(saved):
             checked.append({"reply": i, "status": "incomplete_response"})
+            continue
+        if criteria_request:
+            direct.append((i, raw | {"answer": "abstain"}))
+            checked.append({"reply": i, "status": "criteria_response"})
             continue
         direct.append((i, raw))
         try:
@@ -555,8 +607,10 @@ def evaluate(packet: Packet, replies: list[dict]) -> dict:
             checked.append({"reply": i, "status": "target_mismatch", "binding": bound.model_dump()})
             continue
         conditions.extend(bound.conditions)
-        for ground in bound.grounds:
+        for ground_index, ground in enumerate(bound.grounds):
             result = _check(packet, target, ground) | {"reply": i}
+            if result.get("reason") == "unbound_fact":
+                result["ground_index"] = ground_index
             checked.append(result)
             if result["status"] == "defeated_ground":
                 defeated.add(ground.polarity)
@@ -601,9 +655,12 @@ def evaluate(packet: Packet, replies: list[dict]) -> dict:
     else:
         raw = baseline or (direct[0][1] if direct else None)
         answer, rationale = (raw["answer"], raw["rationale"]) if raw else ("failure", None)
-        status = (
-            "uncovered" if partial else "unavailable_bindings" if direct else "incomplete_response"
-        )
+        if direct and criteria_request:
+            status = "criteria_response"
+        else:
+            status = (
+                "uncovered" if partial else "unavailable_bindings" if direct else "incomplete_response"
+            )
     return {
         "answer": answer,
         "rationale": rationale,
@@ -645,8 +702,22 @@ def request(packet: Packet, direct: dict | None = None, obligation: dict | None 
     )
 
 
+def _matches_fact_rebinding(echo: Any, refinement: dict | None) -> bool:
+    if not isinstance(refinement, dict) or refinement.get("kind") != "rebind_fact":
+        return False
+    try:
+        returned = _FactRebindingMetadata.model_validate(echo)
+        requested = _FactRebindingMetadata.model_validate(refinement)
+    except ValidationError:
+        return False
+    return (returned.ground_index, returned.fact_atom) == (
+        requested.ground_index,
+        requested.fact_atom,
+    )
+
+
 def _collect_reply(
-    wire: bytes, raw: bytes | None, response_bytes: int
+    wire: bytes, raw: bytes | None, response_bytes: int, *, refinement: dict | None = None
 ) -> tuple[dict | None, Binding | None, dict]:
     entry = {
         "request_sha256": digest(wire),
@@ -660,6 +731,13 @@ def _collect_reply(
         decoded = _strict(raw)
     except (ValueError, RecursionError):
         return None, None, entry | {"status": "invalid_reply_json"}
+    if (
+        isinstance(decoded, dict)
+        and "refinement" in decoded
+        and _matches_fact_rebinding(decoded["refinement"], refinement)
+    ):
+        del decoded["refinement"]
+        entry["ignored_refinement_echo"] = True
     try:
         typed = Reply.model_validate(decoded)
     except ValidationError as error:
@@ -691,13 +769,46 @@ def collect(wire: bytes, raw: bytes) -> dict:
     direct = prepared.get("direct_candidate")
     if direct is not None and not isinstance(direct, dict):
         raise ValueError("canonical runtime request requires an object or null direct candidate")
-    if wire != request(packet, direct, prepared.get("refinement")):
+    refinement = prepared.get("refinement")
+    if wire != request(packet, direct, refinement):
         raise ValueError("request bytes differ from the canonical runtime request")
-    reply, _, capture = _collect_reply(wire, raw, RESPONSE_BYTES)
+    reply, _, capture = _collect_reply(wire, raw, RESPONSE_BYTES, refinement=refinement)
     replies = [value for value in (direct, reply) if value is not None]
-    return evaluate(packet, replies) | {
+    return evaluate(packet, replies, current_contract=True) | {
         "captures": [capture],
         "evidence_mode": "supplied_canonical_request_and_reply_delivery_unverified",
+    }
+
+
+def _refinement_for(bound: Binding, outcome: dict, reply_index: int) -> dict | None:
+    if (
+        bound.obligation
+        in {"missing_clause", "ambiguous_target", "competing_route", "misread_comparison"}
+        and bound.obligation_detail
+    ):
+        return {"kind": bound.obligation, "detail": bound.obligation_detail}
+    if outcome["verification"] != "uncovered" or bound.obligation == "missing_fact":
+        return None
+    defect = next(
+        (
+            row
+            for row in outcome["trace"]
+            if row["reply"] == reply_index and row.get("reason") == "unbound_fact"
+        ),
+        None,
+    )
+    if defect is None:
+        return None
+    return {
+        "kind": "rebind_fact",
+        "ground_index": defect["ground_index"],
+        "fact_atom": defect["fact_atom"],
+        "detail": (
+            "Recheck fact_atom in the direct candidate's zero-based ground_index. Copy an "
+            "exact supporting quote from the supplied scenario or question. Keep policy "
+            "requirements in clauses and encode only case conditions in the formula. "
+            "Leave an unreported case fact unknown and preserve the original question target."
+        ),
     }
 
 
@@ -715,35 +826,46 @@ def run(
         raise ValueError("invalid runtime limits")
     replies, captures = ([direct] if direct is not None else []), []
     obligation = None
+    rebind_target = None
     context = direct
-    if replies and evaluate(packet, replies)["verification"] == "supported_under_bindings":
-        return evaluate(packet, replies) | {"captures": captures}
+    terminal = {"supported_under_bindings", "criteria_response"}
+    outcome = evaluate(packet, replies, current_contract=True)
+    if outcome["verification"] in terminal:
+        return outcome | {"captures": captures}
     for _ in range(max_calls):
         wire = request(packet, context, obligation)
         if len(wire) > packet_bytes:
             captures.append({"status": "packet_limit", "request_sha256": digest(wire)})
             break
-        reply, bound, capture = _collect_reply(wire, transport(wire), response_bytes)
+        reply, bound, capture = _collect_reply(
+            wire, transport(wire), response_bytes, refinement=obligation
+        )
         captures.append(capture)
         if reply is None:
             break
+        if rebind_target is not None and (
+            bound is None
+            or bound.target.identity() != rebind_target
+            or bound.answered.identity() != rebind_target
+            or not _span(packet.question, bound.question_span)
+        ):
+            capture["refinement_status"] = "unusable_fact_rebinding"
+            break
         replies.append(reply)
-        outcome = evaluate(packet, replies)
+        outcome = evaluate(packet, replies, current_contract=True)
         if (
             obligation is not None
-            or outcome["verification"] == "supported_under_bindings"
+            or outcome["verification"] in terminal
             or bound is None
         ):
             break
-        if (
-            bound.obligation
-            not in {"missing_clause", "ambiguous_target", "competing_route", "misread_comparison"}
-            or not bound.obligation_detail
-        ):
+        obligation = _refinement_for(bound, outcome, len(replies) - 1)
+        if obligation is None:
             break
+        if obligation["kind"] == "rebind_fact":
+            rebind_target = bound.target.identity()
         context = reply
-        obligation = {"kind": bound.obligation, "detail": bound.obligation_detail}
-    return evaluate(packet, replies) | {"captures": captures}
+    return outcome | {"captures": captures}
 
 
 def main() -> None:
