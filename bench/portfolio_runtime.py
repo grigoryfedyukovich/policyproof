@@ -52,7 +52,7 @@ CRITERIA_REQUEST = re.compile(
 )
 POLAR_FOLLOWUP = re.compile(
     r"(?:[?;,]|\b(?:and|or)\b)\s*"
-    r"(?:am|are|is|was|do|does|did|can|could|must|should|will|would|have|has)\b",
+    r"(am|are|is|was|do|does|did|can|could|must|should|will|would|have|has)\b",
     re.I,
 )
 OPS = {
