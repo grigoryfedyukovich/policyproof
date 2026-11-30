@@ -144,13 +144,24 @@ def _collect(
     }
     if raw is None or len(raw) > RESPONSE_BYTES:
         return None, capture | {"status": "missing_or_oversized_reply"}
-    schema = GroundedCandidate if capture_evidence else CandidateReply
     try:
         capture["reply"] = raw.decode()
-        reply = schema.model_validate(_strict(raw))
+        reply, metadata = parse_candidate(_strict(raw), capture_evidence=capture_evidence)
     except (ValueError, RecursionError):
         return None, capture | {"status": "invalid_reply"}
-    return reply, capture | {"status": "completed"}
+    return reply, capture | {"status": "completed", "optional_evidence": metadata}
+
+
+def parse_candidate(raw: dict, *, capture_evidence: bool) -> tuple[CandidateReply, str]:
+    """Keep a valid answer when optional citation metadata fails validation."""
+    if not capture_evidence:
+        return CandidateReply.model_validate(raw), "not_requested"
+    try:
+        return GroundedCandidate.model_validate(raw), "accepted"
+    except ValueError:
+        answer = {key: value for key, value in raw.items()
+                  if key not in {"target_span", "basis", "evidence"}} if isinstance(raw, dict) else raw
+        return CandidateReply.model_validate(answer), "invalid_preserved_in_raw_reply"
 
 
 def run(
@@ -185,8 +196,8 @@ def run(
 def _stored(raw: dict | None) -> CandidateReply | None:
     if raw is None:
         return None
-    model = GroundedCandidate if isinstance(raw, dict) and "target_span" in raw else CandidateReply
-    return model.model_validate(raw)
+    has_metadata = isinstance(raw, dict) and bool({"target_span", "basis", "evidence"} & raw.keys())
+    return parse_candidate(raw, capture_evidence=has_metadata)[0]
 
 
 def _stored_list(rows: list[dict]) -> list[CandidateReply]:
