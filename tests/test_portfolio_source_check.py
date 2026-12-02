@@ -3,6 +3,7 @@
 import pytest
 
 from bench.portfolio_compact import CandidateReply
+from bench.portfolio_revision import RevisionAssessment, change_id
 from bench.portfolio_runtime import Packet
 from bench.portfolio_source_check import collect, request
 from bench.roadmap_full_inputs import canonical
@@ -42,7 +43,13 @@ def verdict(packet, replies, candidate=CANDIDATE):
 def test_stipulated_consequent_flips_only_the_answer_field():
     first = review(IF_PACKET, "no", rule=CONDITION, rationale=CANDIDATE.rationale)
     second = review(IF_PACKET, "no", rule=CONDITION, rationale="nothing is payable")
-    result = verdict(IF_PACKET, [first, second])
+    pending = verdict(IF_PACKET, [first, second])
+    assert pending["admission"] == "assessment_missing"
+    assessment = RevisionAssessment(
+        change_id(IF_PACKET, pending["original"], pending["proposed"], "normalization"),
+        "whole", "definitive", "unsupported",
+    )
+    result = collect(IF_PACKET, CANDIDATE, request(IF_PACKET, CANDIDATE), [first, second], assessment=assessment)
     assert result["status"] == "corrected_polarity"
     assert result["selected"] == CANDIDATE.model_dump() | {"answer": "no"}
     assert result["original"] == CANDIDATE.model_dump()
@@ -75,7 +82,15 @@ def test_jurisdiction_hold_uses_bound_policy_and_fresh_qualified_surface():
     candidate = CandidateReply(answer="yes", rationale="Metric units are required everywhere.")
     first = review(WHERE_PACKET, "abstain", rule=SCOPE, context="I sell loose fudge")
     second = review(WHERE_PACKET, "abstain", rule=SCOPE, context="sold the goods in imperial units")
-    result = verdict(WHERE_PACKET, [first, second], candidate)
+    pending = verdict(WHERE_PACKET, [first, second], candidate)
+    assert pending["selected"] == candidate.model_dump()
+    assessment = RevisionAssessment(
+        change_id(WHERE_PACKET, pending["original"], pending["proposed"], "containment"),
+        "whole", "qualified", "unsupported",
+    )
+    result = collect(
+        WHERE_PACKET, candidate, request(WHERE_PACKET, candidate), [first, second], assessment=assessment,
+    )
     assert result["status"] == "withheld_for_jurisdiction"
     assert result["selected"]["answer"] == "abstain"
     assert result["selected"]["uncertain"]

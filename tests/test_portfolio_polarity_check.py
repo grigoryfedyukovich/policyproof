@@ -4,6 +4,7 @@ import pytest
 
 from bench.portfolio_compact import CandidateReply
 from bench.portfolio_polarity_check import collect, request
+from bench.portfolio_revision import RevisionAssessment, change_id
 from bench.portfolio_runtime import Packet
 from bench.roadmap_full_inputs import canonical
 
@@ -39,7 +40,15 @@ def evaluate(second):
 
 
 def test_consensus_changes_the_answer_and_preserves_all_conditions():
-    result = evaluate(review(policy_quotes=[RULE, CONSENT]))
+    second = review(policy_quotes=[RULE, CONSENT])
+    pending = evaluate(second)
+    assert pending["admission"] == "assessment_missing"
+    assert pending["selected"] == ORIGINAL.model_dump()
+    assessment = RevisionAssessment(
+        change_id(PACKET, pending["original"], pending["proposed"], "normalization"),
+        "whole", "qualified", "unsupported",
+    )
+    result = collect(PACKET, ORIGINAL, request(PACKET, ORIGINAL), [review(), second], assessment=assessment)
     assert result["status"] == "corrected_polarity"
     assert result["bindings"] == ["bound", "bound"]
     assert result["original"] == ORIGINAL.model_dump()

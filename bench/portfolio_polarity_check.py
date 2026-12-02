@@ -10,6 +10,7 @@ from pydantic import Field
 from bench.answer_specific_policy_qa_v1 import _strict
 from bench.portfolio_compact import CandidateReply, target_question_span
 from bench.portfolio_runtime import PACKET_BYTES, RESPONSE_BYTES, Packet, Strict, Text, _span
+from bench.portfolio_revision import PolicyReference, RevisionAssessment, admission, policy_excerpt
 from bench.roadmap_full_inputs import canonical, digest
 
 INSTRUCTION = """Review the exact candidate against the unchanged original question and its
@@ -34,7 +35,9 @@ which target or rule applies remains, return correction null.
 If a polarity-only correction is supported, set answer to the opposite binary. Copy a
 unique verbatim span of the candidate rationale in rationale_quote. In policy_quotes copy
 the decisive original policy spans supporting the rule, including any relevant exceptions.
-Use separate contiguous quotes for separate passages. In case_fact copy a unique verbatim
+Use separate contiguous references for separate passages. Policy references may use
+the pinned policy hash and start/end character offsets. A reference includes all
+intervening text. In case_fact copy a unique verbatim
 quote from the original question or scenario grounding the relevant reported or assumed
 fact. In condition_quotes give one source quote for each existing conditions entry,
 in the same order. Use an empty array only if the candidate conditions are empty.
@@ -48,13 +51,13 @@ class CaseFact(Strict):
 
 class ConditionQuote(Strict):
     source: Literal["question", "scenario", "policy"]
-    quote: Text
+    quote: PolicyReference
 
 
 class Correction(Strict):
     answer: Literal["yes", "no"]
     rationale_quote: Text
-    policy_quotes: Annotated[list[Text], Field(min_length=1, max_length=4)]
+    policy_quotes: Annotated[list[PolicyReference], Field(min_length=1, max_length=4)]
     case_fact: CaseFact
     condition_quotes: Annotated[list[ConditionQuote], Field(max_length=4)]
 
@@ -77,7 +80,7 @@ def request(packet: Packet, candidate: CandidateReply) -> bytes | None:
         "instruction": INSTRUCTION,
         "schema": Review.model_json_schema(),
         "inputs": packet.model_dump(),
-        "candidate": candidate.model_dump(),
+        "candidate": candidate.model_dump(), "policy_sha256": digest(packet.policy.encode()),
     })
     return wire if len(wire) <= PACKET_BYTES else None
 
@@ -100,14 +103,14 @@ def _bind(packet: Packet, candidate: CandidateReply, raw: bytes | None) -> tuple
         return "unchanged_polarity", None
     if not _span(candidate.rationale, proposal.rationale_quote):
         return "unbound_rationale", None
-    if len(set(proposal.policy_quotes)) != len(proposal.policy_quotes) or not all(
-        _span(packet.policy, quote) for quote in proposal.policy_quotes
-    ):
+    policy_spans = [policy_excerpt(packet.policy, quote) for quote in proposal.policy_quotes]
+    if None in policy_spans or len(set(policy_spans)) != len(policy_spans):
         return "unbound_policy", None
     if not _span(getattr(packet, proposal.case_fact.source), proposal.case_fact.quote):
         return "unbound_case_fact", None
     if len(proposal.condition_quotes) != len(candidate.conditions) or not all(
-        _span(getattr(packet, condition.source), condition.quote)
+        policy_excerpt(packet.policy, condition.quote) is not None if condition.source == "policy"
+        else isinstance(condition.quote, str) and _span(getattr(packet, condition.source), condition.quote)
         for condition in proposal.condition_quotes
     ):
         return "unbound_conditions", None
@@ -116,8 +119,9 @@ def _bind(packet: Packet, candidate: CandidateReply, raw: bytes | None) -> tuple
 
 def collect(
     packet: Packet, candidate: CandidateReply, wire: bytes, replies: Sequence[bytes | None],
+    *, assessment: RevisionAssessment | None = None,
 ) -> dict:
-    """Change only the emitted polarity after two complete, bound reviews."""
+    """Bind both reviews and admit only a separately supported normalization."""
     original = candidate.model_dump()
     receipt = {
         "request_sha256": digest(wire),
@@ -134,4 +138,9 @@ def collect(
     first, second = (proposal for _, proposal in outcomes)
     if first is None or second is None or first.answer != second.answer:
         return result | {"status": "preserved"}
-    return result | {"status": "corrected_polarity", "selected": original | {"answer": first.answer}}
+    proposed = original | {"answer": first.answer}
+    decision = admission(packet, original, proposed, "normalization", assessment)
+    result |= {"admission": decision, "operation": "normalization", "proposed": proposed}
+    if decision != "admitted":
+        return result | {"status": "preserved"}
+    return result | {"status": "corrected_polarity", "selected": proposed}

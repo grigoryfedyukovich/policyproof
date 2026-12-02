@@ -9,6 +9,7 @@ from typing import Literal
 from bench.answer_specific_policy_qa_v1 import _strict
 from bench.portfolio_compact import CandidateReply, target_question_span
 from bench.portfolio_runtime import PACKET_BYTES, RESPONSE_BYTES, Packet, Strict, Text, _span
+from bench.portfolio_revision import PolicyReference, RevisionAssessment, admission, policy_excerpt
 from bench.roadmap_full_inputs import canonical, digest
 
 STIPULATION = re.compile(
@@ -43,13 +44,15 @@ uncertain in rule. It must name a covered jurisdiction. Copy an exact scenario o
 question phrase naming the activity under review in context. Set rationale to null.
 Use the supplied split to check that the named jurisdiction really affects that rule,
 rather than a nearby subject. The new rationale will quote the verified rule and split
-instead of carrying forward the unsupported universal conclusion. Do not generate prose."""
+instead of carrying forward the unsupported universal conclusion. A rule reference may
+use the pinned policy hash and start/end character offsets for a contiguous excerpt.
+Do not generate prose."""
 
 
 class Review(Strict):
     target: Text
     decision: Literal["keep", "yes", "no", "abstain"]
-    rule: Text | None
+    rule: PolicyReference | None
     rationale: Text | None
     context: Text | None
 
@@ -79,6 +82,7 @@ def request(packet: Packet, candidate: CandidateReply) -> bytes | None:
     wire = canonical({
         "instruction": INSTRUCTION, "schema": Review.model_json_schema(),
         "kind": kind, "split": split, "inputs": packet.model_dump(), "candidate": candidate.model_dump(),
+        "policy_sha256": digest(packet.policy.encode()),
     })
     return wire if len(wire) <= PACKET_BYTES else None
 
@@ -92,7 +96,8 @@ def _bind(
         if any(value is not None for value in (review.rule, review.rationale, review.context)):
             return "unexpected_evidence"
         return "keep"
-    if review.rule is None or not _span(packet.policy, review.rule):
+    rule = policy_excerpt(packet.policy, review.rule) if review.rule is not None else None
+    if rule is None:
         return "unbound_policy"
     if kind == "stipulated_condition":
         if (
@@ -103,7 +108,7 @@ def _bind(
         return "bound" if _span(candidate.rationale, review.rationale) else "unbound_rationale"
     if review.decision != "abstain" or review.rationale is not None or review.context is None:
         return "invalid_jurisdiction_change"
-    if not JURISDICTION.search(review.rule) or SPLIT.search(review.rule):
+    if not JURISDICTION.search(rule) or SPLIT.search(rule):
         return "unscoped_rule"
     if not (_span(packet.question, review.context) or _span(packet.scenario, review.context)):
         return "unbound_context"
@@ -112,8 +117,9 @@ def _bind(
 
 def collect(
     packet: Packet, candidate: CandidateReply, wire: bytes, replies: Sequence[bytes | None],
+    *, assessment: RevisionAssessment | None = None,
 ) -> dict:
-    """Release a change only after two source-bound reviews agree on the intervention."""
+    """Bind the reviews and admit only a separately supported change."""
     original = candidate.model_dump()
     receipt = {
         "request_sha256": digest(wire),
@@ -141,17 +147,28 @@ def collect(
     if statuses != ["bound", "bound"]:
         return result | {"status": "preserved"}
     first, second = reviews
-    if first.decision != second.decision or first.rule != second.rule:
+    assert first.rule is not None and second.rule is not None
+    rule = policy_excerpt(packet.policy, first.rule)
+    if first.decision != second.decision or rule != policy_excerpt(packet.policy, second.rule):
         return result | {"status": "no_consensus"}
     if kind == "stipulated_condition":
-        return result | {"selected": original | {"answer": first.decision}, "status": "corrected_polarity"}
-
-    rationale = (
-        f'The policy states “{first.rule}” It also says “{split}”. '
-        "The question and scenario leave the applicable jurisdiction open."
-    )
-    try:
-        held = CandidateReply(answer="abstain", rationale=rationale, uncertain=True)
-    except ValueError:
-        return result | {"status": "invalid_qualified_surface"}
-    return result | {"selected": held.model_dump(), "status": "withheld_for_jurisdiction"}
+        operation = "normalization"
+        proposed = original | {"answer": first.decision}
+        status = "corrected_polarity"
+    else:
+        rationale = (
+            f'The policy states “{rule}” It also says “{split}”. '
+            "The question and scenario leave the applicable jurisdiction open."
+        )
+        try:
+            held = CandidateReply(answer="abstain", rationale=rationale, uncertain=True)
+        except ValueError:
+            return result | {"status": "invalid_qualified_surface"}
+        operation = "containment"
+        proposed = held.model_dump()
+        status = "withheld_for_jurisdiction"
+    decision = admission(packet, original, proposed, operation, assessment)
+    result |= {"admission": decision, "operation": operation, "proposed": proposed}
+    if decision != "admitted":
+        return result | {"status": "preserved"}
+    return result | {"selected": proposed, "status": status}
