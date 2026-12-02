@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -270,7 +271,27 @@ def _valid_citation(evidence: Any, texts: Mapping[str, str]) -> bool:
     )
 
 
-def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str) -> dict[str, Any] | None:
+def _rebind_whitespace(evidence: Any, texts: Mapping[str, str]) -> dict[str, str] | None:
+    if not isinstance(evidence, dict) or set(evidence) != {"source", "quote"}:
+        return None
+    source, quote = evidence["source"], evidence["quote"]
+    if not isinstance(source, str) or source not in texts or not isinstance(quote, str):
+        return None
+    words = quote.split()
+    if not words:
+        return None
+    # Lookahead finds overlapping matches too, so repeated excerpts cannot
+    # make the first match appear unique.
+    phrase = r"\s+".join(re.escape(word) for word in words)
+    matches = re.finditer(rf"(?=({phrase}))", texts[source])
+    match = next(matches, None)
+    if match is None or next(matches, None) is not None:
+        return None
+    return {"source": source, "quote": match.group(1)}
+
+
+def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str, *,
+             rebind_citations: bool = False) -> dict[str, Any] | None:
     """Check response structure and exact quote provenance against offered evidence."""
     if mode not in _MODE_PROMPTS or not isinstance(row, dict):
         return None
@@ -309,10 +330,11 @@ def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str) -> dict[
         if answer in _BINARY:
             return None
     else:
-        if not _valid_citation(
-            evidence, {**candidates, policy_id(policy): policy, "S": item["scenario"]}
-        ):
-            return None
+        texts = {**candidates, policy_id(policy): policy, "S": item["scenario"]}
+        if not _valid_citation(evidence, texts):
+            evidence = _rebind_whitespace(evidence, texts) if mode == "direct" and rebind_citations else None
+            if evidence is None:
+                return None
     if has_gap:
         gap = row["gap"]
         if gap is not None and (not isinstance(gap, str) or not gap.strip()):
@@ -327,7 +349,7 @@ def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str) -> dict[
         ):
             return None
 
-    result = dict(row)
+    result = dict(row, evidence=evidence)
     if answer in _BINARY:
         result["grounded"] = True
     if mode == DIRECT_ROUTE_MODE:
