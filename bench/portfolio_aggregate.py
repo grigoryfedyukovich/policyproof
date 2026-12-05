@@ -72,8 +72,16 @@ def result_pin(result: dict[str, Any]) -> str:
 
 
 def choose(
-    cases: Mapping[str, Candidate], order: tuple[str, ...], blocked: frozenset[str] = frozenset()
+    cases: Mapping[str, Candidate], order: tuple[str, ...], blocked: frozenset[str] = frozenset(),
+    *, failure_only: bool = False,
 ) -> tuple[str, str | None]:
+    if failure_only:
+        for lane in order:
+            capture = cases.get(lane, MISSING)
+            if lane not in blocked and complete(capture) and capture.answer in BINARY | {"abstain"}:
+                return capture.answer, lane
+        return "failure", None
+
     available = {
         lane: answer for lane in order if (answer := cases.get(lane, MISSING).answer) is not None
     }

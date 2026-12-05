@@ -1,0 +1,87 @@
+"""Collect and select direct and compact first replies for paired replay."""
+
+import json
+from collections.abc import Mapping
+
+from bench.portfolio_aggregate import Candidate, choose
+from bench.portfolio_case_records import INSTRUCTION, PACKED_INSTRUCTION, parse_records, replay_legacy_records
+from bench.portfolio_compact import parse_reply
+from bench.roadmap_full_inputs import canonical, validate
+
+ORDERS = {
+    "direct_only": ("direct",),
+    "compact_only": ("compact",),
+    "direct_failure_only": ("direct", "compact"),
+    "compact_failure_only": ("compact", "direct"),
+    "direct_then_compact": ("direct", "compact"),
+    "compact_then_direct": ("compact", "direct"),
+}
+PROTECTED = frozenset({"direct_failure_only", "compact_failure_only"})
+
+
+def select(surfaces: Mapping[str, dict | None]) -> dict:
+    choices = {
+        lane: Candidate("completed", surface["answer"], surface) if surface else Candidate("failed", "failure")
+        for lane, surface in surfaces.items()
+    }
+    arms = {}
+    for arm, order in ORDERS.items():
+        answer, lane = choose(choices, order, failure_only=arm in PROTECTED)
+        arms[arm] = {"answer": answer, "lane": lane, "surface": surfaces.get(lane)}
+    return arms
+
+
+def _unwrap_compact(identity: str, response: dict) -> dict | None:
+    """Accept one literal inner response only when both IDs agree."""
+    rows = response.get("rows")
+    if set(response) == {"rows"} and isinstance(rows, list) and len(rows) == 1:
+        row = rows[0]
+        if (isinstance(row, dict) and set(row) == {"id", "response"}
+                and row["id"] == identity and isinstance(row["response"], dict)):
+            return row["response"]
+    return None
+
+
+def collect_batch(lane: str, members: list[str] | dict, request: bytes,
+                  reply: bytes | None, *, legacy: bool = False, rebind_citations: bool = True) -> dict:
+    """Validate independent frames through the original lane contracts."""
+    if lane not in {"direct", "compact"}:
+        raise ValueError(f"unsupported first-reply lane {lane!r}")
+    direct = lane == "direct"
+    packets = json.loads(request.split(b"\n\nINPUT:\n", 1)[1]) if direct else None
+    recover_wrapper = (not direct and not legacy and request.startswith(INSTRUCTION)
+                       and json.loads(request.removeprefix(INSTRUCTION))["instruction"] == PACKED_INSTRUCTION)
+    if reply is None:
+        parsed = {"cases": [{"id": cid, "status": "capture_failed", "row": None} for cid in members],
+                  "quarantined": []}
+    elif legacy:
+        parsed = replay_legacy_records(members, reply, direct=direct)
+    else:
+        parsed = parse_records(members, reply)
+    cases = {}
+    for item in parsed["cases"]:
+        identity, status = item["id"], item["status"]
+        raw = item["row"]["response"] if status == "present" else None
+        wrapped = False
+        if direct:
+            case_ids = (identity,)
+            packet = packets["cases"][identity]
+            source = packets["documents"][packet["policy"]]
+            surface = validate("direct", packet, raw, source, rebind_citations=rebind_citations and not legacy)
+            if surface is not None:
+                surface.pop("grounded", None)
+        else:
+            case_ids = members[identity]
+            if recover_wrapper and raw is not None and (inner := _unwrap_compact(identity, raw)) is not None:
+                raw, wrapped = inner, True
+            candidate = parse_reply(canonical(raw)) if raw is not None else None
+            surface = candidate.model_dump() if candidate else None
+        result = {"surface": surface, "status": ("valid" if surface else "schema_invalid")
+                  if status == "present" else status}
+        if direct and surface is not None and surface["evidence"] != raw["evidence"]:
+            result["citation_rebind"] = {"method": "whitespace_only", "submitted_quote": raw["evidence"]["quote"]}
+        if wrapped and surface is not None:
+            result["encoding"] = "redundant_envelope"
+        for cid in case_ids:
+            cases[cid] = result.copy()
+    return {"cases": cases, "quarantined": parsed["quarantined"]}
