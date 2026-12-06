@@ -155,11 +155,11 @@ def _dot(weights, features):
     return fsum(weights.get(key, 0.0) * value for key, value in features.items())
 
 
-def train(cases):
+def train(cases, *, vectorize=candidates):
     entries = []
     for case in cases:
         expected = {slot: set(units) for slot, units in case["conditions"].items()}
-        entries.extend((features, text in expected[slot]) for slot, text, features, _ in candidates(case))
+        entries.extend((features, text in expected[slot]) for slot, text, features, _ in vectorize(case))
     positives = sum(label for _, label in entries)
     if not 0 < positives < len(entries):
         raise ValueError("training requires both annotated and unannotated units")
