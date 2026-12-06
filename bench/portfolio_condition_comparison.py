@@ -17,6 +17,7 @@ from bench.roadmap_full_inputs import canonical, digest, read, seal, seal_bytes
 
 PROTOCOL = "policyproof-fixed-answer-conditions-v1"
 GROUP_ARMS = ("plain_source", "grouped_source")
+BRANCH_ARMS = ("branch_lists", "unit_assignments")
 PROMPT = """Select the source conditions attached to each given answer branch.
 The answer texts are fixed. Use the evaluation case's question, reported scenario,
 and policy to determine which policy conditions are necessary for each branch and
@@ -30,6 +31,13 @@ If evaluation_case has condition_groups, use the original lead-in, heading and
 list members to interpret each unit in context. List cues reflect explicit
 wording. An adjacent conditional paragraph is shown by location. Assess whether
 it actually applies before selecting its units. Return policy-unit IDs only."""
+BRANCH_PROMPT = """Select original policy conditions for the fixed answers.
+Read the question and scenario before choosing. For each fixed answer branch,
+identify conditions that apply to that branch and are not already established.
+Distinguish prerequisites and exceptions for that branch from rules for the
+opposite answer. A condition that genuinely applies to both may be included for
+both. A branch can have no remaining conditions. Use only the supplied policy
+unit IDs. The answer texts are fixed. Return the schema object only."""
 
 
 def _slots(branches):
@@ -122,11 +130,22 @@ def build(parent, out):
 def _freeze(out, inputs, answers, requests, provenance, *, arms=ARMS,
             treatment=("training_example", "published_conditions")):
     before, after = arms
-    container, field = treatment
-    groups = _paired_groups(requests[after])
+    if treatment is None:
+        # For different output formats, reserve against the larger request
+        # for each case and check both exact wires when freezing.
+        longer = {cid: max((requests[a][cid] for a in arms), key=lambda req: len(canonical(req)))
+                  for cid in inputs}
+        groups = _paired_groups(longer)
+    else:
+        container, field = treatment
+        groups = _paired_groups(requests[after])
     for cid in inputs:
         annotated = requests[after][cid]
         treatment_inputs = annotated["inputs"]
+        if treatment is None:
+            if treatment_inputs != requests[before][cid]["inputs"]:
+                raise ValueError("the branch comparison must have identical inputs")
+            continue
         plain = {k: v for k, v in treatment_inputs[container].items() if k != field}
         if (annotated | {"inputs": treatment_inputs | {container: plain}}) != requests[before][cid]:
             raise ValueError(f"{field} must be the sole prompt difference")
@@ -135,6 +154,8 @@ def _freeze(out, inputs, answers, requests, provenance, *, arms=ARMS,
         for i, ids in enumerate(groups, 1):
             key = f"conditions-{arm}-{i:02}"
             wire = _pack_group(requests[arm], ids)
+            if len(wire) > MAX_WIRE:
+                raise ValueError("fixed-answer packet exceeds the delivery envelope")
             manifest = prepare_delivery(wire, (out / "deliveries" / key).resolve())
             seal_bytes(out / "wires" / f"{key}.txt", wire)
             jobs.append({"key": key, "arm": arm, "ids": ids, "members": {cid: [cid] for cid in ids},
@@ -150,6 +171,62 @@ def _freeze(out, inputs, answers, requests, provenance, *, arms=ARMS,
              "dispatch_authorized": False} | provenance
     seal(out / "registration.json", study)
     return study
+
+
+def _assignment_schema(fixed, policy):
+    assignment = {"type": "object", "additionalProperties": False, "required": ["unit_id", "branch_ids"],
+                  "properties": {"unit_id": {"type": "string", "enum": sorted(policy)},
+                                 "branch_ids": {"type": "array", "minItems": 1, "uniqueItems": True,
+                                                "items": {"type": "string", "enum": sorted(fixed)}}}}
+    return {"type": "object", "additionalProperties": False, "required": ["assignments"],
+            "properties": {"assignments": {"type": "array", "items": assignment}}}
+
+
+def branch_study(corpus, out):
+    """Use every source-backed distinct YES/NO pair on the exposed dev split."""
+    dev_path, docs_path = (corpus / name for name in ("dev.json", "documents.json"))
+    documents = {row["url"]: row for row in read(docs_path)}
+    public, gold = {}, {}
+    requests = {arm: {} for arm in BRANCH_ARMS}
+    for row in read(dev_path):
+        if track(row) != "conditional_binary":
+            continue
+        branches = annotations(row)["answers"]
+        if len(branches) != 2 or {answer.casefold() for answer, _ in branches} != {"yes", "no"}:
+            continue
+        catalog = _units(documents[row["url"]]["contents"])
+        if any(unit not in catalog.values() for _, conditions in branches for unit in conditions):
+            continue
+        fixed = _slots(branches)
+        packet = {"policy": catalog, "question": row["question"], "scenario": row["scenario"],
+                  "fixed_answers": fixed}
+        cid = "s-" + digest(canonical(["fixed-answer-branch-study-v1", row["id"], packet]))[:24]
+        if cid in public:
+            raise ValueError("duplicate branch study identity")
+        public[cid] = packet
+        gold[cid] = {"index_id": row["id"], "url": row["url"],
+                     "document_sha256": _digest_doc(documents[row["url"]]),
+                     "branch_conditions": dict(zip(fixed, (c for _, c in branches), strict=True))}
+        requests[BRANCH_ARMS[0]][cid] = {
+            "instruction": BRANCH_PROMPT + "\nReturn a separate list of condition IDs for each branch.",
+            "schema": _schema(fixed, catalog), "inputs": packet,
+        }
+        requests[BRANCH_ARMS[1]][cid] = {
+            "instruction": BRANCH_PROMPT + "\nFor each selected policy unit, assign the branch IDs it qualifies. "
+                           "List each unit once. Leave a unit out when it qualifies neither branch.",
+            "schema": _assignment_schema(fixed, catalog), "inputs": packet,
+        }
+    if not public:
+        raise ValueError("no grounded YES/NO paired-branch cases")
+    if len({row["document_sha256"] for row in gold.values()}) != len(gold):
+        raise ValueError("branch study needs one case per document")
+    return _freeze(out, public, gold, requests, {
+        "study": "fixed_answer_branch_assignment",
+        "scope": "Previously exposed development cases with both original answer branches supplied.",
+        "response_encodings": {BRANCH_ARMS[0]: "branch_lists", BRANCH_ARMS[1]: "unit_assignments"},
+        "secondary": "Shared, added, omitted and wrong-branch original source units.",
+        "source_sha256": {path.name: digest(path.read_bytes()) for path in (dev_path, docs_path)},
+    }, arms=BRANCH_ARMS, treatment=None)
 
 
 def grouping_study(parent, out):
@@ -266,9 +343,33 @@ def _resolve(raw, policy, fixed):
     return {branch: {policy[key] for key in ids} for branch, ids in selected.items()}
 
 
+def _resolve_assignments(raw, policy, fixed):
+    if not isinstance(raw, dict) or raw.keys() != {"assignments"} or not isinstance(raw["assignments"], list):
+        return None
+    selected, seen = {slot: set() for slot in fixed}, set()
+    for assignment in raw["assignments"]:
+        if not isinstance(assignment, dict) or assignment.keys() != {"unit_id", "branch_ids"}:
+            return None
+        unit, slots = assignment["unit_id"], assignment["branch_ids"]
+        if (not isinstance(unit, str) or unit not in policy or unit in seen
+                or not isinstance(slots, list) or not slots
+                or any(not isinstance(slot, str) or slot not in fixed for slot in slots)
+                or len(slots) != len(set(slots))):
+            return None
+        seen.add(unit)
+        for slot in slots:
+            selected[slot].add(policy[unit])
+    return selected
+
+
 def condition_differences(selected, reference):
     return {key: {"shared": sorted(selected[key] & set(gold)), "added": sorted(selected[key] - set(gold)),
                   "omitted": sorted(set(gold) - selected[key])} for key, gold in reference.items()}
+
+
+def wrong_branch_units(difference, reference):
+    return {slot: sorted(set(values["added"]) & {c for other, gold in reference.items() if other != slot for c in gold})
+            for slot, values in difference.items()}
 
 
 def score(out):
@@ -278,6 +379,7 @@ def score(out):
         raise ValueError("frozen condition case or evaluator data differs")
     replies = capture_first_replies(out, study)
     arms = study["arms"]
+    encodings = study.get("response_encodings", {})
     results, summary = {}, {}
     for arm, rows in replies.items():
         if rows.keys() != public.keys():
@@ -285,9 +387,11 @@ def score(out):
         statuses, conditions = Counter(), Counter()
         exact = 0
         failed_conditions = 0
+        wrong_branch_count = 0
+        resolve = {"branch_lists": _resolve, "unit_assignments": _resolve_assignments}[encodings.get(arm, "branch_lists")]
         for cid, (status, raw) in rows.items():
             record, gold = public[cid], labels[cid]["branch_conditions"]
-            resolved = _resolve(raw, record["policy"], record["fixed_answers"]) if status == "present" else None
+            resolved = resolve(raw, record["policy"], record["fixed_answers"]) if status == "present" else None
             if status == "present":
                 status = "valid" if resolved is not None else "invalid"
             statuses[status] += 1
@@ -302,12 +406,18 @@ def score(out):
             correct = local["added"] == local["omitted"] == 0
             exact += correct
             results.setdefault(cid, {})[arm] = {"status": status, "exact": correct, "difference": difference}
+            if encodings:
+                leakage = wrong_branch_units(difference, gold)
+                wrong_branch_count += sum(map(len, leakage.values()))
+                results[cid][arm]["wrong_branch_units"] = leakage
         precision_denom = conditions["shared"] + conditions["added"]
         recall_denom = conditions["shared"] + conditions["omitted"] + failed_conditions
         summary[arm] = {"status": dict(statuses), "condition_counts_valid_replies": dict(conditions),
                         "unscored_reference_conditions": failed_conditions, "exact_cases": exact,
                         "precision": conditions["shared"] / precision_denom if precision_denom else None,
                         "enrolled_recall": conditions["shared"] / recall_denom}
+        if encodings:
+            summary[arm]["wrong_branch_units"] = wrong_branch_count
     changes, matched = Counter(), {arm: Counter() for arm in arms}
     for case in results.values():
         before, after = (case[arm]["exact"] for arm in arms)
@@ -316,6 +426,8 @@ def score(out):
             for arm in arms:
                 matched[arm]["valid_cases"] += 1
                 matched[arm]["exact_cases"] += case[arm]["exact"]
+                if encodings:
+                    matched[arm]["wrong_branch_units"] += sum(map(len, case[arm]["wrong_branch_units"].values()))
                 for branch in case[arm]["difference"].values():
                     matched[arm].update({key: len(v) for key, v in branch.items()})
     report = {"summary": {"enrolled": len(public), "arms": summary, "both_valid": matched,
@@ -336,13 +448,17 @@ def score(out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("build", "replicate", "group", "score"))
+    parser.add_argument("action", choices=("build", "replicate", "group", "branch-study", "score"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--parent", type=Path)
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--supervision", type=Path)
     args = parser.parse_args()
-    if args.action == "replicate":
+    if args.action == "branch-study":
+        if args.corpus is None:
+            parser.error("--corpus is required for branch-study")
+        result = branch_study(args.corpus, args.out)
+    elif args.action == "replicate":
         if args.parent is None or args.corpus is None or args.supervision is None:
             parser.error("--parent, --corpus and --supervision are required for replicate")
         result = replicate(args.corpus, args.supervision, args.parent, args.out)
