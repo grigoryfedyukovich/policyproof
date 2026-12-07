@@ -4,8 +4,14 @@ import json
 from collections.abc import Mapping
 
 from bench.portfolio_aggregate import Candidate, choose
-from bench.portfolio_case_records import INSTRUCTION, PACKED_INSTRUCTION, parse_records, replay_legacy_records
+from bench.portfolio_case_records import (
+    INSTRUCTION,
+    PACKED_INSTRUCTION,
+    parse_records,
+    replay_legacy_records,
+)
 from bench.portfolio_compact import parse_reply
+from bench.portfolio_direct_contract import unpack
 from bench.roadmap_full_inputs import canonical, validate
 
 ORDERS = {
@@ -48,7 +54,10 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
     if lane not in {"direct", "compact"}:
         raise ValueError(f"unsupported first-reply lane {lane!r}")
     direct = lane == "direct"
-    packets = json.loads(request.split(b"\n\nINPUT:\n", 1)[1]) if direct else None
+    packed_direct = unpack(request) if direct and not legacy else None
+    if packed_direct is not None and (not isinstance(members, dict) or packed_direct.keys() != members.keys()):
+        raise ValueError("packed direct memberships must cover the exact request IDs")
+    packets = json.loads(request.split(b"\n\nINPUT:\n", 1)[1]) if direct and packed_direct is None else None
     recover_wrapper = (not direct and not legacy and request.startswith(INSTRUCTION)
                        and json.loads(request.removeprefix(INSTRUCTION))["instruction"] == PACKED_INSTRUCTION)
     if reply is None:
@@ -64,9 +73,14 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
         raw = item["row"]["response"] if status == "present" else None
         wrapped = False
         if direct:
-            case_ids = (identity,)
-            packet = packets["cases"][identity]
-            source = packets["documents"][packet["policy"]]
+            if packed_direct is None:
+                case_ids = (identity,)
+                packet = packets["cases"][identity]
+                source = packets["documents"][packet["policy"]]
+            else:
+                case_ids = members[identity]
+                packet = packed_direct[identity]
+                source = packet["policy"]
             surface = validate("direct", packet, raw, source, rebind_citations=rebind_citations and not legacy)
             if surface is not None:
                 surface.pop("grounded", None)
