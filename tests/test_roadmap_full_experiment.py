@@ -3,12 +3,16 @@
 import json
 import sys
 
+import pytest
+
 from bench import roadmap_full_collection as collection
 from bench import roadmap_full_experiment as experiment
 from bench import roadmap_full_inputs as fixture_inputs
+from bench.portfolio_citation_check import check_citations
 
 
-def test_full_evaluation_replays_same_targeted_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("record_occurrences", [False, True])
+def test_full_evaluation_replays_same_targeted_evidence(tmp_path, monkeypatch, record_occurrences):
     corpus = tmp_path / "corpus"
     corpus.mkdir()
     main = "https://www.gov.uk/main-scheme"
@@ -94,6 +98,7 @@ def test_full_evaluation_replays_same_targeted_evidence(tmp_path, monkeypatch):
             "--cwd",
             str(tmp_path / "isolated"),
             "--live",
+            *(["--record-citation-occurrences"] if record_occurrences else []),
         ],
     )
     experiment.main()
@@ -102,5 +107,25 @@ def test_full_evaluation_replays_same_targeted_evidence(tmp_path, monkeypatch):
     assert len(final_cases) == 3 and final_cases[1] == final_cases[2]
     seal = json.loads((out / "02-acquisition" / "evidence-selection.json").read_text())
     assert len(seal) == 2 and all(entry["C_sources"] == 1 for entry in seal.values())
+    receipts_path = out / "02-acquisition" / "acquisition-citations.json"
+    assert receipts_path.is_file() == record_occurrences
+    if record_occurrences:
+        receipts = fixture_inputs.read(receipts_path)["arms"]
+        packets = fixture_inputs.read(out / "matched-public-packets.json")
+        for lane, view in (("B", "B"), ("C", "C_and_D")):
+            assert receipts[lane].keys() == packets[view].keys()
+            for cid, row in receipts[lane].items():
+                packet = packets[view][cid]
+                inputs = {"question": packet["question"], "scenario": packet["scenario"],
+                          "policy": "Registered members are eligible to apply.",
+                          "supplemental_evidence": packet["evidence"]}
+                assert row["packet_sha256"] == fixture_inputs.digest(fixture_inputs.canonical(packet))
+                assert row["citation_input_sha256"] == fixture_inputs.digest(fixture_inputs.canonical(inputs))
+                record, = row["citations"]
+                assert record["status"] == "captured"
+                assert "reference" not in packet["evidence"][0]
+                bound, = check_citations(inputs, [record["reference"]])["results"]
+                assert bound["location"]["source_start"] == packet["evidence"][0]["start"]
+                assert bound["location"]["source_end"] == packet["evidence"][0]["end"]
     assert (out / "evaluation.json").is_file()
     experiment.main()

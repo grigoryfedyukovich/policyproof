@@ -36,6 +36,8 @@ def acquire(
     argv: Sequence[str],
     cwd: Path,
     workers: int,
+    *,
+    record_citation_occurrences: bool = False,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     candidates, options = {}, {}
     for case, row in cases.items():
@@ -77,6 +79,10 @@ def acquire(
             "C_shortlist_sources": len(ranked),
         }
     seal(root / "evidence-selection.json", outcomes)
+    if record_citation_occurrences:
+        from bench.portfolio_acquisition_citations import write_acquisition_citations
+
+        write_acquisition_citations(root / "acquisition-citations.json", sources, {"B": b_packets, "C": c_packets})
     return b_packets, c_packets, outcomes
 
 
@@ -87,6 +93,8 @@ def main() -> None:
     parser.add_argument("--cwd", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--live", action="store_true")
+    parser.add_argument("--record-citation-occurrences", action="store_true",
+                        help="write separate citation receipts for the selected acquisition excerpts")
     args = parser.parse_args()
     cases, sources, labels, pins = load_corpus(args.corpus)
     index = ArchiveIndex(sources)
@@ -111,6 +119,7 @@ def main() -> None:
             },
             "references": "one first candidate-blind Sol reading per evidence view",
             "published": "development reported separately from source judgments",
+            **({"record_citation_occurrences": True} if args.record_citation_occurrences else {}),
         },
     )
     seal(root / "public-cases.json", cases)
@@ -127,7 +136,8 @@ def main() -> None:
         args.workers,
     )
     b, c, outcomes = acquire(
-        root / "02-acquisition", cases, index, a["A"], sources, argv, cwd, args.workers
+        root / "02-acquisition", cases, index, a["A"], sources, argv, cwd, args.workers,
+        record_citation_occurrences=args.record_citation_occurrences,
     )
     seal(root / "matched-public-packets.json", {"B": b, "C_and_D": c})
     refs = stage(
