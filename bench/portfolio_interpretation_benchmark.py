@@ -75,9 +75,14 @@ def _apply(rules, world, negated):
 
 def execute(facts, rules, negated):
     """Enumerate small fact completions without treating unknown as false."""
+    return evaluate_completions(facts, lambda world: _apply(rules, world, negated))
+
+
+def evaluate_completions(facts, evaluate):
+    """Evaluate materiality from a caller's interpretation of complete worlds."""
     unknown = [name for name, value in facts.items() if value == "unknown"]
     known = {name: value == "true" for name, value in facts.items() if name not in unknown}
-    result = {tuple(world.values()): _apply(rules, known | world, negated)
+    result = {tuple(world.values()): evaluate(known | world)
               for world in _worlds(unknown)}
     possibilities = set(result.values())
     material = []
