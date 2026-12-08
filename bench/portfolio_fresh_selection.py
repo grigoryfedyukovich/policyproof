@@ -11,7 +11,7 @@ from bench.portfolio_case_records import (
     replay_legacy_records,
 )
 from bench.portfolio_compact import parse_reply
-from bench.portfolio_direct_contract import unpack
+from bench.portfolio_direct_contract import bind_route_finding, unpack
 from bench.roadmap_full_inputs import canonical, validate
 
 ORDERS = {
@@ -72,6 +72,7 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
         identity, status = item["id"], item["status"]
         raw = item["row"]["response"] if status == "present" else None
         wrapped = False
+        route_status = None
         if direct:
             if packed_direct is None:
                 case_ids = (identity,)
@@ -81,9 +82,25 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
                 case_ids = members[identity]
                 packet = packed_direct[identity]
                 source = packet["policy"]
+            with_route_status = raw is not None and packet.get("with_route_status", False)
+            route = None
+            if with_route_status:
+                finding = raw.get("route_finding")
+                if "route_finding" not in raw:
+                    route_status = "omitted"
+                elif finding is None:
+                    route_status = "empty"
+                else:
+                    route = bind_route_finding(
+                        packet, finding, subject_required=packet.get("with_rule_applicability", False)
+                    )
+                    route_status = "bound" if route is not None else "invalid"
+                raw = {key: value for key, value in raw.items() if key != "route_finding"}
             surface = validate("direct", packet, raw, source, rebind_citations=rebind_citations and not legacy)
             if surface is not None:
                 surface.pop("grounded", None)
+                if with_route_status:
+                    surface["route_finding"] = route
         else:
             case_ids = members[identity]
             if recover_wrapper and raw is not None and (inner := _unwrap_compact(identity, raw)) is not None:
@@ -96,6 +113,8 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
             result["citation_rebind"] = {"method": "whitespace_only", "submitted_quote": raw["evidence"]["quote"]}
         if wrapped and surface is not None:
             result["encoding"] = "redundant_envelope"
+        if route_status is not None:
+            result["route_finding_status"] = route_status
         for cid in case_ids:
             cases[cid] = result.copy()
     return {"cases": cases, "quarantined": parsed["quarantined"]}
