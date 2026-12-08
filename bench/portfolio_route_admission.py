@@ -9,6 +9,14 @@ from pydantic import Field
 
 from bench.answer_specific_policy_qa_v1 import _strict
 from bench.portfolio_corpus_checks import Capture
+from bench.portfolio_finding_structure import (
+    ALTERNATIVES,
+    SUPPORT,
+    TRANSITION_REVIEW,
+    object_schema,
+    support_slots,
+)
+from bench.portfolio_finding_structure import REVIEW_INSTRUCTION as STRUCTURED_REVIEW
 from bench.portfolio_question_facts import question_facts
 from bench.portfolio_route_annotation import attach_route_finding
 from bench.portfolio_route_question_polarity import INSTRUCTION as POLARITY_INSTRUCTION
@@ -148,6 +156,11 @@ def _request(
         return None
     surface = selected["surface"]
     finding = surface["route_finding"]
+    structure = finding.get("structure")
+    alternatives = structure is not None and structure["kind"] == ALTERNATIVES
+    if structure is not None:
+        check_question_polarity = True
+        use_signed_prerequisites = "conditional_scope"
     separate_scope = use_signed_prerequisites == "conditional_scope" and finding["status"] == "conditional"
     instruction = INSTRUCTION if catalogue is None else (
         INSTRUCTION.replace("Quote a governing policy", "Select a governing policy")
@@ -166,7 +179,7 @@ def _request(
     }
     is_rule = finding.get("subject") == "rule"
     question_grounded = use_signed_prerequisites in ("question_grounded", "conditional_scope")
-    conditional_rule = question_grounded and is_rule and finding["status"] == "conditional"
+    conditional_rule = question_grounded and is_rule and finding["status"] == "conditional" and not alternatives
     if is_rule:
         rule_guidance = RULE_REVIEW
         if question_grounded:
@@ -205,6 +218,14 @@ def _request(
         request["instruction"] = CONDITIONAL_SCOPE_REVIEW + "\n\n" + request["instruction"]
         request["schema"]["properties"]["question_scope"] = {"enum": list(CONDITIONAL_QUESTION_SCOPES)}
         request["schema"]["required"].append("question_scope")
+    if structure is not None:
+        request["instruction"] = STRUCTURED_REVIEW + "\n\n" + request["instruction"]
+        if "trigger_quote" in structure:
+            request["instruction"] = TRANSITION_REVIEW + "\n\n" + request["instruction"]
+        request["schema"]["properties"]["component_support"] = object_schema({
+            key: {"enum": list(SUPPORT)} for key in support_slots(structure)
+        })
+        request["schema"]["required"].append("component_support")
     if check_question_polarity:
         polarity = POLARITY_INSTRUCTION
         if effect_aligned or question_grounded:
@@ -235,7 +256,7 @@ def review_request(
 def _blockers(
     inputs: Mapping[str, Any], status: str, review: RouteReview, *, rule_effect: str | None = None,
     required_truth: Sequence[bool] | None = None, question_evidence: Sequence[dict[str, str] | None] | None = None,
-    conditional_rule: bool = False, conditional_effect: str | None = None,
+    conditional_rule: bool = False, conditional_effect: str | None = None, alternatives: bool = False,
 ) -> list[str]:
     blockers = []
     if review.coherence != "coherent":
@@ -270,10 +291,10 @@ def _blockers(
             states.add(state)
     if "unclear" in states:
         blockers.append("unresolved_prerequisite")
-    if conditional_rule:
-        if (rule_effect != "unresolved" or conditional_effect is None or "unreported" not in states
+    if conditional_rule or alternatives:
+        if (rule_effect != "unresolved" or (conditional_rule and conditional_effect is None) or "unreported" not in states
                 or states & {"contradicted", "unclear"}):
-            blockers.append("conditional_rule_unsupported")
+            blockers.append("conditional_branches_unsupported" if alternatives else "conditional_rule_unsupported")
         return blockers
     if rule_effect is not None:
         if rule_effect == "unresolved" or "contradicted" in states:
@@ -306,6 +327,12 @@ def admit_route_finding(
 ) -> dict[str, Any]:
     """Attach only if two exact-input reviews support the route and its coherence."""
     provisional = attach_route_finding(primary_inputs, primary_capture, route_inputs, route_capture)
+    finding = (provisional.get("surface") or {}).get("route_finding") or {}
+    structure = finding.get("structure")
+    alternatives = structure is not None and structure["kind"] == ALTERNATIVES
+    if structure is not None:
+        check_question_polarity = True
+        use_signed_prerequisites = "conditional_scope"
     catalogue = PassageCatalogue(primary_inputs) if use_passage_ids else None
     request = _request(primary_inputs, provisional, catalogue, check_question_polarity=check_question_polarity,
                        use_signed_prerequisites=use_signed_prerequisites)
@@ -319,11 +346,10 @@ def admit_route_finding(
         return dict(primary_capture, route_admission={
             "status": "missing_review_pair", "request_sha256": pin, "reviews": []
         })
-    finding = provisional["surface"]["route_finding"]
     route_status = finding["status"]
     is_rule = finding.get("subject") == "rule"
     question_grounded = use_signed_prerequisites in ("question_grounded", "conditional_scope")
-    conditional_rule = question_grounded and is_rule and route_status == "conditional"
+    conditional_rule = question_grounded and is_rule and route_status == "conditional" and not alternatives
     separate_scope = use_signed_prerequisites == "conditional_scope" and route_status == "conditional"
     seen, checked = set(), []
     for review in reviews:
@@ -340,6 +366,13 @@ def admit_route_finding(
             if len(review.response) > RESPONSE_BYTES:
                 raise ValueError("oversized route review")
             decoded = _strict(review.response)
+            if structure is not None:
+                components = decoded.pop("component_support", None)
+                if (not isinstance(components, dict) or components.keys() != set(support_slots(structure))
+                        or any(value not in SUPPORT for value in components.values())):
+                    checked.append(result | {"blockers": ["missing_or_invalid_component_support"]})
+                    continue
+                result["component_support"] = components
             if separate_scope:
                 question_scope = decoded.pop("question_scope", None)
                 if question_scope not in CONDITIONAL_QUESTION_SCOPES:
@@ -393,7 +426,16 @@ def admit_route_finding(
             continue
         blockers = _blockers(primary_inputs, route_status, vote, rule_effect=rule_effect if is_rule else None,
                              required_truth=required_truth, question_evidence=question_evidence,
-                             conditional_rule=conditional_rule, conditional_effect=conditional_effect)
+                             conditional_rule=conditional_rule, conditional_effect=conditional_effect,
+                             alternatives=alternatives)
+        if structure is not None:
+            if any(value != "supported" for value in result["component_support"].values()):
+                blockers.append("unsupported_finding_component")
+            assert required_truth is not None
+            deciding = [(item.state, required) for item, required in zip(vote.prerequisites, required_truth, strict=True)
+                        if item.condition == finding["condition"]]
+            if deciding != [("unreported", True)]:
+                blockers.append("unbound_deciding_condition")
         if separate_scope and result["question_scope"] != "conditional_guidance":
             blockers.append("conditional_question_scope_unsupported")
         if rule_effect is not None or use_signed_prerequisites:

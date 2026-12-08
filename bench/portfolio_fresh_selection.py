@@ -12,6 +12,7 @@ from bench.portfolio_case_records import (
 )
 from bench.portfolio_compact import parse_reply
 from bench.portfolio_direct_contract import bind_route_finding, unpack
+from bench.portfolio_finding_structure import STAGE_TRANSITION
 from bench.roadmap_full_inputs import canonical, validate
 
 ORDERS = {
@@ -91,8 +92,10 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
                 elif finding is None:
                     route_status = "empty"
                 else:
+                    structured = packet.get("with_structured_findings", False)
                     route = bind_route_finding(
-                        packet, finding, subject_required=packet.get("with_rule_applicability", False)
+                        packet, finding, subject_required=packet.get("with_rule_applicability", False),
+                        structured_allowed=bool(structured), transition_required=structured == STAGE_TRANSITION,
                     )
                     route_status = "bound" if route is not None else "invalid"
                 raw = {key: value for key, value in raw.items() if key != "route_finding"}

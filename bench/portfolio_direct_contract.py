@@ -2,15 +2,27 @@
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 from bench.portfolio_case_records import INSTRUCTION, PACKED_INSTRUCTION
 from bench.portfolio_corpus_planning import pack
+from bench.portfolio_finding_structure import (
+    ALTERNATIVES,
+    DEPENDENT_STAGE,
+    STAGE_TRANSITION,
+    TRANSITION_INSTRUCTION,
+    bind_structure,
+    finding_schema,
+)
+from bench.portfolio_finding_structure import INSTRUCTION as STRUCTURE_PROMPT
 from bench.roadmap_full_inputs import _MODE_PROMPTS, _valid_citation, policy_id
 
 ROLE = "direct-explicit-source-ids-v1"
 ROUTE_ROLE = "direct-explicit-route-status-v1"
 RULE_ROLE = "direct-explicit-route-or-rule-v1"
+STRUCTURED_ROLE = "direct-structured-finding-v1"
+TRANSITION_ROLE = "direct-stage-transition-v1"
+StructuredFindings = bool | Literal["stage_transition"]
 ROUTE_STATUSES = ("available", "unavailable", "conditional")
 RULE_STATUSES = ("applies", "excluded", "conditional")
 ROUTE_PROMPT = """
@@ -58,8 +70,10 @@ PROMPT = (
 def request(
     packet: Mapping[str, Any], policy: str, *, with_route_status: bool = False,
     with_rule_applicability: bool = False,
+    with_structured_findings: StructuredFindings = False,
 ) -> dict[str, Any]:
     """Prepare the qualified direct contract using only this case's public inputs."""
+    with_rule_applicability = with_rule_applicability or with_structured_findings
     excerpts = [
         {key: item[key] for key in ("candidate_id", "source_url", "text")}
         for item in packet.get("evidence", [])
@@ -129,6 +143,17 @@ def request(
                 }
                 for subject, statuses in (("route", ROUTE_STATUSES), ("rule", RULE_STATUSES))
             ]
+        if with_structured_findings:
+            procedure, rule = findings
+            transition = with_structured_findings == STAGE_TRANSITION
+            findings += [finding_schema(rule, kind=ALTERNATIVES),
+                         finding_schema(procedure, kind=DEPENDENT_STAGE, transition_required=transition)]
+            result["instruction"] += STRUCTURE_PROMPT
+            if transition:
+                findings[0] = procedure | {"properties": procedure["properties"] | {
+                    "status": {"enum": list(ROUTE_STATUSES[:2])},
+                }}
+                result["instruction"] += TRANSITION_INSTRUCTION
         result["schema"]["properties"]["route_finding"] = {"anyOf": [*findings, {"type": "null"}]}
     return result
 
@@ -141,13 +166,16 @@ def prepare(
     max_bytes: int = 46_000,
     with_route_status: bool = False,
     with_rule_applicability: bool = False,
+    with_structured_findings: StructuredFindings = False,
 ) -> dict[str, Any]:
     """Pack public cases for isolated readers and return their collection memberships."""
     role = RULE_ROLE if with_rule_applicability else ROUTE_ROLE if with_route_status else ROLE
+    if with_structured_findings:
+        role = TRANSITION_ROLE if with_structured_findings == STAGE_TRANSITION else STRUCTURED_ROLE
     rows = [
         {"role": role, "case_id": cid,
          "request": request(packet, sources[packet["url"]], with_route_status=with_route_status,
-                            with_rule_applicability=with_rule_applicability)}
+                            with_rule_applicability=with_rule_applicability, with_structured_findings=with_structured_findings)}
         for cid, packet in cases.items()
     ]
     return pack(rows, max_cases, max_bytes, case_records=True)
@@ -159,17 +187,21 @@ def unpack(wire: bytes) -> dict[str, dict[str, Any]] | None:
         return None
     body = wire.removeprefix(INSTRUCTION)
     packed = json.loads(body)
-    if packed["role"] not in (ROLE, ROUTE_ROLE, RULE_ROLE) or packed["instruction"] != PACKED_INSTRUCTION:
+    if (packed["role"] not in (ROLE, ROUTE_ROLE, RULE_ROLE, STRUCTURED_ROLE, TRANSITION_ROLE)
+            or packed["instruction"] != PACKED_INSTRUCTION):
         raise ValueError("unexpected packed direct request")
     with_route_status = packed["role"] != ROLE
-    with_rule_applicability = packed["role"] == RULE_ROLE
+    with_rule_applicability = packed["role"] in (RULE_ROLE, STRUCTURED_ROLE, TRANSITION_ROLE)
+    with_structured_findings: StructuredFindings = STAGE_TRANSITION if packed["role"] == TRANSITION_ROLE else (
+        packed["role"] == STRUCTURED_ROLE
+    )
     cases = {}
     for row in packed["rows"]:
         item = row["request"]
         inputs = item["inputs"]
         restored = inputs | {"policy": packed["policies"][inputs["policy"]["$ref"]]}
         expected = request(restored, restored["policy"], with_route_status=with_route_status,
-                           with_rule_applicability=with_rule_applicability)
+                           with_rule_applicability=with_rule_applicability, with_structured_findings=with_structured_findings)
         if (
             restored != expected["inputs"]
             or packed["schemas"][item["schema"]["$ref"]] != expected["schema"]
@@ -181,18 +213,26 @@ def unpack(wire: bytes) -> dict[str, dict[str, Any]] | None:
             restored["with_route_status"] = True
         if with_rule_applicability:
             restored["with_rule_applicability"] = True
+        if with_structured_findings:
+            restored["with_structured_findings"] = with_structured_findings
         cases[row["id"]] = restored
     return cases
 
 
 def bind_route_finding(
-    packet: Mapping[str, Any], route: object, *, subject_required: bool | None = None
+    packet: Mapping[str, Any], route: object, *, subject_required: bool | None = None,
+    structured_allowed: bool = True, transition_required: bool | None = None,
 ) -> dict[str, Any] | None:
     """Bind exact evidence for a route sidecar without deciding the parent answer."""
     if not isinstance(route, dict):
         return None
     fields = {"route", "status", "condition", "policy_evidence", "scenario_quote"}
     has_subject = "subject" in route
+    structured = "structure" in route
+    if structured:
+        if not has_subject or not structured_allowed:
+            return None
+        fields.add("structure")
     if (subject_required is not None and has_subject != subject_required
             or route.keys() != fields | ({"subject"} if has_subject else set())):
         return None
@@ -203,6 +243,8 @@ def bind_route_finding(
     subject = route.get("subject", "route")
     if subject not in ("rule", "route") or status not in (RULE_STATUSES if subject == "rule" else ROUTE_STATUSES):
         return None
+    if transition_required and subject == "route" and status == "conditional" and not structured:
+        return None
     if quote is None:
         if status != "conditional":
             return None
@@ -211,4 +253,8 @@ def bind_route_finding(
     policies = {packet["policy_id"]: packet["policy"]} | {
         source["candidate_id"]: source["text"] for source in packet["evidence"]
     }
-    return route if _valid_citation(route["policy_evidence"], policies) else None
+    if not _valid_citation(route["policy_evidence"], policies):
+        return None
+    if structured and not bind_structure(route, policies, transition_required=transition_required):
+        return None
+    return route
