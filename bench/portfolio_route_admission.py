@@ -22,7 +22,8 @@ from bench.roadmap_full_inputs import _valid_citation, canonical, digest
 MODEL = "gpt-6-luna"
 RULE_EFFECTS = ("applies", "excluded", "unresolved")
 CONDITIONAL_EFFECTS = ("applies", "excluded", None)
-SignedPrerequisites = bool | Literal["effect_aligned", "question_grounded"]
+CONDITIONAL_QUESTION_SCOPES = ("conditional_guidance", "settles_question", "unrelated", "unclear")
+SignedPrerequisites = bool | Literal["effect_aligned", "question_grounded", "conditional_scope"]
 RULE_REVIEW = """The finding names a rule, so review that rule's applicability. Use
 rule_effect applies for a policy implication that establishes the duty, or excluded
 for one that establishes an exemption from that duty. List only the prerequisites of
@@ -78,6 +79,23 @@ rule_effect unresolved and conditional_effect applies or excluded. Identify the
 unreported decisive fact with its policy evidence. Use a null conditional_effect if
 there is no source-backed implication at this scope. A conditional finding leaves the
 whole-question route_conclusion unresolved when question_polarity is requested."""
+CONDITIONAL_COVERAGE_REVIEW = """Assess coverage separately from fact availability. Mark coverage complete
+when the review accounts for every material prerequisite and competing exception
+of the exact proposed implication, even when the reported facts leave a premise
+unreported. Mark incomplete when an applicable prerequisite or competing exception
+is absent from the review. State whether each prerequisite is established,
+contradicted, unreported or unclear from the facts. A complete list with an
+unreported decisive fact can support a conditional implication; the present rule
+effect remains unresolved. Apply the same checks for scope and coherence."""
+CONDITIONAL_SCOPE_REVIEW = """Make two scope judgments. Use scope applicable when the cited
+policy governs the named finding for the relevant actor and circumstances. Separately use
+question_scope conditional_guidance when that finding supplies a specific condition or
+route that materially bears on the original question and leaves its outcome unresolved.
+For example, a rule can explain when workplace protections begin while the question about
+future conduct remains open. Explain the connection in reason. Use unrelated for a finding
+about a different actor, activity, or decision with no material connection to the question.
+Use settles_question if the proposed finding itself claims to resolve the original answer,
+or unclear if the connection is uncertain."""
 INSTRUCTION = """Review the proposed route finding alongside the independently collected primary answer.
 Treat the full original question, scenario and sources as evidence. Use no outside facts.
 Do not change the primary answer. Check these points independently.
@@ -129,21 +147,26 @@ def _request(
     if selected.get("route_finding_status") != "bound" or selected.get("surface") is None:
         return None
     surface = selected["surface"]
+    finding = surface["route_finding"]
+    separate_scope = use_signed_prerequisites == "conditional_scope" and finding["status"] == "conditional"
     instruction = INSTRUCTION if catalogue is None else (
         INSTRUCTION.replace("Quote a governing policy", "Select a governing policy")
         + "\n\n" + REFERENCE_INSTRUCTION
     )
+    if separate_scope:
+        instruction = instruction.replace("Check whether the named route actually addresses the original question.",
+                                          "Check whether the cited policy governs the proposed finding in this case.")
     request = {
         "instruction": instruction,
         "schema": RouteReview.model_json_schema() if catalogue is None else catalogue.schema(),
         "inputs": (dict(inputs) if catalogue is None else catalogue.offer(inputs)) | {
             "primary_answer": {key: value for key, value in surface.items() if key != "route_finding"},
-            "proposed_route": surface["route_finding"],
+            "proposed_route": finding,
         },
     }
-    is_rule = surface["route_finding"].get("subject") == "rule"
-    question_grounded = use_signed_prerequisites == "question_grounded"
-    conditional_rule = question_grounded and is_rule and surface["route_finding"]["status"] == "conditional"
+    is_rule = finding.get("subject") == "rule"
+    question_grounded = use_signed_prerequisites in ("question_grounded", "conditional_scope")
+    conditional_rule = question_grounded and is_rule and finding["status"] == "conditional"
     if is_rule:
         rule_guidance = RULE_REVIEW
         if question_grounded:
@@ -172,9 +195,16 @@ def _request(
                 "only with exact reported scenario wording", "only with exact offered question or scenario wording"
             ).replace("when the scenario omits the deciding fact", "when the question and scenario omit the deciding fact")
     if conditional_rule:
-        request["instruction"] = CONDITIONAL_RULE_REVIEW + "\n\n" + request["instruction"]
+        conditional_guidance = CONDITIONAL_RULE_REVIEW
+        if separate_scope:
+            conditional_guidance += "\n\n" + CONDITIONAL_COVERAGE_REVIEW
+        request["instruction"] = conditional_guidance + "\n\n" + request["instruction"]
         request["schema"]["properties"]["conditional_effect"] = {"enum": list(CONDITIONAL_EFFECTS)}
         request["schema"]["required"].append("conditional_effect")
+    if separate_scope:
+        request["instruction"] = CONDITIONAL_SCOPE_REVIEW + "\n\n" + request["instruction"]
+        request["schema"]["properties"]["question_scope"] = {"enum": list(CONDITIONAL_QUESTION_SCOPES)}
+        request["schema"]["required"].append("question_scope")
     if check_question_polarity:
         polarity = POLARITY_INSTRUCTION
         if effect_aligned or question_grounded:
@@ -195,7 +225,7 @@ def review_request(
     check_question_polarity: bool = False,
     use_signed_prerequisites: SignedPrerequisites = False,
 ) -> dict[str, Any] | None:
-    """Return the exact label-free request, optionally with effect-aligned signed guidance."""
+    """Return the exact label-free review request for the selected options."""
     selected = attach_route_finding(primary_inputs, primary_capture, route_inputs, route_capture)
     catalogue = PassageCatalogue(primary_inputs) if use_passage_ids else None
     return _request(primary_inputs, selected, catalogue, check_question_polarity=check_question_polarity,
@@ -292,8 +322,9 @@ def admit_route_finding(
     finding = provisional["surface"]["route_finding"]
     route_status = finding["status"]
     is_rule = finding.get("subject") == "rule"
-    question_grounded = use_signed_prerequisites == "question_grounded"
+    question_grounded = use_signed_prerequisites in ("question_grounded", "conditional_scope")
     conditional_rule = question_grounded and is_rule and route_status == "conditional"
+    separate_scope = use_signed_prerequisites == "conditional_scope" and route_status == "conditional"
     seen, checked = set(), []
     for review in reviews:
         if review is None:
@@ -309,6 +340,12 @@ def admit_route_finding(
             if len(review.response) > RESPONSE_BYTES:
                 raise ValueError("oversized route review")
             decoded = _strict(review.response)
+            if separate_scope:
+                question_scope = decoded.pop("question_scope", None)
+                if question_scope not in CONDITIONAL_QUESTION_SCOPES:
+                    checked.append(result | {"blockers": ["missing_or_invalid_question_scope"]})
+                    continue
+                result["question_scope"] = question_scope
             if use_signed_prerequisites and "rule_effect" not in decoded:
                 checked.append(result | {"blockers": ["missing_or_invalid_rule_effect"]})
                 continue
@@ -357,6 +394,8 @@ def admit_route_finding(
         blockers = _blockers(primary_inputs, route_status, vote, rule_effect=rule_effect if is_rule else None,
                              required_truth=required_truth, question_evidence=question_evidence,
                              conditional_rule=conditional_rule, conditional_effect=conditional_effect)
+        if separate_scope and result["question_scope"] != "conditional_guidance":
+            blockers.append("conditional_question_scope_unsupported")
         if rule_effect is not None or use_signed_prerequisites:
             result["rule_effect"] = rule_effect
         if conditional_rule:

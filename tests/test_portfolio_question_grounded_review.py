@@ -35,8 +35,8 @@ def vote(args, *, indexed, state="established", condition=ITEM, fact="q0001", sc
             "rule_effect": "excluded", "reason": "The cited rule excludes the described expenses.", **extras}
 
 
-def review(args, votes, *, indexed=True, polarity=False):
-    opts = {"use_passage_ids": indexed, "use_signed_prerequisites": MODE, "check_question_polarity": polarity}
+def review(args, votes, *, indexed=True, polarity=False, mode=MODE):
+    opts = {"use_passage_ids": indexed, "use_signed_prerequisites": mode, "check_question_polarity": polarity}
     offered = review_request(*args, **opts)
     pin = digest(canonical(offered))
     captures = [Capture(str(i), pin, canonical(row), "gpt-6-luna") for i, row in enumerate(votes)]
@@ -158,3 +158,44 @@ def test_conditional_finding_cannot_resolve_the_whole_question():
     result = review(args, [raw, raw], polarity=True)
     assert result["route_admission"]["reviews"][0]["blockers"] == ["conditional_finding_resolves_question"]
     assert result["surface"] == args[1]["surface"]
+
+
+def test_narrow_conditional_guidance_passes_when_both_scope_checks_support_it():
+    args = candidate(CLAIM, CONDITIONAL, answer="abstain", status="conditional")
+    first = pending(args, question_scope="conditional_guidance")
+    result = review(args, [first, first], mode="conditional_scope")
+    assert result["surface"] == args[1]["surface"] | args[3]["surface"]
+    assert result["route_admission"]["status"] == "admitted"
+    assert result["route_admission"]["reviews"][0]["question_scope"] == "conditional_guidance"
+
+
+@pytest.mark.parametrize(("fields", "blocker"), [
+    ({"question_scope": "unrelated"}, "conditional_question_scope_unsupported"),
+    ({"question_scope": "settles_question"}, "conditional_question_scope_unsupported"),
+    ({"question_scope": "unclear"}, "conditional_question_scope_unsupported"),
+    ({"question_scope": None}, "missing_or_invalid_question_scope"),
+    ({"scope": "different"}, "route_scope_unresolved"),
+    ({"coverage": "incomplete"}, "incomplete_prerequisites"),
+])
+def test_one_reviewer_can_block_unsupported_conditional_scope_or_coverage(fields, blocker):
+    args = candidate(CLAIM, CONDITIONAL, answer="abstain", status="conditional")
+    first = pending(args, question_scope="conditional_guidance")
+    result = review(args, [first, first | fields], mode="conditional_scope")
+    assert result["surface"] == args[1]["surface"]
+    assert result["route_admission"]["status"] == "withheld"
+    assert result["route_admission"]["reviews"][1]["blockers"] == [blocker]
+
+
+def test_conditional_scope_request_changes_only_the_conditional_contract():
+    args = candidate(CLAIM, CONDITIONAL, answer="abstain", status="conditional")
+    legacy = review_request(*args, use_signed_prerequisites=MODE)
+    scoped = review_request(*args, use_signed_prerequisites="conditional_scope")
+    assert scoped["inputs"] == legacy["inputs"]
+    assert "question_scope" not in legacy["schema"]["required"]
+    assert "question_scope" in scoped["schema"]["required"]
+    assert "Assess coverage separately from fact availability" in scoped["instruction"]
+    assert "governs the proposed finding in this case" in scoped["instruction"]
+    args = candidate()
+    assert review_request(*args, use_signed_prerequisites=MODE) == review_request(
+        *args, use_signed_prerequisites="conditional_scope"
+    )
