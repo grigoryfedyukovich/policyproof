@@ -760,7 +760,7 @@ def _collect_reply(
     return typed.model_dump(mode="json"), typed.binding, entry | {"status": "completed"}
 
 
-def collect(wire: bytes, raw: bytes) -> dict:
+def collect(wire: bytes, raw: bytes, *, with_fact_clarification: bool = False) -> dict:
     """Check a supplied first reply against an exact generated request file."""
     if len(wire) > PACKET_BYTES:
         raise ValueError("request exceeds the runtime packet size limit")
@@ -774,10 +774,18 @@ def collect(wire: bytes, raw: bytes) -> dict:
         raise ValueError("request bytes differ from the canonical runtime request")
     reply, _, capture = _collect_reply(wire, raw, RESPONSE_BYTES, refinement=refinement)
     replies = [value for value in (direct, reply) if value is not None]
-    return evaluate(packet, replies, current_contract=True) | {
+    outcome = evaluate(packet, replies, current_contract=True) | {
         "captures": [capture],
         "evidence_mode": "supplied_canonical_request_and_reply_delivery_unverified",
     }
+    return _with_fact_clarification(packet, outcome) if with_fact_clarification else outcome
+
+
+def _with_fact_clarification(packet: Packet, outcome: dict) -> dict:
+    from bench.portfolio_fact_clarification import prepare
+
+    offer = prepare(packet, outcome["replies"]) if outcome["answer"] == "abstain" else None
+    return outcome | {"fact_clarification": offer} if offer is not None else outcome
 
 
 def _refinement_for(bound: Binding, outcome: dict, reply_index: int) -> dict | None:
@@ -820,6 +828,7 @@ def run(
     max_calls: int = 1,
     packet_bytes: int = PACKET_BYTES,
     response_bytes: int = RESPONSE_BYTES,
+    with_fact_clarification: bool = False,
 ) -> dict:
     """Use one combined request and optionally one caller-enabled targeted refinement."""
     if max_calls not in (0, 1, 2) or min(packet_bytes, response_bytes) < 1:
@@ -865,20 +874,24 @@ def run(
         if obligation["kind"] == "rebind_fact":
             rebind_target = bound.target.identity()
         context = reply
-    return outcome | {"captures": captures}
+    outcome |= {"captures": captures}
+    return _with_fact_clarification(packet, outcome) if with_fact_clarification else outcome
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("request", "collect", "check", "recorded"))
+    parser.add_argument("mode", choices=("request", "collect", "check", "recorded", "resolve-fact"))
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--response", type=Path, help="exact first reply file for collect mode")
+    parser.add_argument("--with-fact-clarification", action="store_true",
+                        help="offer a source-bound follow-up when one unreported fact can decide the answer")
     args = parser.parse_args()
     if (args.mode == "collect") != (args.response is not None):
         parser.error("--response is required for collect mode only")
     if args.mode == "collect":
-        response = collect(args.input.read_bytes(), args.response.read_bytes())
+        response = collect(args.input.read_bytes(), args.response.read_bytes(),
+                           with_fact_clarification=args.with_fact_clarification)
         if args.output:
             seal(args.output, response)
         else:
@@ -895,7 +908,11 @@ def main() -> None:
         else:
             sys.stdout.buffer.write(wire)
         return
-    if args.mode == "recorded":
+    if args.mode == "resolve-fact":
+        from bench.portfolio_fact_clarification import resolve
+
+        response = resolve(packet, envelope["replies"], envelope["clarification"], envelope["reply"])
+    elif args.mode == "recorded":
         slots = envelope["captures"]
         if not 1 <= len(slots) <= 2:
             raise ValueError("recorded mode requires one or two captures")
@@ -908,12 +925,15 @@ def main() -> None:
                 raise ValueError("capture digest does not match the exact runtime request/reply")
             return raw
 
-        response = run(packet, recorded, direct=envelope.get("direct"), max_calls=len(slots))
+        response = run(packet, recorded, direct=envelope.get("direct"), max_calls=len(slots),
+                       with_fact_clarification=args.with_fact_clarification)
         response["evidence_mode"] = "recorded_transport_no_fresh_inference"
         response["unused_captures"] = len(slots) - len(response["captures"])
     else:
         direct = envelope.get("direct")
         response = evaluate(packet, envelope.get("replies", [direct] if direct else []))
+        if args.with_fact_clarification:
+            response = _with_fact_clarification(packet, response)
         response["evidence_mode"] = "supplied_replies_prompt_execution_unverified"
     if args.output:
         seal(args.output, response)
