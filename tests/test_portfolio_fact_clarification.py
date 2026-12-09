@@ -130,6 +130,60 @@ def test_multiple_unknowns_and_unbound_original_are_ineligible():
     assert prepare(packet, [raw]) is None
 
 
+@pytest.mark.parametrize(
+    ("question", "clause", "offered"),
+    [
+        ("Can I apply for the grant?", "Applicants in this district may apply for the grant.", True),
+        ("Will I receive a discretionary grant from the Crown?",
+         "Applicants in this district may apply for the grant.", False),
+        ("Can I apply for and receive the grant?", "Applicants in this district may apply for the grant.", False),
+        ("Will my application be approved?", "Applicants in this district can submit an application.", False),
+        ("Will I get an application form?", "Applicants in this district can apply for a form.", True),
+        ("Will I receive the grant?",
+         "If you will receive a grant, you can apply for early processing.", False),
+        ("Will I receive the grant?", "Applying does not mean that you will receive a grant.", False),
+        ("Will I receive the grant?", "You will receive an application form for the grant.", False),
+        ("Will I receive the grant?", "You may be able to get the grant if you are a resident.", False),
+        ("Will I receive the £3,000 financial support?", "You may be eligible to apply for financial support.", False),
+        ("Will the authority award me travel support?", "Residents can apply for travel support.", False),
+        ("Will my travel support claim be approved?", "Residents can apply online.", False),
+        ("If I apply for a discretionary payment, will I receive it?",
+         "The council can check if you are eligible for a discretionary payment.", False),
+        ("Am I eligible for the grant?", "You may be eligible to apply for the grant.", False),
+        ("Do I qualify for the grant?", "The council can check if you are eligible for the grant.", False),
+        ("Am I eligible to apply for the grant?", "Residents may apply for the grant.", True),
+        ("Do I qualify for the grant?", "Applicants who reside in the district qualify for the grant.", True),
+        ("Will I receive a decision letter?", "Applicants can request a copy of their decision letter.", True),
+        ("Will I still receive guardians allowance payments for my dependant?",
+         "You can apply for Guardian’s Allowance if you live in the district.", False),
+        ("Will I continue to receive the grant?", "Residents in the district can apply for the grant.", False),
+        ("Will I continue receiving the grant?",
+         "You will continue to receive the grant if you reside in the district.", True),
+        ("How much allowance will I get?", "You will receive £400 if you reside in the district.", False),
+        ("What is my total amount of relief?", "You will receive £400 if you reside in the district.", False),
+        ("Do I qualify and, if so, how much will I receive?",
+         "You will receive £400 if you reside in the district.", False),
+        ("Will I receive £400?", "You will receive £400 if you reside in the district.", True),
+        ("If I receive a benefit, can I apply for the grant?",
+         "Applicants in this district may apply for the grant.", True),
+        ("Will I receive the grant?",
+         "If the applicant lives in the district, the council will award the grant after application.", True),
+    ],
+)
+def test_application_evidence_does_not_settle_award(question, clause, offered):
+    packet, raw = setup()
+    packet = packet.model_copy(update={"question": question, "policy": clause})
+    binding = raw["binding"]
+    binding["question_span"] = question
+    binding["grounds"][0]["clauses"] = [clause]
+    # The untrusted producer labels each citation as a sufficient whole-target rule.
+    binding["grounds"][0]["direction"] = "sufficient"
+    result = collect(request(packet), canonical(raw), with_fact_clarification=True)
+    assert ("fact_clarification" in result) is offered
+    if offered:
+        assert resolve(packet, result["replies"], result["fact_clarification"], "yes")["answer"] == "yes"
+
+
 def test_opt_in_runtime_and_collect_leave_default_result_unchanged():
     packet, raw = setup()
     raw_bytes = json.dumps(raw).encode()
