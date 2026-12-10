@@ -110,17 +110,22 @@ def _capture(out, directory):
     return None
 
 
-def _reader_message(directory):
+def _reader_message(directory, *, glob_chunks=False):
     manifest = read(directory / "manifest.json")
-    chunks = " ".join(f"{i:03d}.txt" for i in range(len(manifest["chunks"])))
+    chunks = ("[0-9][0-9][0-9].txt" if glob_chunks else
+              " ".join(f"{i:03d}.txt" for i in range(len(manifest["chunks"]))))
     args = json.dumps({"cmd": "cat -- " + chunks, "workdir": str(directory), "max_output_tokens": 24_000})
     return (
-        "Use exactly this one functions.exec call. Its output is the complete frozen packet. "
-        "Use no other tools or repeated reads. Follow its response schema and framing. "
-        "Emit one plain CASE record per requested ID; then exactly two newlines and **Next step** test.\n\n"
+        "Before answering, make exactly one tool call. Copy only the JavaScript inside this block "
+        "verbatim into functions.exec.\n\n"
+        "```javascript\n"
         '// @exec: {"max_output_tokens": 26000}\n'
-        'await tools.mcp__codex_app__update_running_summary({labels:["Reading the frozen packet","Read the frozen packet"]});\n'
-        f'const r=await tools.exec_command({args}); if(r.exit_code!==0) throw Error("read failed"); text(r.output);'
+        f"const packet = await tools.exec_command({args});\n"
+        'if (packet.exit_code !== 0) throw new Error("read failed");\n'
+        "text(packet.output);\n"
+        "```\n\n"
+        "Read the packet from the tool output. Use one plain CASE record per requested ID in your final reply, "
+        "following the packet's schema and framing. End with exactly two newlines and **Next step** test."
     )
 
 
