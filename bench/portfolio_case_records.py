@@ -8,17 +8,18 @@ from bench.answer_specific_policy_qa_v1 import _strict
 from bench.portfolio_corpus_journal import parse_batch
 
 INSTRUCTION = (
-    "REPLY FRAMING (overrides all envelope instructions): Emit one plain-text line "
-    "per requested ID, exactly CASE <id> <one complete JSON response object>. "
-    "Use the exact ID, no JSON envelope, no indentation, no Markdown fences, and no commentary. "
-    "Keep JSON on one physical line with any internal newlines escaped. "
-    "Keep every response field required by its case instructions.\n\n"
-).encode()
+    b"REPLY FRAMING (overrides all envelope instructions): Emit one plain-text line "
+    b"per requested ID, exactly CASE <id> <one complete JSON response object>. "
+    b"Use the exact ID, no JSON envelope, no indentation, no Markdown fences, and no commentary. "
+    b"Keep JSON on one physical line with any internal newlines escaped. "
+    b"Keep every response field required by its case instructions.\n\n"
+)
 PACKED_INSTRUCTION = (
     "Resolve each request's $ref values from the supplied dictionaries before evaluation. "
     "Apply the supplied schema directly to the response object in each case record."
 )
 _LINE = re.compile(rb"CASE ([A-Za-z0-9_-]+) (.*)")
+_ESCAPED_REVIEW_FOOTER = rb"\n\nNext step test"
 _STRING = rb'"(?:[^"\\]|\\.)*"'
 _OBJECT_TOKEN = re.compile(_STRING + rb'|[{}"]')
 _DIRECT_KEY = re.compile(rb"\s*" + _STRING + rb"\s*:\s*")
@@ -32,18 +33,21 @@ def _object(raw: bytes) -> dict[str, Any] | None:
         return None
 
 
-def parse_records(expected: Iterable[str], raw: bytes) -> dict:
+def parse_records(expected: Iterable[str], raw: bytes, *, allow_escaped_review_footer: bool = False) -> dict:
     """Quarantine bad frames while retaining every unique, valid sibling."""
     rows = []
-    for line in raw.splitlines():
-        if not line.strip():
-            continue
+    lines = [line for line in raw.splitlines() if line.strip()]
+    for index, line in enumerate(lines):
         match = _LINE.fullmatch(line)
         if match is None:
             rows.append(None)
             continue
         identity, value = match.groups()
-        rows.append({"id": identity.decode("ascii"), "response": _object(value)})
+        response = _object(value)
+        if (response is None and allow_escaped_review_footer and index == len(lines) - 1
+                and value.endswith(_ESCAPED_REVIEW_FOOTER)):
+            response = _object(value.removesuffix(_ESCAPED_REVIEW_FOOTER))
+        rows.append({"id": identity.decode("ascii"), "response": response})
     result = parse_batch(list(expected), {"rows": rows})
     for item in result["cases"]:
         if item["status"] == "present" and item["row"]["response"] is None:

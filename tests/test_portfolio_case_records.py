@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from bench.portfolio_aggregate import Candidate, choose
 from bench.portfolio_case_records import INSTRUCTION, parse_records, replay_legacy_records
 from bench.portfolio_corpus_planning import pack
@@ -23,6 +25,38 @@ def test_frames_keep_independent_valid_siblings_and_quarantine_bad_rows():
         "d": "missing", "e": "invalid", "z": "present",
     }
     assert [row["id"] for row in result["quarantined"]] == ["unknown"]
+
+
+def test_exact_escaped_footer_can_be_removed_only_from_the_last_review_frame():
+    footer = rb"\n\nNext step test"
+    first = b'CASE a {"valid":true}' + footer
+    second = b'CASE b {"stage_dependency":"unsupported"}' + footer
+    combined = first + b"\n" + second + b"\n"
+    strict = parse_records(["a", "b"], combined)["cases"]
+    assert [item["status"] for item in strict] == ["invalid", "invalid"]
+    checked = parse_records(["a", "b"], combined, allow_escaped_review_footer=True)["cases"]
+    assert [item["status"] for item in checked] == ["invalid", "present"]
+    assert checked[1]["row"]["response"] == {"stage_dependency": "unsupported"}
+
+
+@pytest.mark.parametrize("body", [
+    rb'{"x":1}}\n\nNext step test',
+    rb'{"x":1\n\nNext step test',
+    rb'{"x":1,"x":2}\n\nNext step test',
+    rb'{"x":1}{"x":2}\n\nNext step test',
+    rb'{"x":1}\n\nNext step test.',
+    rb'{"x":1}\n\nNext step test\nCASE other {"x":2}',
+])
+def test_footer_opt_in_keeps_other_trailing_data_and_bad_json_invalid(body):
+    result, = parse_records(["a"], b"CASE a " + body, allow_escaped_review_footer=True)["cases"]
+    assert result["status"] == "invalid"
+
+
+def test_footer_text_inside_the_review_object_is_preserved():
+    value = rb'{"reason":"the literal \\n\\nNext step test text"}'
+    final, = parse_records(["a"], b"CASE a " + value + rb"\n\nNext step test",
+                           allow_escaped_review_footer=True)["cases"]
+    assert final["row"]["response"]["reason"] == r"the literal \n\nNext step test text"
 
 
 def test_legacy_recovery_keeps_literal_records_without_repairing_bad_content():

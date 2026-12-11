@@ -264,7 +264,7 @@ def _decode(raw, source):
     return decoded
 
 
-def capture_first_replies(out, registration):
+def capture_first_replies(out, registration, *, allow_escaped_review_footer=False):
     """Read terminal first replies pinned to the registered arm and packet."""
     predictions = {arm: {} for arm in registration["arms"]}
     sessions = set()
@@ -288,7 +288,10 @@ def capture_first_replies(out, registration):
                 or pin["request_sha256"] != job["wire_sha256"] or native["session_id"] != session
                 or native["model"] != MODEL or native["delivery_manifest_sha256"] != job["delivery_sha256"]):
             raise ValueError("recorded first reply differs from its expected receipt")
-        for row in parse_records(job["ids"], reply)["cases"]:
+        parsed = parse_records(job["ids"], reply, allow_escaped_review_footer=(
+            allow_escaped_review_footer and native.get("role") == "assessment"
+        ))
+        for row in parsed["cases"]:
             store[row["id"]] = (row["status"], (row["row"] or {}).get("response"))
     return predictions
 
