@@ -32,9 +32,14 @@ class NativeWindow:
     journal: Path
     start: str | None = None
 
-    def observed(self) -> dict:
+    def observed(self, outside: tuple[tuple[str, str], ...] = ()) -> dict:
         initial = 0 if self.start is None else None
         running = None
+        boundaries = {stamp: None for interval in outside for stamp in interval}
+        for index, (first, last) in enumerate(outside):
+            if (first >= last or (self.start is not None and first < self.start)
+                    or (index and first < outside[index - 1][1])):
+                raise DispatchBlocked(f"overlapping or out-of-range meter intervals for {self.name}")
         with self.journal.open() as stream:
             try:
                 metadata = json.loads(next(stream))
@@ -55,10 +60,23 @@ class NativeWindow:
                 usage = (record.get("info") or {}).get("total_token_usage")
                 if isinstance(usage, dict) and type(usage.get("total_tokens")) is int:
                     running = usage["total_tokens"]
+                    if row.get("timestamp") in boundaries:
+                        boundaries[row["timestamp"]] = running
         if initial is None or running is None or running < initial:
             raise DispatchBlocked(f"native token window unavailable for {self.name}")
-        return {"name": self.name, "role": self.role, "session": self.session,
-                "observed_tokens": running - initial, "status": "observed"}
+        result = {"name": self.name, "role": self.role, "session": self.session,
+                  "observed_tokens": running - initial, "status": "observed"}
+        if outside:
+            if any(value is None for value in boundaries.values()) or any(
+                not initial <= boundaries[first] <= boundaries[last] <= running for first, last in outside
+            ):
+                raise DispatchBlocked(f"unverified outside-work meter intervals for {self.name}")
+            separate = sum(boundaries[last] - boundaries[first] for first, last in outside)
+            if separate > result["observed_tokens"]:
+                raise DispatchBlocked(f"outside-work usage exceeds its native window for {self.name}")
+            result["observed_tokens"] -= separate
+            result["outside_coordination_tokens"] = separate
+        return result
 
 
 def native_ledger(

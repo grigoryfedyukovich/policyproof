@@ -3,22 +3,35 @@
 from __future__ import annotations
 
 import argparse
+import re
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from itertools import chain
 from math import ceil
 from pathlib import Path
 from random import Random
-import re
 from typing import Literal
 
 from pydantic import Field
 
 from bench.portfolio_case_records import parse_records
 from bench.portfolio_corpus_checks import public_surface
-from bench.portfolio_corpus_journal import DispatchBlocked, claim_attempt, prepare_delivery, seal_attempt, verify_receipt
+from bench.portfolio_corpus_journal import (
+    DispatchBlocked,
+    claim_attempt,
+    prepare_delivery,
+    seal_attempt,
+    verify_receipt,
+)
 from bench.portfolio_corpus_planning import pack
-from bench.portfolio_question_interpreter import MAX_EDIT_BYTES, SourceSpan, _locations, build_packet, request, select
+from bench.portfolio_question_interpreter import (
+    MAX_EDIT_BYTES,
+    SourceSpan,
+    _locations,
+    build_packet,
+    request,
+    select,
+)
 from bench.portfolio_runtime import Strict
 from bench.portfolio_scoring import _confusion, _metric
 from bench.roadmap_full_inputs import canonical, digest, read, seal, seal_bytes
@@ -32,6 +45,8 @@ UNCHANGED = 16
 FIXED_P0 = {"TP": 49, "TN": 32, "FP": 5, "FN": 4, "abstain": 16}
 M2_GATE = {"correct": 83, "FP": 5, "FN": 4, "abstain": 16,
            "joint_supported_definitive_gains": 2, "confirmed_harms": 0, "possible_harms": 0}
+ORDINARY_SCREEN = {"size": 16, "structurally_admitted": 15, "reached_executor": 12}
+ORDINARY_GATE = {"structurally_admitted": 101, "reached_executor": 80}
 M3_GATE = {"binary": 64, "conditional": 32, "families": 24, "joint_net_gains": 3,
            "gain_families": 3, "verification_net_benefits": 1, "possible_harms": 0}
 STAGES = ("direct", "interpretation", "assessment-1", "assessment-2")
@@ -59,13 +74,16 @@ class Grade(Strict):
     evidence: list[SourceSpan] = Field(max_length=4)
 
 
-def _pins():
+def _pins(stage=None):
     modules = (
         "portfolio_interpretation_trial", "portfolio_question_interpreter", "portfolio_interpretation_benchmark",
         "portfolio_interpretation_native",
         "portfolio_corpus_journal", "portfolio_corpus_checks", "portfolio_case_records", "portfolio_corpus_planning",
         "portfolio_extension", "portfolio_runtime", "portfolio_scoring", "roadmap_full_inputs",
     )
+    if stage == "ordinary":
+        modules += ("portfolio_ordinary_producer", "portfolio_occurrence_binding",
+                    "portfolio_interpretation_edit_contract")
     return {name: digest(Path(__file__).with_name(name + ".py").read_bytes()) for name in modules}
 
 
@@ -133,39 +151,86 @@ def freeze_m2(out, baseline_path, labels_path, histories, corpus=None):
                   provenance={str(p): digest(p.read_bytes()) for p in files})
 
 
+def freeze_ordinary(out, archive, histories):
+    """Reuse the fixed published cohort and the complete pinned P0 surfaces."""
+    files = [archive / name for name in ("registration.json", "runtime.json", "evaluator/labels.json")]
+    origin, public, labels = (read(path) for path in files)
+    counts = _confusion(_metric(_answer(row["baseline"]), labels[cid]["published"]) for cid, row in public.items())
+    if (origin["stage"] != "m2" or len(public) != len(labels) or len(public) != 106
+            or any(label["published"] not in {"yes", "no"} for label in labels.values())
+            or digest(canonical(public)) != origin["public_sha256"]
+            or digest(canonical(labels)) != origin["evaluator_sha256"]
+            or any(counts[key] != value for key, value in FIXED_P0.items())):
+        raise ValueError("fixed P0 archive failed integrity or enrollment checks")
+    if not histories:
+        raise ValueError("ordinary qualification requires native cost observations")
+    return freeze(out, public, labels, "ordinary", histories=histories,
+                  provenance={str(p): digest(p.read_bytes()) for p in files})
+
+
+def _ordinary_checkpoint_order(public):
+    # Match the P0 answer distribution as closely as the 16 slots permit.
+    # Selection and ties use case IDs only, independently of correctness.
+    size = ORDINARY_SCREEN["size"]
+    groups = {answer: [] for answer in ("yes", "no", "abstain")}
+    for cid in sorted(public, key=lambda cid: digest(canonical(["ordinary-checkpoint", cid]))):
+        groups[_answer(public[cid]["baseline"])].append(cid)
+    slots = {answer: size * len(cases) // len(public) for answer, cases in groups.items()}
+    remainder = sorted(groups, key=lambda answer: (-(size * len(groups[answer]) % len(public)), answer))
+    for answer in remainder[:size - sum(slots.values())]:
+        slots[answer] += 1
+    return [cid for answer, cases in groups.items() for cid in cases[:slots[answer]]]
+
+
 def freeze(out, public, private, stage, *, histories, provenance=None):
-    if stage not in {"m2", "m3", "authored"} or public.keys() != private.keys() or not public:
+    if stage not in {"m2", "m3", "authored", "ordinary"} or public.keys() != private.keys() or not public:
         raise ValueError("evaluation and runtime enrollments must agree")
     registration = {
         "protocol": PROTOCOL, "model": MODEL, "stage": stage, "enrollment": len(public),
-        "runtime_sha256": _pins(), "public_sha256": digest(canonical(public)),
+        "runtime_sha256": _pins(stage), "public_sha256": digest(canonical(public)),
         "evaluator_sha256": digest(canonical(private)), "provenance": provenance or {},
         "max_wire_bytes": MAX_WIRE, "max_cases_per_wire": MAX_CASES, "retries": 0,
-        "gates": M2_GATE if stage == "m2" else M3_GATE if stage == "m3" else {},
+        "gates": M2_GATE if stage in {"m2", "ordinary"} else M3_GATE if stage == "m3" else {},
         "unchanged_sample_priority": sorted(public, key=lambda cid: digest(canonical([PROTOCOL, "unchanged", cid]))),
         "stage_scope": {
             "m2": "Archived exposed development qualification across the complete P0 fixed 106.",
             "m3": "New predictions on source-disjoint real questions under the declared exposure audit.",
             "authored": "Offline fixtures. Proposal replies are authored and receive no model credit.",
+            "ordinary": "One ordinary-input qualification against the complete archived P0 fixed 106.",
         }[stage],
     }
     seal(out / "runtime.json", public)
     seal(out / "evaluator/labels.json", private)
-    seal(out / "registration.json", registration)
     entry = "direct" if stage == "m3" else "interpretation"
+    first = []
     if entry == "direct":
         requests = {cid: direct_request(row["inputs"]) for cid, row in public.items()}
+    elif stage == "ordinary":
+        from bench.portfolio_ordinary_producer import PROTOCOL as producer_protocol
+        from bench.portfolio_ordinary_producer import request as producer_request
+
+        first = _ordinary_checkpoint_order(public)
+        requests = {cid: producer_request(row["inputs"], row["baseline"]) for cid, row in public.items()}
+        registration.update(producer_contract=producer_protocol, checkpoint_cases=first,
+                            checkpoint_gate=ORDINARY_SCREEN, execution_gate=ORDINARY_GATE,
+                            preservation_sample=registration["unchanged_sample_priority"][:UNCHANGED])
     else:
         requests = {cid: request(build_packet(row["inputs"], row["baseline"])) for cid, row in public.items()}
-    _, batches = queue(out, entry, requests)
+    _, batches = queue(out, entry, requests, first=first)
+    if stage == "ordinary":
+        registration["generation_queue_sha256"] = digest((out / "queue/interpretation.json").read_bytes())
+    seal(out / "registration.json", registration)
     forecast(out, entry, public, batches, histories)
     return {"stage": stage, "enrollment": len(public), "entry": entry, "jobs": len(batches)}
 
 
 def _load(out, *, evaluator=False):
     registration = read(out / "registration.json")
-    if registration["protocol"] != PROTOCOL or registration["runtime_sha256"] != _pins():
+    if registration["protocol"] != PROTOCOL or registration["runtime_sha256"] != _pins(registration["stage"]):
         raise DispatchBlocked("frozen candidate revision changed")
+    if (registration["stage"] == "ordinary" and registration["generation_queue_sha256"]
+            != digest((out / "queue/interpretation.json").read_bytes())):
+        raise DispatchBlocked("frozen ordinary generation queue changed")
     public = read(out / "runtime.json")
     if digest(canonical(public)) != registration["public_sha256"]:
         raise DispatchBlocked("frozen runtime packets changed")
@@ -177,9 +242,16 @@ def _load(out, *, evaluator=False):
     return registration, public, labels
 
 
-def queue(out, role, requests):
-    batches = pack([{"role": role, "case_id": cid, "request": req} for cid, req in requests.items()],
-                   MAX_CASES, MAX_WIRE, case_records=True)
+def queue(out, role, requests, *, first=()):
+    leading = set(first)
+    partitions = ([{cid: requests[cid] for cid in first},
+                   {cid: req for cid, req in requests.items() if cid not in leading}] if first else [requests])
+    if first and ({canonical(req) for req in partitions[0].values()}
+                  & {canonical(req) for req in partitions[1].values()}):
+        raise ValueError("identical generation requests straddle the predeclared checkpoint")
+    packets = [pack([{"role": role, "case_id": cid, "request": req} for cid, req in partition.items()],
+                    MAX_CASES, MAX_WIRE, case_records=True) for partition in partitions]
+    batches = {key: list(chain.from_iterable(packet[key] for packet in packets)) for key in ("batches", "oversized")}
     jobs = []
     for index, batch in enumerate(batches["batches"], 1):
         key = f"{role}-{index:03d}"
@@ -235,7 +307,13 @@ def claim(out, name, usage, *, reader=None):
                 or digest(predecessor.read_bytes()) != authorization["predecessor_closeout_sha256"]):
             raise DispatchBlocked("M3 requires a passing M2 for the identical candidate")
     job, wire, _ = _job(out, name)
-    pre_dispatch = usage | {"claimed_at": datetime.now(timezone.utc).isoformat()}
+    registration = read(out / "registration.json")
+    if registration["stage"] == "ordinary":
+        first = set(registration["checkpoint_cases"])
+        if not name.startswith("interpretation-") or not set(chain.from_iterable(job["members"].values())) <= first:
+            if ordinary_checkpoint(out)["decision"] != "pass":
+                raise DispatchBlocked("ordinary producer checkpoint has not passed")
+    pre_dispatch = usage | {"claimed_at": datetime.now(UTC).isoformat()}
     if reader:
         pre_dispatch["expected_reader"] = reader
     state = claim_attempt(out / "attempts" / name, wire, usage, pre_dispatch=pre_dispatch)
@@ -294,12 +372,20 @@ def record(out, job_name, journal, session, reply):
     return result
 
 
-def collect(out, role):
+def collect(out, role, *, only=None, allow_undispatched=False):
     index = read(out / "queue" / (role + ".json"))
     captures = {cid: ("oversized_packet", None) for cid in index["oversized"]}
     for job in index["jobs"]:
         stage = out / "attempts" / job["key"]
-        status = read(stage / "terminal.json")["status"]
+        members = set(chain.from_iterable(job["members"].values()))
+        if only is not None and members.isdisjoint(only):
+            continue
+        terminal = stage / "terminal.json"
+        if not terminal.is_file() and allow_undispatched:
+            tag = "attempt_incomplete" if (stage / "claim.json").is_file() else "not_dispatched"
+            captures.update({cid: (tag, None) for cid in members})
+            continue
+        status = read(terminal)["status"]
         if status == "fixture_reply":
             if read(out / "registration.json")["stage"] != "authored":
                 raise DispatchBlocked("offline fixtures are restricted to the authored run")
@@ -330,7 +416,30 @@ def collect(out, role):
                 if cid in captures:
                     raise DispatchBlocked("duplicate case capture")
                 captures[cid] = (item["status"], (item["row"] or {}).get("response"))
-    return captures
+    return captures if only is None else {cid: value for cid, value in captures.items() if cid in only}
+
+
+def _ordinary_execution(public, captures):
+    from bench.portfolio_ordinary_producer import execute as producer_execute
+
+    return {cid: producer_execute(public[cid]["inputs"], public[cid]["baseline"], raw, status)
+            for cid, (status, raw) in captures.items()}
+
+
+def ordinary_checkpoint(out):
+    registration, public = _load(out)
+    first = set(registration["checkpoint_cases"])
+    captures = collect(out, "interpretation", only=first, allow_undispatched=True)
+    answers = _ordinary_execution(public, captures)
+    terminal = sum(row["status"] not in {"attempt_incomplete", "not_dispatched"} for row in answers.values())
+    counts = {key: sum(row[key] for row in answers.values()) for key in ORDINARY_GATE}
+    passed = all(counts[key] >= ORDINARY_SCREEN[key] for key in counts)
+    decision = "pending" if terminal != ORDINARY_SCREEN["size"] else "pass" if passed else "fail"
+    result = counts | {"decision": decision, "terminal": terminal,
+                       "cases": {cid: row["status"] for cid, row in answers.items()}}
+    if decision != "pending":
+        seal(out / "checkpoint.json", result)
+    return result
 
 
 def execute(out):
@@ -339,10 +448,12 @@ def execute(out):
         base = read(out / "fresh-baselines.json")
     else:
         base = {cid: row["baseline"] for cid, row in public.items()}
-    captures = collect(out, "interpretation")
+    stage = registration["stage"]
+    stopped = stage == "ordinary" and ordinary_checkpoint(out)["decision"] == "fail"
+    captures = collect(out, "interpretation", allow_undispatched=stopped)
     if captures.keys() != public.keys():
         raise DispatchBlocked("interpretation enrollment lacks a terminal position")
-    selected = {
+    selected = _ordinary_execution(public, captures) if stage == "ordinary" else {
         cid: select(row["inputs"], base[cid], captures[cid][1], capture_status=captures[cid][0])
         for cid, row in public.items()
     }
@@ -431,10 +542,7 @@ def plan_assessments(out):
     results = read(out / "terminal-answers.json")
     if results.keys() != public.keys():
         raise DispatchBlocked("answer enrollment changed")
-    changed = {cid for cid, result in results.items()
-               if any(_body(result["arms"][arm]) != _body(result["arms"]["p0"]) for arm in ARMS[1:])}
-    unchanged = [cid for cid in registration["unchanged_sample_priority"] if cid not in changed]
-    required = set(public) if registration["stage"] == "m3" else changed | set(unchanged[:UNCHANGED])
+    changed, required = _assessment_ids(registration, results)
     assessor_key = {}
     jobs = []
     for reader in (1, 2):
@@ -447,7 +555,12 @@ def plan_assessments(out):
             order = sorted(set(surfaces.values()), key=lambda s: digest(canonical([PROTOCOL, reader, cid, digest(s)])))
             aliases = dict(zip(order, "ABC", strict=False))
             variants = {aliases[surfaces[arm]]: _surface(responses[arm]) for arm in ARMS}
-            offered[cid] = _review_request(packet, reference, variants)
+            if registration["stage"] == "ordinary":
+                from bench.portfolio_occurrence_binding import assessment_request
+
+                offered[cid] = assessment_request(packet, reference, variants)
+            else:
+                offered[cid] = _review_request(packet, reference, variants)
             aliases_for_reader[cid] = {arm: aliases[surface] for arm, surface in surfaces.items()}
         role = f"assessment-{reader}"
         job_index, _ = queue(out, role, offered)
@@ -455,6 +568,15 @@ def plan_assessments(out):
         assessor_key[role] = aliases_for_reader
     seal(out / "evaluator/assessment-key.json", assessor_key)
     return {"changed": len(changed), "required": len(required), "jobs": jobs}
+
+
+def _assessment_ids(registration, results):
+    changed = {cid for cid, result in results.items()
+               if any(_body(result["arms"][arm]) != _body(result["arms"]["p0"]) for arm in ARMS[1:])}
+    if registration["stage"] == "ordinary":
+        return changed, changed | set(registration["preservation_sample"])
+    unchanged = [cid for cid in registration["unchanged_sample_priority"] if cid not in changed]
+    return changed, set(results) if registration["stage"] == "m3" else changed | set(unchanged[:UNCHANGED])
 
 
 def _grade(raw, packet):
@@ -576,11 +698,13 @@ def _report(registration, labels, answers, assessment):
     candidate = by_arm["integrated"]
     stage = registration["stage"]
     qualifications = {}
-    if stage == "m2":
+    if stage in {"m2", "ordinary"}:
         qualifications = {"published": candidate["correct"] >= M2_GATE["correct"]
                           and all(candidate[k] <= M2_GATE[k] for k in ("FP", "FN", "abstain")),
                           "supported_gain": len(gained) >= M2_GATE["joint_supported_definitive_gains"],
                           "preservation": not preservation_losses and not harms["possible"]}
+    if stage == "ordinary":
+        qualifications["verification"] = bool(raw_benefit)
     if stage == "m3":
         base = by_arm["p0"]
         families = {labels[cid]["family"] for cid in gained}
@@ -617,7 +741,14 @@ def score(out):
     answers = read(out / "terminal-answers.json")
     if answers.keys() != labels.keys():
         raise DispatchBlocked("score enrollment differs from the frozen cohort")
-    key = read(out / "evaluator/assessment-key.json")
+    ordinary = registration["stage"] == "ordinary"
+    checkpoint = ordinary_checkpoint(out) if ordinary else None
+    stopped = checkpoint is not None and checkpoint["decision"] == "fail"
+    key = {} if stopped else read(out / "evaluator/assessment-key.json")
+    if ordinary and not stopped:
+        _, required = _assessment_ids(registration, answers)
+        if set(key) != {"assessment-1", "assessment-2"} or any(set(rows) != required for rows in key.values()):
+            raise DispatchBlocked("ordinary assessment enrollment differs from the frozen rule")
     assessments = {}
     for role, aliases in key.items():
         captured = collect(out, role)
@@ -629,8 +760,23 @@ def score(out):
             content = content if state == "present" and isinstance(content, dict) else {}
             target = assessments.setdefault(cid, {arm: [] for arm in ARMS})
             for arm, alias in arms.items():
-                target[arm].append(_grade(content.get(alias), packet))
+                if ordinary:
+                    from bench.portfolio_occurrence_binding import validate_grade
+
+                    target[arm].append(validate_grade(packet, content.get(alias)))
+                else:
+                    target[arm].append(_grade(content.get(alias), packet))
     result = _report(registration, labels, answers, assessments)
+    if ordinary:
+        totals = {key: sum(row[key] for row in answers.values()) for key in ORDINARY_GATE}
+        result.update(checkpoint=checkpoint, producer=totals,
+                      complete_106=not stopped and not any(
+                          row["status"] in {"not_dispatched", "attempt_incomplete"} for row in answers.values()))
+        result["checks"].update({key: count >= ORDINARY_GATE[key] for key, count in totals.items()})
+        if stopped:
+            result.update(decision="producer_checkpoint_failed", published_partial_fallback=True)
+        elif result["decision"] == "pass" and not all(result["checks"].values()):
+            result["decision"] = "fail"
     seal(out / "evaluator/results.json", result)
     return result
 
@@ -641,7 +787,8 @@ def forecast(out, entry, public, jobs, histories):
     for path in histories:
         raw = read(path)
         samples.append((raw["delivered_bytes"], raw["observed_tokens"], digest(path.read_bytes())))
-    authoring = entry == "interpretation" and read(out / "registration.json")["stage"] == "authored"
+    stage = read(out / "registration.json")["stage"]
+    authoring = entry == "interpretation" and stage == "authored"
     if not samples and not authoring:
         raise ValueError("qualification forecast requires measured native reader receipts")
     if authoring:
@@ -680,8 +827,13 @@ def forecast(out, entry, public, jobs, histories):
         proposed = _surface(baseline)
         variants = {"A": proposed, "B": proposed | {"bounded_edit": "x" * (2 * MAX_EDIT_BYTES)},
                     "C": proposed | {"bounded_edit": "x" * (2 * MAX_EDIT_BYTES)}}
-        lengths = pack([{"role": "assessment-1", "case_id": "forecast",
-                         "request": _review_request(packet, reference, variants)}],
+        if stage == "ordinary":
+            from bench.portfolio_occurrence_binding import assessment_request
+
+            review = assessment_request(packet, reference, variants)
+        else:
+            review = _review_request(packet, reference, variants)
+        lengths = pack([{"role": "assessment-1", "case_id": "forecast", "request": review}],
                        1, MAX_WIRE, case_records=True)
         bound = len(lengths["batches"][0]["wire"].encode()) if lengths["batches"] else MAX_WIRE
         for role in ("assessment-1", "assessment-2"):
@@ -952,12 +1104,15 @@ def closeout(out, usage):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare-m2", "prepare-m3", "authored", "claim", "record", "step",
-                                           "fresh-interpretation", "execute", "assessment", "score", "closeout"))
+    parser.add_argument("action", choices=("prepare-m2", "prepare-m3", "prepare-ordinary", "authored", "claim",
+                                           "record", "step", "checkpoint", "authorize-ordinary",
+                                           "fresh-interpretation", "execute",
+                                           "assessment", "score", "closeout"))
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--labels", type=Path)
     parser.add_argument("--corpus", type=Path)
+    parser.add_argument("--archive", type=Path)
     parser.add_argument("--exposure", type=Path, action="append", default=[])
     parser.add_argument("--history", type=Path, action="append", default=[])
     parser.add_argument("--job")
@@ -966,16 +1121,20 @@ def main():
     parser.add_argument("--session")
     parser.add_argument("--reply", type=Path)
     parser.add_argument("--coordinator")
+    parser.add_argument("--allowance", type=int)
     args = parser.parse_args()
-    from bench.portfolio_interpretation_native import step
+    from bench.portfolio_interpretation_native import authorize_ordinary, step
 
     actions = {
         "prepare-m2": lambda: freeze_m2(args.out, args.baseline, args.labels, args.history, args.corpus),
         "prepare-m3": lambda: freeze_m3(args.out, args.corpus, args.history, args.exposure),
+        "prepare-ordinary": lambda: freeze_ordinary(args.out, args.archive, args.history),
         "authored": lambda: authored(args.out),
         "claim": lambda: claim(args.out, args.job, read(args.usage)),
         "record": lambda: record(args.out, args.job, args.journal, args.session, args.reply),
         "step": lambda: step(args.out, args.usage, args.coordinator),
+        "checkpoint": lambda: ordinary_checkpoint(args.out),
+        "authorize-ordinary": lambda: authorize_ordinary(args.out, args.usage, args.allowance),
         "fresh-interpretation": lambda: freeze_interpretations(args.out),
         "execute": lambda: dict(Counter(row["status"] for row in execute(args.out).values())),
         "assessment": lambda: plan_assessments(args.out),

@@ -3,12 +3,16 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+from subprocess import check_output
 
 import pytest
 
+from bench import portfolio_native_wave
 from bench.portfolio_corpus_batch import BatchRun, runtime_pins
 from bench.portfolio_corpus_journal import CHUNK_BYTES, parse_batch, prepare_delivery, verify_receipt
 from bench.portfolio_corpus_transport import DispatchBlocked
+from bench.portfolio_interpretation_native import _reader_message
+from bench.portfolio_plain_execution import delivery_readout
 from bench.roadmap_full_inputs import canonical, digest, read, seal
 
 
@@ -323,3 +327,158 @@ def test_batches_advance_only_after_a_usable_first_reply(tmp_path, first_reply):
     assert scored["resource_compliant"]
     assert scored["published_confusion"]["P1"]["tn"] == 1
     assert scored["promotion"]["status"] == "not_met"
+
+
+def wave_plan(root, *, future_assessment=20, parallel=2):
+    main = root / "main.jsonl"
+    write_journal(main, "main", 12)
+    jobs = []
+    for idx in range(3):
+        name = f"g{idx}"
+        path = root / f"{name}.wire"
+        wire = f"immutable request {idx}".encode()
+        path.write_bytes(wire)
+        jobs.append({"name": name, "role": "generation", "wire": path.name,
+                     "wire_sha256": digest(wire), "reservation": 20})
+    plan = {
+        "model": "gpt-6-luna", "controller": "/root/study", "parallel": parallel,
+        "caps": {"generation": 60, "assessment": 20, "coordination": 20, "closeout": 5, "total": 105},
+        "coordination_reserve": 8, "future_reserve": {"assessment": future_assessment}, "jobs": jobs,
+        "coordination_windows": [{"name": "main", "role": "coordination", "session": "main",
+                                  "journal": str(main)}],
+    }
+    seal(root / "plan.json", plan)
+    return digest(canonical(plan))
+
+
+def test_native_wave_claims_two_jobs_and_collects_both_without_reissuing(tmp_path, monkeypatch):
+    pin = wave_plan(tmp_path)
+    claim = portfolio_native_wave.claim(tmp_path, pin)
+    assert claim["state"] == "dispatch_permitted_once"
+    assert [row["name"] for row in claim["jobs"]] == ["g0", "g1"]
+    assert portfolio_native_wave.claim(tmp_path, pin) == {"state": "awaiting_capture", "jobs": ["g0", "g1"]}
+
+    sessions = {}
+
+    def finish(name, *, corrupt=False):
+        delivered = tmp_path / "jobs" / name / "delivery/000.txt"
+        chunk = delivered.read_text()
+        journal = tmp_path / f"{name}.jsonl"
+        write_journal(journal, name, 18, ["wrong" if corrupt else chunk],
+                      'CASE test {"answer":"yes"}', one_call=True)
+        sessions[f"/root/study/{name}"] = (name, journal)
+
+    monkeypatch.setattr(portfolio_native_wave, "_locate", sessions.get)
+    finish("g0")
+    first = portfolio_native_wave.capture(tmp_path, pin)
+    assert first["statuses"] == {"verified_reply": 1, "awaiting_reader": 1, "not_dispatched": 1}
+    assert portfolio_native_wave.claim(tmp_path, pin)["jobs"] == ["g1"]
+    with pytest.raises(DispatchBlocked, match="every dispatched job"):
+        portfolio_native_wave.closeout(tmp_path, pin)
+    finish("g1", corrupt=True)
+    terminal = portfolio_native_wave.capture(tmp_path, pin)
+    assert terminal["statuses"] == {"verified_reply": 1, "delivery_failure": 1, "not_dispatched": 1}
+    assert portfolio_native_wave.capture(tmp_path, pin) == terminal
+    assert (tmp_path / "jobs/g0/reply.bin").read_bytes() == b'CASE test {"answer":"yes"}'
+    assert portfolio_native_wave.usage(tmp_path, pin)["observed"]["generation"] == 36
+    assert [row["name"] for row in portfolio_native_wave.claim(tmp_path, pin)["jobs"]] == ["g2"]
+    finish("g2")
+    assert portfolio_native_wave.capture(tmp_path, pin)["statuses"] == {"verified_reply": 2, "delivery_failure": 1}
+    assert portfolio_native_wave.closeout(tmp_path, pin)["observed"]["closeout"] == 0
+    write_journal(tmp_path / "main.jsonl", "main", 19)
+    actual = portfolio_native_wave.usage(tmp_path, pin)
+    assert actual["observed"]["coordination"] == 12
+    assert actual["observed"]["closeout"] == 7
+    assert actual["exceeded"] == ["closeout"]
+    assert portfolio_native_wave.claim(tmp_path, pin)["state"] == "closed_to_dispatch"
+
+
+@pytest.mark.parametrize("glob_chunks", [False, True])
+def test_native_reader_message_separates_one_read_from_the_final_reply(tmp_path, glob_chunks):
+    request = ("a" * (CHUNK_BYTES - 1) + "🦀second chunk").encode()
+    delivery = tmp_path / 'delivery with "quotes"'
+    prepare_delivery(request, delivery)
+    message = _reader_message(delivery, glob_chunks=glob_chunks)
+
+    _, mark, remaining = message.partition("```javascript\n")
+    assert mark
+    script, mark, final_instructions = remaining.partition("\n```\n")
+    assert mark
+    assert "CASE record" in final_instructions
+    assert "**Next step** test." in final_instructions
+    pragma, read_command, guard, output = script.splitlines()
+    assert pragma == '// @exec: {"max_output_tokens": 26000}'
+    assert guard.startswith("if (packet.exit_code !== 0) throw")
+    assert output == "text(packet.output);"
+    args = json.loads(read_command.removeprefix("const packet = await tools.exec_command(").removesuffix(");"))
+    assert args["workdir"] == str(delivery)
+    assert check_output(["/bin/sh", "-c", args["cmd"]], cwd=args["workdir"]) == request
+
+
+def test_native_wave_reserves_downstream_cost_before_claim(tmp_path):
+    pin = wave_plan(tmp_path, future_assessment=21)
+    with pytest.raises(DispatchBlocked, match="absolute caps"):
+        portfolio_native_wave.claim(tmp_path, pin)
+    assert not (tmp_path / "jobs").exists()
+
+
+def test_delivery_readout_separates_transport_framing_and_admission(tmp_path, monkeypatch):
+    wave_plan(tmp_path)
+    path = tmp_path / "plan.json"
+    plan = read(path)
+    plan["jobs"][0]["members"] = {"valid": ["c1", "c2"], "bad_json": ["c3"], "bad_answer": ["c4"]}
+    plan["jobs"][1]["members"] = {"second": ["c5"]}
+    plan["jobs"][2]["members"] = {"third": ["c6"]}
+    path.write_bytes(canonical(plan))
+    pin = digest(path.read_bytes())
+    portfolio_native_wave.claim(tmp_path, pin)
+
+    responses = {
+        "g0": '\n'.join(('CASE valid {"answer":"yes","rationale":"sample"}', 'CASE bad_json {"answer":}',
+                         'CASE bad_answer {"answer":"maybe","rationale":"sample"}', 'Next step test')),
+        "g1": 'CASE second {"answer":"yes","rationale":"sample"}',
+    }
+    sessions = {}
+    for job in plan["jobs"][:2]:
+        name = job["name"]
+        journal = tmp_path / f"{name}.jsonl"
+        chunk = (tmp_path / job["wire"]).read_text() if name == "g0" else "wrong packet"
+        write_journal(journal, name, 10, [chunk], responses[name], one_call=True)
+        sessions[f"/root/study/{name}"] = (name, journal)
+    monkeypatch.setattr(portfolio_native_wave, "_locate", sessions.get)
+    portfolio_native_wave.capture(tmp_path, pin)
+
+    result = delivery_readout(tmp_path, pin, generation_lane="compact")
+    assert result["packet_delivery"] == {"verified_reply": 1, "delivery_failure": 1, "not_dispatched": 1}
+    assert result["positions_by_delivery"] == {"verified_reply": 4, "delivery_failure": 1, "not_dispatched": 1}
+    assert result["case_framing"] == {"present": 3, "invalid": 1}
+    assert result["quarantined_rows"] == {"malformed_row": 1}
+    assert result["generation_admission"] == {"valid": 2, "invalid": 1, "schema_invalid": 1}
+    assert result["jobs"]["g1"]["reason"]
+    assert delivery_readout(tmp_path, pin)["generation_admission"] == {}
+
+
+def test_native_wave_checks_all_this_waves_request_pins_before_claim(tmp_path):
+    pin = wave_plan(tmp_path)
+    (tmp_path / "g1.wire").write_text("tampered")
+    with pytest.raises(DispatchBlocked, match="request bytes changed"):
+        portfolio_native_wave.claim(tmp_path, pin)
+    assert not (tmp_path / "jobs/g0/claim.json").exists()
+
+
+def test_native_wave_carries_sealed_reader_charges_to_assessment(tmp_path):
+    wave_plan(tmp_path)
+    path = tmp_path / "plan.json"
+    plan = read(path)
+    prior = tmp_path / "prior.json"
+    seal(prior, {"session": "finished", "observed_tokens": 20, "status": "verified_reply"})
+    plan["prior_terminals"] = [{"role": "generation", "path": prior.name,
+                               "sha256": digest(prior.read_bytes())}]
+    path.write_bytes(canonical(plan))
+    pin = digest(path.read_bytes())
+    assert portfolio_native_wave.usage(tmp_path, pin)["observed"]["generation"] == 20
+    with pytest.raises(DispatchBlocked, match="absolute caps"):
+        portfolio_native_wave.claim(tmp_path, pin)
+    prior.write_text('{"session":"finished","observed_tokens":0}')
+    with pytest.raises(DispatchBlocked, match="prior terminal usage differs"):
+        portfolio_native_wave.usage(tmp_path, pin)

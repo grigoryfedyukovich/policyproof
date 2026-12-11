@@ -1,11 +1,11 @@
 """Drive registered PolicyProof batches without a model API or duplicate dispatch."""
 
-from datetime import date, timedelta
 import json
+from datetime import date, timedelta
 from math import ceil
 from pathlib import Path
 
-from bench.portfolio_corpus_journal import DispatchBlocked, REPLY_FOOTER
+from bench.portfolio_corpus_journal import REPLY_FOOTER, DispatchBlocked
 from bench.portfolio_corpus_transport import NativeWindow
 from bench.roadmap_full_inputs import digest, read, seal, seal_bytes
 
@@ -37,7 +37,10 @@ def _register(directory, agent, role, found):
 
 def _ledger(config_path, authorization, reserve):
     fields = read(config_path)
-    observed = lambda data: NativeWindow(**(data | {"journal": Path(data["journal"])})).observed()
+
+    def observed(data):
+        return NativeWindow(**(data | {"journal": Path(data["journal"])})).observed()
+
     main = observed(fields["main"])
     baseline_workers = [observed(row) for row in fields["workers"]]
     directory = config_path.parent / "native-windows"
@@ -101,6 +104,9 @@ def _capture(out, directory):
                and row["payload"].get("phase") == "final_answer"
                and isinstance(row["payload"].get("content"), list)
                and len(row["payload"]["content"]) == 1 and "text" in row["payload"]["content"][0]]
+    if read(out / "registration.json")["stage"] == "ordinary":
+        for index, answer in enumerate(answers, 1):
+            seal_bytes(stage / f"native-final-{index}.bin", answer.encode())
     raw = answers[0].removesuffix(REPLY_FOOTER).encode() if len(answers) == 1 else b""
     captured = stage / "first-final.bin"
     seal_bytes(captured, raw)
@@ -129,12 +135,12 @@ def _reader_message(directory, *, glob_chunks=False):
     )
 
 
-def _reserve(out, roles, forecast):
+def _reserve(out, roles, forecast, reserve=None):
     def tokens(byte_count):
         high, mean = forecast["observed_token_max"], forecast["observed_mean_wire_bytes"]
         return ceil(max(high, high * byte_count / (2 * mean)) * 1.35)
 
-    remaining = forecast["closeout_and_inflight"]
+    remaining = forecast["closeout_and_inflight"] if reserve is None else reserve
     next_job = None
     for role in roles:
         path = out / "queue" / (role + ".json")
@@ -152,7 +158,14 @@ def _reserve(out, roles, forecast):
 def step(out, config, coordinator):
     """Advance an authorized study until the next isolated reader or closeout."""
     from bench.portfolio_interpretation_trial import (
-        _load, claim, closeout, execute, freeze_interpretations, plan_assessments, score,
+        _load,
+        claim,
+        closeout,
+        execute,
+        freeze_interpretations,
+        ordinary_checkpoint,
+        plan_assessments,
+        score,
     )
 
     config = config.resolve()
@@ -168,11 +181,12 @@ def step(out, config, coordinator):
     prior = out / "closeout.json"
     if prior.is_file():
         return {"state": "complete", "decision": read(prior)["decision"]}
-    found = _locate(coordinator)
-    if found is None:
-        raise DispatchBlocked("coordinator native window is unavailable")
     directory = config.parent / "native-windows"
-    _register(directory, coordinator, "coordination", found)
+    if registration["stage"] != "ordinary" or coordinator != "/root":
+        found = _locate(coordinator)
+        if found is None:
+            raise DispatchBlocked("coordinator native window is unavailable")
+        _register(directory, coordinator, "coordination", found)
     if (pending := _capture(out, directory)) is not None:
         return pending
     forecast = read(out / "forecast.json")
@@ -181,6 +195,11 @@ def step(out, config, coordinator):
     )
     if _ledger(config, authorization, 1)["budget"]["observed_tokens"] >= authorization["cumulative_limit"]:
         raise DispatchBlocked("native allowance exhausted before scoring or dispatch")
+    if registration["stage"] == "ordinary" and ordinary_checkpoint(out)["decision"] == "fail":
+        execute(out)
+        score(out)
+        value = closeout(out, _ledger(config, authorization, 1))
+        return {"state": "complete", **value}
     if roles[0] == "direct" and _done(out, "direct") and not _queued(out, "interpretation"):
         freeze_interpretations(out)
     if _done(out, "interpretation") and not (out / "evaluator/assessment-key.json").is_file():
@@ -190,7 +209,7 @@ def step(out, config, coordinator):
         score(out)
         value = closeout(out, _ledger(config, authorization, 1))
         return {"state": "complete", **value}
-    reserve, job = _reserve(out, roles, forecast)
+    reserve, job = _reserve(out, roles, forecast, authorization.get("closeout_and_inflight"))
     if job is None:
         raise DispatchBlocked("trial has no runnable registered job")
     meter = _ledger(config, authorization, reserve)
@@ -211,3 +230,25 @@ def _done(out, role):
         return False
     return all((out / "attempts" / row["key"] / "terminal.json").is_file()
                for row in read(out / "queue" / (role + ".json"))["jobs"])
+
+
+def authorize_ordinary(out, config, allowance):
+    """Bind an explicitly granted incremental allowance to this frozen schedule."""
+    from bench.portfolio_interpretation_trial import _load
+
+    registration, _ = _load(out)
+    forecast = out / "forecast.json"
+    plan = read(forecast)
+    if registration["stage"] != "ordinary" or type(allowance) is not int or allowance < plan["planning_total"]:
+        raise DispatchBlocked("explicit allowance does not cover the full ordinary qualification forecast")
+    config = config.resolve()
+    opening = usage_snapshot(config)
+    reserve = max(plan["closeout_and_inflight"], ceil(allowance * .15))
+    if opening > allowance // 5 or plan["experimental"] + opening + reserve > allowance:
+        raise DispatchBlocked("observed preparation and the reserved schedule exceed the ordinary allowance")
+    value = {"registration_sha256": digest((out / "registration.json").read_bytes()),
+             "forecast_sha256": digest(forecast.read_bytes()), "usage_config": str(config),
+             "observed_at_start": 0, "observed_at_authorization": opening,
+             "cumulative_limit": allowance, "closeout_and_inflight": reserve}
+    seal(out / "authorization.json", value)
+    return value
