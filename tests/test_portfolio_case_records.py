@@ -59,6 +59,25 @@ def test_footer_text_inside_the_review_object_is_preserved():
     assert final["row"]["response"]["reason"] == r"the literal \n\nNext step test text"
 
 
+def test_inline_reply_footer_repairs_only_the_final_complete_case_when_opted_in():
+    first = b'CASE a {"answer":"yes"}**Next step** test'
+    last = b'CASE b {"answer":"no"}**Next step** test.'
+    strict = parse_records(["a", "b"], first + b"\n" + last)["cases"]
+    assert [item["status"] for item in strict] == ["invalid", "invalid"]
+    repaired = parse_records(["a", "b"], first + b"\n" + last, allow_inline_reply_footer=True)["cases"]
+    assert [item["status"] for item in repaired] == ["invalid", "present"]
+    assert repaired[1]["row"] == {"id": "b", "response": {"answer": "no"}, "framing_repair": "inline_reply_footer"}
+
+
+@pytest.mark.parametrize("body", [
+    b'{"x":1}}**Next step** test', b'{"x":1,"x":2}**Next step** test',
+    b'{"x":1}{"x":2}**Next step** test', b'{"x":1}arbitrary**Next step** test',
+])
+def test_inline_footer_repair_does_not_salvage_malformed_or_ambiguous_contents(body):
+    row, = parse_records(["a"], b"CASE a " + body, allow_inline_reply_footer=True)["cases"]
+    assert row["status"] == "invalid"
+
+
 def test_legacy_recovery_keeps_literal_records_without_repairing_bad_content():
     raw = (b'{"rows":[{"id":"a","response":{"x":"}"}},'
            b'{"id":"b","response":{"conditions":["trailing bracket"]]}},'

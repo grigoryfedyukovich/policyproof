@@ -50,7 +50,8 @@ def _unwrap_compact(identity: str, response: dict) -> dict | None:
 
 
 def collect_batch(lane: str, members: list[str] | dict, request: bytes,
-                  reply: bytes | None, *, legacy: bool = False, rebind_citations: bool = True) -> dict:
+                  reply: bytes | None, *, legacy: bool = False, rebind_citations: bool = True,
+                  rebind_primary_id: bool = False, allow_inline_reply_footer: bool = False) -> dict:
     """Validate independent frames through the original lane contracts."""
     if lane not in {"direct", "compact"}:
         raise ValueError(f"unsupported first-reply lane {lane!r}")
@@ -67,7 +68,7 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
     elif legacy:
         parsed = replay_legacy_records(members, reply, direct=direct)
     else:
-        parsed = parse_records(members, reply)
+        parsed = parse_records(members, reply, allow_inline_reply_footer=allow_inline_reply_footer)
     cases = {}
     for item in parsed["cases"]:
         identity, status = item["id"], item["status"]
@@ -99,7 +100,8 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
                     )
                     route_status = "bound" if route is not None else "invalid"
                 raw = {key: value for key, value in raw.items() if key != "route_finding"}
-            surface = validate("direct", packet, raw, source, rebind_citations=rebind_citations and not legacy)
+            surface = validate("direct", packet, raw, source, rebind_citations=rebind_citations and not legacy,
+                               rebind_primary_id=rebind_primary_id and not legacy)
             if surface is not None:
                 surface.pop("grounded", None)
                 if with_route_status:
@@ -113,7 +115,12 @@ def collect_batch(lane: str, members: list[str] | dict, request: bytes,
         result = {"surface": surface, "status": ("valid" if surface else "schema_invalid")
                   if status == "present" else status}
         if direct and surface is not None and surface["evidence"] != raw["evidence"]:
-            result["citation_rebind"] = {"method": "whitespace_only", "submitted_quote": raw["evidence"]["quote"]}
+            if surface["evidence"]["source"] != raw["evidence"]["source"]:
+                result["citation_rebind"] = {"method": "unique_primary_source", "submitted_source": raw["evidence"]["source"]}
+            else:
+                result["citation_rebind"] = {"method": "whitespace_only", "submitted_quote": raw["evidence"]["quote"]}
+        if surface is not None and item["row"].get("framing_repair"):
+            result["framing_repair"] = item["row"]["framing_repair"]
         if wrapped and surface is not None:
             result["encoding"] = "redundant_envelope"
         if route_status is not None:

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from bench.portfolio_case_records import INSTRUCTION
-from bench.portfolio_direct_contract import prepare, request
+from bench.portfolio_direct_contract import SCOPE_CHECK_PROMPT, prepare, request, unpack
 from bench.portfolio_fresh_selection import collect_batch
 from bench.roadmap_full_inputs import canonical, digest, policy_id
 
@@ -74,3 +74,56 @@ def test_packed_direct_rejects_ambiguous_source_ids(reserved):
     changed = CASE | {"evidence": [CASE["evidence"][0] | {"candidate_id": reserved}]}
     with pytest.raises(ValueError, match="nonempty and distinct"):
         prepare({"a": changed}, {"primary": POLICY})
+
+
+@pytest.mark.parametrize(("source", "quote", "scenario", "repaired"), [
+    ("p-incorrect", POLICY, CASE["scenario"], True),
+    ("p-incorrect", "Applications  open on 1 May.", CASE["scenario"], False),
+    ("p-incorrect", POLICY, POLICY, False),
+    ("p-incorrect", "Include the receipt.", CASE["scenario"], False),
+    ("excerpt", POLICY, CASE["scenario"], False),
+    ("unknown", POLICY, CASE["scenario"], False),
+])
+def test_unknown_primary_id_repair_requires_an_exclusive_exact_primary_span(source, quote, scenario, repaired):
+    batch, = prepare({"a": CASE | {"scenario": scenario}}, {"primary": POLICY})["batches"]
+    wire, members = batch["wire"].encode(), batch["members"]
+    identity, = members
+    reply = _reply(identity, source, quote)
+    assert collect_batch("direct", members, wire, reply)["cases"]["a"]["status"] == "schema_invalid"
+    row = collect_batch("direct", members, wire, reply, rebind_primary_id=True)["cases"]["a"]
+    if repaired:
+        assert row["status"] == "valid"
+        assert row["surface"]["answer"] == "yes"
+        assert row["surface"]["evidence"] == {"source": policy_id(POLICY), "quote": quote}
+        assert row["citation_rebind"] == {"method": "unique_primary_source", "submitted_source": source}
+    else:
+        assert row == {"status": "schema_invalid", "surface": None}
+
+
+def test_unknown_primary_id_repair_refuses_two_overlapping_exact_spans():
+    policy = "bananana"
+    batch, = prepare({"a": CASE}, {"primary": policy})["batches"]
+    identity, = batch["members"]
+    reply = _reply(identity, "p-incorrect", "anana")
+    rows = collect_batch("direct", batch["members"], batch["wire"].encode(), reply,
+                         rebind_primary_id=True)["cases"]
+    assert rows["a"] == {"status": "schema_invalid", "surface": None}
+
+
+def test_exact_outcome_prompt_is_pinned_inside_the_ordinary_direct_packet():
+    usual = request(CASE, POLICY)
+    checked = request(CASE, POLICY, with_scope_check=True)
+    assert checked == usual | {"instruction": usual["instruction"] + "\n\n" + SCOPE_CHECK_PROMPT}
+    batch, = prepare({"a": CASE}, {"primary": POLICY}, with_scope_check=True)["batches"]
+    wire, members = batch["wire"].encode(), batch["members"]
+    identity, = members
+    assert unpack(wire)[identity] == usual["inputs"]
+    reply = _reply(identity, policy_id(POLICY), POLICY)
+    assert collect_batch("direct", members, wire, reply)["cases"]["a"]["status"] == "valid"
+    payload = json.loads(wire.removeprefix(INSTRUCTION))
+    instruction_id = payload["rows"][0]["request"]["instruction"]["$ref"]
+    payload["instructions"][instruction_id] = usual["instruction"]
+    with pytest.raises(ValueError, match="differs from its case contract"):
+        unpack(INSTRUCTION + canonical(payload))
+    with pytest.raises(ValueError, match="ordinary direct response schema"):
+        request(CASE, POLICY, with_scope_check=True, with_route_status=True)

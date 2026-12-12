@@ -12,7 +12,7 @@ from bench.portfolio_case_records import parse_records
 from bench.portfolio_corpus_journal import DispatchBlocked, verify_receipt
 from bench.portfolio_corpus_outcomes import score_assessments
 from bench.portfolio_fresh_selection import collect_batch
-from bench.portfolio_plain_qualification import assessment_queue
+from bench.portfolio_plain_qualification import add_admission_flags, admission_options, assessment_queue
 from bench.roadmap_full_inputs import canonical, digest, read, seal, seal_bytes
 
 PARALLEL = 3
@@ -43,6 +43,7 @@ def initialize(frozen: Path, qualification_sha256: str, out: Path,
                budget: Path, budget_sha256: str, root_journal: Path) -> dict:
     """Seal the generation plan using a current whole-allowance meter snapshot."""
     registration = _pinned(frozen / "qualification.json", qualification_sha256)
+    admission_options(registration)
     snapshot = _pinned(budget, budget_sha256)
     rows = snapshot["sessions"]
     roots = [row for row in rows if row["agent"] == "/root"]
@@ -114,12 +115,16 @@ def _reply(stage: Path, job: dict, plan_sha256: str) -> tuple[bytes | None, str 
     return reply, digest(raw)
 
 
-def delivery_readout(stage: Path, plan_sha256: str, generation_lane: str | None = None) -> dict:
+def delivery_readout(stage: Path, plan_sha256: str, generation_lane: str | None = None, *,
+                     rebind_citations: bool = False, rebind_primary_id: bool = False,
+                     allow_inline_reply_footer: bool = False) -> dict:
     """Report packet delivery, reply framing, and generation admission independently."""
     plan = wave._plan(stage, plan_sha256)
     retired = wave._retired(stage, plan, plan_sha256)
     delivery_jobs, delivery_positions = Counter(), Counter()
-    framing, quarantined, admission = Counter(), Counter(), Counter()
+    framing, quarantined, admission, repairs = Counter(), Counter(), Counter(), Counter()
+    options = {"rebind_citations": rebind_citations, "rebind_primary_id": rebind_primary_id,
+               "allow_inline_reply_footer": allow_inline_reply_footer}
     jobs = {}
     for job in plan["jobs"]:
         name, members = job["name"], job["members"]
@@ -144,11 +149,19 @@ def delivery_readout(stage: Path, plan_sha256: str, generation_lane: str | None 
                     raise DispatchBlocked(f"generation lane differs from the registered job: {name}")
                 lane = lane or generation_lane
                 if lane is not None:
-                    cases = collect_batch(lane, members, wave._wire(stage, job), reply,
-                                          rebind_citations=False)["cases"]
+                    cases = collect_batch(lane, members, wave._wire(stage, job), reply, **options)["cases"]
                     admitted = Counter(row["status"] for row in cases.values())
                     detail["admission"] = dict(admitted)
                     admission.update(admitted)
+                    job_repairs = Counter()
+                    for row in cases.values():
+                        if "citation_rebind" in row:
+                            job_repairs[row["citation_rebind"]["method"]] += 1
+                        if "framing_repair" in row:
+                            job_repairs[row["framing_repair"]] += 1
+                    if job_repairs:
+                        detail["repairs"] = dict(job_repairs)
+                        repairs.update(job_repairs)
         elif terminal_sha256 is not None:
             delivery = "delivery_failure"
             detail["reason"] = read(directory / "terminal.json")["reason"]
@@ -163,23 +176,26 @@ def delivery_readout(stage: Path, plan_sha256: str, generation_lane: str | None 
         delivery_jobs[delivery] += 1
         delivery_positions[delivery] += detail["positions"]
         jobs[name] = detail | {"delivery": delivery}
-    return {"plan_sha256": plan_sha256, "packet_delivery": dict(delivery_jobs),
-            "positions_by_delivery": dict(delivery_positions), "case_framing": dict(framing),
-            "quarantined_rows": dict(quarantined), "generation_admission": dict(admission), "jobs": jobs}
+    result = {"plan_sha256": plan_sha256, "packet_delivery": dict(delivery_jobs),
+              "positions_by_delivery": dict(delivery_positions), "case_framing": dict(framing),
+              "quarantined_rows": dict(quarantined), "generation_admission": dict(admission), "jobs": jobs}
+    if any(options.values()):
+        result.update(admission_options=options, admission_repairs=dict(repairs))
+    return result
 
 
 def handoff(source: Path, out: Path, generation_sha256: str) -> dict:
     """Admit first replies, then create two blinded assessment jobs per fitting group."""
     generation = out / "generation"
     plan = wave._plan(generation, generation_sha256)
+    options = admission_options(_pinned(out / "qualification.json", plan["qualification_sha256"]))
     closed = (generation / "closeout-start.json").exists()
     if not closed and any(not (wave._job_dir(generation, job) / "terminal.json").exists() for job in plan["jobs"]):
         raise DispatchBlocked("generation must reach a terminal for every registered job before assessment")
     collected, prior = {}, []
     for job in plan["jobs"]:
         reply, terminal_sha256 = _reply(generation, job, generation_sha256)
-        cases = collect_batch("direct", job["members"], wave._wire(generation, job), reply,
-                              rebind_citations=False)["cases"]
+        cases = collect_batch("direct", job["members"], wave._wire(generation, job), reply, **options)["cases"]
         if collected.keys() & cases.keys():
             raise DispatchBlocked("a position appears in multiple generation jobs")
         if terminal_sha256 is None:
@@ -205,6 +221,8 @@ def handoff(source: Path, out: Path, generation_sha256: str) -> dict:
               "assessment_key_sha256": key_sha256,
               "assessment_jobs": len(jobs) if pin else 0, "oversized_groups": len(queue["oversized_groups"]),
               "generation_statuses": dict(Counter(row["status"] for row in collected.values()))}
+    if any(options.values()):
+        result["generation_admission_options"] = options
     seal(out / "handoff.json", result)
     return result
 
@@ -241,6 +259,8 @@ def score(out: Path, generation_sha256: str) -> dict:
         result.update(arm_definitions={"P0": "frozen portfolio", "P1": "plain-direct first reply"},
                       generation_statuses=handoff_result["generation_statuses"],
                       assessment_received_votes=len(grades), usage_at_scoring=meter)
+        if "generation_admission_options" in handoff_result:
+            result["generation_admission_options"] = handoff_result["generation_admission_options"]
         seal(result_path, result)
     return {"confusion": result["published_confusion"], "assessment_counts": result["counts"],
             "generation_statuses": result["generation_statuses"], "observed": result["usage_at_scoring"]["observed"]}
@@ -262,6 +282,7 @@ def main() -> None:
     readout.add_argument("--plan-sha256", required=True)
     readout.add_argument("--generation-lane", choices=("direct", "compact"),
                          help="lane for older generation plans that omit it; framing only if omitted")
+    add_admission_flags(readout)
     for command in (build, finish):
         command.add_argument("--out", type=Path, required=True)
         command.add_argument("--generation-sha256", required=True)

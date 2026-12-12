@@ -7,10 +7,11 @@ from subprocess import check_output
 
 import pytest
 
-from bench import portfolio_native_wave
+from bench import portfolio_native_wave, portfolio_plain_execution
 from bench.portfolio_corpus_batch import BatchRun, runtime_pins
 from bench.portfolio_corpus_journal import CHUNK_BYTES, parse_batch, prepare_delivery, verify_receipt
 from bench.portfolio_corpus_transport import DispatchBlocked
+from bench.portfolio_direct_contract import prepare as prepare_direct
 from bench.portfolio_interpretation_native import _reader_message
 from bench.portfolio_plain_execution import delivery_readout
 from bench.roadmap_full_inputs import canonical, digest, read, seal
@@ -464,6 +465,48 @@ def test_native_wave_checks_all_this_waves_request_pins_before_claim(tmp_path):
     with pytest.raises(DispatchBlocked, match="request bytes changed"):
         portfolio_native_wave.claim(tmp_path, pin)
     assert not (tmp_path / "jobs/g0/claim.json").exists()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_plain_handoff_uses_admission_settings_from_the_frozen_qualification(tmp_path, monkeypatch, enabled):
+    stage = tmp_path / "generation"
+    stage.mkdir()
+    wave_plan(stage)
+    qualification = {}
+    if enabled:
+        qualification["generation_admission_options"] = {"rebind_primary_id": True, "allow_inline_reply_footer": True}
+    seal(tmp_path / "qualification.json", qualification)
+    plan_path = stage / "plan.json"
+    plan = read(plan_path)
+    source = "Applications open on 1 May."
+    case = {"question": "Can I apply in May?", "scenario": "I have the form.", "url": "p", "evidence": []}
+    batch, = prepare_direct({"case": case}, {"p": source})["batches"]
+    wire = batch["wire"].encode()
+    members = batch["members"]
+    job = plan["jobs"][0] | {"wire_sha256": digest(wire), "members": members}
+    (stage / job["wire"]).write_bytes(wire)
+    plan.update(jobs=[job], qualification_sha256=digest(canonical(qualification)))
+    plan_path.write_bytes(canonical(plan))
+    pin = digest(plan_path.read_bytes())
+    portfolio_native_wave.claim(stage, pin)
+
+    identity, = members
+    answer = {"answer": "yes", "rationale": "Applications are open in May.", "gap": None,
+              "evidence": {"source": "p-incorrect", "quote": source}}
+    reply = f"CASE {identity} {canonical(answer).decode()}**Next step** test"
+    journal = stage / "reader.jsonl"
+    write_journal(journal, "reader", 10, [wire.decode()], reply, one_call=True)
+    monkeypatch.setattr(portfolio_native_wave, "_locate", {"/root/study/g0": ("reader", journal)}.get)
+    portfolio_native_wave.capture(stage, pin)
+
+    def assessment_queue(_source, out, _pin, _collected):
+        seal(out / "evaluator/assessment-key.json", {})
+        return {"jobs": [], "oversized_groups": []}
+
+    monkeypatch.setattr(portfolio_plain_execution, "assessment_queue", assessment_queue)
+    result = portfolio_plain_execution.handoff(tmp_path, tmp_path, pin)
+    assert result["generation_statuses"] == {"valid" if enabled else "invalid": 1}
+    assert ("generation_admission_options" in result) is enabled
 
 
 def test_native_wave_carries_sealed_reader_charges_to_assessment(tmp_path):

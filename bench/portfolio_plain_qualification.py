@@ -18,6 +18,25 @@ MAX_CASES = 3
 MAX_BYTES = 56_000
 PARALLEL = 2
 READER_RESERVATION = 90_000
+ADMISSION_FLAGS = {
+    "rebind_citations": "admit unique whitespace-only citation matches",
+    "rebind_primary_id": "repair an unknown primary ID when an exclusive exact span anchors it",
+    "allow_inline_reply_footer": "remove an exact final CASE footer before admission",
+}
+
+
+def admission_options(registration: dict) -> dict[str, bool]:
+    """Keep legacy registrations strict and reject an invalid policy before dispatch."""
+    selected = registration.get("generation_admission_options", {})
+    if (not isinstance(selected, dict) or selected.keys() - ADMISSION_FLAGS.keys()
+            or any(type(enabled) is not bool for enabled in selected.values())):
+        raise ValueError("invalid frozen generation admission options")
+    return dict.fromkeys(ADMISSION_FLAGS, False) | selected
+
+
+def add_admission_flags(parser: argparse.ArgumentParser) -> None:
+    for flag, description in ADMISSION_FLAGS.items():
+        parser.add_argument("--" + flag.replace("_", "-"), action="store_true", help=description)
 
 
 def _cohort(source: Path) -> tuple[dict, dict]:
@@ -107,7 +126,8 @@ def _budget(evidence: Path, generation: int, assessment: int) -> dict:
             "dispatch_budget_verified": False}
 
 
-def freeze(source: Path, evidence: Path, out: Path) -> dict:
+def freeze(source: Path, evidence: Path, out: Path, *, admission: dict[str, bool] | None = None) -> dict:
+    options = admission_options({"generation_admission_options": admission if admission is not None else {}})
     runtime, labels = _cohort(source)
     direct_rows = []
     sizing_rows = []
@@ -150,6 +170,8 @@ def freeze(source: Path, evidence: Path, out: Path) -> dict:
         "unadmitted_generation": "keep position and assess P0 alone",
         "budget": budget,
     }
+    if any(options.values()):
+        registration["generation_admission_options"] = options
     seal(out / "qualification.json", registration)
     return registration
 
@@ -199,8 +221,9 @@ def main() -> None:
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    add_admission_flags(parser)
     args = parser.parse_args()
-    registration = freeze(args.source, args.evidence, args.out)
+    registration = freeze(args.source, args.evidence, args.out, admission={flag: getattr(args, flag) for flag in ADMISSION_FLAGS})
     print(canonical({"enrollment": registration["enrollment"], "budget": registration["budget"],
                      "qualification_sha256": digest(canonical(registration))}).decode())
 

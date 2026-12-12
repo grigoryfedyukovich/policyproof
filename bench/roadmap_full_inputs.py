@@ -290,8 +290,24 @@ def _rebind_whitespace(evidence: Any, texts: Mapping[str, str]) -> dict[str, str
     return {"source": source, "quote": match.group(1)}
 
 
+def _rebind_primary_id(evidence: Any, texts: Mapping[str, str], primary: str) -> dict[str, str] | None:
+    if not isinstance(evidence, dict) or set(evidence) != {"source", "quote"}:
+        return None
+    source, quote = evidence["source"], evidence["quote"]
+    if (not isinstance(source, str) or not source.startswith("p-") or source in texts
+            or not isinstance(quote, str) or not quote.strip()):
+        return None
+    matching_sources = [key for key, text in texts.items() if quote in text]
+    if matching_sources != [primary]:
+        return None
+    policy = texts[primary]
+    if policy.find(quote, policy.find(quote) + 1) != -1:
+        return None
+    return {"source": primary, "quote": quote}
+
+
 def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str, *,
-             rebind_citations: bool = False) -> dict[str, Any] | None:
+             rebind_citations: bool = False, rebind_primary_id: bool = False) -> dict[str, Any] | None:
     """Check response structure and exact quote provenance against offered evidence."""
     if mode not in _MODE_PROMPTS or not isinstance(row, dict):
         return None
@@ -330,9 +346,15 @@ def validate(mode: str, item: Mapping[str, Any], row: Any, policy: str, *,
         if answer in _BINARY:
             return None
     else:
-        texts = {**candidates, policy_id(policy): policy, "S": item["scenario"]}
+        primary = policy_id(policy)
+        texts = {**candidates, primary: policy, "S": item["scenario"]}
         if not _valid_citation(evidence, texts):
-            evidence = _rebind_whitespace(evidence, texts) if mode == "direct" and rebind_citations else None
+            original_evidence = evidence
+            evidence = None
+            if mode == "direct" and rebind_citations:
+                evidence = _rebind_whitespace(original_evidence, texts)
+            if evidence is None and mode == "direct" and rebind_primary_id:
+                evidence = _rebind_primary_id(original_evidence, texts, primary)
             if evidence is None:
                 return None
     if has_gap:

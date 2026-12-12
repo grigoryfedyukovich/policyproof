@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from bench.portfolio_runtime import Packet, collect, evaluate, main, request, run
+from bench.portfolio_runtime import Comparison, Packet, collect, compare, evaluate, main, request, run
 from bench.roadmap_full_inputs import digest
 
 
@@ -421,6 +421,21 @@ def test_month_is_interval_and_strict_cutoff_is_recomputed():
         },
     )
     assert evaluate(p, [reply(p, proof(clause, fact))])["verification"] == "material_unknown"
+
+
+@pytest.mark.parametrize(("written", "observed", "expected"), [
+    ("19th September 2021", "19th September 2021", "false"),
+    ("20th September 2021", "20th September 2021", "true"),
+    ("21st September 2021", "21st September 2021", "true"),
+    ("21th September 2021", "21th September 2021", None),
+    ("0 September 2021", "0 September 2021", None),
+    ("20th September 2021", "September 2021", None),
+])
+def test_ordinal_dates_keep_exact_day_binding_and_comparator_scope(written, observed, expected):
+    clause = "The exclusion applies on or after 20 September 2021."
+    scenario = f"I reached the relevant age on the {written}."
+    check = Comparison(kind="date", observed=observed, limit="20 September 2021", unit="", operator="ge", rule_span=clause)
+    assert compare(scenario, scenario, check, [clause], clause) == expected
 
 
 def test_unknown_blocks_repetition_but_preserves_an_independent_ground():

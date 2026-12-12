@@ -20,6 +20,7 @@ PACKED_INSTRUCTION = (
 )
 _LINE = re.compile(rb"CASE ([A-Za-z0-9_-]+) (.*)")
 _ESCAPED_REVIEW_FOOTER = rb"\n\nNext step test"
+_INLINE_REPLY_FOOTERS = (b"**Next step** test.", b"**Next step** test")
 _STRING = rb'"(?:[^"\\]|\\.)*"'
 _OBJECT_TOKEN = re.compile(_STRING + rb'|[{}"]')
 _DIRECT_KEY = re.compile(rb"\s*" + _STRING + rb"\s*:\s*")
@@ -33,7 +34,8 @@ def _object(raw: bytes) -> dict[str, Any] | None:
         return None
 
 
-def parse_records(expected: Iterable[str], raw: bytes, *, allow_escaped_review_footer: bool = False) -> dict:
+def parse_records(expected: Iterable[str], raw: bytes, *, allow_escaped_review_footer: bool = False,
+                  allow_inline_reply_footer: bool = False) -> dict:
     """Quarantine bad frames while retaining every unique, valid sibling."""
     rows = []
     lines = [line for line in raw.splitlines() if line.strip()]
@@ -47,7 +49,13 @@ def parse_records(expected: Iterable[str], raw: bytes, *, allow_escaped_review_f
         if (response is None and allow_escaped_review_footer and index == len(lines) - 1
                 and value.endswith(_ESCAPED_REVIEW_FOOTER)):
             response = _object(value.removesuffix(_ESCAPED_REVIEW_FOOTER))
-        rows.append({"id": identity.decode("ascii"), "response": response})
+        row = {"id": identity.decode("ascii"), "response": response}
+        if response is None and allow_inline_reply_footer and index == len(lines) - 1:
+            for footer in _INLINE_REPLY_FOOTERS:
+                if value.endswith(footer) and (body := _object(value.removesuffix(footer))) is not None:
+                    row.update(response=body, framing_repair="inline_reply_footer")
+                    break
+        rows.append(row)
     result = parse_batch(list(expected), {"rows": rows})
     for item in result["cases"]:
         if item["status"] == "present" and item["row"]["response"] is None:

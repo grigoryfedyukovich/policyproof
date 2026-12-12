@@ -295,10 +295,17 @@ def _dates(value: str) -> tuple[date, date]:
         year, month = map(int, match.groups())
         day = 0
     else:
-        match = re.fullmatch(r"(?:(\d{1,2}) )?([A-Za-z]+) (\d{4})", value)
-        if match is None or match[2].casefold() not in MONTHS:
+        match = re.fullmatch(r"(?:(?P<day>\d{1,2})(?P<suffix>st|nd|rd|th)? )?(?P<month>[A-Za-z]+) (?P<year>\d{4})",
+                             value, re.I)
+        if match is None or match["month"].casefold() not in MONTHS:
             raise ValueError("unsupported date")
-        year, month, day = int(match[3]), MONTHS[match[2].casefold()], int(match[1] or 0)
+        year, month, day = int(match["year"]), MONTHS[match["month"].casefold()], int(match["day"] or 0)
+        if match["day"] is not None and day == 0:
+            raise ValueError("invalid day in date")
+        if suffix := match["suffix"]:
+            expected = "th" if 11 <= day <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+            if suffix.casefold() != expected:
+                raise ValueError("invalid ordinal date")
     if day:
         value_date = date(year, month, day)
         return value_date, value_date
@@ -383,7 +390,7 @@ def compare(
     ):
         return None
     if check.kind == "date" and re.fullmatch(r"[A-Za-z]+ \d{4}", check.observed):
-        if re.search(r"\b\d{1,2}\s+$", before):
+        if re.search(r"\b\d{1,2}(?:st|nd|rd|th)?\s+$", before, re.I):
             return None
     pattern = r"\b(?:" + PHRASES[check.operator] + r")\s+" + threshold + r"(?!\w|[.,]\d)"
     relation = re.search(pattern, check.rule_span, re.I)
