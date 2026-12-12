@@ -97,3 +97,30 @@ def test_one_sided_surface_is_assessed_without_grading_missing_arm():
     scored = score_assessments(key, [assessment, missing])
     assert scored["cases"]["changed"]["arms"]["P0"]["assessments"][0] == grade()
     assert scored["cases"]["changed"]["arms"]["P1"]["assessments"] == [None, None]
+
+
+@pytest.mark.parametrize(("definitive_by_judge", "conflict"), [
+    (({"P0", "P1"}, {"P0", "P1"}), True),
+    (({"P0", "P1"}, set()), True),
+    (({"P0"}, {"P1"}), True),
+    (({"P1"}, {"P1"}), False),
+])
+def test_opposed_definitive_endorsements_stay_visible_and_do_not_count_as_supported_progress(
+    definitive_by_judge, conflict,
+):
+    _, key = prepare([row("conflict", answer="no")], [row("conflict", answer="yes")],
+                     labels(["conflict"], {"conflict"}), fixed_count=1, audit_count=0)
+    private = key["cases"]["conflict"]
+    votes = []
+    for judge, definitive in enumerate(definitive_by_judge, 1):
+        marks = {alias: grade(strength=f"definitive_{private[f'{arm.lower()}_answer']}" if arm in definitive else "qualified")
+                 for alias, arm in private["aliases"].items()}
+        votes.append({"case_id": "conflict", "judge": judge, "assessment": {"variants": marks}})
+    result = score_assessments(key, votes, execution_complete=True, cost_compliant=True)
+    scored = result["cases"]["conflict"]
+    assert (scored["status"] == "conflicting_definitive_support") is conflict
+    assert scored["assessments"] == [vote["assessment"] for vote in votes]
+    assert result["conflicting_definitive_source_case_ids"] == (["conflict"] if conflict else [])
+    assert result["published_confusion"]["P1"]["tp"] == 1
+    assert result["promotion"]["agreed_adequate_supported_published"]["P1"] == int(not conflict)
+    assert result["promotion"]["status"] == ("inconclusive" if conflict else "not_met")

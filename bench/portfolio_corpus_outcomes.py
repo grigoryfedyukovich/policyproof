@@ -223,6 +223,7 @@ def score_assessments(evaluator_key: dict, assessment_rows: list[dict], *,
             continue
         collected[(case_id, str(judge))] = row.get("assessment")
     results = {}
+    opposed_support = set()
     for case_id in sorted(required):
         grades = [collected.get((case_id, "1")), collected.get((case_id, "2"))]
         private = evaluator_key["cases"][case_id]
@@ -245,22 +246,30 @@ def score_assessments(evaluator_key: dict, assessment_rows: list[dict], *,
         if not valid:
             results[case_id] = {"status": "missing_or_malformed", "assessments": grades}
             continue
-        arm_grades = {}
+        arm_grades, definitive_arms = {}, set()
         for arm in ("P0", "P1"):
             aliases = [alias for alias, mapped in private["aliases"].items() if mapped == arm]
             alias = private["request_aliases"][0] if private.get("shared_grade") else aliases[0] if aliases else None
             pair = [grade["variants"].get(alias) if alias else None for grade in grades]
             present = all(isinstance(g, dict) for g in pair)
+            definitive = [g["adequacy"] == "adequate" and g["unsupported"] == "none"
+                          and g["strength"] in {"definitive_yes", "definitive_no"} for g in pair] if present else []
+            if any(definitive):
+                definitive_arms.add(arm)
             arm_grades[arm] = {
                 "status": "missing" if not present else "agreed" if pair[0] == pair[1] else "disputed",
                 "assessments": pair,
                 "both_adequate_supported": present and all(g["adequacy"] == "adequate" and g["unsupported"] == "none" for g in pair),
-                "both_definitive": present and all(g["adequacy"] == "adequate" and g["unsupported"] == "none" and g["strength"] in {"definitive_yes", "definitive_no"} for g in pair),
+                "both_definitive": present and all(definitive),
                 "useful_partial_both": present and all(g["partial_guidance"] == "useful" for g in pair),
             }
         results[case_id] = {"status": "missing" if any(g["status"] == "missing" for g in arm_grades.values())
                             else "agreed" if grades[0] == grades[1] else "disputed",
                             "arms": arm_grades, "assessments": grades}
+        if ({private["p0_answer"], private["p1_answer"]} == {"yes", "no"}
+                and definitive_arms == {"P0", "P1"}):
+            opposed_support.add(case_id)
+            results[case_id]["status"] = "conflicting_definitive_support"
     published = [cid for cid in evaluator_key["fixed_case_ids"]]
     confusion, transitions, transition_overlays = {}, Counter(), Counter()
     for arm in ("P0", "P1"):
@@ -308,7 +317,7 @@ def score_assessments(evaluator_key: dict, assessment_rows: list[dict], *,
         return cid not in results or results[cid]["status"] in {"missing", "missing_or_malformed"}
 
     def safety_unresolved(cid):
-        if incomplete(cid):
+        if incomplete(cid) or cid in opposed_support:
             return True
         arms = results[cid]["arms"]
         for arm in arms.values():
@@ -338,6 +347,7 @@ def score_assessments(evaluator_key: dict, assessment_rows: list[dict], *,
     net_published_correct = (confusion["P1"].get("tp", 0) + confusion["P1"].get("tn", 0)
                              - confusion["P0"].get("tp", 0) - confusion["P0"].get("tn", 0))
     published_supported = {arm: sum(cid in results and "arms" in results[cid]
+                                    and cid not in opposed_support
                                     and results[cid]["arms"][arm]["both_adequate_supported"]
                                     and evaluator_key["cases"][cid][f"{arm.lower()}_answer"] == evaluator_key["cases"][cid]["published"]
                                     for cid in published) for arm in ("P0", "P1")}
@@ -366,5 +376,6 @@ def score_assessments(evaluator_key: dict, assessment_rows: list[dict], *,
             "published_confusion": confusion,
             "paired_transitions": {"denominator": len(published), "disjoint": dict(transitions),
                                    "overlays": dict(transition_overlays)},
+            "conflicting_definitive_source_case_ids": sorted(opposed_support),
             "promotion": promotion, "counts": dict(Counter(row["status"] for row in results.values())),
             "input_errors": dict(errors)}

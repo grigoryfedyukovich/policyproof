@@ -5,7 +5,7 @@ import json
 import pytest
 
 from bench.portfolio_case_records import INSTRUCTION
-from bench.portfolio_direct_contract import SCOPE_CHECK_PROMPT, prepare, request, unpack
+from bench.portfolio_direct_contract import APPLICABILITY_CHECK_PROMPT, POLARITY_CHECK_PROMPT, SCOPE_CHECK_PROMPT, prepare, request, unpack
 from bench.portfolio_fresh_selection import collect_batch
 from bench.roadmap_full_inputs import canonical, digest, policy_id
 
@@ -110,11 +110,16 @@ def test_unknown_primary_id_repair_refuses_two_overlapping_exact_spans():
     assert rows["a"] == {"status": "schema_invalid", "surface": None}
 
 
-def test_exact_outcome_prompt_is_pinned_inside_the_ordinary_direct_packet():
+@pytest.mark.parametrize(("option", "prompt"), [
+    ("with_scope_check", SCOPE_CHECK_PROMPT), ("with_applicability_check", APPLICABILITY_CHECK_PROMPT),
+    ("with_polarity_check", POLARITY_CHECK_PROMPT),
+])
+def test_optional_check_prompt_is_pinned_inside_the_ordinary_direct_packet(option, prompt):
     usual = request(CASE, POLICY)
-    checked = request(CASE, POLICY, with_scope_check=True)
-    assert checked == usual | {"instruction": usual["instruction"] + "\n\n" + SCOPE_CHECK_PROMPT}
-    batch, = prepare({"a": CASE}, {"primary": POLICY}, with_scope_check=True)["batches"]
+    flags = {option: True}
+    checked = request(CASE, POLICY, **flags)
+    assert checked == usual | {"instruction": usual["instruction"] + "\n\n" + prompt}
+    batch, = prepare({"a": CASE}, {"primary": POLICY}, **flags)["batches"]
     wire, members = batch["wire"].encode(), batch["members"]
     identity, = members
     assert unpack(wire)[identity] == usual["inputs"]
@@ -126,4 +131,9 @@ def test_exact_outcome_prompt_is_pinned_inside_the_ordinary_direct_packet():
     with pytest.raises(ValueError, match="differs from its case contract"):
         unpack(INSTRUCTION + canonical(payload))
     with pytest.raises(ValueError, match="ordinary direct response schema"):
-        request(CASE, POLICY, with_scope_check=True, with_route_status=True)
+        request(CASE, POLICY, with_route_status=True, **flags)
+
+
+def test_direct_check_prompts_cannot_be_combined():
+    with pytest.raises(ValueError, match="choose one direct check prompt"):
+        request(CASE, POLICY, with_scope_check=True, with_applicability_check=True)

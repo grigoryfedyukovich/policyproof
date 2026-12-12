@@ -20,6 +20,8 @@ CHUNK_BYTES = 8192
 DELIVERY_SCHEMA = "policyproof-exact-chunks-v1"
 REPLY_FOOTER = "\n\n**Next step** test."
 _FRAME = re.compile(r"Script completed\nWall time [0-9]+(?:\.[0-9]+)? seconds\nOutput:\n")
+_TRUNCATION_HEADER = re.compile(rb"Warning: truncated output \(original token count: [0-9]+\)\nTotal output lines: [0-9]+\n\n")
+_TRUNCATION_MARKER = re.compile(rb"\xe2\x80\xa6[0-9]+ tokens truncated\xe2\x80\xa6")
 _SUMMARY_ACK = b'{"content":[{"type":"text","text":"Running summary updated."}],"isError":false}'
 # Exact descriptor returned by the desktop running-summary tool discovery.
 _SUMMARY_DESCRIPTOR_SHA256 = "64e85fe65ee254bb1b1789b88ea95014de4dca13aa9b0784f2780d17ad8dd449"
@@ -137,6 +139,8 @@ def _visible_chunks(bodies: list[bytes], lengths: list[int], *, allow_joined: bo
         bodies = bodies[1:]
     joined = b"".join(bodies)
     if len(joined) != sum(lengths):
+        if _TRUNCATION_HEADER.match(joined) and _TRUNCATION_MARKER.search(joined):
+            raise DispatchBlocked("model-visible output was truncated by the tool output limit")
         raise DispatchBlocked("model-visible output length does not match the delivery group")
     chunks, start = [], 0
     for length in lengths:

@@ -19,6 +19,8 @@ from bench.roadmap_full_inputs import _MODE_PROMPTS, _valid_citation, policy_id
 
 ROLE = "direct-explicit-source-ids-v1"
 SCOPE_CHECK_ROLE = "direct-exact-outcome-v1"
+APPLICABILITY_CHECK_ROLE = "direct-applicability-check-v1"
+POLARITY_CHECK_ROLE = "direct-question-polarity-v1"
 ROUTE_ROLE = "direct-explicit-route-status-v1"
 RULE_ROLE = "direct-explicit-route-or-rule-v1"
 STRUCTURED_ROLE = "direct-structured-finding-v1"
@@ -72,6 +74,20 @@ SCOPE_CHECK_PROMPT = (
     "establish entitlement. If an unreported fact could change the answer to the exact question, keep the "
     "answer conditional."
 )
+APPLICABILITY_CHECK_PROMPT = (
+    "Check the rule that directly governs the requested outcome. For a yes, verify the required conditions "
+    "and check whether a stated exclusion applies. For a no, identify an explicit exclusion or a reported "
+    "fact that defeats a necessary condition. A missing fact alone does not establish no. If an unknown "
+    "condition or exception could change the answer, abstain and identify it in gap. Use a null gap when "
+    "the supplied evidence settles the answer."
+)
+POLARITY_CHECK_PROMPT = (
+    "Before choosing the answer field, privately state what YES to the original question would mean, "
+    "then state its opposite. Preserve the original subject, requested action, and any word such as "
+    "independent, exempt, without, or required. Check which statement follows from the supplied source "
+    "and reported facts. Put in the answer field the polarity for the original wording. If the evidence "
+    "does not settle either statement, abstain."
+)
 
 
 def request(
@@ -79,11 +95,19 @@ def request(
     with_rule_applicability: bool = False,
     with_structured_findings: StructuredFindings = False,
     with_scope_check: bool = False,
+    with_applicability_check: bool = False,
+    with_polarity_check: bool = False,
 ) -> dict[str, Any]:
     """Prepare the qualified direct contract using only this case's public inputs."""
     with_rule_applicability = with_rule_applicability or with_structured_findings
-    if with_scope_check and (with_route_status or with_rule_applicability):
-        raise ValueError("the exact-outcome prompt uses the ordinary direct response schema")
+    selected_checks = [prompt for enabled, prompt in ((with_scope_check, SCOPE_CHECK_PROMPT),
+                       (with_applicability_check, APPLICABILITY_CHECK_PROMPT), (with_polarity_check, POLARITY_CHECK_PROMPT))
+                       if enabled]
+    if selected_checks and (with_route_status or with_rule_applicability):
+        raise ValueError("the optional check prompt uses the ordinary direct response schema")
+    if len(selected_checks) > 1:
+        raise ValueError("choose one direct check prompt")
+    instruction = "\n\n".join((PROMPT, *selected_checks))
     excerpts = [
         {key: item[key] for key in ("candidate_id", "source_url", "text")}
         for item in packet.get("evidence", [])
@@ -99,7 +123,7 @@ def request(
         "properties": {"source": {"type": "string", "enum": ids}, "quote": {"type": "string"}},
     }
     result = {
-        "instruction": PROMPT + "\n\n" + SCOPE_CHECK_PROMPT if with_scope_check else PROMPT,
+        "instruction": instruction,
         "schema": {
             "type": "object",
             "additionalProperties": False,
@@ -178,6 +202,8 @@ def prepare(
     with_rule_applicability: bool = False,
     with_structured_findings: StructuredFindings = False,
     with_scope_check: bool = False,
+    with_applicability_check: bool = False,
+    with_polarity_check: bool = False,
 ) -> dict[str, Any]:
     """Pack public cases for isolated readers and return their collection memberships."""
     role = RULE_ROLE if with_rule_applicability else ROUTE_ROLE if with_route_status else ROLE
@@ -185,11 +211,16 @@ def prepare(
         role = TRANSITION_ROLE if with_structured_findings == STAGE_TRANSITION else STRUCTURED_ROLE
     if with_scope_check:
         role = SCOPE_CHECK_ROLE
+    if with_applicability_check:
+        role = APPLICABILITY_CHECK_ROLE
+    if with_polarity_check:
+        role = POLARITY_CHECK_ROLE
     rows = [
         {"role": role, "case_id": cid,
          "request": request(packet, sources[packet["url"]], with_route_status=with_route_status,
                             with_rule_applicability=with_rule_applicability, with_structured_findings=with_structured_findings,
-                            with_scope_check=with_scope_check)}
+                            with_scope_check=with_scope_check, with_applicability_check=with_applicability_check,
+                            with_polarity_check=with_polarity_check)}
         for cid, packet in cases.items()
     ]
     return pack(rows, max_cases, max_bytes, case_records=True)
@@ -201,11 +232,15 @@ def unpack(wire: bytes) -> dict[str, dict[str, Any]] | None:
         return None
     body = wire.removeprefix(INSTRUCTION)
     packed = json.loads(body)
-    if (packed["role"] not in (ROLE, SCOPE_CHECK_ROLE, ROUTE_ROLE, RULE_ROLE, STRUCTURED_ROLE, TRANSITION_ROLE)
+    ordinary_roles = (ROLE, SCOPE_CHECK_ROLE, APPLICABILITY_CHECK_ROLE, POLARITY_CHECK_ROLE)
+    route_roles = (ROUTE_ROLE, RULE_ROLE, STRUCTURED_ROLE, TRANSITION_ROLE)
+    if (packed["role"] not in (*ordinary_roles, *route_roles)
             or packed["instruction"] != PACKED_INSTRUCTION):
         raise ValueError("unexpected packed direct request")
     with_scope_check = packed["role"] == SCOPE_CHECK_ROLE
-    with_route_status = packed["role"] not in (ROLE, SCOPE_CHECK_ROLE)
+    with_applicability_check = packed["role"] == APPLICABILITY_CHECK_ROLE
+    with_polarity_check = packed["role"] == POLARITY_CHECK_ROLE
+    with_route_status = packed["role"] in route_roles
     with_rule_applicability = packed["role"] in (RULE_ROLE, STRUCTURED_ROLE, TRANSITION_ROLE)
     with_structured_findings: StructuredFindings = STAGE_TRANSITION if packed["role"] == TRANSITION_ROLE else (
         packed["role"] == STRUCTURED_ROLE
@@ -217,7 +252,8 @@ def unpack(wire: bytes) -> dict[str, dict[str, Any]] | None:
         restored = inputs | {"policy": packed["policies"][inputs["policy"]["$ref"]]}
         expected = request(restored, restored["policy"], with_route_status=with_route_status,
                            with_rule_applicability=with_rule_applicability, with_structured_findings=with_structured_findings,
-                           with_scope_check=with_scope_check)
+                           with_scope_check=with_scope_check, with_applicability_check=with_applicability_check,
+                           with_polarity_check=with_polarity_check)
         if (
             restored != expected["inputs"]
             or packed["schemas"][item["schema"]["$ref"]] != expected["schema"]

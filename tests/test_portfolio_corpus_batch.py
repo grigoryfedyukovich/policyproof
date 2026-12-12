@@ -133,6 +133,18 @@ def test_byte_exact_joined_delivery_admits_only_pinned_bytes_and_known_ack(tmp_p
                            chunks_per_call=2, allow_joined=True)
 
 
+def test_truncated_tool_output_has_an_explicit_delivery_failure(tmp_path):
+    request = b"x" * (CHUNK_BYTES + 50)
+    manifest = prepare_delivery(request, tmp_path / "delivery").read_bytes()
+    journal = tmp_path / "luna.jsonl"
+    reply = b'{"rows":[]}'
+    warning = "Warning: truncated output (original token count: 11956)\nTotal output lines: 3\n\n"
+    write_journal(journal, "luna", 19, [warning + "prefix…1956 tokens truncated…suffix"],
+                  reply.decode(), one_call=True)
+    with pytest.raises(DispatchBlocked, match="truncated by the tool output limit"):
+        verify_receipt(journal.read_bytes(), "luna", request, reply, manifest, one_call=True, allow_joined=True)
+
+
 def test_four_chunk_delivery_rejects_repeated_groups(tmp_path):
     pieces = [digit * CHUNK_BYTES for digit in "1234567"] + ["tail"]
     request = "".join(pieces).encode()
