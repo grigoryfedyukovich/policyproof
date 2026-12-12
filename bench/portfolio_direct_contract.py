@@ -21,6 +21,7 @@ ROLE = "direct-explicit-source-ids-v1"
 SCOPE_CHECK_ROLE = "direct-exact-outcome-v1"
 APPLICABILITY_CHECK_ROLE = "direct-applicability-check-v1"
 POLARITY_CHECK_ROLE = "direct-question-polarity-v1"
+DECOMPOSITION_ROLE = "direct-compound-decomposition-pilot-v1"
 ROUTE_ROLE = "direct-explicit-route-status-v1"
 RULE_ROLE = "direct-explicit-route-or-rule-v1"
 STRUCTURED_ROLE = "direct-structured-finding-v1"
@@ -88,6 +89,7 @@ POLARITY_CHECK_PROMPT = (
     "and reported facts. Put in the answer field the polarity for the original wording. If the evidence "
     "does not settle either statement, abstain."
 )
+DECOMPOSITION_PROMPT = "Cover each part listed in question_components and use the original answer contract."
 
 
 def request(
@@ -97,12 +99,19 @@ def request(
     with_scope_check: bool = False,
     with_applicability_check: bool = False,
     with_polarity_check: bool = False,
+    question_components: list[str] | None = None,
 ) -> dict[str, Any]:
     """Prepare the qualified direct contract using only this case's public inputs."""
     with_rule_applicability = with_rule_applicability or with_structured_findings
     selected_checks = [prompt for enabled, prompt in ((with_scope_check, SCOPE_CHECK_PROMPT),
                        (with_applicability_check, APPLICABILITY_CHECK_PROMPT), (with_polarity_check, POLARITY_CHECK_PROMPT))
                        if enabled]
+    if question_components is not None:
+        if (not isinstance(question_components, list) or not 2 <= len(question_components) <= 4
+                or any(not isinstance(component, str) or not component.strip() for component in question_components)
+                or len({component.strip() for component in question_components}) != len(question_components)):
+            raise ValueError("decomposition requires two to four distinct question components")
+        selected_checks.append(DECOMPOSITION_PROMPT)
     if selected_checks and (with_route_status or with_rule_applicability):
         raise ValueError("the optional check prompt uses the ordinary direct response schema")
     if len(selected_checks) > 1:
@@ -143,6 +152,8 @@ def request(
             "evidence": excerpts,
         },
     }
+    if question_components is not None:
+        result["inputs"]["question_components"] = list(question_components)
     if with_route_status or with_rule_applicability:
         scenario_quote = {"type": "string", "minLength": 1}
         route = {
@@ -232,7 +243,7 @@ def unpack(wire: bytes) -> dict[str, dict[str, Any]] | None:
         return None
     body = wire.removeprefix(INSTRUCTION)
     packed = json.loads(body)
-    ordinary_roles = (ROLE, SCOPE_CHECK_ROLE, APPLICABILITY_CHECK_ROLE, POLARITY_CHECK_ROLE)
+    ordinary_roles = (ROLE, SCOPE_CHECK_ROLE, APPLICABILITY_CHECK_ROLE, POLARITY_CHECK_ROLE, DECOMPOSITION_ROLE)
     route_roles = (ROUTE_ROLE, RULE_ROLE, STRUCTURED_ROLE, TRANSITION_ROLE)
     if (packed["role"] not in (*ordinary_roles, *route_roles)
             or packed["instruction"] != PACKED_INSTRUCTION):
@@ -250,10 +261,13 @@ def unpack(wire: bytes) -> dict[str, dict[str, Any]] | None:
         item = row["request"]
         inputs = item["inputs"]
         restored = inputs | {"policy": packed["policies"][inputs["policy"]["$ref"]]}
+        components = restored.get("question_components") if packed["role"] == DECOMPOSITION_ROLE else None
+        if packed["role"] == DECOMPOSITION_ROLE and components is None:
+            raise ValueError("decomposition packet is missing its question components")
         expected = request(restored, restored["policy"], with_route_status=with_route_status,
                            with_rule_applicability=with_rule_applicability, with_structured_findings=with_structured_findings,
                            with_scope_check=with_scope_check, with_applicability_check=with_applicability_check,
-                           with_polarity_check=with_polarity_check)
+                           with_polarity_check=with_polarity_check, question_components=components)
         if (
             restored != expected["inputs"]
             or packed["schemas"][item["schema"]["$ref"]] != expected["schema"]

@@ -5,7 +5,8 @@ import json
 import pytest
 
 from bench.portfolio_case_records import INSTRUCTION
-from bench.portfolio_direct_contract import APPLICABILITY_CHECK_PROMPT, POLARITY_CHECK_PROMPT, SCOPE_CHECK_PROMPT, prepare, request, unpack
+from bench.portfolio_corpus_planning import pack
+from bench.portfolio_direct_contract import APPLICABILITY_CHECK_PROMPT, DECOMPOSITION_ROLE, POLARITY_CHECK_PROMPT, SCOPE_CHECK_PROMPT, prepare, request, unpack
 from bench.portfolio_fresh_selection import collect_batch
 from bench.roadmap_full_inputs import canonical, digest, policy_id
 
@@ -22,6 +23,24 @@ def _reply(identity, source, quote):
     record = {"answer": "yes", "rationale": "The eligibility rule applies.", "gap": None,
               "evidence": {"source": source, "quote": quote}}
     return f"CASE {identity} ".encode() + canonical(record)
+
+
+def test_decomposition_changes_only_the_checked_components_and_instruction():
+    components = ["When an application opens", "Which form is required"]
+    plain = request(CASE, POLICY)
+    treated = request(CASE, POLICY, question_components=components)
+    assert treated["schema"] == plain["schema"]
+    assert treated["inputs"] == plain["inputs"] | {"question_components": components}
+    batch, = pack([{"role": DECOMPOSITION_ROLE, "case_id": "a", "request": treated}], 1,
+                  30_000, case_records=True)["batches"]
+    wire = batch["wire"].encode()
+    rid, = batch["members"]
+    raw = _reply(rid, policy_id(POLICY), POLICY)
+    assert collect_batch("direct", batch["members"], wire, raw)["cases"]["a"]["status"] == "valid"
+    packed = json.loads(wire.removeprefix(INSTRUCTION))
+    del packed["rows"][0]["request"]["inputs"]["question_components"]
+    with pytest.raises(ValueError, match="missing its question components"):
+        unpack(INSTRUCTION + canonical(packed))
 
 
 def test_packed_direct_contract_pins_each_citation_to_its_case():
