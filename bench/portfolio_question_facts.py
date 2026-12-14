@@ -2,6 +2,8 @@
 
 import re
 
+from bench.portfolio_route_question_polarity import question_contract
+
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _REPORT = re.compile(
     r"(?:I|we) (?:am|are|was|were|have|had|received|filed|submitted|paid|signed|live|work)\b[^?!.]*\.",
@@ -17,9 +19,13 @@ _ITEM = re.compile(
     r" (?:[\w-]+ ){0,5}[\w-]+) (?:count as|qualify as|fall under|constitute) [^?]+\?",
     re.IGNORECASE,
 )
+_TEMPORAL_SCOPE = re.compile(
+    r"""[\w -]+\b(?:for|during) the period (?:when )?(?P<condition>(?:I was|we were) [a-z]+(?:-[a-z]+)*)""",
+    re.IGNORECASE,
+)
 
 
-def question_facts(question: str) -> dict[str, dict[str, str]]:
+def question_facts(question: str, *, include_temporal_scope: bool = False) -> dict[str, dict[str, str]]:
     """Select leading reports and the described item of a classification question."""
     sentences = _SENTENCE_END.split(question.strip())
     if not sentences[-1].endswith("?"):
@@ -33,4 +39,10 @@ def question_facts(question: str) -> dict[str, dict[str, str]]:
     if item is not None and not _HEDGE.search(item["item"]):
         reports.append({"quote": item["item"], "scope": "item_as_described",
                         "condition": f"The item being classified is described as {item['item']}."})
+    if include_temporal_scope:
+        action = question_contract(sentences[-1]).get("action_as_asked", "")
+        temporal = _TEMPORAL_SCOPE.fullmatch(action)
+        if temporal is not None and not _HEDGE.search(action):
+            reports.append({"quote": temporal["condition"], "scope": "period_as_described",
+                            "condition": temporal["condition"]})
     return {f"q{index:04}": fact for index, fact in enumerate(reports, 1)}
