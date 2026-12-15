@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Annotated, Any, Literal
 
@@ -23,7 +24,12 @@ from bench.portfolio_route_question_polarity import INSTRUCTION as POLARITY_INST
 from bench.portfolio_route_question_polarity import QuestionPolarity, bind_schema, question_contract
 from bench.portfolio_route_question_polarity import blockers as polarity_blockers
 from bench.portfolio_route_review_references import INSTRUCTION as REFERENCE_INSTRUCTION
-from bench.portfolio_route_review_references import PassageCatalogue, PassageError, ReferencedReview
+from bench.portfolio_route_review_references import (
+    PassageCatalogue,
+    PassageError,
+    ReferencedReview,
+    _spans,
+)
 from bench.portfolio_runtime import PACKET_BYTES, RESPONSE_BYTES, Strict, Text
 from bench.roadmap_full_inputs import _valid_citation, canonical, digest
 
@@ -32,6 +38,20 @@ RULE_EFFECTS = ("applies", "excluded", "unresolved")
 CONDITIONAL_EFFECTS = ("applies", "excluded", None)
 CONDITIONAL_QUESTION_SCOPES = ("conditional_guidance", "settles_question", "unrelated", "unclear")
 SignedPrerequisites = bool | Literal["effect_aligned", "question_grounded", "conditional_scope"]
+_REQUEST_STEP = re.compile(
+    r"(?:you must|the (?:requester|applicant|appellant)(?: must)?) (?:also )?tells?"
+    r" the (?P<recipient>tribunal|court|other party|council|authority)(?P<written> in writing)?"
+    r"(?: why (?:you need more time|they need more time|more time is needed)"
+    r"| that (?:you(?:’re|'re| are)|they(?:’re|'re| are)) going to ask for an? (?P<request>[a-z]+))\.?",
+    re.IGNORECASE,
+)
+_REQUEST_STEP_REVIEW = """For an available request route, distinguish case conditions from
+actions the requester can perform as part of asking. In request_steps list the offered IDs
+for applicable explanation or notice steps. Use an empty list if none applies. A step for
+making the request does not have to be already complete for the request route to exist.
+Still list every prerequisite in prerequisites, including deadlines, prior permissions,
+eligibility facts and any required event. Keep limitations and the eventual decision visible.
+An available route does not establish that the requested outcome will be granted."""
 RULE_REVIEW = """The finding names a rule, so review that rule's applicability. Use
 rule_effect applies for a policy implication that establishes the duty, or excluded
 for one that establishes an exemption from that duty. List only the prerequisites of
@@ -148,9 +168,35 @@ class RouteReview(Strict):
     reason: Text
 
 
+def _request_steps(inputs: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """Offer verbatim directions for explaining or giving notice of a request."""
+    texts = {inputs["policy_id"]: inputs["policy"]} | {
+        row["candidate_id"]: row["text"] for row in inputs["evidence"]
+    }
+    steps = {}
+    for source, text in texts.items():
+        for start, end in _spans(text):
+            quote = text[start:end].strip()
+            if quote.lower().startswith("you must ") and _REQUEST_STEP.fullmatch(quote):
+                steps[f"step{len(steps) + 1}"] = {"source": source, "quote": quote}
+    return steps
+
+
+def _matches_request_step(prerequisite: Prerequisite, selected: Mapping[str, dict[str, str]]) -> bool:
+    action = _REQUEST_STEP.fullmatch(prerequisite.condition.strip())
+    if action is None:
+        return False
+    citation = prerequisite.policy_evidence.model_dump()
+    if citation not in selected.values():
+        return False
+    source_action = _REQUEST_STEP.fullmatch(citation["quote"])
+    return source_action is not None and action.groupdict() == source_action.groupdict()
+
+
 def _request(
     inputs: Mapping[str, Any], selected: Mapping[str, Any], catalogue: PassageCatalogue | None = None,
     *, check_question_polarity: bool = False, use_signed_prerequisites: SignedPrerequisites = False,
+    separate_request_steps: bool = False,
 ) -> dict[str, Any] | None:
     if selected.get("route_finding_status") != "bound" or selected.get("surface") is None:
         return None
@@ -178,6 +224,15 @@ def _request(
         },
     }
     is_rule = finding.get("subject") == "rule"
+    if separate_request_steps and not is_rule and structure is None and finding["status"] == "available":
+        steps = _request_steps(inputs)
+        if steps:
+            request["inputs"]["request_step_options"] = steps
+            request["instruction"] += "\n\n" + _REQUEST_STEP_REVIEW
+            request["schema"]["properties"]["request_steps"] = {
+                "type": "array", "items": {"enum": list(steps)}, "uniqueItems": True,
+            }
+            request["schema"]["required"].append("request_steps")
     question_grounded = use_signed_prerequisites in ("question_grounded", "conditional_scope")
     conditional_rule = question_grounded and is_rule and finding["status"] == "conditional" and not alternatives
     if is_rule:
@@ -245,18 +300,20 @@ def review_request(
     use_passage_ids: bool = False,
     check_question_polarity: bool = False,
     use_signed_prerequisites: SignedPrerequisites = False,
+    separate_request_steps: bool = False,
 ) -> dict[str, Any] | None:
     """Return the exact label-free review request for the selected options."""
     selected = attach_route_finding(primary_inputs, primary_capture, route_inputs, route_capture)
     catalogue = PassageCatalogue(primary_inputs) if use_passage_ids else None
     return _request(primary_inputs, selected, catalogue, check_question_polarity=check_question_polarity,
-                    use_signed_prerequisites=use_signed_prerequisites)
+                    use_signed_prerequisites=use_signed_prerequisites, separate_request_steps=separate_request_steps)
 
 
 def _blockers(
     inputs: Mapping[str, Any], status: str, review: RouteReview, *, rule_effect: str | None = None,
     required_truth: Sequence[bool] | None = None, question_evidence: Sequence[dict[str, str] | None] | None = None,
     conditional_rule: bool = False, conditional_effect: str | None = None, alternatives: bool = False,
+    future_steps: frozenset[int] = frozenset(),
 ) -> list[str]:
     blockers = []
     if review.coherence != "coherent":
@@ -281,10 +338,12 @@ def _blockers(
                 or quote is not None and not _valid_citation({"source": "S", "quote": quote}, scenario)):
             blockers.append("unbound_prerequisite_fact")
             break
-    states = {item.state for item in review.prerequisites}
+    states = {item.state for index, item in enumerate(review.prerequisites) if index not in future_steps}
     if required_truth is not None:
         states = set()
-        for item, required in zip(review.prerequisites, required_truth, strict=True):
+        for index, (item, required) in enumerate(zip(review.prerequisites, required_truth, strict=True)):
+            if index in future_steps:
+                continue
             state = item.state
             if not required and state in {"established", "contradicted"}:
                 state = "contradicted" if state == "established" else "established"
@@ -324,6 +383,7 @@ def admit_route_finding(
     use_passage_ids: bool = False,
     check_question_polarity: bool = False,
     use_signed_prerequisites: SignedPrerequisites = False,
+    separate_request_steps: bool = False,
 ) -> dict[str, Any]:
     """Attach only if two exact-input reviews support the route and its coherence."""
     provisional = attach_route_finding(primary_inputs, primary_capture, route_inputs, route_capture)
@@ -335,7 +395,7 @@ def admit_route_finding(
         use_signed_prerequisites = "conditional_scope"
     catalogue = PassageCatalogue(primary_inputs) if use_passage_ids else None
     request = _request(primary_inputs, provisional, catalogue, check_question_polarity=check_question_polarity,
-                       use_signed_prerequisites=use_signed_prerequisites)
+                       use_signed_prerequisites=use_signed_prerequisites, separate_request_steps=separate_request_steps)
     if request is None:
         reason = "review_request_oversized" if provisional.get("route_finding_status") == "bound" else (
             "no_bound_route"
@@ -351,6 +411,8 @@ def admit_route_finding(
     question_grounded = use_signed_prerequisites in ("question_grounded", "conditional_scope")
     conditional_rule = question_grounded and is_rule and route_status == "conditional" and not alternatives
     separate_scope = use_signed_prerequisites == "conditional_scope" and route_status == "conditional"
+    offered_steps = (request["inputs"]["request_step_options"]
+                     if "request_steps" in request["schema"]["required"] else None)
     seen, checked = set(), []
     for review in reviews:
         if review is None:
@@ -366,6 +428,14 @@ def admit_route_finding(
             if len(review.response) > RESPONSE_BYTES:
                 raise ValueError("oversized route review")
             decoded = _strict(review.response)
+            if offered_steps is not None:
+                steps = decoded.pop("request_steps", None)
+                if (not isinstance(steps, list)
+                        or any(not isinstance(step, str) or step not in offered_steps for step in steps)
+                        or len(steps) != len(set(steps))):
+                    checked.append(result | {"blockers": ["unbound_request_steps"]})
+                    continue
+                result["request_steps"] = {key: value for key, value in offered_steps.items() if key in steps}
             if structure is not None:
                 components = decoded.pop("component_support", None)
                 if (not isinstance(components, dict) or components.keys() != set(support_slots(structure))
@@ -424,10 +494,17 @@ def admit_route_finding(
         except (ValueError, RecursionError):
             checked.append(result | {"blockers": ["invalid_review"]})
             continue
+        future_steps = frozenset(
+            index for index, item in enumerate(vote.prerequisites)
+            if item.state == "unreported" and item.scenario_quote is None
+            and (required_truth is None or required_truth[index])
+            and (question_evidence is None or question_evidence[index] is None)
+            and _matches_request_step(item, result.get("request_steps", {}))
+        )
         blockers = _blockers(primary_inputs, route_status, vote, rule_effect=rule_effect if is_rule else None,
                              required_truth=required_truth, question_evidence=question_evidence,
                              conditional_rule=conditional_rule, conditional_effect=conditional_effect,
-                             alternatives=alternatives)
+                             alternatives=alternatives, future_steps=future_steps)
         if structure is not None:
             if any(value != "supported" for value in result["component_support"].values()):
                 blockers.append("unsupported_finding_component")
@@ -455,11 +532,17 @@ def admit_route_finding(
         if question_evidence is not None:
             for item, evidence in zip(assessment["prerequisites"], question_evidence, strict=True):
                 item["question_evidence"] = evidence
+        for index in future_steps:
+            assessment["prerequisites"][index]["also_recorded_as_request_step"] = True
         checked.append(result | {"blockers": blockers, "assessment": assessment})
     if conditional_rule and not any(result["blockers"] for result in checked):
         if checked[0]["conditional_effect"] != checked[1]["conditional_effect"]:
             for result in checked:
                 result["blockers"].append("conditional_effect_disagreement")
+    if (offered_steps is not None and not any(result["blockers"] for result in checked)
+            and checked[0]["request_steps"] != checked[1]["request_steps"]):
+        for result in checked:
+            result["blockers"].append("request_step_disagreement")
     admissible = not any(result["blockers"] for result in checked)
     selected = provisional if admissible else primary_capture
     return dict(selected, route_admission={"status": "admitted" if admissible else "withheld",

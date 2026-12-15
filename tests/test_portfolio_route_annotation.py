@@ -109,3 +109,92 @@ def test_missing_mismatched_and_reused_reviews_withhold_the_route():
     result = admit_route_finding(INPUTS, ORIGINAL, INPUTS, ROUTE, supplied)
     assert result["route_admission"]["reviews"][1]["blockers"] == ["unbound_prerequisite_fact"]
     assert result["surface"] == PRIMARY
+
+
+@pytest.fixture
+def extension():
+    rule = "An appellant may ask the tribunal for more time after receiving permission to appeal."
+    explain = "You must tell the tribunal why you need more time."
+    notify = "You must also tell the other party in writing that you’re going to ask for an extension."
+    deadline = "You must request an extension before the appeal period expires."
+    scenario = "I received permission to appeal. The appeal period has not expired. I was hospitalized."
+    inputs = request({"question": "Can I request an extension?", "scenario": scenario},
+                     "\n".join((rule, explain, notify, deadline)))["inputs"]
+    primary = {"status": "valid", "surface": {"answer": "yes", "rationale": "You can ask for an extension."}}
+    finding = {"route": "Request more time for the appeal", "status": "available",
+               "condition": "Explain why you need more time and notify the other party.",
+               "policy_evidence": {"source": inputs["policy_id"], "quote": rule},
+               "scenario_quote": "I received permission to appeal."}
+    route = {"status": "valid", "route_finding_status": "bound", "surface": {"route_finding": finding}}
+    vote = {"scope": "applicable", "coherence": "coherent", "coverage": "complete",
+            "governing_rule": {"first": "p0001"}, "reason": "Permission and an open period are reported.",
+            "prerequisites": [
+                {"condition": "The appellant received permission", "policy_evidence": {"first": "p0001"},
+                 "state": "established", "scenario_quote": {"first": "s0001"}},
+                {"condition": "The appeal window is still open", "policy_evidence": {"first": "p0004"},
+                 "state": "established", "scenario_quote": {"first": "s0002"}},
+            ],
+            "request_steps": ["step1", "step2"]}
+    return (inputs, primary, inputs, route), vote, (explain, notify)
+
+
+def _extension_pair(args, first, second):
+    options = {"use_passage_ids": True, "separate_request_steps": True}
+    req = review_request(*args, **options)
+    pin = digest(canonical(req))
+    pair = [Capture(f"reviewer-{i}", pin, canonical(vote), "gpt-6-luna")
+            for i, vote in enumerate((first, second))]
+    return req, admit_route_finding(*args, pair, **options)
+
+
+def test_available_request_preserves_future_steps_and_the_primary_answer(extension):
+    args, vote, steps = extension
+    req, result = _extension_pair(args, vote, vote)
+    assert tuple(row["quote"] for row in req["inputs"]["request_step_options"].values()) == steps
+    assert result["route_admission"]["status"] == "admitted"
+    assert result["surface"] == args[1]["surface"] | {"route_finding": args[3]["surface"]["route_finding"]}
+    for review in result["route_admission"]["reviews"]:
+        assert tuple(row["quote"] for row in review["request_steps"].values()) == steps
+
+
+def test_request_steps_cannot_waive_an_unknown_filing_deadline(extension):
+    args, vote, _ = extension
+    vote["prerequisites"][1].update(state="unreported", scenario_quote=None)
+    _, result = _extension_pair(args, vote, vote)
+    assert result["surface"] == args[1]["surface"]
+    assert result["route_admission"]["reviews"][0]["blockers"] == ["unestablished_prerequisite"]
+
+
+def test_duplicate_request_step_is_not_treated_as_an_unreported_eligibility_fact(extension):
+    args, vote, _ = extension
+    vote["prerequisites"].append({
+        "condition": "The requester tells the tribunal why more time is needed.",
+        "policy_evidence": {"first": "p0002"}, "state": "unreported", "scenario_quote": None,
+    })
+    _, result = _extension_pair(args, vote, vote)
+    assert result["route_admission"]["status"] == "admitted"
+    premise = result["route_admission"]["reviews"][0]["assessment"]["prerequisites"][-1]
+    assert premise["state"] == "unreported"
+    assert premise["also_recorded_as_request_step"] is True
+
+    vote["prerequisites"][-1]["condition"] = "The tribunal has granted permission to appeal."
+    _, result = _extension_pair(args, vote, vote)
+    assert result["route_admission"]["reviews"][0]["blockers"] == ["unestablished_prerequisite"]
+
+
+@pytest.mark.parametrize(("steps", "blocker"), [
+    (["step3"], "unbound_request_steps"),
+    (["step1", "step1"], "unbound_request_steps"),
+    (["step1"], "request_step_disagreement"),
+])
+def test_unbound_or_disputed_request_steps_withhold_the_route(extension, steps, blocker):
+    args, vote, _ = extension
+    _, result = _extension_pair(args, vote, vote | {"request_steps": steps})
+    assert result["surface"] == args[1]["surface"]
+    assert result["route_admission"]["reviews"][1]["blockers"] == [blocker]
+
+
+def test_request_step_opt_in_leaves_other_route_contracts_unchanged():
+    assert review_request(INPUTS, ORIGINAL, INPUTS, ROUTE, separate_request_steps=True) == (
+        review_request(INPUTS, ORIGINAL, INPUTS, ROUTE)
+    )

@@ -233,3 +233,48 @@ def test_negative_requirement_is_not_satisfied_by_an_affirmed_question_fact(dorm
     result = _question_review(inputs, baseline, proposal, vote)
     assert result["selected"] == baseline
     assert "unestablished_prerequisite" in result["outcome_check"]["reviews"][0]["blockers"]
+
+
+def _guidance_review(inputs, baseline, proposal, vote):
+    request = review_request(inputs, baseline, proposal, require_guidance_evidence=True)
+    pin = digest(canonical(request))
+    captures = [Capture(reader, pin, canonical(vote), "gpt-6-luna") for reader in ("reader1", "reader2")]
+    return request, admit(inputs, baseline, proposal, captures, require_guidance_evidence=True)
+
+
+def test_bare_uncertainty_has_no_guidance_to_lose(dormant_period):
+    inputs, _, proposal, vote = dormant_period
+    baseline = {"answer": "abstain", "rationale": "The filing requirement is uncertain."}
+    del vote["preserves_guidance"]
+    vote["lost_guidance"] = None
+    request, result = _guidance_review(inputs, baseline, proposal, vote)
+    assert request["inputs"]["original_guidance_for_preservation_only"] == {}
+    assert result["selected"] == proposal
+    assert result["outcome_check"]["reviews"][0]["assessment"]["lost_guidance"] is None
+
+
+@pytest.mark.parametrize(("baseline_id", "policy_id", "blocker"), [
+    ("b1", "p0002", "relevant_guidance_lost"),
+    ("b2", "p0002", "invalid_review"),
+    ("b1", "s0001", "invalid_review"),
+])
+def test_loss_veto_must_bind_actual_guidance_and_a_policy_passage(
+    dormant_period, baseline_id, policy_id, blocker
+):
+    inputs, _, proposal, vote = dormant_period
+    deadline = "Submit the dormant return within 30 days of the notice."
+    inputs["policy"] += " " + deadline
+    baseline = {"answer": "abstain", "rationale": "The filing requirement is uncertain.", "conditions": [deadline]}
+    del vote["preserves_guidance"]
+    vote["lost_guidance"] = {
+        "baseline_id": baseline_id, "policy_evidence": {"first": policy_id},
+        "reason": "The deadline remains applicable to the dormant return and the proposal omits it.",
+    }
+    request, result = _guidance_review(inputs, baseline, proposal, vote)
+    assert request["inputs"]["original_guidance_for_preservation_only"] == {"b1": deadline}
+    assert result["selected"] == baseline
+    review = result["outcome_check"]["reviews"][0]
+    assert review["blockers"] == [blocker]
+    if blocker == "relevant_guidance_lost":
+        assert review["assessment"]["lost_guidance"]["baseline_quote"] == deadline
+        assert review["assessment"]["lost_guidance"]["policy_evidence"] == {"source": "P", "quote": deadline}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
@@ -22,11 +23,12 @@ from bench.portfolio_route_admission import (
 from bench.portfolio_route_question_polarity import QuestionPolarity, blockers, question_contract
 from bench.portfolio_route_review_references import (
     PassageCatalogue,
+    PassageRef,
     ReferencedPrerequisite,
     ReferencedReview,
     _spans,
 )
-from bench.portfolio_runtime import PACKET_BYTES, RESPONSE_BYTES, Text
+from bench.portfolio_runtime import PACKET_BYTES, RESPONSE_BYTES, Strict, Text
 from bench.roadmap_full_inputs import canonical, digest
 
 INSTRUCTION = """Review the existing proposed answer against the complete original question,
@@ -83,8 +85,22 @@ For both conclusions use yes, no or unresolved, answering the exact original que
 For coverage, include all decisive premises even when marked unreported. Judge coherence
 between the proposed verdict and its own rationale. Judge preserved guidance separately
 and only for guidance still applicable under the rule this case satisfies."""
+GUIDANCE_INSTRUCTION = """
+For lost_guidance use null unless the proposal omits a specific, material piece of original
+guidance that the cited policy supports for this case. If it does, give its baseline_id,
+the applicable policy_evidence reference, and explain why the guidance still applies and is
+absent. An earlier statement of uncertainty, or advice for a different policy branch, is
+insufficient. Judge coverage by whether your assessment accounts for the decisive premises.
+The proposal need not quote the policy verbatim if its rationale and outcome are supported."""
 
 _VISIBLE_FIELDS = VISIBLE_SIDECAR | {"gap", "uncertain", "evidence"}
+_GUIDANCE_FIELDS = ("rationale", "answer_text", "gap", "conditions", "criteria", "limits",
+                    "open_routes", "blocked_routes")
+_UNCERTAINTY_ONLY = re.compile(
+    r"(?:(?:the (?:filing )?requirement|the answer|the outcome|eligibility|it) "
+    r"(?:is|remains) (?:uncertain|unclear|unknown|unresolved|undetermined))[.!]?",
+    re.IGNORECASE,
+)
 Conclusion = Literal["yes", "no", "required", "not_required", "unresolved"]
 
 
@@ -102,12 +118,15 @@ class PassagePrerequisite(ReferencedPrerequisite):
     required_truth: bool
 
 
-class PassageOutcomeReview(ReferencedReview):
+class PassageOutcomeFindings(ReferencedReview):
     prerequisites: Annotated[list[PassagePrerequisite], Field(max_length=8)]
     target_proposition: Text
     rationale_conclusion: Conclusion
     rationale_id: str | None
     outcome_conclusion: Conclusion
+
+
+class PassageOutcomeReview(PassageOutcomeFindings):
     preserves_guidance: bool
 
 
@@ -115,10 +134,24 @@ class QuestionPremisePrerequisite(PassagePrerequisite):
     question_fact_id: str | None = None
 
 
-class QuestionPremiseReview(PassageOutcomeReview):
+class QuestionPremiseFindings(PassageOutcomeFindings):
     prerequisites: Annotated[list[QuestionPremisePrerequisite], Field(max_length=8)]
     rationale_conclusion: Literal["yes", "no", "unresolved"]
     outcome_conclusion: Literal["yes", "no", "unresolved"]
+
+
+class QuestionPremiseReview(QuestionPremiseFindings):
+    preserves_guidance: bool
+
+
+class GuidanceLoss(Strict):
+    baseline_id: str
+    policy_evidence: PassageRef
+    reason: Text
+
+
+class GuidanceOutcomeReview(QuestionPremiseFindings):
+    lost_guidance: GuidanceLoss | None
 
 
 @dataclass(frozen=True)
@@ -151,9 +184,23 @@ def _rationale_passages(proposed: Mapping[str, Any]) -> dict[str, str]:
     return {f"r{number}": fragment for number, fragment in enumerate(filter(None, fragments), 1)}
 
 
+def _guidance_passages(baseline: Mapping[str, Any]) -> dict[str, str]:
+    fragments = []
+    for field in _GUIDANCE_FIELDS:
+        value = baseline.get(field)
+        for text in value if isinstance(value, (list, tuple)) else (value,):
+            if isinstance(text, str):
+                fragments.extend(text[start:end].strip() for start, end in _spans(text))
+    guidance = dict.fromkeys(
+        text for text in fragments if text and not _UNCERTAINTY_ONLY.fullmatch(" ".join(text.split()))
+    )
+    return {f"b{number}": text for number, text in enumerate(guidance, 1)}
+
+
 def review_request(
     inputs: Mapping[str, Any], baseline: Mapping[str, Any], proposed: Mapping[str, Any],
     *, use_passage_ids: bool = False, use_question_facts: bool = False,
+    require_guidance_evidence: bool = False,
 ) -> dict | None:
     """Build a request for two independent reviews of flat answer surfaces."""
     if (baseline.get("answer") != "abstain" or proposed.get("answer") not in ("yes", "no")
@@ -171,6 +218,7 @@ def review_request(
             "question_conclusions": conclusions,
         },
     }
+    use_question_facts = use_question_facts or require_guidance_evidence
     if use_passage_ids or use_question_facts:
         candidate = _visible(proposed)
         candidate.pop("rationale")
@@ -178,6 +226,8 @@ def review_request(
         original.pop("answer")
         rationale = _rationale_passages(proposed)
         review_model = QuestionPremiseReview if use_question_facts else PassageOutcomeReview
+        if require_guidance_evidence:
+            review_model = GuidanceOutcomeReview
         schema = review_model.model_json_schema()
         fields = schema["properties"]
         fields["rationale_id"]["enum"] = [*rationale, None]
@@ -208,19 +258,48 @@ def review_request(
         else:
             for key in ("rationale_conclusion", "outcome_conclusion"):
                 fields[key]["enum"] = list(conclusions["conclusion_to_answer"])
+        if require_guidance_evidence:
+            guidance = _guidance_passages(baseline)
+            request["inputs"]["original_guidance_for_preservation_only"] = guidance
+            if guidance:
+                schema["$defs"]["GuidanceLoss"]["properties"]["baseline_id"]["enum"] = list(guidance)
+            else:
+                fields["lost_guidance"] = {"type": "null"}
+            request["instruction"] = request["instruction"].replace(
+                "only to assess preserves_guidance.", "only to assess lost_guidance.",
+            ).replace(
+                "Judge preserved guidance separately\nand only for guidance still applicable under the rule this case satisfies.",
+                "",
+            ) + GUIDANCE_INSTRUCTION
     return request if len(canonical(request)) <= PACKET_BYTES else None
 
 
 def _passage_vote(
     inputs: Mapping[str, Any], proposed: Mapping[str, Any], decoded: dict,
     question_premises: Mapping[str, dict[str, str]] | None,
-) -> tuple[OutcomeReview, list[dict[str, str] | None] | None]:
+    baseline_guidance: Mapping[str, str] | None,
+) -> tuple[OutcomeReview, list[dict[str, str] | None] | None, dict[str, Any] | None]:
     review_model = PassageOutcomeReview if question_premises is None else QuestionPremiseReview
+    if baseline_guidance is not None:
+        review_model = GuidanceOutcomeReview
     vote = review_model.model_validate(decoded)
     rationale = _rationale_passages(proposed)
     if vote.rationale_id is not None and vote.rationale_id not in rationale:
         raise ValueError("unbound proposed rationale passage")
-    expanded = PassageCatalogue(inputs).expand(vote)
+    catalogue = PassageCatalogue(inputs)
+    expanded = catalogue.expand(vote)
+    guidance_evidence = None
+    if isinstance(vote, GuidanceOutcomeReview):
+        loss = vote.lost_guidance
+        del expanded["lost_guidance"]
+        expanded["preserves_guidance"] = loss is None
+        if loss is not None:
+            if baseline_guidance is None or loss.baseline_id not in baseline_guidance or not loss.reason.strip():
+                raise ValueError("unbound guidance loss")
+            guidance_evidence = {
+                "baseline_id": loss.baseline_id, "baseline_quote": baseline_guidance[loss.baseline_id],
+                "policy_evidence": catalogue.resolve(loss.policy_evidence), "reason": loss.reason,
+            }
     for key in ("rationale_conclusion", "rationale_id", "outcome_conclusion", "target_proposition"):
         del expanded[key]
     contract = question_contract(inputs["question"])
@@ -240,7 +319,7 @@ def _passage_vote(
         rationale_quote=rationale.get(vote.rationale_id),
         route_conclusion=outcome_conclusion,
     ).model_dump()
-    return OutcomeReview.model_validate(expanded), question_evidence
+    return OutcomeReview.model_validate(expanded), question_evidence, guidance_evidence
 
 
 def _review_blockers(
@@ -264,12 +343,14 @@ def _review_blockers(
 def admit(
     inputs: Mapping[str, Any], baseline: Mapping[str, Any], proposed: Mapping[str, Any],
     reviews: Sequence[Capture | None], *, use_passage_ids: bool = False, use_question_facts: bool = False,
+    require_guidance_evidence: bool = False,
 ) -> dict:
     """Select a saved binary only from abstention and with two bound, passing reviews."""
     result = {"selected": baseline, "proposed": proposed, "outcome_check": {"reviews": []}}
     audit = result["outcome_check"]
     request = review_request(inputs, baseline, proposed, use_passage_ids=use_passage_ids,
-                             use_question_facts=use_question_facts)
+                             use_question_facts=use_question_facts,
+                             require_guidance_evidence=require_guidance_evidence)
     if request is None:
         audit["status"] = "no_reviewable_change"
         return result
@@ -302,14 +383,20 @@ def admit(
                 raise ValueError("oversized outcome review")
             decoded = _strict(capture.response)
             question_evidence = None
-            if use_passage_ids or use_question_facts:
-                vote, question_evidence = _passage_vote(inputs, proposed, decoded, request["inputs"].get("question_premises"))
+            guidance_evidence = None
+            if use_passage_ids or use_question_facts or require_guidance_evidence:
+                vote, question_evidence, guidance_evidence = _passage_vote(
+                    inputs, proposed, decoded, request["inputs"].get("question_premises"),
+                    request["inputs"]["original_guidance_for_preservation_only"] if require_guidance_evidence else None,
+                )
             else:
                 vote = OutcomeReview.model_validate(decoded)
         except (ValueError, RecursionError):
             row["blockers"] = ["invalid_review"]
             continue
         row["assessment"] = vote.model_dump()
+        if require_guidance_evidence:
+            row["assessment"]["lost_guidance"] = guidance_evidence
         if question_evidence is not None:
             for premise, evidence in zip(row["assessment"]["prerequisites"], question_evidence, strict=True):
                 premise["question_evidence"] = evidence
