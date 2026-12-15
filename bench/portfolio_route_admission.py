@@ -39,10 +39,15 @@ CONDITIONAL_EFFECTS = ("applies", "excluded", None)
 CONDITIONAL_QUESTION_SCOPES = ("conditional_guidance", "settles_question", "unrelated", "unclear")
 SignedPrerequisites = bool | Literal["effect_aligned", "question_grounded", "conditional_scope"]
 _REQUEST_STEP = re.compile(
-    r"(?:you must|the (?:requester|applicant|appellant)(?: must)?) (?:also )?tells?"
+    r"(?:you must|the (?:requester|applicant|appellant|person)(?: must)?) (?:also )?tells?"
     r" the (?P<recipient>tribunal|court|other party|council|authority)(?P<written> in writing)?"
     r"(?: why (?:you need more time|they need more time|more time is needed)"
     r"| that (?:you(?:’re|'re| are)|they(?:’re|'re| are)) going to ask for an? (?P<request>[a-z]+))\.?",
+    re.IGNORECASE,
+)
+_PENDING_NOTICE = re.compile(
+    r"I (?:have not|haven['’]t) yet (?:notified|told) the "
+    r"(?P<recipient>tribunal|court|other party|council|authority)(?: in writing)?[.!]?",
     re.IGNORECASE,
 )
 _REQUEST_STEP_REVIEW = """For an available request route, distinguish case conditions from
@@ -190,7 +195,15 @@ def _matches_request_step(prerequisite: Prerequisite, selected: Mapping[str, dic
     if citation not in selected.values():
         return False
     source_action = _REQUEST_STEP.fullmatch(citation["quote"])
-    return source_action is not None and action.groupdict() == source_action.groupdict()
+    if source_action is None or action.groupdict() != source_action.groupdict():
+        return False
+    quote = prerequisite.scenario_quote
+    if prerequisite.state == "unreported":
+        return quote is None
+    if prerequisite.state == "contradicted" and quote is not None and action["request"] is not None:
+        pending = _PENDING_NOTICE.fullmatch(quote.strip())
+        return pending is not None and pending["recipient"].lower() == action["recipient"].lower()
+    return False
 
 
 def _request(
@@ -496,8 +509,7 @@ def admit_route_finding(
             continue
         future_steps = frozenset(
             index for index, item in enumerate(vote.prerequisites)
-            if item.state == "unreported" and item.scenario_quote is None
-            and (required_truth is None or required_truth[index])
+            if (required_truth is None or required_truth[index])
             and (question_evidence is None or question_evidence[index] is None)
             and _matches_request_step(item, result.get("request_steps", {}))
         )

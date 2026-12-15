@@ -138,8 +138,8 @@ def extension():
     return (inputs, primary, inputs, route), vote, (explain, notify)
 
 
-def _extension_pair(args, first, second):
-    options = {"use_passage_ids": True, "separate_request_steps": True}
+def _extension_pair(args, first, second, **extra_options):
+    options = {"use_passage_ids": True, "separate_request_steps": True} | extra_options
     req = review_request(*args, **options)
     pin = digest(canonical(req))
     pair = [Capture(f"reviewer-{i}", pin, canonical(vote), "gpt-6-luna")
@@ -165,10 +165,11 @@ def test_request_steps_cannot_waive_an_unknown_filing_deadline(extension):
     assert result["route_admission"]["reviews"][0]["blockers"] == ["unestablished_prerequisite"]
 
 
-def test_duplicate_request_step_is_not_treated_as_an_unreported_eligibility_fact(extension):
+@pytest.mark.parametrize("actor", ["requester", "person"])
+def test_duplicate_request_step_is_not_treated_as_an_unreported_eligibility_fact(extension, actor):
     args, vote, _ = extension
     vote["prerequisites"].append({
-        "condition": "The requester tells the tribunal why more time is needed.",
+        "condition": f"The {actor} tells the tribunal why more time is needed.",
         "policy_evidence": {"first": "p0002"}, "state": "unreported", "scenario_quote": None,
     })
     _, result = _extension_pair(args, vote, vote)
@@ -180,6 +181,52 @@ def test_duplicate_request_step_is_not_treated_as_an_unreported_eligibility_fact
     vote["prerequisites"][-1]["condition"] = "The tribunal has granted permission to appeal."
     _, result = _extension_pair(args, vote, vote)
     assert result["route_admission"]["reviews"][0]["blockers"] == ["unestablished_prerequisite"]
+
+
+@pytest.mark.parametrize(("notice", "deadline_expired", "expected"), [
+    ("I have not yet notified the other party.", False, "admitted"),
+    ("I have not yet notified the other party.", True, "withheld"),
+    ("I have not yet notified the tribunal.", False, "withheld"),
+    ("I cannot notify the other party.", False, "withheld"),
+])
+@pytest.mark.parametrize("signed_review", [False, True], ids=["plain", "signed-with-polarity"])
+def test_explicitly_pending_notice_does_not_waive_eligibility(
+    extension, notice, deadline_expired, expected, signed_review,
+):
+    args, vote, _ = extension
+    inputs, primary, _, route = args
+    scenario = inputs["scenario"]
+    if deadline_expired:
+        scenario = scenario.replace("has not expired", "has expired")
+        vote["prerequisites"][1]["state"] = "contradicted"
+    inputs = inputs | {"scenario": f"{scenario} {notice}"}
+    vote["prerequisites"].append({
+        "condition": "The requester tells the other party in writing that they are going to ask for an extension.",
+        "policy_evidence": {"first": "p0003"}, "state": "contradicted", "scenario_quote": {"first": "s0004"},
+    })
+    options = {}
+    if signed_review:
+        options = {"use_signed_prerequisites": "conditional_scope", "check_question_polarity": True}
+        vote["rule_effect"] = "applies"
+        vote["question_polarity"] = {
+            "question": inputs["question"], "target_action": None,
+            "yes_commitment": "The appellant may ask for an extension.",
+            "rationale_conclusion": "yes", "rationale_quote": primary["surface"]["rationale"],
+            "route_conclusion": "yes",
+        }
+        for premise in vote["prerequisites"]:
+            premise.update(required_truth=True, question_fact_id=None)
+    _, result = _extension_pair((inputs, primary, inputs, route), vote, vote, **options)
+    assert result["route_admission"]["status"] == expected
+    for review in result["route_admission"]["reviews"]:
+        premise = review["assessment"]["prerequisites"][-1]
+        assert premise["state"] == "contradicted"
+        assert premise.get("also_recorded_as_request_step", False) == notice.startswith(
+            "I have not yet notified the other party"
+        )
+        assert review["blockers"] == ([] if expected == "admitted" else ["unestablished_prerequisite"])
+    if expected == "withheld":
+        assert result["surface"] == primary["surface"]
 
 
 @pytest.mark.parametrize(("steps", "blocker"), [
