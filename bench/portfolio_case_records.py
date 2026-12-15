@@ -35,7 +35,7 @@ def _object(raw: bytes) -> dict[str, Any] | None:
 
 
 def parse_records(expected: Iterable[str], raw: bytes, *, allow_escaped_review_footer: bool = False,
-                  allow_inline_reply_footer: bool = False) -> dict:
+                  allow_inline_reply_footer: bool = False, allow_surplus_final_brace: bool = False) -> dict:
     """Quarantine bad frames while retaining every unique, valid sibling."""
     rows = []
     lines = [line for line in raw.splitlines() if line.strip()]
@@ -55,6 +55,10 @@ def parse_records(expected: Iterable[str], raw: bytes, *, allow_escaped_review_f
                 if value.endswith(footer) and (body := _object(value.removesuffix(footer))) is not None:
                     row.update(response=body, framing_repair="inline_reply_footer")
                     break
+        if row["response"] is None and allow_surplus_final_brace:
+            trimmed = value.rstrip(b" \t")
+            if trimmed.endswith(b"}") and (body := _object(trimmed[:-1])) is not None:
+                row.update(response=body, framing_repair="surplus_final_brace")
         rows.append(row)
     result = parse_batch(list(expected), {"rows": rows})
     for item in result["cases"]:

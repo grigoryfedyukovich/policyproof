@@ -158,10 +158,12 @@ class GuidanceOutcomeReview(QuestionPremiseFindings):
 class ReviewRecord(Capture):
     record_status: str
     packet_reply_sha256: str | None
+    framing_repair: str | None = None
 
 
 def collect_reviews(
-    request_ids: Sequence[str], reply: bytes | None, *, session_id: str, model: str
+    request_ids: Sequence[str], reply: bytes | None, *, session_id: str, model: str,
+    allow_surplus_final_brace: bool = False,
 ) -> dict[str, ReviewRecord]:
     """Bind parsed case records while preserving malformed and missing positions."""
     packet_pin = None if reply is None else digest(reply)
@@ -169,8 +171,9 @@ def collect_reviews(
         row["id"]: ReviewRecord(
             session_id, row["id"], canonical(row["row"]["response"]) if row["status"] == "present" else b"",
             model, row["status"] if reply is not None else "capture_failed", packet_pin,
+            row["row"].get("framing_repair") if row["status"] == "present" else None,
         )
-        for row in parse_records(request_ids, reply or b"")["cases"]
+        for row in parse_records(request_ids, reply or b"", allow_surplus_final_brace=allow_surplus_final_brace)["cases"]
     }
 
 
@@ -375,6 +378,8 @@ def admit(
         if isinstance(capture, ReviewRecord):
             row["record_status"] = capture.record_status
             row["packet_reply_sha256"] = capture.packet_reply_sha256
+            if capture.framing_repair is not None:
+                row["framing_repair"] = capture.framing_repair
             if capture.record_status != "present":
                 row["blockers"] = [f"review_frame_{capture.record_status}"]
                 continue

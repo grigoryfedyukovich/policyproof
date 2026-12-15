@@ -78,6 +78,33 @@ def test_inline_footer_repair_does_not_salvage_malformed_or_ambiguous_contents(b
     assert row["status"] == "invalid"
 
 
+def test_surplus_brace_repair_is_opt_in_and_preserves_valid_siblings():
+    raw = 'CASE a {"detail":{"note":"text } é"}}} \t\nCASE b {"x":1}'.encode()
+    assert [row["status"] for row in parse_records(["a", "b"], raw)["cases"]] == ["invalid", "present"]
+    first, second = parse_records(["a", "b"], raw, allow_surplus_final_brace=True)["cases"]
+    assert first["row"] == {
+        "id": "a", "response": {"detail": {"note": "text } é"}}, "framing_repair": "surplus_final_brace",
+    }
+    assert second["row"] == {"id": "b", "response": {"x": 1}}
+
+
+@pytest.mark.parametrize("body", [
+    b'{"x":1', b'{"x":1}}}', b'{"x":1,"x":2}}', b'{"x":1}{"x":2}}', b'[]}',
+    b'{"x":1}} suffix', b'{"x":1}}**Next step** test',
+])
+def test_surplus_brace_repair_does_not_salvage_other_damage(body):
+    row, = parse_records(["a"], b"CASE a " + body,
+                         allow_surplus_final_brace=True, allow_inline_reply_footer=True)["cases"]
+    assert row["status"] == "invalid"
+
+
+def test_surplus_brace_repair_does_not_resolve_duplicate_or_unregistered_ids():
+    raw = b'CASE a {"x":1}}\nCASE a {"x":2}\nCASE other {"x":3}}'
+    batch = parse_records(["a", "b"], raw, allow_surplus_final_brace=True)
+    assert [row["status"] for row in batch["cases"]] == ["ambiguous_duplicate", "missing"]
+    assert [row["id"] for row in batch["quarantined"]] == ["other"]
+
+
 def test_legacy_recovery_keeps_literal_records_without_repairing_bad_content():
     raw = (b'{"rows":[{"id":"a","response":{"x":"}"}},'
            b'{"id":"b","response":{"conditions":["trailing bracket"]]}},'

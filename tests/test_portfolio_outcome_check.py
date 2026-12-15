@@ -155,6 +155,21 @@ def test_collector_distinguishes_malformed_missing_and_absent_packets(compensati
     assert absent[pin].record_status == "capture_failed"
 
 
+def test_collector_reports_surplus_brace_repair_and_keeps_semantic_checks(compensation):
+    inputs, baseline, proposal, _ = compensation
+    pin = digest(canonical(review_request(inputs, baseline, proposal)))
+    reply = b'CASE ' + pin.encode() + b' {"scope":"applicable"}}\n'
+    repaired = collect_reviews([pin], reply, session_id="r1", model="gpt-6-luna",
+                               allow_surplus_final_brace=True)[pin]
+    assert repaired.response == b'{"scope":"applicable"}'
+    assert repaired.packet_reply_sha256 == digest(reply)
+    result = admit(inputs, baseline, proposal, [repaired, None])
+    check = result["outcome_check"]["reviews"][0]
+    assert check["framing_repair"] == "surplus_final_brace"
+    assert check["blockers"] == ["invalid_review"]
+    assert result["selected"] == baseline
+
+
 @pytest.mark.parametrize("question", [
     "Were we dormant?",
     "If we were dormant, do we have to file tax returns?",
