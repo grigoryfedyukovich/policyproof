@@ -1,0 +1,66 @@
+# Grounded-034 initial versus plain-direct comparison
+
+The registration covers the 106 unconditional Boolean ConditionalQA cases, two methods, and two independent rounds. Both methods receive the complete original policy, scenario, and question. The formal method uses the empty-seed `grounded-034` request and its native deterministic solver. The direct method uses the existing plain-direct request and exact citation admission. The native stage-0 request retains its internal calibration label. The comparison closes generation at that stage.
+
+## Preparation and qualification
+
+Use the existing Python environment. Run the focused tests from an isolated `gpt-6-luna` worker.
+
+```sh
+.venv/bin/python -m pytest tests/test_initial_comparison.py \
+  tests/test_fresh_grounded_campaign.py tests/test_solver_first_replay.py \
+  tests/test_portfolio_direct_contract.py
+```
+
+Use a new local, untracked output directory. The cohort input is either a JSON array of the official 106 IDs or the existing plain-direct qualification manifest, from which preparation takes only the assessment group IDs. The expected ID set and official evaluator digest are built into the protocol. Preparation uses public text and a label-free manifest. It emits all 424 exact requests and their execution order.
+
+```sh
+.venv/bin/python -m bench.initial_comparison --out evidence/initial-comparison-local prepare \
+  --inputs fresh-public-inputs.json \
+  --cohort evidence/policyproof-fixed106-plain-qualification-2026-12-10/qualification.json
+```
+
+Save the returned registration SHA-256. In the commands below, set `RUN_DIR` to the output path and `RUN_SHA` to that digest.
+
+```sh
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" status
+```
+
+## Resource allowance and dispatch
+
+Use the current authorized all-worker token cap and its verified balance. Supply an allowance JSON object with `cap_tokens`, `request_reserve_tokens`, `overhead_reserve_tokens`, `authority`, and `windows`. The authority field identifies the actual authorization and balance record. Each native window has `name`, `role`, `session`, `journal`, and an optional exact `start` event timestamp. Include the coordinator window and every isolated testing and preparation window, treating closeout within the coordinator window unless it has its own session. Enter each session once. The reservation must cover 424 generation requests and up to 212 assessment requests, plus preparation, testing, coordination and closeout. Historical study allowances apply to their recorded runs.
+
+```sh
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" authorize allowance.json
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" costs
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" claim generation "$JOB_ID"
+```
+
+Set `JOB_ID` to the next ID in the `order` field of `generation.json`. Launch one fresh isolated `gpt-6-luna` worker at low reasoning effort with a single turn and a 300-second deadline measured from the claim. Provide the exact chunk paths from the returned delivery manifest. Instruct the worker to read only the prepared chunks in manifest order, returning two chunks per `functions.exec` call with each chunk printed separately and enough output budget for the full pair. Use one chunk for an odd final group. The worker returns the first model reply directly and may append the registered terminal footer `**Next step** test.` on a separate paragraph. The unchanged native message and journal are stored alongside the captured response. The runner admits at most 65,536 UTF-8 response bytes for either method. Interrupt a worker at the deadline and keep its first output and meter if available. The native transport has no hard token ceiling. Dispatch uses the frozen job ceiling, deadline, response limit and per-job reserve, and stops when observed usage or incomplete metering puts remaining reservations beyond verification.
+
+```sh
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" collect \
+  generation "$JOB_ID" --session "$WORKER_SESSION" --journal "$WORKER_JOURNAL"
+```
+
+For a terminal interruption, timeout or missing reply, pass `--failure interrupted`, `--failure timeout` or `--failure missing_response` and include the native session and journal whenever available. A worker with an unmetered outcome stays in the ledger and blocks further dispatch. An operator interruption after claim leaves the claim in place. Collect its saved native journal, or explicitly record the terminal failure when its disposition is known, before claiming the next slot. Use the same registration after an interruption. The collector keeps the first saved response and the native journal, and seals failed positions alongside valid ones.
+
+After both generation rounds have terminal records, freeze the cohort, replay its native evidence, and export the blinded packets.
+
+```sh
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" freeze-generation
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" replay /private/tmp/initial-comparison-replay
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" export-assessment
+```
+
+Each substantive answer is assessed by two fresh independent workers. A packet contains answers to a single case under anonymous IDs. The rubric independently grades source support and adequacy for the whole original question. Use the same `claim` and `collect` commands with stage `assessment` and the IDs in `assessment.json`. Missing, malformed and disagreeing judgments stay visible.
+
+## Closeout and evidence
+
+```sh
+.venv/bin/python -m bench.initial_comparison --out "$RUN_DIR" --registration "$RUN_SHA" conclude official-annotations.json
+```
+
+The evaluator reads the pinned labels after both generation rounds and the assessment ledger have closed. `results.json` contains all four case tables, paired gains and losses, polarity errors, repeat transitions, blinded source-review outcomes, and the measured cost snapshot. Its request count measures native worker requests, with judgment counts reported separately. Dollar charges are unavailable from the native transport. Each formal answer points to its canonical formula and to the diagnostic with consistency, both query polarities, witnesses or cores, and global or query-component scope. Timing separates native import, native evaluation, and replay. If a formal reply never reached native admission, the native replay uses its supported snapshot path and the outer comparison still seals that position's terminal failure.
+
+The frozen decision rule requires more correct formal answers and no increase in either polarity error class in both rounds. Source support, whole-question adequacy, and repeat transitions are reported alongside that rule. A completed comparison that misses the rule closes as `CLOSED_NO_GAIN`.
