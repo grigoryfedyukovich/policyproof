@@ -5,8 +5,10 @@ import json
 import pytest
 from app.dsl.ast import Expr
 
+from bench.formula_final_capture import capture, worker_prompt
 from bench.formula_submission import Submission, operation, preflight
 from bench.fresh_grounded_campaign import _canonical, _sha
+from bench.portfolio_corpus_journal import REPLY_FOOTER
 
 
 @pytest.fixture
@@ -147,3 +149,100 @@ def test_corrupted_request_fails_before_recording_a_draft(assigned_job):
     with pytest.raises(ValueError, match="request hash"):
         Submission(job)
     assert not (job / "draft-1.json").exists()
+
+
+def native_journal(*finals, terminal="task_complete"):
+    rows = [
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "phase": "final_answer",
+                "content": [{"type": "output_text", "text": part} for part in final],
+            },
+        }
+        for final in finals
+    ]
+    if terminal is not None:
+        rows.append({"type": "event_msg", "payload": {"type": terminal}})
+    return b"".join(_canonical(row) + b"\n" for row in rows)
+
+
+@pytest.mark.parametrize(
+    "footer", (REPLY_FOOTER, "  \n**Next step** test.", " \n**Next step** test")
+)
+def test_first_final_capture_binds_quotes_and_preserves_original_bytes(assigned_job, footer):
+    job, public, digest = assigned_job
+    response = formula()
+    response["rules"][0]["evidence"] = ["may apply"]
+    response["premise_evidence"] = ["résident"]
+    raw = _canonical({"request_sha256": digest, "response": response}).decode() + footer
+    journal = native_journal((raw[:40], raw[40:]), ("a later replacement",))
+    result = capture(job, journal)
+    assert result["outcome"] == "candidate"
+    assert result["mechanical_issues"] == []
+    assert (job / "first-final.bin").read_text() == raw
+    assert (job / "native.jsonl").read_bytes() == journal
+    assert capture(job, journal) == result
+    envelope = json.loads((job / "response.json").read_bytes())
+    start = public["policy_text"].index("may apply")
+    assert envelope["response"]["rules"][0]["evidence"] == [
+        {"start": start, "end": start + len("may apply"), "quote": "may apply"}
+    ]
+    assert envelope["request_sha256"] == digest
+    assert str(job / "request.json") in worker_prompt(job / "request.json")
+
+
+@pytest.mark.parametrize(
+    ("draft", "terminal", "failure"),
+    [
+        (None, "task_complete", "missing_response"),
+        ("{invalid", "task_complete", "malformed_response"),
+        ("{}\nAn extra sentence.\n**Next step** test.", "task_complete", "malformed_response"),
+        ('{"value":1e999}', "task_complete", "malformed_response"),
+        (
+            '{"request_sha256":"wrong","abstention":"No formula"}',
+            "task_complete",
+            "unbound_response",
+        ),
+        ("{interrupted", "turn_aborted", "interrupted"),
+    ],
+)
+def test_capture_preserves_terminal_failures(assigned_job, draft, terminal, failure):
+    job, _, _ = assigned_job
+    finals = ((draft,),) if draft is not None else ()
+    result = capture(job, native_journal(*finals, terminal=terminal))
+    assert result["outcome"] == "failure"
+    assert result["failure"] == failure
+    assert not (job / "response.json").exists()
+    if draft is None:
+        assert not (job / "first-final.bin").exists()
+    else:
+        assert (job / "first-final.bin").read_text() == draft
+
+
+def test_live_worker_is_not_sealed_and_authored_abstention_stays_distinct(assigned_job):
+    job, _, digest = assigned_job
+    reason = "The source refers to an undefined decision test."
+    raw = _canonical({"request_sha256": digest, "abstention": reason}).decode()
+    with pytest.raises(ValueError, match="terminal event"):
+        capture(job, native_journal((raw,), terminal=None))
+    assert not (job / "native.jsonl").exists()
+    result = capture(job, native_journal((raw,)))
+    assert result["outcome"] == "worker_abstention"
+    assert result["abstention_reason"] == reason
+    assert result["failure"] is None
+    assert not (job / "response.json").exists()
+
+
+def test_unbound_evidence_stays_in_invalid_native_candidate(assigned_job):
+    job, _, digest = assigned_job
+    response = formula()
+    response["rules"][0]["evidence"] = ["this quote is absent"]
+    raw = _canonical({"request_sha256": digest, "response": response}).decode()
+    result = capture(job, native_journal((raw,)))
+    assert result["outcome"] == "candidate"
+    assert result["mechanical_issues"][0] == "policy_text evidence[0] is not an exact source quote"
+    envelope = json.loads((job / "response.json").read_bytes())
+    assert envelope["response"] == response
