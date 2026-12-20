@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import fcntl
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from app.dsl.ast import BOOL, Expr, ExprOp, Sort, SymbolDecl
 from app.dsl.typecheck import TypeEnvironment, infer_sort
 from app.translation.formula_models import Citation, FormulaReply
+from app.translation.route_compiler import signed
+from app.translation.route_models import TargetIdentity
 from app.translation.sat_diagnostics import refs
 from pydantic_core import to_jsonable_python
 
@@ -31,18 +33,67 @@ _BINARY = frozenset(
 )
 
 
-def operation(op: str, *operands: Expr) -> Expr:
-    """Construct the native operand fields for a supported operation."""
+def operation(op: str, *operands: Expr, unless: Sequence[Expr] = ()) -> Expr:
+    """Build a native expression, with alternative exceptions to an implication."""
     code = ExprOp(op)
+    if unless and code != ExprOp.IMPLIES:
+        raise ValueError("Exceptions can only qualify an implication")
     if code in _VARIADIC:
         return Expr(op=code, args=operands)
     if code == ExprOp.NOT and len(operands) == 1:
         return Expr(op=code, arg=operands[0])
     if code == ExprOp.IMPLIES and len(operands) == 2:
-        return Expr(op=code, antecedent=operands[0], consequent=operands[1])
+        antecedent, consequent = operands
+        if unless:
+            antecedent = operation(
+                "and", antecedent, *(operation("not", exception) for exception in unless)
+            )
+        return Expr(op=code, antecedent=antecedent, consequent=consequent)
     if code in _BINARY and len(operands) == 2:
         return Expr(op=code, left=operands[0], right=operands[1])
     raise ValueError(f"Unsupported operation or operand count: {op} with {len(operands)}")
+
+
+def procedure_assertion(
+    condition: Expr, target: TargetIdentity, *, unless: Sequence[Expr] = ()
+) -> Expr:
+    """Compile a procedural instruction for its explicitly typed decision target."""
+    if target.level not in {"application", "permission"}:
+        raise ValueError("A procedure requires an application or permission target")
+    return operation("implies", condition, Expr.ref(target.symbol_id), unless=unless)
+
+
+def question_query(
+    target: TargetIdentity, *, polarity: Literal["positive", "negative"], quote: str
+) -> dict[str, Any]:
+    """Build a single-target query and its citation using the question's polarity."""
+    if polarity not in {"positive", "negative"}:
+        raise ValueError("Question polarity must be positive or negative")
+    return {"query": signed(target, polarity), "question_evidence": [quote]}
+
+
+def scenario_premise(
+    observations: Sequence[tuple[Expr, str]],
+    *,
+    reported_claims: Sequence[str] = (),
+    uncertainties: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Build native premise fields from cited observations and retain reported claims."""
+    assertions = [assertion for assertion, _ in observations]
+    if not assertions:
+        premise = Expr.boolean(True)
+    elif len(assertions) == 1:
+        premise = assertions[0]
+    else:
+        premise = operation("and", *assertions)
+    return {
+        "premise": premise,
+        "premise_evidence": [quote for _, quote in observations],
+        "uncertainties": [
+            *uncertainties,
+            *(f"Reported claim: {quote}" for quote in reported_claims),
+        ],
+    }
 
 
 @dataclass
@@ -50,6 +101,8 @@ class PreflightResult:
     issues: list[str]
     undeclared_symbols: list[str]
     schema_valid: bool
+    query_has_references: bool
+    query_only_symbols: list[str]
 
 
 def check_formula(response: Mapping[str, Any], public: Mapping[str, str]) -> PreflightResult:
@@ -57,7 +110,7 @@ def check_formula(response: Mapping[str, Any], public: Mapping[str, str]) -> Pre
     try:
         reply = FormulaReply.model_validate(response)
     except ValueError as error:
-        return PreflightResult([str(error)], [], False)
+        return PreflightResult([str(error)], [], False, False, [])
 
     issues = []
     symbols = {}
@@ -79,12 +132,19 @@ def check_formula(response: Mapping[str, Any], public: Mapping[str, str]) -> Pre
         issues.append(f"Undeclared output: {identifier}")
 
     environment = TypeEnvironment(symbols=symbols, enums={}, aliases={}, groups={})
+    query_references = set()
+    assertion_references = set()
     for name, term in (
         ("premise", reply.premise),
         ("query", reply.query),
         *((f"rule {r.rule_id}", r.assertion) for r in reply.rules),
     ):
-        undeclared.update(refs(term.model_dump(mode="json")) - symbols.keys())
+        referenced = refs(term.model_dump(mode="json"))
+        undeclared.update(referenced - symbols.keys())
+        if name == "query":
+            query_references = referenced
+        else:
+            assertion_references.update(referenced)
         try:
             if infer_sort(term, environment) != BOOL:
                 issues.append(f"{name}: Boolean expression required")
@@ -101,7 +161,10 @@ def check_formula(response: Mapping[str, Any], public: Mapping[str, str]) -> Pre
                 citation.check(public[source])
             except ValueError as error:
                 issues.append(f"{name}[{index}]: {error}")
-    return PreflightResult(issues, sorted(undeclared), True)
+    query_only_symbols = sorted((query_references & symbols.keys()) - assertion_references)
+    return PreflightResult(
+        issues, sorted(undeclared), True, bool(query_references), query_only_symbols
+    )
 
 
 def preflight(response: Mapping[str, Any], public: Mapping[str, str]) -> list[str]:

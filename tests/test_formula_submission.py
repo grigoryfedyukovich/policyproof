@@ -6,19 +6,35 @@ import subprocess
 
 import pytest
 from app.dsl.ast import Expr
+from app.translation.formula_models import FormulaReply
+from app.translation.sat_diagnostics import probe
 
-from bench.formula_final_capture import capture, stage_submission, worker_launcher, worker_prompt
-from bench.formula_submission import Submission, operation, preflight
+from bench.formula_final_capture import (
+    capture,
+    polarity_grounding_prompt,
+    stage_submission,
+    worker_launcher,
+    worker_prompt,
+)
+from bench.formula_submission import (
+    Submission,
+    TargetIdentity,
+    operation,
+    preflight,
+    procedure_assertion,
+    question_query,
+    scenario_premise,
+)
 from bench.fresh_grounded_campaign import _canonical, _sha
 from bench.portfolio_corpus_journal import REPLY_FOOTER
 
 
 @pytest.fixture
-def assigned_job(tmp_path):
+def assigned_job(tmp_path, request):
     public = {
         "policy_text": "Résidents may apply.",
-        "scenario": "I am a résident.",
-        "question": "Can I apply?",
+        "scenario": "I am a résident. I have never applied. I think I received a waiver.",
+        "question": getattr(request, "param", "Can I apply?"),
     }
     packet = {"protocol": "solver-first-v1", "phase": "sat_calibration", "payload": public}
     request_hash = _sha(_canonical(packet))
@@ -340,15 +356,22 @@ def test_staged_formula_is_serialized_and_published_only_after_terminal_capture(
         stage_submission(job, response)
 
 
-def test_worker_launcher_and_prompt_support_the_delivered_submission_wrapper(assigned_job):
+@pytest.mark.parametrize(
+    "make_prompt",
+    (worker_prompt, polarity_grounding_prompt),
+)
+def test_worker_launcher_and_prompt_support_the_delivered_submission_wrapper(
+    assigned_job, make_prompt
+):
     job, _, digest = assigned_job
     request = job / "request.json"
     instruction = job / "instruction.txt"
-    prompt = worker_prompt(request)
+    prompt = make_prompt(request)
     launcher = worker_launcher(instruction, request)
     instruction.write_text(prompt)
     assert "two tool calls" in launcher
     assert shlex.join(("/bin/cat", str(instruction), str(request))) in launcher
+    assert prompt.startswith(worker_prompt(request))
     assert prompt.endswith("\n")
     assert "one separate exec_command call to stage your formula" in launcher
     assert 'begins immediately with {"request_sha256"' in prompt
@@ -365,8 +388,12 @@ def test_worker_launcher_and_prompt_support_the_delivered_submission_wrapper(ass
         assert example in prompt
     assignment = (
         f"response = {formula()!r}\n"
-        "response['premise'] = operation('and', Expr.ref('resident'), Expr.boolean(True), "
-        "operation('ge', Expr.integer(7), Expr.rational(2, 3)))"
+        "condition = operation('and', Expr.ref('resident'), Expr.boolean(True), "
+        "operation('ge', Expr.integer(7), Expr.rational(2, 3)))\n"
+        "response.update(scenario_premise([(condition, 'I am a résident.')]))\n"
+        "target = TargetIdentity(symbol_id='allowed', actor='resident', action='apply', "
+        "object='service', level='permission')\n"
+        "response.update(question_query(target, polarity='positive', quote='Can I apply?'))"
     )
     command = wrapper.replace("# Define response here.", assignment)
     launched = subprocess.run(
@@ -428,3 +455,199 @@ def test_interruption_preserves_staged_draft_without_publishing_envelope(assigne
     assert result["submission_sha256"] == staged["submission_sha256"]
     assert result["draft_sha256"] is None
     assert not (job / "response.json").exists()
+
+
+@pytest.mark.parametrize(
+    "query",
+    (
+        Expr.boolean(False),
+        Expr.boolean(True),
+        operation("lt", Expr.integer(2), Expr.integer(3)),
+    ),
+)
+def test_staged_query_without_references_is_preserved_and_withheld(assigned_job, query):
+    job, _, _ = assigned_job
+    response = formula() | {"query": query}
+    staged = stage_submission(job, response)
+    draft = (job / "first-submission.bin").read_bytes()
+    assert not (job / "response.json").exists()
+
+    result = capture(job, native_journal(("Submission rejected.",)))
+
+    assert staged["failure"] == result["failure"] == "query_without_references"
+    assert result["mechanical_issues"] == ["Query must reference at least one declared symbol"]
+    assert result["submission_sha256"] == _sha(draft)
+    assert result["response_sha256"] is None
+    assert not (job / "response.json").exists()
+    rejected = (job / "rejected-candidate.json").read_bytes()
+    assert result["rejected_candidate_sha256"] == _sha(rejected)
+    assert json.loads(rejected)["response"]["query"] == query.model_dump(mode="json")
+
+
+def test_final_query_references_are_checked_under_nested_operators(assigned_job):
+    job, _, digest = assigned_job
+    response = formula() | {
+        "premise": {"op": "bool", "bool_value": True},
+        "query": {"op": "not", "arg": {"op": "ref", "symbol_id": "allowed"}},
+    }
+    raw = _canonical({"request_sha256": digest, "response": response})
+    assert capture(job, native_journal((raw.decode(),)))["outcome"] == "candidate"
+
+
+@pytest.mark.parametrize(
+    ("exception_values", "expected"),
+    (
+        ((False, False), "REFUTED"),
+        ((True, False), "OPEN"),
+        ((False, True), "OPEN"),
+        ((None, False), "OPEN"),
+    ),
+)
+def test_submission_compiles_alternative_implication_exceptions(
+    assigned_job, exception_values, expected
+):
+    job, _, _ = assigned_job
+    response = formula()
+    exceptions = ("exception_a", "exception_b")
+    response["declarations"].extend({"symbol_id": name, "description": name} for name in exceptions)
+    resident, allowed = Expr.ref("resident"), Expr.ref("allowed")
+    observed = [
+        Expr.ref(name) if value else operation("not", Expr.ref(name))
+        for name, value in zip(exceptions, exception_values, strict=True)
+        if value is not None
+    ]
+    response["premise"] = operation("and", resident, *observed)
+    response["rules"][0]["assertion"] = operation(
+        "implies",
+        resident,
+        operation("not", allowed),
+        unless=tuple(Expr.ref(name) for name in exceptions),
+    )
+    assert stage_submission(job, response)["outcome"] == "candidate"
+    assert capture(job, native_journal(("Submission staged.",)))["outcome"] == "candidate"
+    submitted = json.loads((job / "response.json").read_bytes())["response"]
+    native = FormulaReply.model_validate(submitted).model_dump(mode="json")
+    assert probe(native, support=False)["finding"] == expected
+
+
+def test_exception_arguments_require_an_implication():
+    with pytest.raises(ValueError, match="Exceptions can only qualify an implication"):
+        operation("not", Expr.ref("allowed"), unless=(Expr.ref("exception"),))
+
+
+@pytest.mark.parametrize("level", ("eligibility", "approval", "award"))
+def test_procedure_assertion_requires_a_procedural_target(level):
+    target = TargetIdentity(
+        symbol_id="destination", actor="applicant", action="apply", object="service", level=level
+    )
+    with pytest.raises(
+        ValueError, match="A procedure requires an application or permission target"
+    ):
+        procedure_assertion(Expr.ref("resident"), target)
+
+
+@pytest.mark.parametrize("level", ("application", "permission"))
+def test_procedure_assertion_leaves_a_separate_eligibility_query_open(assigned_job, level):
+    job, _, _ = assigned_job
+    response = formula()
+    target = TargetIdentity(
+        symbol_id="application_route",
+        actor="resident",
+        action="apply online",
+        object="service",
+        level=level,
+    )
+    response["declarations"] = [
+        {"symbol_id": "resident", "description": "Is a resident"},
+        {"symbol_id": target.symbol_id, "description": "The online application route is available"},
+        {"symbol_id": "eligible", "description": "Qualifies for the service", "role": "decision"},
+    ]
+    response["query"] = Expr.ref("eligible")
+    response["outputs"] = ["eligible"]
+    response["rules"][0]["assertion"] = procedure_assertion(Expr.ref("resident"), target)
+    assert stage_submission(job, response)["outcome"] == "candidate"
+    assert capture(job, native_journal(("Submission staged.",)))["outcome"] == "candidate"
+
+    submitted = json.loads((job / "response.json").read_bytes())["response"]
+    native = FormulaReply.model_validate(submitted).model_dump(mode="json")
+    assert probe(native, support=False)["finding"] == "OPEN"
+    native["query"] = Expr.ref(target.symbol_id).model_dump(mode="json")
+    assert probe(native, support=False)["finding"] == "ENTAILED"
+
+
+@pytest.mark.parametrize(
+    ("assigned_job", "polarity", "expected"),
+    (("Can I apply?", "positive", "ENTAILED"), ("Am I unable to apply?", "negative", "REFUTED")),
+    indirect=["assigned_job"],
+)
+def test_question_query_preserves_polarity_and_binds_the_question(assigned_job, polarity, expected):
+    job, public, _ = assigned_job
+    target = TargetIdentity(
+        symbol_id="allowed", actor="resident", action="apply", object="service", level="permission"
+    )
+    response = formula() | question_query(target, polarity=polarity, quote=public["question"])
+    assert stage_submission(job, response)["outcome"] == "candidate"
+    assert capture(job, native_journal(("Submission staged.",)))["outcome"] == "candidate"
+    submitted = json.loads((job / "response.json").read_bytes())["response"]
+    native = FormulaReply.model_validate(submitted)
+    assert len(native.question_evidence) == 1
+    native.question_evidence[0].check(public["question"])
+    assert probe(native.model_dump(mode="json"), support=False)["finding"] == expected
+
+
+def test_question_query_rejects_unknown_polarity():
+    target = TargetIdentity(
+        symbol_id="allowed", actor="resident", action="apply", object="service", level="permission"
+    )
+    with pytest.raises(ValueError, match="Question polarity must be positive or negative"):
+        question_query(target, polarity="affirmative", quote="Can I apply?")
+
+
+@pytest.mark.parametrize("include_observations", (False, True))
+def test_scenario_premise_preserves_reports_without_asserting_them(
+    assigned_job, include_observations
+):
+    job, public, _ = assigned_job
+    response = formula()
+    resident = Expr.ref("resident")
+    never_applied = operation("not", Expr.ref("already_applied"))
+    waiver = Expr.ref("received_waiver")
+    response["declarations"].extend(
+        [
+            {"symbol_id": "already_applied", "description": "Has applied before"},
+            {"symbol_id": "received_waiver", "description": "Has received a waiver"},
+        ]
+    )
+    # Ask whether all three propositions are established in the scenario.
+    response["query"] = operation("and", resident, never_applied, waiver)
+    observations = (
+        [(resident, "I am a résident."), (never_applied, "I have never applied.")]
+        if include_observations
+        else []
+    )
+    reported = "I think I received a waiver."
+    note = "The dates of the program are unclear."
+    response.update(
+        scenario_premise(observations, reported_claims=[reported], uncertainties=[note])
+    )
+    staged = stage_submission(job, response)
+    captured = capture(job, native_journal(("Submission staged.",)))
+    assert staged["outcome"] == captured["outcome"] == "candidate"
+    query_only = (
+        ["received_waiver"] if include_observations else ["already_applied", "received_waiver"]
+    )
+    assert staged["query_only_symbols"] == captured["query_only_symbols"] == query_only
+
+    submitted = json.loads((job / "response.json").read_bytes())["response"]
+    reply = FormulaReply.model_validate(submitted)
+    assert [citation.quote for citation in reply.premise_evidence] == [
+        quote for _, quote in observations
+    ]
+    for citation in reply.premise_evidence:
+        assert public["scenario"][citation.start : citation.end] == citation.quote
+    assert list(reply.uncertainties) == [note, f"Reported claim: {reported}"]
+    expected = (
+        operation("and", resident, never_applied) if include_observations else Expr.boolean(True)
+    )
+    assert reply.premise == expected
+    assert probe(reply.model_dump(mode="json"), support=False)["finding"] == "OPEN"

@@ -14,7 +14,8 @@ from bench.fresh_grounded_campaign import _canonical, _decode, _no_symlinks, _sh
 from bench.initial_comparison import Run, _put, _write
 from bench.portfolio_corpus_journal import REPLY_FOOTER
 
-PROTOCOL = "native-final-formula-v5"
+PROTOCOL = "native-final-formula-v6"
+POLARITY_GROUNDING_PROTOCOL = "native-final-formula-v6-polarity-grounding-v1"
 MAX_BYTES = 65_536
 TERMINALS = frozenset(("task_complete", "turn_aborted"))
 
@@ -44,12 +45,33 @@ def worker_prompt(request: Path) -> str:
         "Python dict using `Expr.ref('resident')`, `Expr.boolean(True)`, `Expr.integer(7)`, "
         "and `Expr.rational(2, 3)`. For compound expressions use `operation(op, *operands)`. "
         "For example, `operation('ge', Expr.ref('count'), Expr.integer(7))` builds a comparison. "
+        "For an implication with exceptions, use `operation('implies', condition, effect, "
+        "unless=(exception_a, exception_b))`. Supply each applicable exception on the rule it "
+        "qualifies. The rule applies when the condition holds and every exception is false. "
+        "For a source instruction about how to apply, use `procedure_assertion(condition, target)`. "
+        "Create the target with `TargetIdentity(symbol_id='application_route', actor='applicant', "
+        "action='apply', object='service', level='application')` using the actual source identity. "
+        "Declare that symbol separately from eligibility, approval, or award. Keep the query on "
+        "the exact decision asked in the question. "
+        "For a question about one Boolean target, declare a symbol for its affirmative "
+        "proposition and build the query with `response.update(question_query(target, "
+        "polarity='positive', quote=question_quote))`. Select `positive` when YES affirms the "
+        "symbol and `negative` when YES affirms its absence. Select polarity from the question "
+        "before deriving an answer from the policy. Use an exact question quote and use "
+        "native expressions directly for compound targets and numeric comparisons. "
+        "Use `response.update(scenario_premise(observations, reported_claims=claims, "
+        "uncertainties=notes))` to set the premise fields. Supply each observed fact as a pair "
+        "such as `(Expr.ref('resident'), 'I live here')` using an exact scenario quote. Put "
+        "unconfirmed beliefs or conclusions in `claims` as exact quotes. Their contents stay "
+        "unconstrained. If a rule depends on whether a belief was reported, use a separate "
+        "symbol for the report itself. Pass any other uncertainties in `notes`. "
         "Use this shell wrapper in the submission exec_command call and replace the placeholder "
         "comment with your Python response assignment.\n\n"
         f"```sh\n{launcher} <<'POLICYPROOF_PY'\n"
         "from pathlib import Path\n"
         "from bench.formula_final_capture import stage_submission\n"
-        "from bench.formula_submission import Expr, operation\n"
+        "from bench.formula_submission import Expr, TargetIdentity, operation, procedure_assertion\n"
+        "from bench.formula_submission import question_query, scenario_premise\n"
         "# Define response here.\n"
         f"print(stage_submission(Path({str(request.parent)!r}), response))\n"
         "POLICYPROOF_PY\n```\n\n"
@@ -61,7 +83,8 @@ def worker_prompt(request: Path) -> str:
         '"antecedent":{...},"consequent":{...}}, and {"op":"mul","args":[...]} use the '
         "native field names. Before submitting, check every ref in premise, query, and all rule "
         "assertions, including nested operands, and every name in outputs. Each must match one "
-        "declaration exactly. Leave unknown observations unconstrained. Preserve the exact "
+        "declaration exactly. The query must use at least one declared symbol. Leave unknown "
+        "observations unconstrained. Preserve the exact "
         "polarity of the question. Prefer a formula with specific uncertainties, even when the "
         "answer is unresolved.\n\n"
         "If no draft was staged, your final message begins immediately "
@@ -72,6 +95,35 @@ def worker_prompt(request: Path) -> str:
         "the workspace footer. Omit explanations, tool errors, headings, and code fences. "
         f"Use this footer:{REPLY_FOOTER}\n\n"
         "Use no other tool calls, file output, solver, or second submission.\n"
+    )
+
+
+def polarity_grounding_prompt(request: Path) -> str:
+    """Add a label-free authoring checklist to the submission instructions."""
+    return worker_prompt(request) + (
+        "\nBefore constructing the formula, carry out these checks on the assigned text.\n"
+        "1. State what YES affirms in the original question, keeping its actor, action, "
+        "modality, negations, and conditions. Make the query true exactly when that proposition "
+        "is true. For 'Do I need a booking?', YES affirms that a booking is required, even if "
+        "an exception makes the answer NO. For 'Is there no fee?', YES affirms that the fee "
+        "is absent. Check the meaning of any negated symbol as well as the query operator.\n"
+        "2. Encode each relevant fact supplied by the scenario in the premise and cite its "
+        "exact scenario quote. A short description or a citation alone leaves the corresponding "
+        "symbol unconstrained. Bind a stated quantity with an equality when the rule compares "
+        "that quantity. Keep absent facts unconstrained. Use a constant-true premise when "
+        "the scenario supplies no relevant observations.\n"
+        "3. Trace a rule path from those facts to the query. Use the direction stated by the "
+        "policy. A mandatory condition is a consequence of qualifying. A sufficient condition "
+        "can establish qualification. Apply an exception to the scope of the general rule it "
+        "qualifies. When the rule and question compare the same quantity for the same action, "
+        "actor and period, use one shared symbol. For example, if a rule requires at least two "
+        "copies in a compliant submission, use `ge` with 2 in the rule and `eq` with 1 in the "
+        "query about whether one copy is enough. Preserve the distinction between exact, "
+        "minimum, and maximum counts, and keep observed counts separate from required counts. "
+        "If a necessary fact or rule connection is missing, record the specific gap in "
+        "uncertainties.\n"
+        "In the existing interpretation field, briefly state what YES affirms and which "
+        "scenario facts the premise actually encodes. Keep the native schema and submission limits.\n"
     )
 
 
@@ -113,6 +165,7 @@ def _draft_result() -> dict:
         "mechanical_issues": [],
         "unmatched_quotes": [],
         "undeclared_symbols": [],
+        "query_only_symbols": [],
         "abstention_reason": None,
     }
 
@@ -272,10 +325,14 @@ def _inspect(author: Submission, raw: bytes, result: dict) -> dict | None:
             f"{item['source']} {item['path']} is not an exact source quote" for item in unmatched
         ] + check.issues
         result["undeclared_symbols"] = check.undeclared_symbols
+        result["query_only_symbols"] = check.query_only_symbols
         if not check.schema_valid:
             result["failure"] = "invalid_formula_schema"
         elif check.undeclared_symbols:
             result["failure"] = "undeclared_symbols"
+        elif not check.query_has_references:
+            result["failure"] = "query_without_references"
+            result["mechanical_issues"].append("Query must reference at least one declared symbol")
         else:
             result["outcome"] = "candidate"
         return author.metadata | {"response": response}
