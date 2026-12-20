@@ -10,12 +10,14 @@ import fcntl
 from collections import Counter
 from collections.abc import Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from app.dsl.ast import BOOL, Expr, ExprOp, Sort, SymbolDecl
 from app.dsl.typecheck import TypeEnvironment, infer_sort
 from app.translation.formula_models import Citation, FormulaReply
+from app.translation.sat_diagnostics import refs
 from pydantic_core import to_jsonable_python
 
 from bench.fresh_grounded_campaign import _canonical, _no_symlinks, _read, _sha
@@ -43,12 +45,19 @@ def operation(op: str, *operands: Expr) -> Expr:
     raise ValueError(f"Unsupported operation or operand count: {op} with {len(operands)}")
 
 
-def preflight(response: Mapping[str, Any], public: Mapping[str, str]) -> list[str]:
+@dataclass
+class PreflightResult:
+    issues: list[str]
+    undeclared_symbols: list[str]
+    schema_valid: bool
+
+
+def check_formula(response: Mapping[str, Any], public: Mapping[str, str]) -> PreflightResult:
     """Report native schema, reference, sort and citation errors without a solver."""
     try:
         reply = FormulaReply.model_validate(response)
     except ValueError as error:
-        return [str(error)]
+        return PreflightResult([str(error)], [], False)
 
     issues = []
     symbols = {}
@@ -65,7 +74,8 @@ def preflight(response: Mapping[str, Any], public: Mapping[str, str]) -> list[st
     for identifier, count in Counter(rule.rule_id for rule in reply.rules).items():
         if count > 1:
             issues.append(f"Duplicate rule identity: {identifier}")
-    for identifier in sorted(set(reply.outputs) - symbols.keys()):
+    undeclared = set(reply.outputs) - symbols.keys()
+    for identifier in sorted(undeclared):
         issues.append(f"Undeclared output: {identifier}")
 
     environment = TypeEnvironment(symbols=symbols, enums={}, aliases={}, groups={})
@@ -74,6 +84,7 @@ def preflight(response: Mapping[str, Any], public: Mapping[str, str]) -> list[st
         ("query", reply.query),
         *((f"rule {r.rule_id}", r.assertion) for r in reply.rules),
     ):
+        undeclared.update(refs(term.model_dump(mode="json")) - symbols.keys())
         try:
             if infer_sort(term, environment) != BOOL:
                 issues.append(f"{name}: Boolean expression required")
@@ -90,7 +101,21 @@ def preflight(response: Mapping[str, Any], public: Mapping[str, str]) -> list[st
                 citation.check(public[source])
             except ValueError as error:
                 issues.append(f"{name}[{index}]: {error}")
-    return issues
+    return PreflightResult(issues, sorted(undeclared), True)
+
+
+def preflight(response: Mapping[str, Any], public: Mapping[str, str]) -> list[str]:
+    """Return the diagnostics used by the file submission protocol."""
+    return check_formula(response, public).issues
+
+
+@contextmanager
+def submission_lock(job: Path):
+    lock = job / ".submission.lock"
+    _no_symlinks(lock)
+    with lock.open("a+b") as handler:
+        fcntl.flock(handler, fcntl.LOCK_EX)
+        yield
 
 
 class Submission:
@@ -115,14 +140,6 @@ class Submission:
         self.public = {name: request["payload"][name] for name in _SOURCES}
         self.metadata = metadata
 
-    @contextmanager
-    def _locked(self):
-        lock = self.job / ".submission.lock"
-        _no_symlinks(lock)
-        with lock.open("a+b") as handler:
-            fcntl.flock(handler, fcntl.LOCK_EX)
-            yield
-
     def evidence(self, source: str, quote: str) -> list[dict[str, Any]]:
         """Bind an exact literal span, or return an empty citation list."""
         text = self.public[source]
@@ -138,7 +155,7 @@ class Submission:
             response = response.model_dump(mode="json")
         raw = _canonical(self.metadata | {"response": to_jsonable_python(dict(response))})
         target = self.job / "response.json"
-        with self._locked():
+        with submission_lock(self.job):
             _no_symlinks(target)
             if target.exists():
                 raise ValueError("The native response has already been published")
@@ -164,7 +181,7 @@ class Submission:
 
     def seal_last_draft(self) -> Path | None:
         """Close a terminal worker's last materialized draft unchanged."""
-        with self._locked():
+        with submission_lock(self.job):
             target = self.job / "response.json"
             first, second = (self.job / f"draft-{number}.json" for number in (1, 2))
             for path in (target, first, second):

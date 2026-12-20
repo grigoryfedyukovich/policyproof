@@ -1,11 +1,13 @@
 """Regression coverage for native first-write authoring."""
 
 import json
+import shlex
+import subprocess
 
 import pytest
 from app.dsl.ast import Expr
 
-from bench.formula_final_capture import capture, worker_prompt
+from bench.formula_final_capture import capture, stage_submission, worker_launcher, worker_prompt
 from bench.formula_submission import Submission, operation, preflight
 from bench.fresh_grounded_campaign import _canonical, _sha
 from bench.portfolio_corpus_journal import REPLY_FOOTER
@@ -170,7 +172,14 @@ def native_journal(*finals, terminal="task_complete"):
 
 
 @pytest.mark.parametrize(
-    "footer", (REPLY_FOOTER, "  \n**Next step** test.", " \n**Next step** test")
+    "footer",
+    (
+        REPLY_FOOTER,
+        "  \n**Next step** test.",
+        " \n**Next step** test",
+        " **Next step** test.",
+        "**Next step** test",
+    ),
 )
 def test_first_final_capture_binds_quotes_and_preserves_original_bytes(assigned_job, footer):
     job, public, digest = assigned_job
@@ -199,6 +208,9 @@ def test_first_final_capture_binds_quotes_and_preserves_original_bytes(assigned_
     [
         (None, "task_complete", "missing_response"),
         ("{invalid", "task_complete", "malformed_response"),
+        ("{invalid **Next step** test.", "task_complete", "malformed_response"),
+        ("{} **Next step** test. **Next step** test.", "task_complete", "malformed_response"),
+        ("{} different text **Next step** test.", "task_complete", "malformed_response"),
         ("{}\nAn extra sentence.\n**Next step** test.", "task_complete", "malformed_response"),
         ('{"value":1e999}', "task_complete", "malformed_response"),
         (
@@ -224,7 +236,7 @@ def test_capture_preserves_terminal_failures(assigned_job, draft, terminal, fail
 
 def test_live_worker_is_not_sealed_and_authored_abstention_stays_distinct(assigned_job):
     job, _, digest = assigned_job
-    reason = "The source refers to an undefined decision test."
+    reason = "The source refers to an undefined decision test. **Next step** test."
     raw = _canonical({"request_sha256": digest, "abstention": reason}).decode()
     with pytest.raises(ValueError, match="terminal event"):
         capture(job, native_journal((raw,), terminal=None))
@@ -236,13 +248,183 @@ def test_live_worker_is_not_sealed_and_authored_abstention_stays_distinct(assign
     assert not (job / "response.json").exists()
 
 
-def test_unbound_evidence_stays_in_invalid_native_candidate(assigned_job):
+def test_capture_withholds_candidates_with_undeclared_symbols(assigned_job):
     job, _, digest = assigned_job
     response = formula()
+    response["premise"] = {"op": "ref", "symbol_id": "missing_premise"}
+    response["query"] = {"op": "ref", "symbol_id": "missing_query"}
+    response["outputs"].append("missing_output")
     response["rules"][0]["evidence"] = ["this quote is absent"]
-    raw = _canonical({"request_sha256": digest, "response": response}).decode()
-    result = capture(job, native_journal((raw,)))
+    response["rules"][0]["assertion"] = {
+        "op": "and",
+        "args": [
+            {"op": "int", "int_value": 1},
+            {"op": "not", "arg": {"op": "ref", "symbol_id": "missing_rule"}},
+        ],
+    }
+    wire = _canonical({"request_sha256": digest, "response": response})
+    replacement = _canonical({"request_sha256": digest, "response": formula()})
+    journal = native_journal((wire.decode(),), (replacement.decode(),))
+
+    result = capture(job, journal)
+
+    assert result["outcome"] == "failure"
+    assert result["failure"] == "undeclared_symbols"
+    assert result["undeclared_symbols"] == [
+        "missing_output",
+        "missing_premise",
+        "missing_query",
+        "missing_rule",
+    ]
+    assert result["response_sha256"] is None
+    assert result["unmatched_quotes"][0]["quote"] == "this quote is absent"
+    assert not (job / "response.json").exists()
+    assert (job / "first-final.bin").read_bytes() == wire
+    rejected = (job / "rejected-candidate.json").read_bytes()
+    assert result["rejected_candidate_sha256"] == _sha(rejected)
+    expected = json.loads(wire)["response"]
+    expected["rules"][0]["evidence"] = []
+    assert json.loads(rejected)["response"] == expected
+    assert capture(job, journal) == result
+
+
+def test_unmatched_quotes_are_retained_outside_the_native_formula(assigned_job):
+    job, public, digest = assigned_job
+    response = formula()
+    response["rules"][0]["evidence"] = ["this quote is absent", "may apply"]
+    response["premise_evidence"] = ["a different scenario"]
+    response["question_evidence"] = ["Can I apply?", "Can I appeal?"]
+    raw = _canonical({"request_sha256": digest, "response": response})
+    result = capture(job, native_journal((raw.decode(),)))
+
     assert result["outcome"] == "candidate"
-    assert result["mechanical_issues"][0] == "policy_text evidence[0] is not an exact source quote"
+    assert result["unmatched_quotes"] == [
+        {"source": "scenario", "path": "premise_evidence[0]", "quote": "a different scenario"},
+        {"source": "question", "path": "question_evidence[1]", "quote": "Can I appeal?"},
+        {"source": "policy_text", "path": "rules[0].evidence[0]", "quote": "this quote is absent"},
+    ]
+    assert len(result["mechanical_issues"]) == 3
+    assert (job / "first-final.bin").read_bytes() == raw
     envelope = json.loads((job / "response.json").read_bytes())
+    start = public["policy_text"].index("may apply")
+    response["rules"][0]["evidence"] = [
+        {"start": start, "end": start + len("may apply"), "quote": "may apply"}
+    ]
+    response["premise_evidence"] = []
+    response["question_evidence"] = [
+        {"start": 0, "end": len("Can I apply?"), "quote": "Can I apply?"}
+    ]
     assert envelope["response"] == response
+
+
+def test_staged_formula_is_serialized_and_published_only_after_terminal_capture(assigned_job):
+    job, _, digest = assigned_job
+    response = formula()
+    response["query"] = Expr.ref("allowed")
+    staged = stage_submission(job, response)
+    raw = (job / "first-submission.bin").read_bytes()
+    assert staged["outcome"] == "candidate"
+    assert staged["submission_sha256"] == _sha(raw)
+    assert json.loads(raw)["request_sha256"] == digest
+    assert not (job / "response.json").exists()
+
+    journal = native_journal(("Submission staged.",))
+    result = capture(job, journal)
+    assert result["outcome"] == "candidate"
+    assert result["submission_sha256"] == staged["submission_sha256"]
+    assert (job / "first-final.bin").read_bytes() == b"Submission staged."
+    query = json.loads((job / "response.json").read_bytes())["response"]["query"]
+    assert query["op"] == "ref" and query["symbol_id"] == "allowed"
+    assert capture(job, journal) == result
+    with pytest.raises(ValueError, match="already terminal"):
+        stage_submission(job, response)
+
+
+def test_worker_launcher_and_prompt_support_the_delivered_submission_wrapper(assigned_job):
+    job, _, digest = assigned_job
+    request = job / "request.json"
+    instruction = job / "instruction.txt"
+    prompt = worker_prompt(request)
+    launcher = worker_launcher(instruction, request)
+    instruction.write_text(prompt)
+    assert "two tool calls" in launcher
+    assert shlex.join(("/bin/cat", str(instruction), str(request))) in launcher
+    assert prompt.endswith("\n")
+    assert "one separate exec_command call to stage your formula" in launcher
+    assert 'begins immediately with {"request_sha256"' in prompt
+    assert "Return a single JSON object followed only by the workspace footer" in prompt
+    assert "Omit explanations, tool errors, headings, and code fences." in prompt
+
+    wrapper = prompt.split("```sh\n", 1)[1].split("\n```", 1)[0]
+    for example in (
+        "Expr.ref('resident')",
+        "Expr.boolean(True)",
+        "Expr.integer(7)",
+        "Expr.rational(2, 3)",
+    ):
+        assert example in prompt
+    assignment = (
+        f"response = {formula()!r}\n"
+        "response['premise'] = operation('and', Expr.ref('resident'), Expr.boolean(True), "
+        "operation('ge', Expr.integer(7), Expr.rational(2, 3)))"
+    )
+    command = wrapper.replace("# Define response here.", assignment)
+    launched = subprocess.run(
+        ["/bin/sh", "-c", command], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert launched.returncode == 0, launched.stderr
+    receipt = json.loads((job / "submission-check.json").read_bytes())
+    raw = (job / "first-submission.bin").read_bytes()
+    assert receipt["submission_sha256"] == _sha(raw)
+    assert receipt["outcome"] == "candidate"
+    assert receipt["mechanical_issues"] == []
+    assert json.loads(raw)["request_sha256"] == digest
+    assert capture(job, native_journal(("Submission staged.",)))["outcome"] == "candidate"
+
+
+def test_malformed_staged_draft_cannot_be_replaced_by_another_submission(assigned_job):
+    job, _, digest = assigned_job
+    raw = b'{"response": {"rules": [}'
+    staged = stage_submission(job, raw)
+    assert staged["failure"] == "malformed_response"
+    assert "line 1" in staged["mechanical_issues"][0]
+    with pytest.raises(ValueError, match="Immutable artifact changed"):
+        stage_submission(job, formula())
+    later = _canonical({"request_sha256": digest, "response": formula()}).decode()
+    result = capture(job, native_journal((later,)))
+    assert result["failure"] == staged["failure"]
+    assert result["submission_sha256"] == _sha(raw)
+    assert (job / "first-submission.bin").read_bytes() == raw
+    assert not (job / "response.json").exists()
+
+
+@pytest.mark.parametrize("use_submission_tool", (False, True))
+def test_capture_rejects_unsupported_operator_before_publishing_native_envelope(
+    assigned_job, use_submission_tool
+):
+    job, _, digest = assigned_job
+    response = formula()
+    response["rules"][0]["assertion"]["consequent"]["op"] = "allowed"
+    raw = _canonical({"request_sha256": digest, "response": response})
+    if use_submission_tool:
+        assert stage_submission(job, raw)["failure"] == "invalid_formula_schema"
+        result = capture(job, native_journal(("Submission rejected.",)))
+    else:
+        result = capture(job, native_journal((raw.decode(),)))
+    assert result["failure"] == "invalid_formula_schema"
+    assert "rules.0.assertion.consequent.op" in result["mechanical_issues"][0]
+    assert "input_value='allowed'" in result["mechanical_issues"][0]
+    artifact = "first-submission.bin" if use_submission_tool else "first-final.bin"
+    assert (job / artifact).read_bytes() == raw
+    assert not (job / "response.json").exists()
+    assert json.loads((job / "rejected-candidate.json").read_bytes())["response"] == response
+
+
+def test_interruption_preserves_staged_draft_without_publishing_envelope(assigned_job):
+    job, _, _ = assigned_job
+    staged = stage_submission(job, formula())
+    result = capture(job, native_journal(terminal="turn_aborted"))
+    assert result["failure"] == "interrupted"
+    assert result["submission_sha256"] == staged["submission_sha256"]
+    assert result["draft_sha256"] is None
+    assert not (job / "response.json").exists()

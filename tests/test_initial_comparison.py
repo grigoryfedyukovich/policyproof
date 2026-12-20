@@ -146,8 +146,8 @@ def test_frozen_initial_only_comparison(tmp_path):
             b"CASE "
             + anon.encode()
             + b" "
-            + (b"{broken" if anon == "a1" and job["judge"] == 2 else body)
-            for anon in job["members"]
+            + (b"{broken" if slot.startswith("r2-formal-") and job["judge"] == 2 else body)
+            for anon, slot in job["members"].items()
         )
         run._collect("assessment", key, fixture_reply=raw)
     result = run.conclude(annotation)
@@ -162,7 +162,8 @@ def test_frozen_initial_only_comparison(tmp_path):
     }
     assert result["formal_vs_direct"]["1"]["correct_gain"] == 1
     assert result["source"]["usable_judgments"] == 17
-    assert result["scored_groups"]["r1-formal"]["source"]["supported"].get("disagreement", 0) > 0
+    assert result["scored_groups"]["r1-formal"]["source"]["supported"] == {"disagreement": 3}
+    assert result["scored_groups"]["r2-formal"]["source"]["supported"] == {"missing_or_unusable": 3}
     assert result["costs"]["observed_tokens"] == 0
     assert result["decision"] == "CLOSED_NO_GAIN"
     (root / "attempts" / "r1-formal-malformed" / "first.bin").write_bytes(b"changed")
