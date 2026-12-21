@@ -2,15 +2,19 @@
 
 import pytest
 from app.dsl.ast import Expr
+from app.dsl.canonicalize import canonicalize_expr
 from app.translation.decision import Citation, Observation, PublicInput
+from app.translation.formula_models import Citation as FormulaCitation
 from app.translation.formula_models import FormulaReply, FormulaRule, FormulaSymbol
 from app.translation.route_models import Guard, TargetIdentity
 
 from bench.formula_semantics import (
+    ConditionalFinding,
     QuestionExpectation,
     RuleExpectation,
     SemanticContract,
     SemanticIssue,
+    check_readings,
     check_semantics,
 )
 from bench.formula_submission import operation
@@ -182,6 +186,61 @@ def test_missing_observation_and_disconnected_premise_have_distinct_diagnostics(
     )
     assert not grounded.issues
     assert grounded.contract_query_finding == "REFUTED"
+    assert grounded.reviewed_query_finding == "REFUTED"
+    assert grounded.reviewed_rule_ids == ("adult_requirement",)
+    assert grounded.reviewed_observation_indices == (0,)
+    assert grounded.reviewed_supports_saved_answer
+
+
+def test_cited_rule_requires_independent_semantic_review_to_support_a_saved_answer():
+    rule = FormulaRule(
+        rule_id="unclear_grant",
+        assertion=APPLY,
+        evidence=(
+            FormulaCitation.model_validate(
+                cite(PUBLIC.policy_text, "Residents may apply unless suspended.").model_dump()
+            ),
+        ),
+    )
+    result = check_semantics(PUBLIC, formula(rule), SemanticContract(question=TARGET))
+    assert not result.issues
+    assert result.contract_query_finding == "ENTAILED"
+    assert result.reviewed_query_finding == "OPEN"
+    assert not result.reviewed_rule_ids
+    assert not result.reviewed_supports_saved_answer
+
+
+@pytest.mark.parametrize(
+    "premise", [operation("not", ADULT), operation("and", ADULT, operation("not", ADULT))]
+)
+def test_unreviewed_or_inconsistent_premise_cannot_supply_reviewed_support(premise):
+    rule = FormulaRule(rule_id="adult_requirement", assertion=operation("implies", APPLY, ADULT))
+    result = check_semantics(
+        PUBLIC,
+        formula(rule, premise=premise),
+        SemanticContract(question=TARGET, rules=(requirement(),)),
+    )
+    assert result.contract_query_finding in {"REFUTED", "INCONSISTENT"}
+    assert result.reviewed_rule_ids == ("adult_requirement",)
+    assert result.reviewed_query_finding == "OPEN"
+    assert not result.reviewed_supports_saved_answer
+
+
+def test_reviewed_answer_to_the_expected_question_cannot_clear_a_polarity_mismatch():
+    rule = FormulaRule(rule_id="adult_requirement", assertion=operation("implies", APPLY, ADULT))
+    observation = Observation(
+        assertion=operation("not", ADULT),
+        evidence=(cite(PUBLIC.scenario, "I am 17 years old."),),
+        interpretation="The applicant is under 18.",
+    )
+    candidate = formula(rule, query=operation("not", APPLY), premise=observation.assertion)
+    contract = SemanticContract(
+        question=TARGET, rules=(requirement(),), observations=(observation,)
+    )
+    result = check_semantics(PUBLIC, candidate, contract)
+    assert result.issues == (SemanticIssue("query_polarity_mismatch", "may_apply"),)
+    assert result.contract_query_finding == result.reviewed_query_finding == "REFUTED"
+    assert not result.reviewed_supports_saved_answer
 
 
 def test_reports_unconnected_query_symbol_and_validates_independent_evidence():
@@ -199,3 +258,139 @@ def test_reports_unconnected_query_symbol_and_validates_independent_evidence():
     )
     with pytest.raises(ValueError, match="citation does not match"):
         check_semantics(PUBLIC, formula(), incorrect)
+
+
+@pytest.mark.parametrize(
+    ("award_finding", "decision", "supports"),
+    [("ENTAILED", "yes", True), ("REFUTED", None, False), ("OPEN", None, False)],
+)
+def test_readings_require_agreement_and_keep_each_finding(award_finding, decision, supports):
+    policy = "Residents may apply. " + (
+        "Residents receive a place."
+        if award_finding == "ENTAILED"
+        else "Residents do not receive a place."
+    )
+    public = PUBLIC.model_copy(update={"policy_text": policy})
+    residence = Observation(
+        assertion=RESIDENT,
+        evidence=(cite(public.scenario, "I live here."),),
+        interpretation="The applicant is a resident.",
+    )
+    apply = RuleExpectation(
+        rule_id="application",
+        relation="sufficient",
+        condition=RESIDENT,
+        head=APPLY,
+        evidence=(cite(policy, "Residents may apply."),),
+        interpretation="Permission to apply.",
+    )
+    award = RuleExpectation(
+        rule_id="award",
+        relation="sufficient",
+        condition=RESIDENT,
+        head=ASSESSMENT if award_finding == "ENTAILED" else operation("not", ASSESSMENT),
+        evidence=(cite(policy, policy.removeprefix("Residents may apply. ")),),
+        interpretation="Receiving a place.",
+    )
+    alternate_target = TARGET.model_copy(update={"symbol_id": "receives_award", "level": "award"})
+    rules = (apply,) if award_finding == "OPEN" else (apply, award)
+    saved = formula(
+        *(
+            FormulaRule(rule_id=r.rule_id, assertion=operation("implies", r.condition, r.head))
+            for r in rules
+        ),
+        premise=RESIDENT,
+    )
+    contracts = (
+        SemanticContract(question=TARGET, rules=(apply,), observations=(residence,)),
+        SemanticContract(question=alternate_target, rules=rules[1:], observations=(residence,)),
+    )
+    result = check_readings(public, saved, contracts)
+    assert tuple(item.semantics.reviewed_query_finding for item in result.readings) == (
+        "ENTAILED",
+        award_finding,
+    )
+    assert result.reviewed_decision == decision
+    assert result.reviewed_supports_saved_answer is supports
+
+    if supports:
+        no_bound_query = check_readings(
+            public, saved.model_copy(update={"query": ADULT}), contracts
+        )
+        assert no_bound_query.reviewed_decision == "yes"
+        assert not no_bound_query.reviewed_supports_saved_answer
+        extra = RuleExpectation(
+            rule_id="unmatched",
+            relation="necessary",
+            condition=RESIDENT,
+            head=ASSESSMENT,
+            evidence=award.evidence,
+            interpretation="An unmatched reviewed award rule.",
+        )
+        unresolved_review = check_readings(
+            public, saved, (contracts[0], contracts[1].model_copy(update={"rules": (award, extra)}))
+        )
+        assert unresolved_review.reviewed_decision == "yes"
+        assert not unresolved_review.reviewed_supports_saved_answer
+
+
+def test_readings_require_distinct_signed_targets():
+    contract = SemanticContract(question=TARGET)
+    with pytest.raises(ValueError, match="at least two distinct signed question targets"):
+        check_readings(PUBLIC, formula(), (contract, contract))
+
+
+def test_reviewed_scope_and_exception_give_only_conditional_support():
+    assertion = operation("implies", RESIDENT, APPLY, unless=(SUSPENDED,))
+    rule = FormulaRule(rule_id="resident_route", assertion=assertion)
+    saved = formula(rule)
+    contract = SemanticContract(question=TARGET, rules=(route(),))
+    result = check_semantics(PUBLIC, saved, contract)
+    applicability = canonicalize_expr(operation("and", RESIDENT, operation("not", SUSPENDED)))
+    assert result.reviewed_conditionals == (
+        ConditionalFinding("resident_route", applicability, "ENTAILED", "OPEN"),
+    )
+    assert result.reviewed_query_finding == "OPEN"
+    assert not result.reviewed_supports_saved_answer
+    assert not check_semantics(
+        PUBLIC, saved, SemanticContract(question=TARGET)
+    ).reviewed_conditionals
+
+
+def test_numeric_requirement_can_refute_without_yielding_eligibility_when_met():
+    text = "Applicants must be at least 18."
+    public = PUBLIC.model_copy(update={"policy_text": text})
+    minimum = operation("ge", Expr.ref("age"), Expr.integer(18))
+    expectation = RuleExpectation(
+        rule_id="minimum_age",
+        relation="necessary",
+        condition=minimum,
+        head=APPLY,
+        evidence=(cite(text, text),),
+        interpretation="Age threshold for applications.",
+    )
+    rule = FormulaRule(rule_id="minimum_age", assertion=operation("implies", APPLY, minimum))
+    saved = formula(rule)
+    saved = saved.model_copy(
+        update={
+            "declarations": (
+                *saved.declarations,
+                FormulaSymbol(symbol_id="age", sort="Int", description="Age in years"),
+            )
+        }
+    )
+    result = check_semantics(public, saved, SemanticContract(question=TARGET, rules=(expectation,)))
+    assert result.reviewed_conditionals == (
+        ConditionalFinding("minimum_age", canonicalize_expr(minimum), "OPEN", "REFUTED"),
+    )
+    assert result.reviewed_query_finding == "OPEN"
+    assert not result.reviewed_supports_saved_answer
+
+
+def test_mismatched_rule_cannot_supply_conditionals():
+    wrong = FormulaRule(rule_id="adult_requirement", assertion=operation("implies", ADULT, APPLY))
+    result = check_semantics(
+        PUBLIC, formula(wrong), SemanticContract(question=TARGET, rules=(requirement(),))
+    )
+    assert result.issues == (SemanticIssue("reversed_rule_direction", "adult_requirement"),)
+    assert not result.reviewed_conditionals
