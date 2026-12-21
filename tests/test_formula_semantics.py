@@ -9,13 +9,17 @@ from app.translation.formula_models import FormulaReply, FormulaRule, FormulaSym
 from app.translation.route_models import Guard, TargetIdentity
 
 from bench.formula_semantics import (
+    CompoundQuestionExpectation,
     ConditionalFinding,
+    QuantityThreshold,
     QuestionExpectation,
     RuleExpectation,
     SemanticContract,
     SemanticIssue,
     check_readings,
+    check_same_fact_answers,
     check_semantics,
+    diagnose_reviewed_branches,
 )
 from bench.formula_submission import operation
 
@@ -394,3 +398,523 @@ def test_mismatched_rule_cannot_supply_conditionals():
     )
     assert result.issues == (SemanticIssue("reversed_rule_direction", "adult_requirement"),)
     assert not result.reviewed_conditionals
+
+
+def test_declared_decision_output_cannot_supply_conditional_support():
+    text = "Award recipients may apply."
+    public = PUBLIC.model_copy(update={"policy_text": text})
+    review = RuleExpectation(
+        rule_id="award_route",
+        relation="sufficient",
+        condition=ASSESSMENT,
+        head=APPLY,
+        evidence=(cite(text, text),),
+        interpretation=text,
+    )
+    contract = SemanticContract(question=TARGET, rules=(review,))
+    rule = FormulaRule(rule_id=review.rule_id, assertion=operation("implies", ASSESSMENT, APPLY))
+    saved = formula(rule)
+    assert check_semantics(public, saved, contract).reviewed_conditionals == (
+        ConditionalFinding(review.rule_id, ASSESSMENT, "ENTAILED", "OPEN"),
+    )
+    marked_output = saved.model_copy(update={"outputs": ("receives_award",)})
+    result = check_semantics(public, marked_output, contract)
+    assert result.reviewed_query_finding == "OPEN"
+    assert not result.reviewed_conditionals
+
+
+@pytest.fixture
+def numeric_definition():
+    text = "An application meets the age criterion exactly when the applicant is at least 18."
+    public = PUBLIC.model_copy(update={"policy_text": text})
+    age = Expr.ref("age")
+    threshold = operation("ge", age, Expr.integer(18))
+    definition = RuleExpectation(
+        rule_id="age_definition",
+        relation="equivalent",
+        condition=threshold,
+        head=APPLY,
+        evidence=(cite(text, text),),
+        interpretation="The threshold defines the age criterion.",
+    )
+    fact = Observation(
+        assertion=operation("eq", age, Expr.integer(17)),
+        evidence=(cite(public.scenario, "I am 17 years old."),),
+        interpretation="The applicant's age is 17.",
+    )
+    saved = formula(
+        FormulaRule(rule_id=definition.rule_id, assertion=operation("eq", APPLY, threshold)),
+        query=threshold,
+        premise=fact.assertion,
+    )
+    saved = saved.model_copy(
+        update={
+            "declarations": (
+                *saved.declarations,
+                FormulaSymbol(symbol_id="age", sort="Int", description="Age in years"),
+            )
+        }
+    )
+    return (
+        public,
+        saved,
+        SemanticContract(question=TARGET, rules=(definition,), observations=(fact,)),
+    )
+
+
+@pytest.mark.parametrize("negative", (False, True))
+def test_reviewed_definition_aligns_threshold_with_signed_target(numeric_definition, negative):
+    public, saved, contract = numeric_definition
+    if negative:
+        saved = saved.model_copy(update={"query": operation("not", saved.query)})
+        contract = contract.model_copy(
+            update={"question": TARGET.model_copy(update={"polarity": "negative"})}
+        )
+    result = check_semantics(public, saved, contract, query_definition_rule_id="age_definition")
+    assert not result.issues
+    assert result.reviewed_supports_saved_answer
+    assert result.reviewed_query_finding == ("ENTAILED" if negative else "REFUTED")
+    flipped = saved.model_copy(update={"query": operation("not", saved.query)})
+    result = check_semantics(public, flipped, contract, query_definition_rule_id="age_definition")
+    assert result.issues == (SemanticIssue("query_polarity_mismatch", "may_apply"),)
+    assert not result.reviewed_supports_saved_answer
+
+
+def test_one_way_assertion_cannot_align_the_query(numeric_definition):
+    public, saved, contract = numeric_definition
+    one_way = saved.rules[0].model_copy(
+        update={"assertion": operation("implies", saved.query, APPLY)}
+    )
+    result = check_semantics(
+        public,
+        saved.model_copy(update={"rules": (one_way,)}),
+        contract,
+        query_definition_rule_id="age_definition",
+    )
+    assert result.issues == (
+        SemanticIssue("query_target_mismatch", "may_apply"),
+        SemanticIssue("rule_assertion_mismatch", "age_definition"),
+    )
+    assert not result.reviewed_supports_saved_answer
+
+
+def test_contract_and_checker_cannot_both_supply_definitions(numeric_definition):
+    public, saved, contract = numeric_definition
+    contract = contract.model_copy(update={"query_definition_rule_ids": ("age_definition",)})
+    with pytest.raises(ValueError, match="either the contract or checker arguments"):
+        check_semantics(public, saved, contract, query_definition_rule_id="age_definition")
+
+
+def test_reviewed_branch_models_leave_an_unsupported_numeric_premise_open(numeric_definition):
+    public, saved, contract = numeric_definition
+    open_review = contract.model_copy(
+        update={"observations": (), "query_definition_rule_ids": ("age_definition",)}
+    )
+    diagnosis = diagnose_reviewed_branches(public, saved, open_review)
+    assert diagnosis.semantics.contract_query_finding == "REFUTED"
+    assert diagnosis.semantics.reviewed_query_finding == diagnosis.witness_probe_finding == "OPEN"
+    assert diagnosis.witnesses.yes["age"] >= 18
+    assert diagnosis.witnesses.no["age"] < 18
+    assert diagnosis.witnesses.differing_facts == ("age",)
+    assert [
+        (item.if_true, item.if_false) for item in diagnosis.semantics.reviewed_conditionals
+    ] == [("ENTAILED", "REFUTED")]
+
+
+def test_decisive_review_does_not_generate_countermodels(numeric_definition):
+    public, saved, contract = numeric_definition
+    bound = contract.model_copy(update={"query_definition_rule_ids": ("age_definition",)})
+    diagnosis = diagnose_reviewed_branches(public, saved, bound)
+    assert diagnosis.semantics.reviewed_query_finding == "REFUTED"
+    assert diagnosis.witness_probe_finding is None
+    assert diagnosis.witnesses is None
+
+
+def test_an_unserializable_real_witness_preserves_the_open_finding():
+    scenario = "The square of the measurement is 2."
+    public = PUBLIC.model_copy(update={"scenario": scenario})
+    measure = Expr.ref("measurement")
+    square = operation("eq", operation("mul", measure, measure), Expr.integer(2))
+    observation = Observation(
+        assertion=square, evidence=(cite(scenario, scenario),), interpretation=scenario
+    )
+    saved = formula(premise=square)
+    saved = saved.model_copy(
+        update={
+            "declarations": (
+                *saved.declarations,
+                FormulaSymbol(symbol_id="measurement", sort="Real", description="Measurement"),
+            )
+        }
+    )
+    diagnosis = diagnose_reviewed_branches(
+        public, saved, SemanticContract(question=TARGET, observations=(observation,))
+    )
+    assert diagnosis.semantics.reviewed_query_finding == "OPEN"
+    assert diagnosis.witness_probe_finding == "UNEXECUTABLE"
+    assert diagnosis.witnesses is None
+
+
+def test_same_fact_answers_cannot_disagree_on_a_reviewed_numeric_definition(numeric_definition):
+    public, saved, contract = numeric_definition
+    contract = contract.model_copy(
+        update={"observations": (), "query_definition_rule_ids": ("age_definition",)}
+    )
+    result = check_same_fact_answers(public, saved, contract)
+    assert result.semantics.reviewed_query_finding == "OPEN"
+    assert result.opposite_answers == "impossible"
+    assert "age" in result.shared_facts and "may_apply" not in result.shared_facts
+
+
+def test_sufficient_rule_allows_ambiguity_under_one_shared_fact_assignment():
+    saved = formula(
+        FormulaRule(
+            rule_id="resident_route",
+            assertion=operation("implies", RESIDENT, APPLY, unless=(SUSPENDED,)),
+        )
+    )
+    contract = SemanticContract(question=TARGET, rules=(route(),))
+    result = check_same_fact_answers(PUBLIC, saved, contract)
+    assert result.semantics.reviewed_query_finding == "OPEN"
+    assert result.opposite_answers == "possible"
+    assert {"resident", "suspended"} <= set(result.shared_facts)
+
+
+def test_cited_primitive_fact_remains_shared_when_it_is_the_question():
+    public = PUBLIC.model_copy(update={"question": "Am I a resident?"})
+    question = TARGET.model_copy(
+        update={
+            "symbol_id": "resident",
+            "action": "reside",
+            "object": "the district",
+            "level": "fact",
+            "evidence": (cite(public.question, public.question),),
+        }
+    )
+    result = check_same_fact_answers(
+        public, formula(query=RESIDENT), SemanticContract(question=question)
+    )
+    assert result.semantics.reviewed_query_finding == "OPEN"
+    assert result.opposite_answers == "impossible"
+    assert "resident" in result.shared_facts
+
+
+def test_both_answer_branches_keep_reviewed_observations_about_an_output():
+    public = PUBLIC.model_copy(
+        update={
+            "policy_text": "All and only confirmed adults who live here may apply.",
+            "scenario": "The agency confirmed my adult status.",
+        }
+    )
+    criteria = operation("and", RESIDENT, ADULT)
+    definition = RuleExpectation(
+        rule_id="residency_definition",
+        relation="equivalent",
+        condition=criteria,
+        head=APPLY,
+        evidence=(cite(public.policy_text, public.policy_text),),
+        interpretation=public.policy_text,
+    )
+    observed = Observation(
+        assertion=ADULT,
+        evidence=(cite(public.scenario, public.scenario),),
+        interpretation=public.scenario,
+    )
+    saved = formula(
+        FormulaRule(rule_id=definition.rule_id, assertion=operation("eq", APPLY, criteria)),
+        premise=ADULT,
+    ).model_copy(update={"outputs": ("adult",)})
+    contract = SemanticContract(question=TARGET, rules=(definition,), observations=(observed,))
+    result = check_same_fact_answers(public, saved, contract)
+    assert result.semantics.reviewed_query_finding == "OPEN"
+    assert result.opposite_answers == "impossible"
+    assert "resident" in result.shared_facts and "adult" not in result.shared_facts
+
+
+def test_matching_definition_does_not_reuse_a_coincidence_in_the_premise(numeric_definition):
+    public, saved, contract = numeric_definition
+    same_values = operation("and", saved.premise, operation("not", RESIDENT))
+    result = check_semantics(
+        public,
+        saved.model_copy(update={"query": RESIDENT, "premise": same_values}),
+        contract,
+        query_definition_rule_id="age_definition",
+    )
+    assert result.issues == (SemanticIssue("query_target_mismatch", "may_apply"),)
+    assert not result.reviewed_supports_saved_answer
+
+
+def test_procedural_output_cannot_be_a_factual_definition(numeric_definition):
+    public, saved, contract = numeric_definition
+    definition = contract.rules[0].model_copy(update={"condition": ASSESSMENT})
+    saved = saved.model_copy(update={"outputs": ("receives_award",)})
+    with pytest.raises(ValueError, match="Query definition must use factual inputs"):
+        check_semantics(
+            public,
+            saved,
+            contract.model_copy(update={"rules": (definition,)}),
+            query_definition_rule_id="age_definition",
+        )
+
+
+def test_a_scoped_equivalence_cannot_supply_a_global_query_definition(numeric_definition):
+    public, saved, contract = numeric_definition
+    scope = Guard(
+        condition_id="local_scope",
+        assertion=RESIDENT,
+        evidence=contract.rules[0].evidence,
+        interpretation="An example of a limited scope.",
+    )
+    definition = contract.rules[0].model_copy(update={"scope": (scope,)})
+    with pytest.raises(ValueError, match="Query definition must be an unguarded equivalence"):
+        check_semantics(
+            public,
+            saved,
+            contract.model_copy(update={"rules": (definition,)}),
+            query_definition_rule_id="age_definition",
+        )
+
+
+@pytest.fixture
+def compound_question():
+    public = PublicInput(
+        policy_text="Residents may apply. Residents receive a place.",
+        scenario="I live here.",
+        question="May I apply and receive a place?",
+    )
+    targets = (
+        TARGET.model_copy(update={"evidence": (cite(public.question, "May I apply"),)}),
+        TARGET.model_copy(
+            update={
+                "symbol_id": "receives_award",
+                "action": "receive a place",
+                "level": "award",
+                "evidence": (cite(public.question, "receive a place"),),
+            }
+        ),
+    )
+    question = CompoundQuestionExpectation(
+        operator="and", components=targets, evidence=(cite(public.question, public.question),)
+    )
+    rules = tuple(
+        RuleExpectation(
+            rule_id=key,
+            relation="sufficient",
+            condition=RESIDENT,
+            head=head,
+            evidence=(cite(public.policy_text, quote),),
+            interpretation=quote,
+        )
+        for key, head, quote in (
+            ("apply", APPLY, "Residents may apply."),
+            ("award", ASSESSMENT, "Residents receive a place."),
+        )
+    )
+    resident = Observation(
+        assertion=RESIDENT,
+        evidence=(cite(public.scenario, "I live here."),),
+        interpretation="Speaker is a resident.",
+    )
+    candidate = formula(
+        *(
+            FormulaRule(rule_id=r.rule_id, assertion=operation("implies", RESIDENT, r.head))
+            for r in rules
+        ),
+        query=operation("and", APPLY, ASSESSMENT),
+        premise=RESIDENT,
+    )
+    return (
+        public,
+        candidate,
+        SemanticContract(question=question, rules=rules, observations=(resident,)),
+    )
+
+
+def test_compound_answer_requires_reviewed_support_for_both_conjuncts(compound_question):
+    public, candidate, contract = compound_question
+    partial = check_semantics(
+        public, candidate, contract.model_copy(update={"rules": contract.rules[:1]})
+    )
+    assert not partial.issues
+    assert partial.contract_query_finding == "ENTAILED" and partial.reviewed_query_finding == "OPEN"
+    assert not partial.reviewed_supports_saved_answer
+    complete = check_semantics(public, candidate, contract)
+    assert complete.reviewed_query_finding == "ENTAILED"
+    assert complete.reviewed_supports_saved_answer
+
+
+def test_reviewed_failure_of_one_component_refutes_conjunction(compound_question):
+    public, candidate, contract = compound_question
+    text = "Residents do not receive a place."
+    public = public.model_copy(update={"policy_text": text})
+    negative = contract.rules[1].model_copy(
+        update={"head": operation("not", ASSESSMENT), "evidence": (cite(text, text),)}
+    )
+    rule = FormulaRule(
+        rule_id=negative.rule_id, assertion=operation("implies", RESIDENT, negative.head)
+    )
+    result = check_semantics(
+        public,
+        candidate.model_copy(update={"rules": (rule,)}),
+        contract.model_copy(update={"rules": (negative,)}),
+    )
+    assert result.reviewed_query_finding == "REFUTED" and result.reviewed_supports_saved_answer
+
+
+def test_rejects_replacing_a_conjunction_with_an_easier_query(compound_question):
+    public, candidate, contract = compound_question
+    for query in (APPLY, operation("or", APPLY, ASSESSMENT)):
+        result = check_semantics(public, candidate.model_copy(update={"query": query}), contract)
+        assert result.issues == (SemanticIssue("query_target_mismatch", "query"),)
+        assert not result.reviewed_supports_saved_answer
+
+
+def test_reviewed_disjunction_can_be_supported_by_a_single_component(compound_question):
+    public, candidate, contract = compound_question
+    wording = "May I apply or receive a place?"
+    public = public.model_copy(update={"question": wording})
+    components = tuple(
+        part.model_copy(update={"evidence": (cite(wording, part.evidence[0].quote),)})
+        for part in contract.question.components
+    )
+    question = contract.question.model_copy(
+        update={"operator": "or", "components": components, "evidence": (cite(wording, wording),)}
+    )
+    result = check_semantics(
+        public,
+        candidate.model_copy(update={"query": operation("or", APPLY, ASSESSMENT)}),
+        contract.model_copy(update={"question": question, "rules": contract.rules[:1]}),
+    )
+    assert result.reviewed_query_finding == "ENTAILED" and result.reviewed_supports_saved_answer
+
+
+def test_compound_query_can_use_two_separately_reviewed_definitions(compound_question):
+    public, candidate, contract = compound_question
+    text = "Residence defines the right to apply. Adulthood defines award eligibility."
+    public = public.model_copy(
+        update={"policy_text": text, "scenario": "I live here. I am an adult."}
+    )
+    rules = tuple(
+        r.model_copy(
+            update={"relation": "equivalent", "condition": fact, "evidence": (cite(text, quote),)}
+        )
+        for r, fact, quote in zip(contract.rules, (RESIDENT, ADULT), text.split(". "), strict=True)
+    )
+    adult = Observation(
+        assertion=ADULT,
+        evidence=(cite(public.scenario, "I am an adult."),),
+        interpretation="Speaker is an adult.",
+    )
+    contract = contract.model_copy(
+        update={"rules": rules, "observations": (*contract.observations, adult)}
+    )
+    candidate = candidate.model_copy(
+        update={
+            "query": operation("and", RESIDENT, ADULT),
+            "premise": operation("and", RESIDENT, ADULT),
+            "rules": tuple(
+                FormulaRule(rule_id=r.rule_id, assertion=operation("eq", r.condition, r.head))
+                for r in rules
+            ),
+        }
+    )
+    result = check_semantics(
+        public, candidate, contract, query_definition_rule_ids=("apply", "award")
+    )
+    assert result.reviewed_supports_saved_answer
+    for query, definition_ids in ((candidate.query, ("apply",)), (RESIDENT, ("apply", "award"))):
+        narrowed = check_semantics(
+            public,
+            candidate.model_copy(update={"query": query}),
+            contract,
+            query_definition_rule_ids=definition_ids,
+        )
+        assert narrowed.issues == (SemanticIssue("query_target_mismatch", "query"),)
+        assert not narrowed.reviewed_supports_saved_answer
+    with pytest.raises(ValueError, match="Select only one query definition per target"):
+        check_semantics(public, candidate, contract, query_definition_rule_ids=("apply", "apply"))
+
+
+def test_one_component_cannot_be_used_as_a_factual_definition_of_another(compound_question):
+    public, candidate, contract = compound_question
+    definition = contract.rules[0].model_copy(
+        update={"condition": ASSESSMENT, "relation": "equivalent"}
+    )
+    with pytest.raises(ValueError, match="Query definition must use factual inputs"):
+        check_semantics(
+            public,
+            candidate,
+            contract.model_copy(update={"rules": (definition,)}),
+            query_definition_rule_ids=("apply",),
+        )
+
+
+@pytest.mark.parametrize("polarity", ["positive", "negative"])
+def test_quantity_threshold_preserves_the_whole_signed_target(polarity):
+    public = PublicInput(
+        policy_text="A grant lasts at most three years.",
+        scenario="I am a student.",
+        question="Can I receive a grant for at least five years?",
+    )
+    years = Expr.ref("grant_years")
+    target = QuantityThreshold(
+        symbol_id="grant_years",
+        quantity="grant duration in years",
+        operator="ge",
+        bound=5,
+        evidence=(cite(public.question, "at least five years"),),
+    )
+    question = TARGET.model_copy(
+        update={
+            "symbol_id": "receives_award",
+            "action": "receive a grant",
+            "object": "student grant",
+            "level": "award",
+            "evidence": (cite(public.question, "receive a grant"),),
+            "threshold": target,
+            "polarity": polarity,
+        }
+    )
+    limit = operation("le", years, Expr.integer(3))
+    rule = RuleExpectation(
+        rule_id="maximum_duration",
+        relation="necessary",
+        condition=limit,
+        head=ASSESSMENT,
+        evidence=(cite(public.policy_text, public.policy_text),),
+        interpretation=public.policy_text,
+    )
+    contract = SemanticContract(question=question, rules=(rule,))
+    duration = operation("ge", years, Expr.integer(5))
+    qualified = operation("and", ASSESSMENT, duration)
+    if polarity == "negative":
+        qualified = operation("not", qualified)
+    candidate = formula(
+        FormulaRule(rule_id=rule.rule_id, assertion=operation("implies", ASSESSMENT, limit)),
+        query=qualified,
+    )
+    candidate = candidate.model_copy(
+        update={
+            "declarations": (
+                *candidate.declarations,
+                FormulaSymbol(symbol_id="grant_years", sort="Int", description="Years of grant"),
+            )
+        }
+    )
+    result = check_semantics(public, candidate, contract)
+    assert result.reviewed_query_finding == ("REFUTED" if polarity == "positive" else "ENTAILED")
+    assert result.reviewed_supports_saved_answer
+    shorter_duration = operation("ge", years, Expr.integer(4))
+    for query in (ASSESSMENT, duration, operation("and", ASSESSMENT, shorter_duration)):
+        if polarity == "negative":
+            query = operation("not", query)
+        mismatch = check_semantics(public, candidate.model_copy(update={"query": query}), contract)
+        assert mismatch.issues == (SemanticIssue("query_target_mismatch", "receives_award"),)
+        assert not mismatch.reviewed_supports_saved_answer
+
+    wrong_symbol = target.model_copy(update={"symbol_id": "resident"})
+    invalid = contract.model_copy(
+        update={"question": question.model_copy(update={"threshold": wrong_symbol})}
+    )
+    with pytest.raises(ValueError, match="declared numeric symbol"):
+        check_semantics(public, candidate, invalid)

@@ -7,18 +7,45 @@ from dataclasses import dataclass
 from typing import Literal
 
 import z3
-from app.dsl.ast import Expr
+from app.dsl.ast import Expr, Rational
 from app.dsl.canonicalize import canonicalize_expr
-from app.translation.decision import Observation, PublicInput, Record, SourceRule, refs
+from app.translation.decision import Citation, Observation, PublicInput, Record, SourceRule, refs
 from app.translation.formula_models import FormulaReply, FormulaSymbol
-from app.translation.route_compiler import all_of, identity, negate, signed
+from app.translation.route_compiler import all_of, any_of, identity, negate
 from app.translation.route_models import Guard, QuestionTarget, TargetIdentity
-from app.translation.sat_diagnostics import Logic, local_slice
+from app.translation.sat_diagnostics import Logic, local_slice, probe
 from app.translation.sat_diagnostics import refs as node_refs
+from pydantic import Field, StrictInt, model_validator
+
+
+class QuantityThreshold(Record):
+    symbol_id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    quantity: str = Field(min_length=1)
+    operator: Literal["eq", "ne", "lt", "le", "gt", "ge"]
+    bound: StrictInt | Rational
+    evidence: tuple[Citation, ...] = Field(min_length=1)
 
 
 class QuestionExpectation(QuestionTarget):
     polarity: Literal["positive", "negative"]
+    threshold: QuantityThreshold | None = Field(
+        default=None, exclude_if=lambda threshold: threshold is None
+    )
+
+
+class CompoundQuestionExpectation(Record):
+    operator: Literal["and", "or"]
+    components: tuple[QuestionExpectation, ...] = Field(min_length=2)
+    evidence: tuple[Citation, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def distinct_components(self) -> CompoundQuestionExpectation:
+        if len({part.symbol_id for part in self.components}) != len(self.components):
+            raise ValueError("Compound question components require distinct symbols")
+        return self
+
+
+Question = QuestionExpectation | CompoundQuestionExpectation
 
 
 class RuleExpectation(SourceRule):
@@ -27,10 +54,11 @@ class RuleExpectation(SourceRule):
 
 
 class SemanticContract(Record):
-    question: QuestionExpectation
+    question: Question
     rules: tuple[RuleExpectation, ...] = ()
     observations: tuple[Observation, ...] = ()
     symbols: tuple[FormulaSymbol, ...] = ()
+    query_definition_rule_ids: tuple[str, ...] = Field(default=(), exclude_if=lambda ids: not ids)
 
 
 @dataclass(frozen=True)
@@ -63,7 +91,7 @@ class SemanticResult:
 
 @dataclass(frozen=True)
 class ReadingResult:
-    question: QuestionExpectation
+    question: Question
     semantics: SemanticResult
 
 
@@ -72,6 +100,27 @@ class ReadingsResult:
     readings: tuple[ReadingResult, ...]
     reviewed_decision: Literal["yes", "no"] | None
     reviewed_supports_saved_answer: bool
+
+
+@dataclass(frozen=True)
+class ReviewedWitnessPair:
+    yes: dict[str, bool | int | str]
+    no: dict[str, bool | int | str]
+    differing_facts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ReviewedBranchDiagnosis:
+    semantics: SemanticResult
+    witness_probe_finding: str | None
+    witnesses: ReviewedWitnessPair | None
+
+
+@dataclass(frozen=True)
+class SameFactDiagnosis:
+    semantics: SemanticResult
+    shared_facts: tuple[str, ...]
+    opposite_answers: Literal["possible", "impossible", "unknown", "not_open"]
 
 
 def _applicability(rule: RuleExpectation) -> tuple[Expr, ...]:
@@ -92,9 +141,39 @@ def _assertion(rule: RuleExpectation, *, reverse: bool = False) -> Expr:
     return Expr(op="implies", antecedent=all_of(guards), consequent=body) if guards else body
 
 
+def _component_query(target: QuestionExpectation) -> Expr:
+    affirmative = Expr.ref(target.symbol_id)
+    if (threshold := target.threshold) is not None:
+        bound = threshold.bound
+        value = (
+            Expr.integer(bound)
+            if isinstance(bound, int)
+            else Expr.rational(bound.numerator, bound.denominator)
+        )
+        comparison = Expr(op=threshold.operator, left=Expr.ref(threshold.symbol_id), right=value)
+        affirmative = all_of((affirmative, comparison))
+    return affirmative if target.polarity == "positive" else negate(affirmative)
+
+
+def _query(question: Question) -> Expr:
+    if isinstance(question, QuestionExpectation):
+        return _component_query(question)
+    components = (_component_query(part) for part in question.components)
+    return all_of(components) if question.operator == "and" else any_of(components)
+
+
 def _validate_evidence(public: PublicInput, contract: SemanticContract) -> None:
     for citation in contract.question.evidence:
         citation.check(public.question)
+    compound = isinstance(contract.question, CompoundQuestionExpectation)
+    targets = contract.question.components if compound else (contract.question,)
+    for part in targets:
+        if compound:
+            for citation in part.evidence:
+                citation.check(public.question)
+        if part.threshold is not None:
+            for citation in part.threshold.evidence:
+                citation.check(public.question)
     for rule in contract.rules:
         for citation in rule.evidence:
             citation.check(public.policy_text)
@@ -121,6 +200,8 @@ def check_semantics(
     contract: SemanticContract,
     *,
     candidate_target: TargetIdentity | None = None,
+    query_definition_rule_id: str | None = None,
+    query_definition_rule_ids: Sequence[str] = (),
     timeout_ms: int = 500,
 ) -> SemanticResult:
     """Report mismatches and branch diagnostics without changing the formula."""
@@ -166,18 +247,55 @@ def check_semantics(
         return logic.check(*constraints, rules=False)["status"]
 
     question = contract.question
-    expected_query = signed(question, question.polarity)
+    scalar_question = isinstance(question, QuestionExpectation)
+    subject = question.symbol_id if scalar_question else "query"
+    targets = (question,) if scalar_question else question.components
+    target_symbols = {target.symbol_id for target in targets}
+    for target in targets:
+        if sorts.get(target.symbol_id) != "Bool":
+            raise ValueError("Question target must use a declared Boolean symbol")
+        if target.threshold is not None and sorts.get(target.threshold.symbol_id) not in {
+            "Int",
+            "Real",
+        }:
+            raise ValueError("Question threshold must use a declared numeric symbol")
+    expected_query = _query(question)
+    expected_refs = refs(expected_query)
     query = term(expected_query)
-    if candidate_target is not None and candidate_target != identity(question):
-        issues.append(SemanticIssue("query_target_mismatch", question.symbol_id))
-    else:
-        comparison = structural_status(z3.Xor(logic.query, query))
-        if comparison == "unknown":
-            issues.append(SemanticIssue("comparison_inconclusive", "query"))
-        elif comparison == "sat":
-            opposite = structural_status(logic.query == query)
-            code = "query_polarity_mismatch" if opposite == "unsat" else "query_target_mismatch"
-            issues.append(SemanticIssue(code, question.symbol_id))
+    # Decision outputs and reviewed rule heads cannot be used as factual inputs.
+    factual_symbols -= expected_refs.union(formula.outputs, *(refs(r.head) for r in contract.rules))
+    definition_ids = tuple(query_definition_rule_ids)
+    if query_definition_rule_id is not None:
+        definition_ids = (query_definition_rule_id, *definition_ids)
+    if definition_ids and contract.query_definition_rule_ids:
+        raise ValueError(
+            "Supply query definitions through either the contract or checker arguments"
+        )
+    definition_ids = definition_ids or contract.query_definition_rule_ids
+    if definition_ids:
+        expectations = {rule.rule_id: rule for rule in contract.rules}
+        defined_targets = set()
+        for key in definition_ids:
+            definition = expectations.get(key)
+            if (
+                definition is None
+                or definition.relation != "equivalent"
+                or definition.head.op != "ref"
+                or definition.head.symbol_id not in target_symbols
+                or definition.scope
+                or definition.exceptions
+            ):
+                raise ValueError(
+                    "Query definition must be an unguarded equivalence for the question target"
+                )
+            target = definition.head.symbol_id
+            if target in defined_targets:
+                raise ValueError("Select only one query definition per target")
+            defined_targets.add(target)
+            inputs = refs(definition.condition)
+            if not inputs or not inputs <= factual_symbols:
+                raise ValueError("Query definition must use factual inputs")
+            term(definition.condition)
 
     rules = dict(logic.rules)
     for expected in contract.rules:
@@ -213,6 +331,22 @@ def check_semantics(
         else:
             issues.append(SemanticIssue("rule_assertion_mismatch", key))
 
+    if candidate_target is not None and (
+        not scalar_question or candidate_target != identity(question)
+    ):
+        issues.insert(0, SemanticIssue("query_target_mismatch", subject))
+    else:
+        definition_scope = tuple(
+            reviewed_rules[key] for key in definition_ids if key in reviewed_rules
+        )
+        comparison = structural_status(*definition_scope, z3.Xor(logic.query, query))
+        if comparison == "unknown":
+            issues.insert(0, SemanticIssue("comparison_inconclusive", "query"))
+        elif comparison == "sat":
+            opposite = structural_status(*definition_scope, logic.query == query)
+            code = "query_polarity_mismatch" if opposite == "unsat" else "query_target_mismatch"
+            issues.insert(0, SemanticIssue(code, subject))
+
     premise_status = structural_status(logic.observed)
     for index, observation in enumerate(contract.observations):
         assertion = term(observation.assertion)
@@ -226,7 +360,6 @@ def check_semantics(
         elif premise_status == "unknown":
             issues.append(SemanticIssue("comparison_inconclusive", f"observation[{index}]"))
 
-    expected_refs = refs(expected_query)
     selected = local_slice(native | {"query": expected_query.model_dump(mode="json")})["rules"]
     connected = expected_refs.union(*(node_refs(rule["assertion"]) for rule in selected))
 
@@ -249,8 +382,6 @@ def check_semantics(
     reviewed_finding = reviewed_result()
     conditionals = []
     if reviewed_finding == "OPEN":
-        # Hypotheses can refine facts and scope. Decision symbols are conclusions of the proof.
-        factual_symbols -= expected_refs.union(*(refs(rule.head) for rule in contract.rules))
         for rule in contract.rules:
             if rule.rule_id not in reviewed_rules:
                 continue
@@ -310,7 +441,7 @@ def check_readings(
     timeout_ms: int = 500,
 ) -> ReadingsResult:
     """Evaluate independently reviewed alternatives without combining their theories."""
-    targets = {(item.question.symbol_id, item.question.polarity) for item in contracts}
+    targets = {canonicalize_expr(_query(item.question)) for item in contracts}
     if len(contracts) < 2 or len(targets) != len(contracts):
         raise ValueError("Supply at least two distinct signed question targets")
     readings = tuple(
@@ -344,3 +475,125 @@ def check_readings(
             and any(item.semantics.reviewed_supports_saved_answer for item in readings)
         ),
     )
+
+
+def _reviewed_program(
+    formula: FormulaReply, contract: SemanticContract, semantics: SemanticResult
+) -> FormulaReply:
+    symbols = {item.symbol_id: item for item in (*contract.symbols, *formula.declarations)}
+    return formula.model_copy(
+        update={
+            "declarations": tuple(symbols.values()),
+            "rules": tuple(
+                rule for rule in formula.rules if rule.rule_id in semantics.reviewed_rule_ids
+            ),
+            "premise": all_of(
+                contract.observations[index].assertion
+                for index in semantics.reviewed_observation_indices
+            ),
+            "query": _query(contract.question),
+        }
+    )
+
+
+def diagnose_reviewed_branches(
+    public: PublicInput,
+    formula: FormulaReply,
+    contract: SemanticContract,
+    *,
+    candidate_target: TargetIdentity | None = None,
+    timeout_ms: int = 500,
+) -> ReviewedBranchDiagnosis:
+    """Find checked models of both answers using only the reviewed theory and facts."""
+    semantics = check_semantics(
+        public, formula, contract, candidate_target=candidate_target, timeout_ms=timeout_ms
+    )
+    if semantics.reviewed_query_finding != "OPEN":
+        return ReviewedBranchDiagnosis(semantics, None, None)
+
+    reviewed = _reviewed_program(formula, contract, semantics)
+    program = reviewed.model_dump(mode="json")
+    result = probe(program, timeout_ms=timeout_ms, support=False)
+    if result["finding"] != "OPEN":
+        return ReviewedBranchDiagnosis(semantics, result["finding"], None)
+
+    # Include observation links when tracing what can be relevant to the question.
+    observation_links = [
+        {
+            "rule_id": f"observation[{index}]",
+            "assertion": contract.observations[index].assertion.model_dump(mode="json"),
+        }
+        for index in semantics.reviewed_observation_indices
+    ]
+    relevant_rules = local_slice(program | {"rules": [*program["rules"], *observation_links]})[
+        "rules"
+    ]
+    relevant_symbols = refs(reviewed.query).union(
+        *(node_refs(rule["assertion"]) for rule in relevant_rules)
+    )
+    decisions = refs(reviewed.query).union(
+        formula.outputs, *(refs(rule.head) for rule in contract.rules)
+    )
+    yes, no = result["yes"]["model"], result["no"]["model"]
+    differing_facts = tuple(
+        sorted(
+            item.symbol_id
+            for item in reviewed.declarations
+            if item.role == "fact"
+            and item.symbol_id in relevant_symbols - decisions
+            and yes[item.symbol_id] != no[item.symbol_id]
+        )
+    )
+    return ReviewedBranchDiagnosis(
+        semantics, result["finding"], ReviewedWitnessPair(yes, no, differing_facts)
+    )
+
+
+def check_same_fact_answers(
+    public: PublicInput,
+    formula: FormulaReply,
+    contract: SemanticContract,
+    *,
+    candidate_target: TargetIdentity | None = None,
+    timeout_ms: int = 500,
+) -> SameFactDiagnosis:
+    """Test whether the reviewed theory allows both answers for any shared fact assignment."""
+    semantics = check_semantics(
+        public, formula, contract, candidate_target=candidate_target, timeout_ms=timeout_ms
+    )
+    if semantics.reviewed_query_finding != "OPEN":
+        status = "unknown" if semantics.reviewed_query_finding == "UNKNOWN" else "not_open"
+        return SameFactDiagnosis(semantics, (), status)
+
+    reviewed = _reviewed_program(formula, contract, semantics)
+    targets = (
+        (contract.question,)
+        if isinstance(contract.question, QuestionExpectation)
+        else contract.question.components
+    )
+    nonfactual = {target.symbol_id for target in targets if target.level != "fact"}.union(
+        formula.outputs, *(refs(rule.head) for rule in contract.rules)
+    )
+    shared = {
+        item.symbol_id
+        for item in reviewed.declarations
+        if item.role == "fact" and item.symbol_id not in nonfactual
+    }
+    logic = Logic(reviewed.model_dump(mode="json"), timeout_ms)
+    renamed = tuple(
+        (term, z3.FreshConst(term.sort()))
+        for key, term in logic.symbols.items()
+        if key not in shared
+    )
+    opposite = tuple(
+        z3.substitute(term, *renamed)
+        for term in (
+            *logic.base,
+            *(assertion for _, assertion in logic.rules),
+            logic.observed,
+            z3.Not(logic.query),
+        )
+    )
+    status = logic.check(logic.observed, logic.query, *opposite)["status"]
+    outcome = {"sat": "possible", "unsat": "impossible", "unknown": "unknown"}[status]
+    return SameFactDiagnosis(semantics, tuple(sorted(shared)), outcome)

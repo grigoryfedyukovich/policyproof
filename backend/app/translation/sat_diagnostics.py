@@ -255,13 +255,16 @@ class Logic:
             assignment = {}
             for sid, v in self.symbols.items():
                 value = model.eval(v, model_completion=True)
-                assignment[sid] = (
-                    z3.is_true(value)
-                    if z3.is_bool(v)
-                    else value.as_long()
-                    if z3.is_int_value(value)
-                    else Fraction(value.numerator_as_long(), value.denominator_as_long())
-                )
+                if z3.is_bool(v):
+                    assignment[sid] = z3.is_true(value)
+                elif z3.is_int_value(value):
+                    assignment[sid] = value.as_long()
+                elif z3.is_rational_value(value):
+                    assignment[sid] = Fraction(
+                        value.numerator_as_long(), value.denominator_as_long()
+                    )
+                else:
+                    raise ValueError(f"Cannot verify a non-rational witness for {sid}")
             for r in self.formula["rules"]:
                 if rules and not evaluate(r["assertion"], assignment, self.enums, self.groups):
                     raise ValueError("Independent rule witness check failed")
