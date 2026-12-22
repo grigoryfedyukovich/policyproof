@@ -7,12 +7,15 @@ from app.translation.decision import Citation, Observation, PublicInput
 from app.translation.formula_models import Citation as FormulaCitation
 from app.translation.formula_models import FormulaReply, FormulaRule, FormulaSymbol
 from app.translation.route_models import Guard, TargetIdentity
+from pydantic_core import to_jsonable_python
 
 from bench.formula_semantics import (
     CompoundQuestionExpectation,
     ConditionalFinding,
     QuantityThreshold,
     QuestionExpectation,
+    QuestionObservationFinding,
+    QuestionObservationResult,
     RuleExpectation,
     SemanticContract,
     SemanticIssue,
@@ -194,6 +197,161 @@ def test_missing_observation_and_disconnected_premise_have_distinct_diagnostics(
     assert grounded.reviewed_rule_ids == ("adult_requirement",)
     assert grounded.reviewed_observation_indices == (0,)
     assert grounded.reviewed_supports_saved_answer
+
+
+@pytest.fixture
+def dormancy_case():
+    public = PublicInput(
+        policy_text="Companies that register late must file a return for their dormant period.",
+        scenario="We registered after the accounting reference date.",
+        question="Must we file a return for the period we were dormant?",
+    )
+    late, dormant, must_file = map(Expr.ref, ("late_registration", "dormant", "must_file"))
+    rule = RuleExpectation(
+        rule_id="dormancy_return",
+        relation="sufficient",
+        condition=operation("and", late, dormant),
+        head=must_file,
+        evidence=(cite(public.policy_text, public.policy_text),),
+        interpretation=public.policy_text,
+    )
+    target = QuestionExpectation(
+        symbol_id="must_file",
+        actor="company",
+        action="file",
+        object="dormant-period return",
+        level="obligation",
+        polarity="positive",
+        evidence=(cite(public.question, public.question),),
+    )
+    saved = FormulaReply(
+        declarations=(
+            FormulaSymbol(symbol_id="late_registration", description="Registered late"),
+            FormulaSymbol(symbol_id="dormant", description="The company was dormant"),
+            FormulaSymbol(symbol_id="must_file", description="Must file", role="decision"),
+        ),
+        rules=(
+            FormulaRule(
+                rule_id=rule.rule_id, assertion=operation("implies", rule.condition, must_file)
+            ),
+        ),
+        premise=late,
+        query=must_file,
+        outputs=("must_file",),
+        interpretation="Must file a return for the dormant period.",
+    )
+    observation = Observation(
+        assertion=dormant,
+        evidence=(cite(public.question, "the period we were dormant"),),
+        interpretation="The question describes a dormant period.",
+    )
+    return public, saved, SemanticContract(question=target, rules=(rule,)), observation
+
+
+@pytest.mark.parametrize(
+    ("grounding", "premise_finding", "hypothetical"),
+    [
+        ("omitted", "OPEN", "ENTAILED"),
+        ("asserted", "ENTAILED", "ENTAILED"),
+        ("contradicted", "REFUTED", "INCONSISTENT"),
+    ],
+)
+def test_question_supplied_fact_changes_only_the_hypothetical_finding(
+    dormancy_case, grounding, premise_finding, hypothetical
+):
+    public, saved, contract, observation = dormancy_case
+    if grounding != "omitted":
+        assertion = observation.assertion
+        if grounding == "contradicted":
+            assertion = operation("not", assertion)
+        saved = saved.model_copy(update={"premise": operation("and", saved.premise, assertion)})
+    baseline = check_semantics(public, saved, contract)
+    result = check_semantics(public, saved, contract, question_observations=(observation,))
+    assert isinstance(result, QuestionObservationResult)
+    assert result.question_observation_findings == (
+        QuestionObservationFinding(0, premise_finding, hypothetical),
+    )
+    baseline_fields = to_jsonable_python(baseline)
+    assert "question_observation_findings" not in baseline_fields
+    assert {k: v for k, v in vars(result).items() if k != "question_observation_findings"} == vars(
+        baseline
+    )
+    if grounding == "omitted":
+        assert result.contract_query_finding == "OPEN"
+        assert not result.reviewed_supports_saved_answer
+
+
+def test_question_observation_cannot_use_an_exact_quote_from_the_scenario(dormancy_case):
+    public, saved, contract, observation = dormancy_case
+    observation = observation.model_copy(
+        update={"evidence": (cite(public.scenario, public.scenario),)}
+    )
+    with pytest.raises(ValueError, match="citation does not match"):
+        check_semantics(public, saved, contract, question_observations=(observation,))
+
+
+def test_question_observation_cannot_assert_the_original_decision(dormancy_case):
+    public, saved, contract, observation = dormancy_case
+    observation = observation.model_copy(update={"assertion": saved.query})
+    with pytest.raises(ValueError, match="independent factual inputs"):
+        check_semantics(public, saved, contract, question_observations=(observation,))
+
+
+def test_detached_update_query_stays_open_when_the_review_is_required():
+    public = PublicInput(
+        policy_text="Review the assessment after significant changes to the ship.",
+        scenario="We installed a new propulsion system, a significant change.",
+        question="Do we have to update the risk assessment?",
+    )
+    changed, review, update = map(Expr.ref, ("ship_changed", "review_required", "update_required"))
+    reviewed = RuleExpectation(
+        rule_id="review_after_change",
+        relation="sufficient",
+        condition=changed,
+        head=review,
+        evidence=(cite(public.policy_text, public.policy_text),),
+        interpretation=public.policy_text,
+    )
+    contract = SemanticContract(
+        question=QuestionExpectation(
+            symbol_id="update_required",
+            actor="operator",
+            action="update",
+            object="risk assessment",
+            level="obligation",
+            polarity="positive",
+            evidence=(cite(public.question, public.question),),
+        ),
+        rules=(reviewed,),
+        observations=(
+            Observation(
+                assertion=changed,
+                evidence=(cite(public.scenario, public.scenario),),
+                interpretation=public.scenario,
+            ),
+        ),
+    )
+    saved = FormulaReply(
+        declarations=(
+            FormulaSymbol(symbol_id="ship_changed", description="Significant change"),
+            FormulaSymbol(symbol_id="review_required", description="Review", role="decision"),
+            FormulaSymbol(symbol_id="update_required", description="Update", role="decision"),
+        ),
+        rules=(
+            FormulaRule(rule_id=reviewed.rule_id, assertion=operation("implies", changed, review)),
+        ),
+        premise=changed,
+        query=update,
+        outputs=("review_required", "update_required"),
+        interpretation=public.question,
+    )
+    result = check_semantics(public, saved, contract)
+    assert result.reviewed_rule_ids == ("review_after_change",)
+    assert result.query_only_symbols == ("update_required",)
+    assert result.contract_query_finding == result.reviewed_query_finding == "OPEN"
+    assert not result.reviewed_supports_saved_answer
+    replacement = check_semantics(public, saved.model_copy(update={"query": review}), contract)
+    assert SemanticIssue("query_target_mismatch", "update_required") in replacement.issues
 
 
 def test_cited_rule_requires_independent_semantic_review_to_support_a_saved_answer():

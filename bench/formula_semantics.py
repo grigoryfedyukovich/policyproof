@@ -76,6 +76,13 @@ class ConditionalFinding:
 
 
 @dataclass(frozen=True)
+class QuestionObservationFinding:
+    observation_index: int
+    premise_finding: str
+    query_finding_if_observed: str
+
+
+@dataclass(frozen=True)
 class SemanticResult:
     issues: tuple[SemanticIssue, ...]
     contract_query_finding: str
@@ -87,6 +94,11 @@ class SemanticResult:
     query_only_symbols: tuple[str, ...]
     disconnected_premise_symbols: tuple[str, ...]
     branch_compatibility: dict[str, dict[str, dict[str, str]]]
+
+
+@dataclass(frozen=True)
+class QuestionObservationResult(SemanticResult):
+    question_observation_findings: tuple[QuestionObservationFinding, ...]
 
 
 @dataclass(frozen=True)
@@ -202,6 +214,7 @@ def check_semantics(
     candidate_target: TargetIdentity | None = None,
     query_definition_rule_id: str | None = None,
     query_definition_rule_ids: Sequence[str] = (),
+    question_observations: Sequence[Observation] = (),
     timeout_ms: int = 500,
 ) -> SemanticResult:
     """Report mismatches and branch diagnostics without changing the formula."""
@@ -365,10 +378,36 @@ def check_semantics(
 
     # Diagnose the independently specified question under the saved theory and premise.
     branches = {"yes": query, "no": z3.Not(query)}
-    statuses = {
-        name: logic.check(logic.observed, branch)["status"] for name, branch in branches.items()
-    }
-    finding = _finding(statuses)
+
+    def saved_result(*assumptions):
+        return _finding(
+            {
+                name: logic.check(logic.observed, *assumptions, branch)["status"]
+                for name, branch in branches.items()
+            }
+        )
+
+    finding = saved_result()
+    question_findings = []
+    for index, observation in enumerate(question_observations):
+        for citation in observation.evidence:
+            citation.check(public.question)
+        symbols = refs(observation.assertion)
+        if not symbols or not symbols <= factual_symbols - query_refs:
+            raise ValueError("Question observations must use independent factual inputs")
+        assertion = term(observation.assertion)
+        question_findings.append(
+            QuestionObservationFinding(
+                index,
+                _finding(
+                    {
+                        "yes": structural_status(logic.observed, assertion),
+                        "no": structural_status(logic.observed, z3.Not(assertion)),
+                    }
+                ),
+                saved_result(assertion),
+            )
+        )
     reviewed_assertions = (*reviewed_rules.values(), *reviewed_observations.values())
 
     def reviewed_result(*assumptions):
@@ -416,7 +455,7 @@ def check_semantics(
             }
             if results["yes"] != results["no"]:
                 compatibility[symbol] = results
-    return SemanticResult(
+    result = SemanticResult(
         issues=tuple(issues),
         contract_query_finding=finding,
         reviewed_query_finding=reviewed_finding,
@@ -430,6 +469,11 @@ def check_semantics(
         disconnected_premise_symbols=tuple(sorted(premise_refs - connected)),
         branch_compatibility=compatibility,
     )
+    if question_findings:
+        return QuestionObservationResult(
+            **vars(result), question_observation_findings=tuple(question_findings)
+        )
+    return result
 
 
 def check_readings(

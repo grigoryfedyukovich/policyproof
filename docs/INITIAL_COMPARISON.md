@@ -121,6 +121,8 @@ When the review finds two or more plausible question readings, call `check_readi
 
 The independent review supplies the source meaning, rule-to-assertion mapping and scope. Exact citations bind that review to the public text. The checker produces diagnostics and leaves scoring, submission and capture untouched.
 
+Pass independently grounded statements explicitly supplied by the question as `question_observations` to `check_semantics`. Each citation binds to the question and each assertion uses declared factual inputs independent of the saved and reviewed queries. `question_observation_findings` reports what the saved premise says about each statement and what the saved theory would conclude under that statement. The checker tests one statement at a time and keeps these hypothetical findings outside the saved proof and source-review decision. For example, a question about filing during “the period we were dormant” can expose an omitted dormancy premise when its cited statement makes the filing rule decisive.
+
 ## Selection among reviewed formulas
 
 Use `bench.formula_selection.select_reviewed_answer(public, candidates)` when independently reviewed contracts are available for saved candidates. Create a `ReviewedCandidate` for each saved formula with its own symbol bindings and the same reviewed question readings. The selector compares the actor, action, object, decision level, polarity, evidence and compound structure of each reading. Candidate-local symbol names may differ.
