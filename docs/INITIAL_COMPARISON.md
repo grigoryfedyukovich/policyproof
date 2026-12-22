@@ -134,3 +134,9 @@ For an archived cohort, pass case-keyed `ArchivedPair` and `BoundReview` records
 The replay returns one record per case. It reports whether the pair had a saved binary, whether a review is missing or invalid, and what happened when the selector ran. On cases with a saved binary, review every admitted formula, including an arm that abstained. A reviewed proof from that arm can veto a competing answer. Promotion still requires a recorded global answer in the same direction from a supporting arm.
 
 The archived qualification step recomputes the sealed decisions from their input pairs and reviews. It requires complete valid review coverage for all eligible arms and a provenance record bound to the sealed reviews. The provenance record identifies the source of the reviews and attests that they were prepared independently of the outcomes. The score step verifies the qualification and input hashes before opening the pinned benchmark labels. It retains the entire cohort in the denominator.
+
+## Comparing independent formalization authors
+
+Use `python -m bench.formal_model_ensemble prepare BASE_RUN V5_ARCHIVE NEW_RUN` with the frozen solver profile on the Python import path. The manifest enrolls all 106 public cases for Luna, Sol and Astra, pins each request and author setting, and shuffles the 318 slots. Authors receive the same public task, staging interface and reasoning setting in separate native turns.
+
+Run `launch NEW_RUN REGISTRATION_SHA256` to collect first attempts. The runner binds an admitted submission to its observed session, model and effort. Run `freeze NEW_RUN REGISTRATION_SHA256` to import each author's formulas into separate copies of the same solver checkpoint. Only global binary decisions vote. Two matching votes select the majority answer. Use `score NEW_RUN REGISTRATION_SHA256 DECISION_SHA256 LABEL_CSV` after freezing all decisions.
