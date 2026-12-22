@@ -6,9 +6,11 @@ from itertools import permutations
 import pytest
 import z3
 from app.compiler.evaluator import evaluate
+from app.compiler.smtlib_compiler import VerificationQueryKind, verification_query_to_smt2
 from app.compiler.z3_compiler import compile_expr, compile_policy
 from app.dsl.ast import (
     BOOL,
+    INT,
     AliasDecl,
     Claim,
     Expr,
@@ -114,6 +116,93 @@ def test_canonicalization_is_idempotent_and_flattens_duplicates() -> None:
     assert once == twice
     assert once.op == ExprOp.AND
     assert len(once.args) == 2
+
+
+@pytest.mark.parametrize(("operator", "expected"), [(ExprOp.ADD, 7), (ExprOp.MUL, 12)])
+def test_arithmetic_canonicalization_flattens_and_preserves_repeated_operands(
+    operator: ExprOp, expected: int
+) -> None:
+    x, y = Expr.ref("x"), Expr.ref("y")
+    nested = Expr(op=operator, args=(x, Expr(op=operator, args=(y, x))))
+    permuted = Expr(op=operator, args=(x, x, y))
+    normalized = canonicalize_expr(nested)
+
+    assert normalized == canonicalize_expr(permuted)
+    assert normalized == canonicalize_expr(normalized)
+    assert normalized.args.count(x) == 2
+    assert evaluate(normalized, {"x": 2, "y": 3}) == expected
+
+
+@pytest.mark.parametrize("operator", [ExprOp.ADD, ExprOp.MUL])
+def test_strict_verification_and_smt_export_preserve_repeated_operands(operator: ExprOp) -> None:
+    quantity = Expr.ref("quantity")
+    module = PolicyModule(
+        module_id="repeated-arithmetic",
+        declarations=(
+            SymbolDecl(symbol_id="quantity", name="Quantity", sort=INT, description="Quantity"),
+        ),
+        rules=(),
+    )
+    claim = Claim(
+        claim_id="claim",
+        premise=_binary(ExprOp.EQ, quantity, Expr.integer(2)),
+        conclusion=_binary(
+            ExprOp.EQ, Expr(op=operator, args=(quantity, quantity)), Expr.integer(4)
+        ),
+        source_text="The calculation uses the quantity twice.",
+    )
+
+    result = verify_claim(module, claim)
+    assert result.finding == Finding.VALID
+    assert result.independently_validated
+
+    query = verification_query_to_smt2(
+        module, claim, VerificationQueryKind.PREMISES_AND_NOT_CONCLUSION
+    )
+    recheck = z3.Solver()
+    recheck.from_string(query)
+    assert recheck.check() == z3.unsat
+
+
+def test_compiled_policy_hash_distinguishes_a_repeated_arithmetic_operand() -> None:
+    quantity = Expr.ref("quantity")
+    threshold = Expr.integer(4)
+    constraint = Rule(
+        rule_id="quantity_rule",
+        name="Quantity requirement",
+        assertion=_binary(ExprOp.EQ, Expr(op=ExprOp.ADD, args=(quantity, quantity)), threshold),
+        review_status=ReviewStatus.PUBLISHED,
+        author="reviewer",
+    )
+    module = PolicyModule(
+        module_id="quantity-policy",
+        declarations=(
+            SymbolDecl(symbol_id="quantity", name="Quantity", sort=INT, description="Quantity"),
+        ),
+        rules=(constraint,),
+    )
+    single_operand = module.model_copy(
+        update={
+            "rules": (
+                constraint.model_copy(
+                    update={"assertion": _binary(ExprOp.EQ, quantity, threshold)}
+                ),
+            )
+        }
+    )
+    compiled = compile_policy(module)
+    claim = Claim(
+        claim_id="claim",
+        premise=Expr.boolean(True),
+        conclusion=Expr.boolean(True),
+        source_text="Trivial claim used to exercise the compiled-policy identity check.",
+    )
+
+    assert compiled.semantic_hash != module_semantic_hash(single_operand)
+    assert (
+        verify_claim(single_operand, claim, compiled=compiled).finding
+        == Finding.POLICY_MODEL_INVALID
+    )
 
 
 @pytest.mark.parametrize(

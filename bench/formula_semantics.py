@@ -10,7 +10,7 @@ import z3
 from app.dsl.ast import Expr, Rational
 from app.dsl.canonicalize import canonicalize_expr
 from app.translation.decision import Citation, Observation, PublicInput, Record, SourceRule, refs
-from app.translation.formula_models import FormulaReply, FormulaSymbol
+from app.translation.formula_models import FormulaReply, FormulaRule, FormulaSymbol
 from app.translation.route_compiler import all_of, any_of, identity, negate
 from app.translation.route_models import Guard, QuestionTarget, TargetIdentity
 from app.translation.sat_diagnostics import Logic, local_slice, probe
@@ -46,6 +46,7 @@ class CompoundQuestionExpectation(Record):
 
 
 Question = QuestionExpectation | CompoundQuestionExpectation
+OppositeAnswers = Literal["possible", "impossible", "unknown", "not_open"]
 
 
 class RuleExpectation(SourceRule):
@@ -80,6 +81,7 @@ class QuestionObservationFinding:
     observation_index: int
     premise_finding: str
     query_finding_if_observed: str
+    reviewed_query_finding_if_observed: str | None = None
 
 
 @dataclass(frozen=True)
@@ -132,7 +134,67 @@ class ReviewedBranchDiagnosis:
 class SameFactDiagnosis:
     semantics: SemanticResult
     shared_facts: tuple[str, ...]
-    opposite_answers: Literal["possible", "impossible", "unknown", "not_open"]
+    opposite_answers: OppositeAnswers
+
+
+@dataclass(frozen=True)
+class SavedInputCondition:
+    symbol_id: str
+    if_true: str
+    if_false: str
+
+
+@dataclass(frozen=True)
+class GuardDefinition:
+    symbol_id: str
+    rule_id: str
+    expression: Expr
+
+
+@dataclass(frozen=True)
+class DefinedGuardFinding(ConditionalFinding):
+    definitions: tuple[GuardDefinition, ...]
+    input_symbols: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SavedQueryDiagnosis:
+    finding: str
+    query_only_symbols: tuple[str, ...]
+    query_completely_disconnected: bool
+    shared_inputs: tuple[str, ...]
+    opposite_answers_with_shared_inputs: OppositeAnswers
+    opposite_answers_varying_query_symbols: OppositeAnswers
+    other_decisive_outputs: dict[str, str]
+    inconclusive_output_symbols: tuple[str, ...]
+    input_conditions: tuple[SavedInputCondition, ...]
+    inconclusive_input_symbols: tuple[str, ...]
+    rule_conditions: tuple[ConditionalFinding, ...]
+    inconclusive_rule_ids: tuple[str, ...]
+    defined_rule_conditions: tuple[DefinedGuardFinding, ...]
+    inconclusive_defined_rule_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PremiseRemovalCheck:
+    assertion: Expr
+    opposite_status: str
+
+
+@dataclass(frozen=True)
+class SavedProofDiagnosis:
+    finding: str
+    premise_checks: tuple[PremiseRemovalCheck, ...]
+    rule_checks: dict[str, str]
+
+
+@dataclass(frozen=True)
+class SavedProofSupport:
+    finding: str
+    premise_indices: tuple[int, ...]
+    rule_ids: tuple[str, ...]
+    branch_statuses: dict[str, str]
+    inclusion_minimal: bool
 
 
 def _applicability(rule: RuleExpectation) -> tuple[Expr, ...]:
@@ -204,6 +266,15 @@ def _finding(statuses: dict[str, str]) -> str:
         ("unsat", "sat"): "REFUTED",
         ("unsat", "unsat"): "INCONSISTENT",
     }.get((statuses["yes"], statuses["no"]), "UNKNOWN")
+
+
+def _saved_finding(logic: Logic, query: z3.BoolRef, *assumptions: z3.BoolRef) -> str:
+    return _finding(
+        {
+            "yes": logic.check(logic.observed, *assumptions, query)["status"],
+            "no": logic.check(logic.observed, *assumptions, z3.Not(query))["status"],
+        }
+    )
 
 
 def check_semantics(
@@ -378,16 +449,17 @@ def check_semantics(
 
     # Diagnose the independently specified question under the saved theory and premise.
     branches = {"yes": query, "no": z3.Not(query)}
+    finding = _saved_finding(logic, query)
+    reviewed_assertions = (*reviewed_rules.values(), *reviewed_observations.values())
 
-    def saved_result(*assumptions):
+    def reviewed_result(*assumptions):
         return _finding(
             {
-                name: logic.check(logic.observed, *assumptions, branch)["status"]
+                name: structural_status(*reviewed_assertions, *assumptions, branch)
                 for name, branch in branches.items()
             }
         )
 
-    finding = saved_result()
     question_findings = []
     for index, observation in enumerate(question_observations):
         for citation in observation.evidence:
@@ -405,17 +477,9 @@ def check_semantics(
                         "no": structural_status(logic.observed, z3.Not(assertion)),
                     }
                 ),
-                saved_result(assertion),
+                _saved_finding(logic, query, assertion),
+                reviewed_result(assertion),
             )
-        )
-    reviewed_assertions = (*reviewed_rules.values(), *reviewed_observations.values())
-
-    def reviewed_result(*assumptions):
-        return _finding(
-            {
-                name: structural_status(*reviewed_assertions, *assumptions, branch)
-                for name, branch in branches.items()
-            }
         )
 
     reviewed_finding = reviewed_result()
@@ -432,8 +496,18 @@ def check_semantics(
                 and z3.is_bool(logic.term(part.model_dump(mode="json")))
             )
             candidates = (*inputs, all_of(inputs)) if len(inputs) > 1 else inputs
-            for condition in dict.fromkeys(map(canonicalize_expr, candidates)):
-                assertion = term(condition)
+            seen = set()
+            for original in dict.fromkeys(candidates):
+                assertion = term(original)
+                condition = canonicalize_expr(original)
+                if (
+                    condition != original
+                    and structural_status(z3.Xor(assertion, term(condition))) != "unsat"
+                ):
+                    condition = original
+                if condition in seen:
+                    continue
+                seen.add(condition)
                 if_true, if_false = reviewed_result(assertion), reviewed_result(z3.Not(assertion))
                 possible = {"OPEN", "ENTAILED", "REFUTED"}
                 if if_true != if_false and {if_true, if_false} <= possible:
@@ -624,13 +698,17 @@ def check_same_fact_answers(
         if item.role == "fact" and item.symbol_id not in nonfactual
     }
     logic = Logic(reviewed.model_dump(mode="json"), timeout_ms)
+    return SameFactDiagnosis(semantics, tuple(sorted(shared)), _opposite_answers(logic, shared))
+
+
+def _opposite_answers(logic: Logic, shared: set[str]) -> OppositeAnswers:
     renamed = tuple(
         (term, z3.FreshConst(term.sort()))
         for key, term in logic.symbols.items()
         if key not in shared
     )
     opposite = tuple(
-        z3.substitute(term, *renamed)
+        z3.substitute(term, *renamed) if renamed else term
         for term in (
             *logic.base,
             *(assertion for _, assertion in logic.rules),
@@ -639,5 +717,289 @@ def check_same_fact_answers(
         )
     )
     status = logic.check(logic.observed, logic.query, *opposite)["status"]
-    outcome = {"sat": "possible", "unsat": "impossible", "unknown": "unknown"}[status]
-    return SameFactDiagnosis(semantics, tuple(sorted(shared)), outcome)
+    if status == "sat":
+        return "possible"
+    return "impossible" if status == "unsat" else "unknown"
+
+
+def _condition_findings(logic: Logic, condition: z3.BoolRef) -> tuple[str, str]:
+    return (
+        _saved_finding(logic, logic.query, condition),
+        _saved_finding(logic, logic.query, z3.Not(condition)),
+    )
+
+
+def _saved_input_conditions(
+    logic: Logic, inputs: set[str]
+) -> tuple[tuple[SavedInputCondition, ...], tuple[str, ...]]:
+    conditions = []
+    inconclusive = []
+    for name in sorted(inputs):
+        if logic.sorts[name] != "Bool":
+            continue
+        if_true, if_false = _condition_findings(logic, logic.symbols[name])
+        outcomes = {if_true, if_false}
+        if "UNKNOWN" in outcomes:
+            inconclusive.append(name)
+        elif len(outcomes) == 2 and "INCONSISTENT" not in outcomes:
+            conditions.append(SavedInputCondition(name, if_true, if_false))
+    return tuple(conditions), tuple(inconclusive)
+
+
+def _saved_rule_conditions(
+    logic: Logic, rules: Sequence[FormulaRule], inputs: set[str]
+) -> tuple[tuple[ConditionalFinding, ...], tuple[str, ...]]:
+    conditions = []
+    inconclusive = []
+    checked: dict[Expr, tuple[str, str]] = {}
+    for rule in rules:
+        antecedent = rule.assertion.antecedent
+        if rule.assertion.op != "implies" or antecedent is None:
+            continue
+        symbols = refs(antecedent)
+        if len(symbols) < 2 or not symbols <= inputs:
+            continue
+        if antecedent not in checked:
+            checked[antecedent] = _condition_findings(
+                logic, logic.term(antecedent.model_dump(mode="json"))
+            )
+        if_true, if_false = checked[antecedent]
+        outcomes = {if_true, if_false}
+        if "UNKNOWN" in outcomes:
+            inconclusive.append(rule.rule_id)
+        elif len(outcomes) == 2 and "INCONSISTENT" not in outcomes:
+            conditions.append(ConditionalFinding(rule.rule_id, antecedent, if_true, if_false))
+    return tuple(conditions), tuple(inconclusive)
+
+
+def _input_definitions(
+    rules: Sequence[FormulaRule], derived: set[str], inputs: set[str]
+) -> dict[str, GuardDefinition]:
+    definitions = {}
+    for rule in rules:
+        assertion = rule.assertion
+        if assertion.op != "eq" or assertion.left is None or assertion.right is None:
+            continue
+        for reference, expression in (
+            (assertion.left, assertion.right),
+            (assertion.right, assertion.left),
+        ):
+            symbol = reference.symbol_id
+            used_inputs = refs(expression)
+            if symbol is not None and symbol in derived and used_inputs and used_inputs <= inputs:
+                definitions.setdefault(symbol, GuardDefinition(symbol, rule.rule_id, expression))
+    return definitions
+
+
+def _saved_defined_rule_conditions(
+    logic: Logic,
+    rules: Sequence[FormulaRule],
+    inputs: set[str],
+    definitions: dict[str, GuardDefinition],
+) -> tuple[tuple[DefinedGuardFinding, ...], tuple[str, ...]]:
+    conditions = []
+    inconclusive = []
+    for rule in rules:
+        antecedent = rule.assertion.antecedent
+        if rule.assertion.op != "implies" or antecedent is None:
+            continue
+        symbols = refs(antecedent)
+        derived = symbols - inputs
+        if not derived or not derived <= definitions.keys():
+            continue
+        used = tuple(definitions[name] for name in sorted(derived))
+        resolved_inputs = (symbols & inputs).union(*(refs(item.expression) for item in used))
+        if len(resolved_inputs) < 2:
+            continue
+        guard = logic.term(antecedent.model_dump(mode="json"))
+        expanded = z3.substitute(
+            guard,
+            *(
+                (logic.symbols[item.symbol_id], logic.term(item.expression.model_dump(mode="json")))
+                for item in used
+            ),
+        )
+        equivalence = logic.check(z3.Xor(guard, expanded))["status"]
+        if equivalence == "unknown":
+            inconclusive.append(rule.rule_id)
+            continue
+        if equivalence != "unsat":
+            raise ValueError(f"Guard definitions do not preserve saved rule {rule.rule_id}")
+        if_true, if_false = _condition_findings(logic, expanded)
+        outcomes = {if_true, if_false}
+        if "UNKNOWN" in outcomes:
+            inconclusive.append(rule.rule_id)
+        elif len(outcomes) == 2 and "INCONSISTENT" not in outcomes:
+            conditions.append(
+                DefinedGuardFinding(
+                    rule.rule_id,
+                    antecedent,
+                    if_true,
+                    if_false,
+                    used,
+                    tuple(sorted(resolved_inputs)),
+                )
+            )
+    return tuple(conditions), tuple(inconclusive)
+
+
+def diagnose_saved_query(formula: FormulaReply, *, timeout_ms: int = 500) -> SavedQueryDiagnosis:
+    """Locate open query dependencies within a submitted formula's own rules and premise."""
+    if timeout_ms <= 0:
+        raise ValueError("Solver timeout must be positive")
+    query_refs = refs(formula.query)
+    if not query_refs:
+        raise ValueError("Saved query must reference a declared symbol")
+    assertion_refs = refs(formula.premise).union(*(refs(rule.assertion) for rule in formula.rules))
+    declared = {item.symbol_id for item in formula.declarations}
+    outputs = set(formula.outputs) | {
+        item.symbol_id for item in formula.declarations if item.role in {"decision", "derived"}
+    }
+    if missing := (query_refs | assertion_refs | outputs) - declared:
+        raise ValueError(f"Saved formula uses undeclared symbols: {', '.join(sorted(missing))}")
+
+    logic = Logic(formula.model_dump(mode="json"), timeout_ms)
+    finding = _saved_finding(logic, logic.query)
+    query_only = query_refs - assertion_refs
+    disconnected = query_only == query_refs
+    shared = declared - outputs
+    shared_result: OppositeAnswers = "unknown" if finding == "UNKNOWN" else "not_open"
+    query_result = shared_result
+    other_outputs = {}
+    inconclusive = []
+    conditions, inconclusive_inputs = (), ()
+    rule_conditions, inconclusive_rules = (), ()
+    defined_conditions, inconclusive_definitions = (), ()
+    if finding == "OPEN":
+        shared_result = _opposite_answers(logic, shared)
+        query_result = _opposite_answers(logic, declared - query_refs)
+        program = logic.formula
+        linked = local_slice(
+            program
+            | {"rules": [*program["rules"], {"rule_id": "", "assertion": program["premise"]}]}
+        )["rules"]
+        linked_ids = {rule["rule_id"] for rule in linked}
+        linked_rules = [rule for rule in formula.rules if rule.rule_id in linked_ids]
+        inputs = shared - query_refs
+        related = set().union(*(node_refs(rule["assertion"]) for rule in linked))
+        conditions, inconclusive_inputs = _saved_input_conditions(logic, inputs & related)
+        rule_conditions, inconclusive_rules = _saved_rule_conditions(logic, linked_rules, inputs)
+        derived = {
+            item.symbol_id
+            for item in formula.declarations
+            if item.role == "derived" and item.sort == "Bool"
+        } - query_refs
+        definitions = _input_definitions(linked_rules, derived, inputs)
+        defined_conditions, inconclusive_definitions = _saved_defined_rule_conditions(
+            logic, linked_rules, inputs, definitions
+        )
+        if disconnected:
+            for name in sorted(outputs - query_refs):
+                if logic.sorts[name] != "Bool":
+                    continue
+                result = _saved_finding(logic, logic.symbols[name])
+                if result in {"ENTAILED", "REFUTED"}:
+                    other_outputs[name] = "yes" if result == "ENTAILED" else "no"
+                elif result == "UNKNOWN":
+                    inconclusive.append(name)
+
+    return SavedQueryDiagnosis(
+        finding=finding,
+        query_only_symbols=tuple(sorted(query_only)),
+        query_completely_disconnected=disconnected,
+        shared_inputs=tuple(sorted(shared)),
+        opposite_answers_with_shared_inputs=shared_result,
+        opposite_answers_varying_query_symbols=query_result,
+        other_decisive_outputs=other_outputs,
+        inconclusive_output_symbols=tuple(inconclusive),
+        input_conditions=conditions,
+        inconclusive_input_symbols=inconclusive_inputs,
+        rule_conditions=rule_conditions,
+        inconclusive_rule_ids=inconclusive_rules,
+        defined_rule_conditions=defined_conditions,
+        inconclusive_defined_rule_ids=inconclusive_definitions,
+    )
+
+
+def _premise_conjuncts(expression: Expr) -> tuple[Expr, ...]:
+    if expression.op != "and":
+        return (expression,)
+    return tuple(item for child in expression.args for item in _premise_conjuncts(child))
+
+
+def _saved_proof_problem(formula: FormulaReply, timeout_ms: int) -> tuple[Logic, str]:
+    if timeout_ms <= 0:
+        raise ValueError("Solver timeout must be positive")
+    if not refs(formula.query):
+        raise ValueError("Saved query must reference a declared symbol")
+    logic = Logic(formula.model_dump(mode="json"), timeout_ms)
+    return logic, _saved_finding(logic, logic.query)
+
+
+def diagnose_saved_proof(formula: FormulaReply, *, timeout_ms: int = 500) -> SavedProofDiagnosis:
+    """Check which single removals make the opposite of a saved binary satisfiable."""
+    logic, finding = _saved_proof_problem(formula, timeout_ms)
+    if finding not in {"ENTAILED", "REFUTED"}:
+        return SavedProofDiagnosis(finding, (), {})
+
+    # Removing constraints preserves the satisfying branch of the original proof.
+    opposite = z3.Not(logic.query) if finding == "ENTAILED" else logic.query
+    conjuncts = _premise_conjuncts(formula.premise)
+    observed = tuple(logic.term(expr.model_dump(mode="json")) for expr in conjuncts)
+    premise_checks = tuple(
+        PremiseRemovalCheck(
+            expr,
+            logic.check(opposite, *observed[:i], *observed[i + 1 :])["status"],
+        )
+        for i, expr in enumerate(conjuncts)
+    )
+    rule_checks = {
+        rule_id: logic.check(
+            logic.observed,
+            opposite,
+            *(assertion for other_id, assertion in logic.rules if other_id != rule_id),
+            rules=False,
+        )["status"]
+        for rule_id, _ in logic.rules
+    }
+    return SavedProofDiagnosis(finding, premise_checks, rule_checks)
+
+
+def minimize_saved_proof(formula: FormulaReply, *, timeout_ms: int = 500) -> SavedProofSupport:
+    """Find one sufficient support by removing premise conjuncts and then rules."""
+    logic, finding = _saved_proof_problem(formula, timeout_ms)
+    if finding not in {"ENTAILED", "REFUTED"}:
+        return SavedProofSupport(finding, (), (), {}, False)
+
+    opposite = z3.Not(logic.query) if finding == "ENTAILED" else logic.query
+    premises = tuple(
+        logic.term(expr.model_dump(mode="json")) for expr in _premise_conjuncts(formula.premise)
+    )
+    assertions = premises + tuple(assertion for _, assertion in logic.rules)
+    retained = dict(enumerate(assertions))
+    unknown_removal = False
+    for index in range(len(assertions)):
+        remaining = (term for key, term in retained.items() if key != index)
+        status = logic.check(opposite, *remaining, rules=False)["status"]
+        if status == "unsat":
+            del retained[index]
+        elif status == "unknown":
+            unknown_removal = True
+
+    branches = {
+        side: logic.check(query, *retained.values(), rules=False)["status"]
+        for side, query in (("yes", logic.query), ("no", z3.Not(logic.query)))
+    }
+    retained_finding = _finding(branches)
+    if retained_finding not in {finding, "UNKNOWN"}:
+        raise ValueError("The retained assertions did not preserve the saved proof")
+    return SavedProofSupport(
+        finding=finding,
+        premise_indices=tuple(index for index in retained if index < len(premises)),
+        rule_ids=tuple(
+            logic.rules[index - len(premises)][0] for index in retained if index >= len(premises)
+        ),
+        branch_statuses=branches,
+        # A trial that was satisfiable stays satisfiable after later deletions.
+        inclusion_minimal=retained_finding == finding and not unknown_removal,
+    )

@@ -324,6 +324,14 @@ rule_constraints` (§3, §4) plus the query-specific extra assumption:
 | Q₂ | `p ∧ c` | `Rules ∧ Premise ⊭ ◇Conclusion` (conclusion impossible given premise) | a witness exists where premise ∧ conclusion both hold |
 | Q₃ | `p ∧ ¬c` | `Rules ∧ Premise ⊨ Conclusion` (conclusion **entailed**) | a witness exists where premise holds but conclusion is false |
 
+Canonicalization flattens and sorts conjunctions, disjunctions, sums, and
+products. Conjunctions and disjunctions also remove duplicate operands. Sums
+and products preserve each occurrence, including in exported verification
+queries and policy semantic hashes. A policy or verification bundle whose
+historical hash collapsed repeated arithmetic operands requires replay under
+its pinned source to reproduce that result. Re-verify its original policy and
+claim with the current implementation to obtain a current result and hash.
+
 Evaluated strictly in this order, each gated on the previous query's
 status (`verify_claim`, `_query`):
 

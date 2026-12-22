@@ -12,17 +12,24 @@ from pydantic_core import to_jsonable_python
 from bench.formula_semantics import (
     CompoundQuestionExpectation,
     ConditionalFinding,
+    DefinedGuardFinding,
+    GuardDefinition,
+    PremiseRemovalCheck,
     QuantityThreshold,
     QuestionExpectation,
     QuestionObservationFinding,
     QuestionObservationResult,
     RuleExpectation,
+    SavedInputCondition,
     SemanticContract,
     SemanticIssue,
     check_readings,
     check_same_fact_answers,
     check_semantics,
     diagnose_reviewed_branches,
+    diagnose_saved_proof,
+    diagnose_saved_query,
+    minimize_saved_proof,
 )
 from bench.formula_submission import operation
 
@@ -245,7 +252,13 @@ def dormancy_case():
         evidence=(cite(public.question, "the period we were dormant"),),
         interpretation="The question describes a dormant period.",
     )
-    return public, saved, SemanticContract(question=target, rules=(rule,)), observation
+    registration = Observation(
+        assertion=late,
+        evidence=(cite(public.scenario, public.scenario),),
+        interpretation="The company registered late.",
+    )
+    contract = SemanticContract(question=target, rules=(rule,), observations=(registration,))
+    return public, saved, contract, observation
 
 
 @pytest.mark.parametrize(
@@ -269,7 +282,7 @@ def test_question_supplied_fact_changes_only_the_hypothetical_finding(
     result = check_semantics(public, saved, contract, question_observations=(observation,))
     assert isinstance(result, QuestionObservationResult)
     assert result.question_observation_findings == (
-        QuestionObservationFinding(0, premise_finding, hypothetical),
+        QuestionObservationFinding(0, premise_finding, hypothetical, "ENTAILED"),
     )
     baseline_fields = to_jsonable_python(baseline)
     assert "question_observation_findings" not in baseline_fields
@@ -279,6 +292,45 @@ def test_question_supplied_fact_changes_only_the_hypothetical_finding(
     if grounding == "omitted":
         assert result.contract_query_finding == "OPEN"
         assert not result.reviewed_supports_saved_answer
+
+
+@pytest.mark.parametrize("unreviewed", ["rules", "observations"])
+def test_question_observation_does_not_rely_on_an_unreviewed_rule_or_fact(
+    dormancy_case, unreviewed
+):
+    public, saved, contract, observation = dormancy_case
+    partial = contract.model_copy(update={unreviewed: ()})
+
+    result = check_semantics(public, saved, partial, question_observations=(observation,))
+
+    assert result.question_observation_findings == (
+        QuestionObservationFinding(0, "OPEN", "ENTAILED", "OPEN"),
+    )
+    assert (result.contract_query_finding, result.reviewed_query_finding) == ("OPEN", "OPEN")
+    assert not result.reviewed_supports_saved_answer
+
+
+def test_question_observation_can_conflict_with_a_reviewed_scenario_fact(dormancy_case):
+    public, saved, contract, observation = dormancy_case
+    active = "We were trading throughout that period."
+    public = public.model_copy(update={"scenario": f"{public.scenario} {active}"})
+    contrary = Observation(
+        assertion=operation("not", observation.assertion),
+        evidence=(cite(public.scenario, active),),
+        interpretation="The company was trading during the period.",
+    )
+    saved = saved.model_copy(
+        update={"premise": operation("and", saved.premise, contrary.assertion)}
+    )
+    contract = contract.model_copy(update={"observations": (*contract.observations, contrary)})
+
+    result = check_semantics(public, saved, contract, question_observations=(observation,))
+
+    assert result.question_observation_findings == (
+        QuestionObservationFinding(0, "REFUTED", "INCONSISTENT", "INCONSISTENT"),
+    )
+    assert result.reviewed_observation_indices == (0, 1)
+    assert not result.reviewed_supports_saved_answer
 
 
 def test_question_observation_cannot_use_an_exact_quote_from_the_scenario(dormancy_case):
@@ -350,8 +402,328 @@ def test_detached_update_query_stays_open_when_the_review_is_required():
     assert result.query_only_symbols == ("update_required",)
     assert result.contract_query_finding == result.reviewed_query_finding == "OPEN"
     assert not result.reviewed_supports_saved_answer
+    diagnosis = diagnose_saved_query(saved)
+    assert diagnosis.finding == "OPEN"
+    assert diagnosis.query_completely_disconnected
+    assert diagnosis.shared_inputs == ("ship_changed",)
+    assert diagnosis.opposite_answers_with_shared_inputs == "possible"
+    assert diagnosis.opposite_answers_varying_query_symbols == "possible"
+    assert diagnosis.other_decisive_outputs == {"review_required": "yes"}
+    assert not diagnosis.input_conditions
     replacement = check_semantics(public, saved.model_copy(update={"query": review}), contract)
     assert SemanticIssue("query_target_mismatch", "update_required") in replacement.issues
+
+
+@pytest.mark.parametrize("definition_location", ["rule", "premise"])
+def test_saved_query_depends_on_a_fact_even_when_both_branches_are_open(definition_location):
+    equivalence = operation("eq", APPLY, RESIDENT)
+    if definition_location == "rule":
+        saved = formula(FormulaRule(rule_id="residence_defines_permission", assertion=equivalence))
+    else:
+        saved = formula(premise=equivalence)
+    saved = saved.model_copy(update={"outputs": ("may_apply",)})
+    diagnosis = diagnose_saved_query(saved)
+    assert diagnosis.finding == "OPEN"
+    assert diagnosis.query_only_symbols == ()
+    assert diagnosis.opposite_answers_with_shared_inputs == "impossible"
+    assert diagnosis.opposite_answers_varying_query_symbols == "impossible"
+    assert diagnosis.input_conditions == (SavedInputCondition("resident", "ENTAILED", "REFUTED"),)
+
+
+def test_saved_factual_query_remains_a_shared_input():
+    diagnosis = diagnose_saved_query(formula(query=RESIDENT))
+    assert diagnosis.finding == "OPEN"
+    assert "resident" in diagnosis.shared_inputs
+    assert diagnosis.opposite_answers_with_shared_inputs == "impossible"
+    assert diagnosis.opposite_answers_varying_query_symbols == "possible"
+    assert not diagnosis.input_conditions
+
+
+def test_saved_compound_query_can_have_one_unlinked_conjunct():
+    saved = formula(query=operation("and", APPLY, ASSESSMENT), premise=ASSESSMENT).model_copy(
+        update={"outputs": ("may_apply", "receives_award")}
+    )
+    diagnosis = diagnose_saved_query(saved)
+    assert diagnosis.finding == "OPEN"
+    assert diagnosis.query_only_symbols == ("may_apply",)
+    assert not diagnosis.query_completely_disconnected
+    assert diagnosis.opposite_answers_with_shared_inputs == "possible"
+    assert not diagnosis.other_decisive_outputs
+
+
+def test_saved_decisive_query_skips_the_opposite_answer_checks():
+    diagnosis = diagnose_saved_query(formula(premise=APPLY))
+    assert diagnosis.finding == "ENTAILED"
+    assert diagnosis.opposite_answers_with_shared_inputs == "not_open"
+    assert diagnosis.opposite_answers_varying_query_symbols == "not_open"
+    assert not diagnosis.input_conditions
+
+
+def test_saved_proof_checks_each_premise_and_rule_separately():
+    saved = formula(
+        FormulaRule(rule_id="residence", assertion=operation("implies", RESIDENT, ADULT)),
+        FormulaRule(rule_id="permission", assertion=operation("implies", ADULT, APPLY)),
+        FormulaRule(rule_id="separate_award", assertion=ASSESSMENT),
+        premise=operation("and", RESIDENT, SUSPENDED),
+    )
+
+    result = diagnose_saved_proof(saved)
+
+    assert result.finding == "ENTAILED"
+    assert result.premise_checks == (
+        PremiseRemovalCheck(RESIDENT, "sat"),
+        PremiseRemovalCheck(SUSPENDED, "unsat"),
+    )
+    assert result.rule_checks == {
+        "residence": "sat",
+        "permission": "sat",
+        "separate_award": "unsat",
+    }
+
+
+def test_saved_negative_proof_checks_whether_yes_becomes_possible():
+    saved = formula(
+        FormulaRule(
+            rule_id="ban", assertion=operation("implies", SUSPENDED, operation("not", APPLY))
+        ),
+        premise=SUSPENDED,
+    )
+
+    result = diagnose_saved_proof(saved)
+
+    assert result.finding == "REFUTED"
+    assert result.premise_checks == (PremiseRemovalCheck(SUSPENDED, "sat"),)
+    assert result.rule_checks == {"ban": "sat"}
+
+
+def test_saved_proof_preserves_duplicate_premises_during_single_removal():
+    saved = formula(
+        FormulaRule(
+            rule_id="route",
+            assertion=operation("implies", operation("and", ADULT, RESIDENT), APPLY),
+        ),
+        premise=operation("and", ADULT, operation("and", ADULT, RESIDENT)),
+    )
+
+    result = diagnose_saved_proof(saved)
+
+    assert result.premise_checks == (
+        PremiseRemovalCheck(ADULT, "unsat"),
+        PremiseRemovalCheck(ADULT, "unsat"),
+        PremiseRemovalCheck(RESIDENT, "sat"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("premise", "finding"), [(TRUE, "OPEN"), (Expr.boolean(False), "INCONSISTENT")]
+)
+def test_saved_proof_skips_nonbinary_queries(premise, finding):
+    result = diagnose_saved_proof(formula(premise=premise))
+
+    assert result.finding == finding
+    assert not result.premise_checks
+    assert not result.rule_checks
+
+
+def test_saved_proof_finds_a_support_when_alternative_routes_are_individually_redundant():
+    saved = formula(
+        FormulaRule(rule_id="adult_route", assertion=operation("implies", ADULT, APPLY)),
+        FormulaRule(rule_id="resident_route", assertion=operation("implies", RESIDENT, APPLY)),
+        premise=operation("and", ADULT, RESIDENT),
+    )
+    dependencies = diagnose_saved_proof(saved)
+    assert all(item.opposite_status == "unsat" for item in dependencies.premise_checks)
+    assert set(dependencies.rule_checks.values()) == {"unsat"}
+
+    support = minimize_saved_proof(saved)
+
+    assert support.premise_indices == (1,)
+    assert support.rule_ids == ("resident_route",)
+    assert support.branch_statuses == {"yes": "sat", "no": "unsat"}
+    assert support.inclusion_minimal
+
+
+def test_saved_negative_proof_support_preserves_refutation():
+    saved = formula(
+        FormulaRule(
+            rule_id="bar", assertion=operation("implies", SUSPENDED, operation("not", APPLY))
+        ),
+        premise=operation("and", RESIDENT, SUSPENDED),
+    )
+
+    support = minimize_saved_proof(saved)
+
+    assert support.finding == "REFUTED"
+    assert support.premise_indices == (1,)
+    assert support.rule_ids == ("bar",)
+    assert support.branch_statuses == {"yes": "unsat", "no": "sat"}
+    assert support.inclusion_minimal
+
+
+def test_saved_tautological_query_has_empty_support():
+    saved = formula(query=operation("or", APPLY, operation("not", APPLY)), premise=RESIDENT)
+
+    support = minimize_saved_proof(saved)
+
+    assert support.finding == "ENTAILED"
+    assert not support.premise_indices
+    assert not support.rule_ids
+    assert support.branch_statuses == {"yes": "sat", "no": "unsat"}
+    assert support.inclusion_minimal
+
+
+def test_saved_open_query_has_no_proof_support():
+    support = minimize_saved_proof(formula())
+
+    assert support.finding == "OPEN"
+    assert not support.branch_statuses
+    assert not support.inclusion_minimal
+
+
+def test_saved_input_conditions_exclude_a_fixed_fact_and_a_decision_output():
+    saved = formula(
+        FormulaRule(
+            rule_id="adult_resident_route",
+            assertion=operation("implies", operation("and", ADULT, RESIDENT), APPLY),
+        ),
+        FormulaRule(rule_id="award_route", assertion=operation("implies", ASSESSMENT, APPLY)),
+        premise=ADULT,
+    ).model_copy(update={"outputs": ("may_apply", "receives_award")})
+    diagnosis = diagnose_saved_query(saved)
+    assert diagnosis.finding == "OPEN"
+    assert diagnosis.input_conditions == (SavedInputCondition("resident", "ENTAILED", "OPEN"),)
+    assert not diagnosis.inconclusive_input_symbols
+
+
+def test_saved_compound_guard_can_settle_a_query_without_a_decisive_single_input():
+    guard = operation("and", RESIDENT, operation("not", SUSPENDED))
+    rule = FormulaRule(
+        rule_id="qualified_resident_route", assertion=operation("implies", guard, APPLY)
+    )
+    saved = formula(rule).model_copy(update={"outputs": ("may_apply",)})
+
+    diagnosis = diagnose_saved_query(saved)
+
+    assert diagnosis.finding == "OPEN"
+    assert not diagnosis.input_conditions
+    assert diagnosis.rule_conditions == (
+        ConditionalFinding(rule.rule_id, guard, "ENTAILED", "OPEN"),
+    )
+    assert not diagnosis.inconclusive_rule_ids
+
+
+def test_saved_compound_guard_preserves_repeated_numeric_operands():
+    offset = Expr.ref("offset")
+    squared = operation("mul", offset, offset)
+    guard = operation("and", RESIDENT, operation("gt", squared, Expr.integer(1)))
+    rule = FormulaRule(rule_id="offset_route", assertion=operation("implies", guard, APPLY))
+    saved = formula(rule, premise=operation("eq", offset, Expr.integer(-2)))
+    saved = saved.model_copy(
+        update={
+            "declarations": (
+                *saved.declarations,
+                FormulaSymbol(symbol_id="offset", sort="Int", description="Signed offset"),
+            ),
+            "outputs": ("may_apply",),
+        }
+    )
+
+    diagnosis = diagnose_saved_query(saved)
+
+    assert diagnosis.rule_conditions == (
+        ConditionalFinding(rule.rule_id, guard, "ENTAILED", "OPEN"),
+    )
+
+
+def test_saved_compound_guard_cannot_use_a_decision_output_as_an_input():
+    guard = operation("and", RESIDENT, ASSESSMENT)
+    rule = FormulaRule(rule_id="award_route", assertion=operation("implies", guard, APPLY))
+    saved = formula(rule).model_copy(update={"outputs": ("may_apply", "receives_award")})
+
+    diagnosis = diagnose_saved_query(saved)
+
+    assert diagnosis.finding == "OPEN"
+    assert not diagnosis.rule_conditions
+
+
+def test_saved_compound_guard_already_fixed_by_the_premise_is_not_a_condition():
+    guard = operation("and", RESIDENT, ADULT)
+    rule = FormulaRule(
+        rule_id="age_route",
+        assertion=operation("implies", guard, operation("implies", APPLY, SUSPENDED)),
+    )
+    saved = formula(rule, premise=guard).model_copy(update={"outputs": ("may_apply",)})
+
+    diagnosis = diagnose_saved_query(saved)
+
+    assert diagnosis.finding == "OPEN"
+    assert not diagnosis.rule_conditions
+
+
+def test_saved_compound_guard_for_a_disconnected_output_is_not_a_query_condition():
+    guard = operation("and", RESIDENT, ADULT)
+    rule = FormulaRule(rule_id="award_route", assertion=operation("implies", guard, ASSESSMENT))
+    saved = formula(rule).model_copy(update={"outputs": ("may_apply", "receives_award")})
+
+    diagnosis = diagnose_saved_query(saved)
+
+    assert diagnosis.query_completely_disconnected
+    assert not diagnosis.rule_conditions
+
+
+@pytest.mark.parametrize("definition_kind", ["left", "right", "one_way", "guarded", "decision"])
+def test_saved_guard_expands_only_an_unconditional_definition_of_derived_state(definition_kind):
+    below_threshold, turnover = Expr.ref("below_threshold"), Expr.ref("turnover")
+    comparison = operation("lt", turnover, Expr.integer(83000))
+    equivalence = operation("eq", below_threshold, comparison)
+    if definition_kind == "right":
+        definition = operation("eq", comparison, below_threshold)
+    elif definition_kind == "one_way":
+        definition = operation("implies", comparison, below_threshold)
+    elif definition_kind == "guarded":
+        definition = operation("implies", RESIDENT, equivalence)
+    else:
+        definition = equivalence
+
+    guard = operation("and", RESIDENT, below_threshold)
+    saved = formula(
+        FormulaRule(rule_id="threshold", assertion=definition),
+        FormulaRule(rule_id="eligibility_route", assertion=operation("implies", guard, APPLY)),
+    )
+    saved = saved.model_copy(
+        update={
+            "declarations": (
+                *saved.declarations,
+                FormulaSymbol(symbol_id="turnover", sort="Int", description="Taxable turnover"),
+                FormulaSymbol(
+                    symbol_id="below_threshold",
+                    role="decision" if definition_kind == "decision" else "derived",
+                    description="Taxable turnover below the threshold",
+                ),
+            ),
+            "outputs": ("may_apply",),
+        }
+    )
+
+    diagnosis = diagnose_saved_query(saved)
+
+    assert diagnosis.finding == "OPEN"
+    assert not diagnosis.input_conditions
+    assert not diagnosis.rule_conditions
+    assert not diagnosis.inconclusive_defined_rule_ids
+    if definition_kind in {"left", "right"}:
+        assert diagnosis.defined_rule_conditions == (
+            DefinedGuardFinding(
+                "eligibility_route",
+                guard,
+                "ENTAILED",
+                "OPEN",
+                (GuardDefinition("below_threshold", "threshold", comparison),),
+                ("resident", "turnover"),
+            ),
+        )
+    else:
+        assert not diagnosis.defined_rule_conditions
 
 
 def test_cited_rule_requires_independent_semantic_review_to_support_a_saved_answer():
@@ -547,6 +919,67 @@ def test_numeric_requirement_can_refute_without_yielding_eligibility_when_met():
     )
     assert result.reviewed_query_finding == "OPEN"
     assert not result.reviewed_supports_saved_answer
+
+
+@pytest.mark.parametrize(
+    ("arithmetic", "comparison", "threshold", "maximum"),
+    [("mul", "gt", 1, 0), ("add", "ge", 4, 3)],
+)
+def test_reviewed_conditionals_keep_repeated_arithmetic_operands(
+    arithmetic, comparison, threshold, maximum
+):
+    policy = f"Applicants may apply when {arithmetic}(offset, offset) {comparison} {threshold}."
+    scenario = f"The offset is at most {maximum}."
+    public = PUBLIC.model_copy(update={"policy_text": policy, "scenario": scenario})
+    offset = Expr.ref("offset")
+    condition = operation(
+        comparison, operation(arithmetic, offset, offset), Expr.integer(threshold)
+    )
+    bound = operation("le", offset, Expr.integer(maximum))
+    expectation = RuleExpectation(
+        rule_id="offset_route",
+        relation="sufficient",
+        condition=condition,
+        head=APPLY,
+        evidence=(cite(policy, policy),),
+        interpretation=policy,
+    )
+    observation = Observation(
+        assertion=bound,
+        evidence=(cite(scenario, scenario),),
+        interpretation=scenario,
+    )
+    saved = formula(
+        FormulaRule(rule_id="offset_route", assertion=operation("implies", condition, APPLY)),
+        premise=bound,
+    )
+    saved = saved.model_copy(
+        update={
+            "declarations": (
+                *saved.declarations,
+                FormulaSymbol(symbol_id="offset", sort="Int", description="Signed offset"),
+            )
+        }
+    )
+
+    result = check_semantics(
+        public,
+        saved,
+        SemanticContract(question=TARGET, rules=(expectation,), observations=(observation,)),
+    )
+
+    assert result.reviewed_query_finding == "OPEN"
+    (finding,) = result.reviewed_conditionals
+    assert (finding.rule_id, finding.if_true, finding.if_false) == (
+        "offset_route",
+        "ENTAILED",
+        "OPEN",
+    )
+    assert finding.condition in (condition, canonicalize_expr(condition))
+    assert operation(arithmetic, offset, offset) in (
+        finding.condition.left,
+        finding.condition.right,
+    )
 
 
 def test_mismatched_rule_cannot_supply_conditionals():

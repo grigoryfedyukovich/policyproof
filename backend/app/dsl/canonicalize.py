@@ -22,8 +22,10 @@ def canonicalize_expr(expr: Expr) -> Expr:
                 items.extend(canonical.args)
             else:
                 items.append(canonical)
-        unique = {semantic_hash(item): item for item in items}
-        ordered = tuple(unique[key] for key in sorted(unique))
+        # Repeating a Boolean operand has no effect. Arithmetic counts every occurrence.
+        if expr.op in {ExprOp.AND, ExprOp.OR}:
+            items = list({semantic_hash(item): item for item in items}.values())
+        ordered = tuple(sorted(items, key=semantic_hash))
         if len(ordered) == 1:
             return ordered[0]
         return Expr(op=expr.op, args=ordered)
