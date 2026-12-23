@@ -1,3 +1,9 @@
+# Unreleased verifier and case studies
+
+- Add `app.verifier.batch.verify_many` and exercise it from the installed verifier wheel.
+- Record the question-comparison pilot closeout and add three case-study plans.
+- Supply the question-comparison scoring safeguard through custodian data.
+
 # 0.12.35 publication cleanup (2026-12-22)
 
 - Verify preserved source bytes through the historical profile registries. The original profile definitions and inventory digests remain the replay identities.

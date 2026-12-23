@@ -94,6 +94,8 @@ def write_bundle(destination: Path) -> None:
 
 def check_wheel(wheel: Path) -> None:
     import app
+    from app.examples import demo_claims, park_policy
+    from app.verifier.batch import verify_many
 
     expected = package_version()
     metadata = distribution("policyproof").metadata
@@ -103,6 +105,16 @@ def check_wheel(wheel: Path) -> None:
         raise ValueError("Expected the MIT license expression in the installed wheel")
     if Path(app.__file__).resolve().is_relative_to(ROOT):
         raise ValueError("Wheel check loaded the source checkout")
+
+    claims = list(demo_claims().values())
+    batch_results = verify_many(park_policy(), claims)
+    if (
+        tuple(f"{result.claim_id}: {result.finding.value}" for result in batch_results)
+        != DEMO_LINES
+    ):
+        raise ValueError("Installed batch verifier outcomes differ")
+    if not all(result.independently_validated for result in batch_results):
+        raise ValueError("Installed batch verifier did not validate the demo evidence")
 
     metadata_root = f"policyproof-{expected}.dist-info"
     with zipfile.ZipFile(wheel) as archive:
@@ -139,7 +151,7 @@ def check_wheel(wheel: Path) -> None:
             raise ValueError("Installed verifier did not report the malformed claim clearly")
     print(f"PolicyProof {expected}, Z3 {version('z3-solver')}")
     print("\n".join(DEMO_LINES))
-    print("Verified single-claim JSON and malformed-input handling outside the checkout.")
+    print("Verified batch API, single-claim JSON, and malformed inputs outside the checkout.")
 
 
 def main() -> None:

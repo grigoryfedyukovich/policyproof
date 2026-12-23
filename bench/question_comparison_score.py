@@ -351,7 +351,16 @@ def score(spec: dict, output: Path) -> dict:
         tuple(item) for item in old["disagreements"]
     }:
         raise ValueError("Archived disagreement appendix differs")
-    safeguard = any(row["case"] == "dev-192" and row["binding"] == "unbound" for row in rows)
+    safeguard_alias = spec.get("financing_safeguard_alias")
+    if safeguard_alias is not None and (
+        not isinstance(safeguard_alias, str)
+        or safeguard_alias not in positions
+        or positions[safeguard_alias]["stratum"] != "disagreement"
+    ):
+        raise ValueError("The safeguard alias must identify a selected disagreement")
+    safeguard = any(
+        row["anonymous_id"] == safeguard_alias and row["binding"] == "unbound" for row in rows
+    )
     decision = stopping_decision(rows, safeguard)
     decision.update(
         reference_counts=dict(Counter(row["reference"] for row in rows)),
@@ -392,6 +401,7 @@ def score(spec: dict, output: Path) -> dict:
                 "frozen_inputs": {
                     key: row["sha256"] for key, row in spec.items() if isinstance(row, dict)
                 },
+                "financing_safeguard_alias": safeguard_alias,
                 "output_sha256": {name: _sha(raw) for name, raw in files.items()},
                 "code_sha256": {
                     name: _sha(raw_file(Path(__file__).with_name(name)))

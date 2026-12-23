@@ -37,6 +37,19 @@ The claim asks whether a budget of 40 suffices in low season. The JSON response 
 | `policyproof render-module` | Render a typed policy module for inspection. |
 | `app.dsl.ast.PolicyModule` and `app.dsl.ast.Claim` | Construct or parse the typed inputs from Python. |
 | `app.verifier.verification.verify_claim` | Run the verifier and retrieve the finding, reason, and supporting evidence. |
+| `app.verifier.batch.verify_many` | Compile one policy and verify independent claims in input order. |
+
+The installed package exposes the same deterministic verifier from Python.
+
+```python
+from app.examples import demo_claims, park_policy
+from app.verifier.batch import verify_many
+
+for result in verify_many(park_policy(), demo_claims().values()):
+    print(result.claim_id, result.finding.value)
+```
+
+Each result retains its claim ID and evidence. The batch forwards the timeout to each claim's verifier. An invalid policy raises before the batch consumes any claims.
 
 Provider setup and translation experiments use optional dependencies in a source checkout. See [research workflows](docs/RESEARCH_WORKFLOWS.md) for the supported replay path and experiment boundaries.
 
