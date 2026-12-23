@@ -6,6 +6,7 @@ import os
 import py_compile
 import subprocess
 import sys
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -287,6 +288,84 @@ def test_retired_root_metadata_archive_fails_closed_on_member_shape(tmp_path, ki
     with pytest.raises(profiles.ProfileError):
         profiles.materialize("fixture", tmp_path / "runtime", repo_root=root)
     assert not (tmp_path / "runtime").exists()
+
+
+RELEASE_SOURCE = "backend/app/translation/sat_diagnostics.py"
+RELEASE_HISTORICAL_BYTES = b"WITNESS_PROTOCOL = 'historical'\n"
+
+
+def retired_release_fixture(tmp_path):
+    root = mini_repo(tmp_path)
+    manifest_path = root / "profiles/base.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["files"].append(
+        {
+            "path": RELEASE_SOURCE,
+            "source": RELEASE_SOURCE,
+            "sha256": digest(RELEASE_HISTORICAL_BYTES),
+            "size": len(RELEASE_HISTORICAL_BYTES),
+        }
+    )
+    write_json(manifest_path, manifest)
+    registry_path = root / "profiles/registry.json"
+    registry = json.loads(registry_path.read_bytes())
+    registry["source_manifests"]["base"]["sha256"] = digest(manifest_path.read_bytes())
+    write_json(registry_path, registry)
+    archive = root / profiles.RETIRED_BASE_RELEASE_ARCHIVE
+    archive.parent.mkdir(parents=True)
+    return root, archive
+
+
+@pytest.mark.parametrize("live_exists", [True, False])
+def test_retired_release_source_replays_with_newer_or_missing_live_bytes(tmp_path, live_exists):
+    root, archive = retired_release_fixture(tmp_path)
+    live = root / RELEASE_SOURCE
+    live.parent.mkdir(parents=True)
+    if live_exists:
+        live.write_bytes(b"WITNESS_PROTOCOL = 'live'\n")
+    with pytest.raises(profiles.ProfileError, match="Registered source"):
+        profiles.profile_info("fixture", repo_root=root)
+    with zipfile.ZipFile(archive, "w") as saved:
+        saved.writestr(RELEASE_SOURCE, RELEASE_HISTORICAL_BYTES)
+    runtime = tmp_path / "runtime"
+    profiles.materialize("fixture", runtime, repo_root=root)
+    assert (runtime / RELEASE_SOURCE).read_bytes() == RELEASE_HISTORICAL_BYTES
+    assert profiles.verify_runtime("fixture", runtime, repo_root=root)["verified"]
+    if live_exists:
+        assert live.read_bytes() == b"WITNESS_PROTOCOL = 'live'\n"
+    else:
+        assert not live.exists()
+
+
+@pytest.mark.parametrize("kind", ["missing", "hash", "extra", "duplicate", "damaged", "symlink"])
+def test_retired_release_archive_rejects_invalid_members(tmp_path, kind):
+    root, archive = retired_release_fixture(tmp_path)
+    members = [(RELEASE_SOURCE, RELEASE_HISTORICAL_BYTES)]
+    if kind == "missing":
+        members = []
+    elif kind == "hash":
+        members = [(RELEASE_SOURCE, b"X" * len(RELEASE_HISTORICAL_BYTES))]
+    elif kind == "extra":
+        members.append(("backend/app/unregistered.py", b"x = 1\n"))
+    elif kind == "duplicate":
+        members *= 2
+    elif kind == "symlink":
+        link = zipfile.ZipInfo(RELEASE_SOURCE)
+        link.create_system = 3
+        link.external_attr = 0o120777 << 16
+        members = [(link, b"target")]
+    if kind == "damaged":
+        archive.write_bytes(b"not a zip file")
+    else:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:")
+            with zipfile.ZipFile(archive, "w") as saved:
+                for name, data in members:
+                    saved.writestr(name, data)
+    runtime = tmp_path / "runtime"
+    with pytest.raises(profiles.ProfileError):
+        profiles.materialize("fixture", runtime, repo_root=root)
+    assert not runtime.exists()
 
 
 def test_runtime_changes_cannot_be_hidden_by_editing_its_manifest(tmp_path):

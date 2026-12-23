@@ -12,6 +12,7 @@ import ast
 import copy
 import hashlib
 import symtable
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,7 +71,7 @@ MODULE_DOCS = {
 # boundaries.  A changed input requires reviewing this migration plan.
 PRIVATE_REUSED = {"decision", "detail", "downgraded", "ev", "gt", "reason",
                   "relation_counts", "rule", "uf", "written"}
-EXPECTED_MAIN_AST_SHA256 = "92a1bac92109d9ad1db55918ca36698c0ae75ff5f0c0f265eeff946c230fa62b"
+EXPECTED_MAIN_AST_SHA256 = "c81381f434b386d9004d06f4467ac05fdfa591bb408582d289362f97d691bc38"
 
 
 @dataclass
@@ -198,7 +199,10 @@ def render_split(source: str) -> tuple[dict[str, str], set[str]]:
     """Return generated modules without writing them or executing the runner."""
     tree = ast.parse(source)
     main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
-    digest = hashlib.sha256(ast.dump(main, include_attributes=False).encode()).hexdigest()
+    # Python 3.12 includes empty fields by default. Later versions omit them
+    # unless requested. Pin the full-field representation in every runtime.
+    dump = ast.dump(main, show_empty=True) if sys.version_info >= (3, 13) else ast.dump(main)
+    digest = hashlib.sha256(dump.encode()).hexdigest()
     assert digest == EXPECTED_MAIN_AST_SHA256, "main changed: review phase boundaries and private binding lifetimes"
     assert len(main.body) == PHASES[-1].stop, "main changed: review phase boundaries"
     assert all(a.stop == b.start for a, b in zip(PHASES, PHASES[1:], strict=False))

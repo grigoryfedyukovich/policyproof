@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 from _arc_source import _run_locals
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +86,15 @@ def test_complete_main_reconstructs_from_current_phase_sources() -> None:
     result = _verify(_ROOT / "bench")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "definitions compared: 464" in result.stdout
+
+
+def test_annotation_bookkeeping_does_not_hide_a_source_reference() -> None:
+    from tools.arcbench_split.verify_contract import _missing_runtime_globals
+
+    guarded = "from __future__ import annotations\nif False:\n    value: str\n"
+    assert _missing_runtime_globals(guarded, "guarded.py") == []
+    explicit = guarded + "print(__conditional_annotations__)\n"
+    assert _missing_runtime_globals(explicit, "explicit.py") == ["__conditional_annotations__"]
 
 
 @pytest.mark.parametrize(

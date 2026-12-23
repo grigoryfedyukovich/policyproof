@@ -31,6 +31,22 @@ RETIRED_BASE_METADATA_ARCHIVE = "profiles/base-stage2/retired-metadata.zip"
 RETIRED_BASE_METADATA = frozenset({"CHANGELOG.md", "README.md", "pyproject.toml"})
 RETIRED_BASE_TOOLING_ARCHIVE = "profiles/base-stage2/retired-tooling.zip"
 RETIRED_BASE_TOOLING = frozenset({"tools/arcbench_split/split_cli.py"})
+RETIRED_BASE_RELEASE_ARCHIVE = "profiles/base-stage2/retired-release-sources.zip"
+RETIRED_BASE_RELEASE = frozenset(
+    {
+        "CONTRIBUTING.md",
+        "backend/app/__init__.py",
+        "backend/app/cli.py",
+        "backend/app/dsl/canonicalize.py",
+        "backend/app/translation/sat_diagnostics.py",
+        "docs/rule_encoding_semantics.md",
+        "evals/corpus/v0.1/README.md",
+        "tests/test_arc_cli_phases.py",
+        "tests/test_checkpoint_0101_logic.py",
+        "tests/test_sat_diagnostics.py",
+        "tools/arcbench_split/verify_contract.py",
+    }
+)
 
 
 def _read_retired_archive(
@@ -69,7 +85,7 @@ def _read_retired_archive(
         raise ProfileError(f"Cannot read retired artifacts: {archive}") from exc
     if require_all and set(result) != set(allowed):
         missing = sorted(set(allowed) - set(result))
-        raise ProfileError(f"Retired metadata archive is missing registered members: {missing}")
+        raise ProfileError(f"{archive_relative} is missing registered members: {missing}")
     return result
 
 
@@ -81,26 +97,18 @@ def _retired_base_sources(root: Path, entries: list[dict]) -> dict[str, bytes]:
         if entry["source"].startswith("docs/")
         or entry["source"] == "tools/arcbench_split/README.md"
     }
-    result = _read_retired_archive(root, entries, RETIRED_BASE_ARCHIVE, documentary_sources)
-    metadata = _read_retired_archive(
-        root,
-        entries,
-        RETIRED_BASE_METADATA_ARCHIVE,
-        RETIRED_BASE_METADATA,
-        require_all=True,
+    archives = (
+        (RETIRED_BASE_ARCHIVE, documentary_sources, False),
+        (RETIRED_BASE_METADATA_ARCHIVE, RETIRED_BASE_METADATA, True),
+        (RETIRED_BASE_TOOLING_ARCHIVE, RETIRED_BASE_TOOLING, True),
+        (RETIRED_BASE_RELEASE_ARCHIVE, RETIRED_BASE_RELEASE, True),
     )
-    tooling = _read_retired_archive(
-        root,
-        entries,
-        RETIRED_BASE_TOOLING_ARCHIVE,
-        RETIRED_BASE_TOOLING,
-        require_all=True,
-    )
-    overlap = (set(result) & set(metadata)) | (set(result) & set(tooling)) | (set(metadata) & set(tooling))
-    if overlap:
-        raise ProfileError(f"Duplicate retired source payloads: {sorted(overlap)}")
-    result.update(metadata)
-    result.update(tooling)
+    result: dict[str, bytes] = {}
+    for archive, allowed, require_all in archives:
+        contents = _read_retired_archive(root, entries, archive, allowed, require_all=require_all)
+        if overlap := result.keys() & contents.keys():
+            raise ProfileError(f"Duplicate retired source payloads: {sorted(overlap)}")
+        result.update(contents)
     return result
 
 

@@ -305,8 +305,10 @@ def probe(formula, *, timeout_ms=500, support=True):
         )
         for answer, result in [("yes", yes), ("no", no)]:
             if result["status"] == "sat":
-                assert result["observation_value"] is True
-                assert result["query_value"] == (answer == "yes")
+                if result["observation_value"] is not True:
+                    raise ValueError(f"{answer} witness does not satisfy the submitted premise")
+                if result["query_value"] is not (answer == "yes"):
+                    raise ValueError(f"{answer} witness does not satisfy the signed query")
         data = {
             "status": "COMMITTED" if finding in {"ENTAILED", "REFUTED"} else "ABSTAIN",
             "answer": "yes"

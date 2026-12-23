@@ -43,9 +43,13 @@ def _cmd_verify_json(args: argparse.Namespace) -> int:
     from app.dsl.ast import Claim, PolicyModule
     from app.verifier.verification import verify_claim
 
-    module = PolicyModule.model_validate_json(Path(args.module_json).read_text(encoding="utf-8"))
-    payload = json.loads(Path(args.claim_json).read_text(encoding="utf-8"))
-    claim = Claim.model_validate(payload)
+    try:
+        module = PolicyModule.model_validate_json(Path(args.module_json).read_text(encoding="utf-8"))
+        payload = json.loads(Path(args.claim_json).read_text(encoding="utf-8"))
+        claim = Claim.model_validate(payload)
+    except (OSError, ValueError) as error:
+        print(f"Invalid verification input: {error}", file=sys.stderr)
+        return 2
     result = verify_claim(module, claim, timeout_ms=args.timeout_ms)
     print(json.dumps({"finding": result.finding.value, "result": result.model_dump(mode="json")}, indent=2, default=str))
     return 0

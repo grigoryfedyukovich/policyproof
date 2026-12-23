@@ -1,0 +1,67 @@
+name: Offline verifier and research replay
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  POLICYPROOF_LLM_PROVIDER: disabled
+  PYTHONNOUSERSITE: '1'
+
+jobs:
+  checkout-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Install the resolved development environment
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.lock
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m pip check
+      - name: Collect and run the offline suite
+        run: |
+          python -m pytest --collect-only -q
+          python -m pytest -ra -o tmp_path_retention_policy=failed
+      - name: Verify all historical profiles
+        run: python -m scripts.research_release profiles
+
+  installed-wheel:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.12', '3.14']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - name: Build the wheel and the separate replay bundle
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.lock
+          python -m pip wheel --no-deps --no-build-isolation . --wheel-dir "$RUNNER_TEMP/wheels"
+          python -m scripts.research_release bundle "$RUNNER_TEMP/park.zip"
+      - name: Verify the wheel and bundle in isolation
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-env"
+          wheel=("$RUNNER_TEMP"/wheels/policyproof-*.whl)
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip install "${wheel[0]}"
+          "$RUNNER_TEMP/wheel-env/bin/python" -m pip check
+          cd "$RUNNER_TEMP"
+          wheel_python="$RUNNER_TEMP/wheel-env/bin/python"
+          "$wheel_python" -I "$GITHUB_WORKSPACE/scripts/research_release.py" wheel "${wheel[0]}"
+          "$wheel_python" -m zipfile -e park.zip park
+          cd park
+          "$wheel_python" -I examples/replay.py

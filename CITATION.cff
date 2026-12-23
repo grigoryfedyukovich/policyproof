@@ -1,0 +1,8 @@
+cff-version: 1.2.0
+message: "If you use PolicyProof, cite the software and the specific study or replay profile."
+title: PolicyProof
+type: software
+authors:
+  - name: PolicyProof contributors
+version: 0.12.35
+license: MIT

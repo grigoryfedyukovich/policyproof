@@ -47,7 +47,15 @@ def _import_bindings(node):
 
 def _manifest(package):
     problems, values = [], {}
-    for node in ast.parse((package / "_manifest.py").read_text(encoding="utf-8")).body:
+    path = package / "_manifest.py"
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except SyntaxError as error:
+        # Newer Python versions reject unknown future imports during parsing.
+        if error.msg.startswith("future feature "):
+            return {}, ["changed manifest future imports"]
+        raise
+    for node in tree.body:
         if _docstring(node):
             continue
         if isinstance(node, ast.ImportFrom) and node.module == "__future__":
@@ -135,6 +143,14 @@ def _missing_runtime_globals(source, filename):
             visit(child)
 
     visit(table)
+    annotation_state = "__conditional_annotations__"
+    if annotation_state in required and not any(
+        isinstance(node, ast.Name) and node.id == annotation_state
+        for node in ast.walk(ast.parse(source, filename=str(filename)))
+    ):
+        # Python can introduce this global for conditional annotations. A
+        # reference written in the source still needs an ordinary binding.
+        required.remove(annotation_state)
     return sorted(required - bound - set(dir(builtins)) - _IMPLICIT_NAMES)
 
 

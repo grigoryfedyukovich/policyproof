@@ -12,5 +12,4 @@ human evaluation data.
 - Generator: `policyproof-0.3.1`
 - Seed: `20260719`
 
-Use `policyproof verify-corpus <this-directory>` to verify every shard hash and record count.
-See `docs/synthetic_corpus_spec.md` for the data contract and use restrictions.
+This corpus belongs to a historical workflow. Its original README is retained in the [historical source profiles](../../../profiles/README.md). For a credential-free verification example with the current CLI, start with the [park policy quickstart](../../../README.md#verify-a-policy-offline).

@@ -1,41 +1,45 @@
 # Contributing to PolicyProof
 
-PolicyProof is a **research kernel**. The trust boundary is formal: DSL, typechecker, compiler, verifier, and semantic hashing. Prefer changes that keep that boundary small and testable.
+Preserve the typed DSL, finding semantics, solver checks, independent evaluation, and historical profile identities. Put experimental I/O, provider calls and scoring in checkout tools under `bench/`. Record changes to the wire format or semantic hashes in the changelog.
 
-## Setup
+## Set up the source checkout
 
-```bash
-python -m pip install -e '.[dev,llm]'
-pytest
-ruff check backend bench
-ruff format --check backend bench
-mypy backend
-policyproof demo
+Use Python 3.12, 3.13, or 3.14. Run commands from the repository root.
+
+```console
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install --require-hashes -r requirements-dev.lock
+python -m pip install --no-deps --no-build-isolation -e .
+python -m pip check
+POLICYPROOF_LLM_PROVIDER=disabled python -m pytest -ra -o tmp_path_retention_policy=failed
 ```
 
-## What to change carefully
+The lock covers the core dependencies, all development extras including PDF fixtures, and the build tools. For unpinned development, install `.[dev]`. The older `requirements.txt` contains only two historical core pins.
 
-- `backend/app/dsl/`, `compiler/`, `verifier/` — core soundness path
-- Finding taxonomy and conservative abstention behavior
-- Semantic hashes and PolicyModule wire format (document migrations)
+Regenerate the lock after a dependency change using uv against the public package index.
 
-## What belongs in bench, not the kernel
-
-- Dataset-specific prompting for ConditionalQA
-- Report HTML layout and experiment logging
-- Batch runners and paper metrics CSVs
-
-## Pull requests
-
-1. State the invariant or capability changed.
-2. Add or update unit tests under `tests/` for kernel changes.
-3. If you touch formalization, note impact on `bench/arc_bench.py` (prefer `--replay-dir` for CI).
-4. Do not reintroduce FastAPI, tenancy, OIDC, or product review UIs without an explicit architecture decision.
-
-## Local checks
-
-```bash
-pytest tests/ -q
-policyproof demo
-python -c "from app.verifier.verification import verify_claim; print('ok')"
+```console
+python -c 'import tomllib; print("\n".join(tomllib.load(open("pyproject.toml", "rb"))["build-system"]["requires"]))' |
+  uv pip compile --python-version 3.12 --universal --generate-hashes --no-header --extra dev pyproject.toml - -o requirements-dev.lock
 ```
+
+## Validate a research release
+
+```console
+python -m scripts.research_release profiles
+python -m scripts.research_release bundle dist/policyproof-synthetic-replay.zip
+python -m pip wheel --no-deps --no-build-isolation . --wheel-dir dist
+```
+
+The profile check validates both registries and verifies each v2 profile in a fresh temporary runtime. The bundle packages only the authored park example, its replay, and attribution. To validate the wheel, install it in a separate environment and run the checker from another directory. Replace the path with the absolute location of your checkout.
+
+```console
+python -m pip install /path/to/policyproof/dist/policyproof-0.12.35-py3-none-any.whl
+python -m pip check
+python -I /path/to/policyproof/scripts/research_release.py wheel /path/to/policyproof/dist/policyproof-0.12.35-py3-none-any.whl
+```
+
+The checker compares installed version metadata, wheel contents, the four demo findings, the single-claim JSON result, and malformed-input handling. GitHub Actions runs checkout and wheel checks on Python 3.12 and 3.14.
+
+For each change, explain the behavior affected, add regression coverage where needed, and keep generated reports and benchmark evidence local. Preserve historical source bytes before editing a file pinned by a profile. See the [workflow index](docs/RESEARCH_WORKFLOWS.md) and [profile guide](profiles/README.md).

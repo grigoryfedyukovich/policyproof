@@ -1,0 +1,16 @@
+{
+  "claim_id": "valid",
+  "premise": {
+    "op": "and",
+    "args": [
+      {"op": "ref", "symbol_id": "is_low_season"},
+      {
+        "op": "eq",
+        "left": {"op": "ref", "symbol_id": "available_budget"},
+        "right": {"op": "real", "real_value": {"numerator": 40}}
+      }
+    ]
+  },
+  "conclusion": {"op": "ref", "symbol_id": "is_entry_allowed"},
+  "source_text": "In low season, a budget of $40 is enough."
+}

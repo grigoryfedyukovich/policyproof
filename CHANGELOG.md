@@ -1,4 +1,14 @@
-# Unreleased - capture receipts for policy QA predictions
+# 0.12.35 publication cleanup (2026-12-22)
+
+- Verify preserved source bytes through the historical profile registries. The original profile definitions and inventory digests remain the replay identities.
+- Provide a credential-free verifier quickstart, a locked development environment, and an isolated wheel check.
+- Return a clear input error for malformed verification JSON. Check diagnostic witness premises and answer polarity in both ordinary and optimized Python.
+- Keep the legacy CLI's full-field AST comparison and manifest checks consistent across Python 3.12, 3.13, and 3.14.
+- Publish package metadata and attribution separately from the experimental protocol history below.
+
+# Unreleased research protocols
+
+## Capture receipts for policy QA predictions
 
 - New policy QA predictions use V7 with the V6 prompt and response schema. Prediction validation, challenge preparation and validation, and final reduction require the trusted capture receipt for the same request and reply bytes.
 - Explicit V1 through V6 protocols support historical prediction replay.

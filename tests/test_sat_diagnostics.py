@@ -1,6 +1,12 @@
+import json
+import os
 import random
+import subprocess
+import sys
 from itertools import product
+from pathlib import Path
 
+import pytest
 from app.translation.sat_diagnostics import (
     boolean,
     completion,
@@ -131,3 +137,44 @@ def test_completion_support_identifies_missing_positive_route():
     f = fixture([implies(ref("h"), ref("c"))])
     assert probe(f)["factual_completion_support"] == {"yes": "unsat", "no": "sat"}
     assert probe(completion(f))["factual_completion_support"] == {"yes": "sat", "no": "sat"}
+
+
+@pytest.mark.parametrize("optimize", [[], ["-O"]], ids=["normal", "optimized"])
+def test_probe_rejects_invalid_witnesses_regardless_of_python_optimization(optimize):
+    code = """
+import json
+import sys
+from unittest.mock import patch
+
+from app.translation.sat_diagnostics import Logic, probe
+
+formula = json.load(sys.stdin)
+run_check = Logic.check
+results = {"faithful": probe(formula, support=False)}
+for field in ("observation_value", "query_value"):
+    def corrupt(self, *extras, **kwargs):
+        result = run_check(self, *extras, **kwargs)
+        if kwargs.get("witness") and result["status"] == "sat":
+            result[field] = False
+        return result
+
+    with patch.object(Logic, "check", corrupt):
+        results[field] = probe(formula, support=False)
+print(json.dumps(results))
+"""
+    backend = Path(__file__).resolve().parents[1] / "backend"
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONOPTIMIZE"}
+    result = subprocess.run(
+        [sys.executable, *optimize, "-B", "-c", code],
+        input=json.dumps(fixture([implies(ref("c"), ref("h"))], ref("c"))),
+        env=env | {"PYTHONPATH": str(backend)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    reports = json.loads(result.stdout)
+    assert reports["faithful"]["finding"] == "ENTAILED"
+    assert reports["observation_value"]["status"] == "ERROR"
+    assert reports["query_value"]["status"] == "ERROR"
+    assert "submitted premise" in reports["observation_value"]["error"]
+    assert "signed query" in reports["query_value"]["error"]

@@ -207,8 +207,26 @@ class ArchiveReviews:
         if len(tied) != 1:
             raise ValueError("reviewed helpline case no longer has a unique original case")
         case = tied[0]
-        original = self.read(folder / "dev-146-contract.json")
+        approved = self.read(folder / "reviewed-policy-recovery/registration.json")
+        original_case = approved["approved_case"]
+        if (
+            not isinstance(original_case, str)
+            or not re.fullmatch(r"dev-[0-9]+", original_case)
+            or original_case not in approved["original_case_ids"]
+        ):
+            raise ValueError("reviewed helpline registration names an invalid original case")
+        original = self.read(folder / f"{original_case}-contract.json")
         packet = self.packet(case)
+        policy_sha = digest(packet["policy"].encode())
+        if (
+            any(original[key] != packet[key] for key in ("question", "scenario"))
+            or policy_sha != original["policy_sha256"]
+            or policy_sha != approved["policy_sha256"]
+            or policy_sha != reviewed["reviewed_policy_sha256"]
+            or {key: list(value) for key, value in reviewed["condition_spans"].items()}
+            != {key: value["span"] for key, value in approved["approved_conditions"].items()}
+        ):
+            raise ValueError("reviewed helpline policy, case or conditions changed")
         required = frozenset(original["supporting_claim"]["material_guard"])
         contract = ClaimContract(
             reviewed["reviewed_target"],
@@ -220,14 +238,6 @@ class ArchiveReviews:
                 for key, value in original["reviewed_geographic_alternatives"].items()
             },
         )
-        approved = self.read(folder / "reviewed-policy-recovery/registration.json")
-        if (
-            digest(packet["policy"].encode()) != approved["policy_sha256"]
-            or digest(packet["policy"].encode()) != reviewed["reviewed_policy_sha256"]
-            or {key: list(value) for key, value in reviewed["condition_spans"].items()}
-            != {key: value["span"] for key, value in approved["approved_conditions"].items()}
-        ):
-            raise ValueError("reviewed helpline policy or conditions changed")
         self._guard(
             case,
             packet,

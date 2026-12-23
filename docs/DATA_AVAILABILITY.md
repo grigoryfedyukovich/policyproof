@@ -1,0 +1,17 @@
+# Data and artifact availability
+
+The verifier wheel contains the typed policy language, deterministic verifier, independent evaluator, and the authored park demo. The separate park replay ZIP contains only synthetic example files and attribution. Its manifest records the package version, expected finding, and SHA-256 and byte count of each member. Build it with `python -m scripts.research_release bundle dist/policyproof-synthetic-replay.zip`.
+
+The complete source checkout includes synthetic regression fixtures and historical source ZIPs. These are separate from the wheel and park replay bundle. The historical profiles validate the registered contents against their existing source inventories. The large synthetic corpus is for regression coverage. Original ConditionalQA material carries its own notice. Policy excerpts, recorded model text, benchmarks, and annotations need material-specific clearance before inclusion in a distribution. [Notices](../NOTICE.md) · [ConditionalQA notice](../bench/licenses/ConditionalQA.txt)
+
+## Reproduction status
+
+| Result | Source or protocol identity | Evaluation unit and settings | Replay and availability |
+| --- | --- | --- | --- |
+| Synthetic park demo | Package 0.12.35 | Four claims on one authored policy, default verifier settings | `policyproof demo` yields `VALID`, `INVALID`, `SATISFIABLE_BUT_NOT_ENTAILED`, and `IMPOSSIBLE_PREMISES`. The standalone JSON replay checks `VALID`. Both are available. |
+| Historical source reconstruction | Original [v1](../profiles/registry.json) and [v2](../profiles/registry-v2.json) registries | Registered source paths, byte lengths, digests and profile identities | `python -m scripts.research_release profiles` validates 21 v1 and 22 v2 identities and materializes all v2 profiles. This establishes source identity. |
+| Historical P0 mixed-method portfolio | Recorded source and artifact identities in the [portfolio replay guide](combined-portfolio-replay.md) | 106-question benchmark, archived methods and saved outcomes | The completed-response replay gives 81 correct and 9 wrong. The archived outcome-only comparator gives 81 correct and 10 wrong. Scientific reproduction needs the original corpus and operator-held receipts. The guide provides the command and historical digests. |
+| December independent formal authors | Runner `fc26ed4452c4d871f66793a70bf94e41ac6572d2`, registration SHA-256 `febb1eaa8a0782b427f7c0cdea26e02a87967bccd9ff16791a21086a2d7192dd` | 106 questions, three independent authors, 318 planned slots. Each submitted formula was checked under the frozen solver profile. | Recorded 36 Astra, 33 Sol, and 24 Luna binary answers. The majority had 29 correct and 3 wrong answers. The [runner documentation](INITIAL_COMPARISON.md) describes replay. Original captures and private labels are operator-held. |
+| Scenario premise removal | Source `8c81900ce61bea383466f748e114a98d5a0d309a`, filtered replay SHA-256 `2e2f31f1e0d587fe0814c8216f91a00f03bf1c2ca1909361da3e8e31ee74080a` | 93 author positions from a prior comparison, fixed rules and queries, exhaustive premise supports, 3 seconds per diagnostic check | The frozen result retained 77 correct and 8 wrong positions from an 85 correct and 8 wrong baseline. The premise review, formulas, and per-position results are operator-held. |
+
+The available release checks reproduce verifier behavior and historical source profiles. The operator-held studies require separate distribution and independent verification of their inputs and outputs. Their summary counts describe the original studies.
