@@ -35,6 +35,7 @@ The claim asks whether a budget of 40 suffices in low season. The JSON response 
 | `policyproof demo` | Run four deterministic checks on the bundled policy. |
 | `policyproof verify-json` | Verify a serialized `PolicyModule` and `Claim`. Returns structured solver findings. |
 | `policyproof render-module` | Render a typed policy module for inspection. |
+| `python -m app.verifier.cedar` | Compare two Cedar revisions in the [C2 request domain](docs/CEDAR_REVISION.md). |
 | `app.dsl.ast.PolicyModule` and `app.dsl.ast.Claim` | Construct or parse the typed inputs from Python. |
 | `app.verifier.verification.verify_claim` | Run the verifier and retrieve the finding, reason, and supporting evidence. |
 | `app.verifier.batch.verify_many` | Compile one policy and verify independent claims in input order. |

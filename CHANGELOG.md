@@ -3,6 +3,7 @@
 - Add `app.verifier.batch.verify_many` and exercise it from the installed verifier wheel.
 - Record the question-comparison pilot closeout and add three case-study plans.
 - Supply the question-comparison scoring safeguard through custodian data.
+- Package the C2 Cedar comparison as an installed verifier for the 64-request document-sharing domain. Exhaust both change directions and check every decision and witness with Cedar CLI 4.16.0.
 
 # 0.12.35 publication cleanup (2026-12-22)
 

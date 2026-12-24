@@ -1,0 +1,25 @@
+{
+  "op": "and",
+  "args": [
+    {"op": "not", "arg": {"op": "ref", "symbol_id": "suspended"}},
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "and",
+          "args": [
+            {"op": "ref", "symbol_id": "member"},
+            {"op": "not", "arg": {"op": "ref", "symbol_id": "edit"}}
+          ]
+        },
+        {
+          "op": "and",
+          "args": [
+            {"op": "ref", "symbol_id": "owner"},
+            {"op": "ref", "symbol_id": "edit"}
+          ]
+        }
+      ]
+    }
+  ]
+}
