@@ -13,4 +13,4 @@ The [case-study roadmaps](opportunities/README.md) describe proposed academic, s
 
 The installable package is under `backend/app/`. Experimental runners, reporting, provider transport, and scoring are checkout tools under `bench/`. The profile registry preserves existing versioned implementations within that tree and reconstructs their source in isolated directories.
 
-The release tooling builds a small verifier wheel and a separate synthetic replay ZIP. The full checkout retains corpus fixtures and historical source archives for regression coverage. See [Data availability](DATA_AVAILABILITY.md) before assembling or distributing any larger bundle.
+The release tooling builds a small verifier wheel and a separate synthetic replay ZIP. Run regression tests, installed-wheel checks, and historical replay locally using the locked environments and commands in [Contributing](../CONTRIBUTING.md#validate-a-research-release). The full checkout retains corpus fixtures and historical source archives for regression coverage. See [Data availability](DATA_AVAILABILITY.md) before assembling or distributing any larger bundle.

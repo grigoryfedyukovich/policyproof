@@ -1,6 +1,7 @@
 name: Offline verifier and research replay
 
-on: [push, pull_request]
+on:
+  workflow_dispatch:
 
 permissions:
   contents: read

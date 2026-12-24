@@ -1,6 +1,6 @@
 # PolicyProof case studies
 
-These proposals test whether a policy can be translated once and reused across many cases. They leave the closed ConditionalQA scores untouched. No model experiments have been run for these plans.
+These case studies test whether a policy can be translated once and reused across many cases. They leave the closed ConditionalQA scores untouched.
 
 | Suggested order | Deliverable | Independent control |
 | --- | --- | --- |
@@ -38,6 +38,16 @@ The file [area reference table](area_oracle.csv) enumerates the 16 possible prof
 
 **Exit.** Reproduce all 32 decisions. Check both directions of implication. Recover three and zero distinguishing profiles respectively. Confirm that removing any covered area from each witness eliminates the distinction. This stage needs no LLM.
 
+Run the control from the source checkout using a Python interpreter with the PolicyProof wheel installed.
+
+```sh
+python -I bench/academic_requirements/area_control.py \
+  --reference docs/opportunities/area_oracle.csv \
+  --output evidence/academic-area-control/run
+```
+
+Use a fresh output directory. The manifest records the source excerpts, package versions, input and output digests, and qualification result. The receipt keeps the 32 individual decisions, two implication checks, and the distinguishing profiles.
+
 ## A2 · Find a smallest course selection
 
 Build a table of versioned course IDs, credits, grades, areas, repeat identities and approvals. Use a Boolean per course for whether it counts. Encode non-overlap only where documented. Check a fixed transcript separately from whether some permissible selection meets the requirements. Minimize the number of counted courses by trying increasing cardinality bounds.
@@ -46,11 +56,39 @@ Create 12 synthetic fixtures of at most 12 courses. Include duplicate credit, ex
 
 **Exit.** Require exact agreement on all fixtures before a blind comparison. Record unresolved applicability explicitly.
 
+Run the synthetic control with the installed wheel and a fresh output directory.
+
+```sh
+python -I bench/academic_requirements/course_control.py --output evidence/academic-course-control/run
+```
+
+The fixtures require at least ten courses, 30 credits, B− or better in each counted course, at least six B+ grades or higher, and at most one approved outside course. The dated area predicates from A1 are applied to those synthetic constraints. Repeat-credit restrictions come from explicitly shared repeat identifiers. The fixed check counts every listed course. The selection check tries cardinality bounds and replays each claimed selection against direct Python checks. Missing grades and approvals are enumerated over the fixture's declared possibilities. Each completion retains its claims, solver results, and exhaustive reference.
+
 ## A3 · Blind transfer
 
 Reserve six independently adjudicated pairs of published requirements across three programs, three equivalent and three different. Hide the distinguishing transcripts. Compare direct document review with a single translation per document followed by bidirectional solver checks. Require the same replayable evidence from both methods. Score the selected courses, satisfied clauses, failed clause and witness size.
 
 **Decision.** Expand only if two of three real differences are reproduced, no equivalent pair is falsely flagged, and the formal approach contributes an additional verified detection or a strictly smaller valid witness on a shared detection. Otherwise retain the finite checker and stop the transfer claim. A study of program wording does not determine which catalog governs a student.
+
+### Run the blinded protocol
+
+Use the installed wheel and [the A3 runner](../../bench/academic_requirements/blind_transfer.py). Register six pairs and their dated source URLs in an operator-held cohort. Cite only the clauses under review. Fix applicability and a finite inventory of up to 12 candidate courses per pair. Each transcript is a subset of that inventory. An equivalence finding covers the registered clauses and course inventory.
+
+The cohort JSON contains `public`, `programs`, `sources`, and two `reviews`. The public packet contains `settings` and `pairs`. Each pair supplies a `pair_id`, `courses`, and `left` and `right` documents. Documents contain a `document_id`, a `scope`, and a map of stable clause IDs to excerpt text. A course supplies its `course_id`, a description of its facts, and its credits. The program map identifies the program for each pair. The source map supplies the URL and edition for each document. A review supplies its reviewer ID and, for every document clause, an independent disjunction of conjunctions of course-count or credit thresholds. Each threshold has `ids`, a `metric` of `courses` or `credits`, a `relation` of `at_least` or `at_most`, and a `limit`. Use an empty list of alternatives for false and a single empty alternative for true.
+
+The runner exhausts the finite inventories before accepting the freeze. Both reviews must agree on every clause evaluation across all selections. The accepted cohort has three equivalent pairs and three different pairs across three programs. Hold the cohort, custody file, and digests under operator control. Give a direct author only the assigned file from `direct/`. Give a formal author only the assigned file from `formal/`. The exported packets contain the frozen model settings, instructions, and response schema. Each response must carry the SHA-256 of its exact packet file and identify its independent author session. Save one response per slot in the corresponding inbox, using the packet basename. Keep missing slots in the denominator.
+
+```sh
+runner=bench/academic_requirements/blind_transfer.py
+python -I "$runner" freeze cohort.json frozen
+python -I "$runner" seal frozen/packet.json direct direct-inbox direct.json
+python -I "$runner" seal frozen/packet.json formal formal-inbox formal.json
+python -I "$runner" score frozen/packet.json \
+  frozen/custody.json "$custody_sha256" \
+  direct.json "$direct_sha256" formal.json "$formal_sha256" score.json
+```
+
+Record the custody digest from `freeze` and the two receipt digests from `seal` before scoring. Use fresh outputs for each run. The formal arm evaluates both signed differences under the shared course inventory and searches increasing selection bounds. Both arms use the same witness contract. The scorer independently checks the asserted direction, selected courses, satisfied and failed clauses, and witness size. The locked receipts retain original responses, failures, abstentions, and the formal bound checks.
 
 ---
 
