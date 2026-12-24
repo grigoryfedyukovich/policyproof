@@ -106,6 +106,22 @@ Start with ten training entailment cases across at least two sections. Hand-map 
 
 **Exit.** All ten cases must load, reproduce the reference result and have a documented interpretation. Add controls for adjacent threshold values, a satisfied exception, a missing fact and reversed polarity. If negative labels cannot be interpreted consistently, stop and document the incompatibility before accessing test cases.
 
+### Run the training control
+
+Download the [SARA 3.1 archive](https://nlp.jhu.edu/law/sara_v3/sara_v3.1.tar.gz) into a local directory. Use an installed PolicyProof wheel and SWI-Prolog 10.0.2. Set `sara_archive` and `sara_swipl` to the absolute paths of the archive and executable. Both commands require fresh output paths.
+
+```sh
+python -I bench/statutory_reasoning/sara_reference.py \
+  --archive "$sara_archive" --swipl "$sara_swipl" \
+  --output evidence/statutory-sara-s1/reference
+python -I bench/statutory_reasoning/sara_control.py \
+  --archive "$sara_archive" \
+  --reference evidence/statutory-sara-s1/reference/reference.json \
+  --output evidence/statutory-sara-s1/typed
+```
+
+The reference runner inventories the official splits and executes the training entailment directives. The typed control maps ten of those scenarios to two reusable statute fragments under sections 63 and 68. Every output distinguishes the Prolog reference result, the published task label, and the validated logical finding. Open and refuted findings both project to non-entailment for the benchmark, with their original findings retained. The case records state the benchmark assumptions about filing choices, itemization, and the base deduction amount. The statutory source and case digests identify the excerpts and scenarios used locally.
+
 ## S2 · Separate policy translation and case extraction
 
 Select up to 60 held-out entailment cases across at least three sections. Balance sections by round-robin selection of related fact groups in ascending SHA-256 order of the group ID prefixed with policyproof-sara-1. Keep groups intact. Publish the eligible pool, exclusions and actual count. Fewer than 30 cases is a feasibility study only. Supply referenced sections to both arms.
@@ -118,6 +134,42 @@ Select up to 60 held-out entailment cases across at least three sections. Balanc
 | Reference program | Published Prolog and benchmark cases | Independent comparison |
 
 Apply the shared protocol above. Measure paired outcomes by section, exception, threshold and cross-reference. Compare cumulative expense after 1, 5, 10 and all available cases per statute. Charge translation once per policy, including failed translations.
+
+### Freeze the held-out comparison
+
+Run from the checkout with an installed PolicyProof wheel. Supply the qualified S1 output directory and a fresh S2 output path.
+
+```sh
+python -m bench.statutory_reasoning.sara_holdout freeze \
+  --archive "$sara_archive" --qualification evidence/statutory-sara-s1/typed \
+  --output evidence/statutory-sara-s2/frozen
+```
+
+The selector connects cases that share a template stem or identical normalized scenario text. It excludes a whole test group when a member is related to an official training case. It assigns each remaining group to its lowest numbered section and visits the sections in numeric order. Each section takes groups in ascending SHA-256 order using the `policyproof-sara-1:` prefix. A group that exceeds the remaining capacity is skipped intact. The local operator record preserves the eligible pool, exclusions, and selected order.
+
+The manifest fixes the prompts, response schemas, Luna settings, source digests, outcome projections, and stopping criteria. Each policy packet contains its primary statute and the released sections reached by explicit statutory cross-references. Direct review and case extraction receive identical statute text. Reference-facts reviewers receive the same case and locked declarations in separate sessions from both authoring arms.
+
+Run the selected original Prolog directives as an operator-only reference. Pass the SHA-256 of `operator/selection.json` recorded in the frozen manifest.
+
+```sh
+python -I bench/statutory_reasoning/sara_reference.py \
+  --archive "$sara_archive" --swipl "$sara_swipl" \
+  --selection evidence/statutory-sara-s2/frozen/operator/selection.json \
+  --selection-sha "$sara_selection_sha256" \
+  --output evidence/statutory-sara-s2/reference
+```
+
+Issue only the individual files from `policy-packets/` during policy translation. Keep the `operator/` files and the Prolog reference under operator custody. A terminal attempt ledger supplies one record per policy slot with its status, observed author, model, reasoning, wall time, and available tokens. The lock preserves raw responses and checks policy type correctness, packet identity, and source spans. Issue case packets only after recording the policy lock digest.
+
+```sh
+sara_cohort=evidence/statutory-sara-s2/frozen
+python -m bench.statutory_reasoning.sara_holdout lock-policies \
+  "$sara_cohort" "$sara_manifest_sha256" policy-inbox policy-attempts.json policy-lock.json
+python -m bench.statutory_reasoning.sara_holdout issue \
+  "$sara_cohort" "$sara_manifest_sha256" policy-lock.json "$sara_policy_lock_sha256" case-packets
+```
+
+Failed policy slots block extraction and reference-facts authoring for their dependent cases. Those cases remain in the formal denominators. The issuance receipt lists each blocked case and the issued file hashes. The comparison uses one attempt per authoring slot and preserves technical failures and explicit abstentions.
 
 ## S3 · Decision
 
