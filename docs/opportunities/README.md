@@ -218,6 +218,18 @@ Start with a permit for members reading a document, a permit for owners editing 
 
 **Exit.** Before revision, exactly 16 requests are allowed across the two action branches. The revision withdraws four permissions and adds none. The expected input table in [request reference table](request_oracle.csv) records this hand-derived control. Validate it independently in Cedar before treating it as experimental evidence. Require all 128 decisions to match the independently executed authorizer. An invalid entity, missing required attribute or unsupported construct blocks the affected comparison. Preserve diagnostics.
 
+### Run the synthetic authorization control
+
+Use an installed PolicyProof wheel and the [Cedar CLI 4.16.0 release](https://github.com/cedar-policy/cedar/releases/tag/cedar-policy-cli-v4.16.0). Verify the release archive against its published checksum and set `cedar_cli` to the path of the extracted `cedar` binary. Use a fresh output path.
+
+```sh
+python -I bench/access_control/cedar_control.py \
+  --cedar "$cedar_cli" --reference docs/opportunities/request_oracle.csv \
+  --output evidence/cedar-c1/run
+```
+
+Cedar's schema requires a typed requester, a document with a user owner, one of two actions, and a Boolean context approval. The fixture supplies all six coordinates independently. Cedar validates both policy sets and each request. The runner compares the native decisions, the independently written PolicyProof equivalences, and the existing 64-row oracle. It preserves the request inputs, both policy sets, solver evidence, and CLI diagnostics. A separate control shows that Cedar can report a denial with a policy evaluation error. The runner records that case as an error and leaves its comparison decision unresolved.
+
 ## C2 · Check revision equivalence
 
 Model both versions over the same request variables. Ask separately whether a request was allowed only before or only after. Enumerate models, blocking just the six input values after each witness. Confirm each example in Cedar. Compare both complete change sets against the independent 64-row reference diff. Require zero missing and zero spurious requests. Validate empty change sets by exhaustion.
