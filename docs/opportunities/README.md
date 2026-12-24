@@ -171,6 +171,31 @@ python -m bench.statutory_reasoning.sara_holdout issue \
 
 Failed policy slots block extraction and reference-facts authoring for their dependent cases. Those cases remain in the formal denominators. The issuance receipt lists each blocked case and the issued file hashes. The comparison uses one attempt per authoring slot and preserves technical failures and explicit abstentions.
 
+### Seal and replay the case comparison
+
+Record the SHA-256 of `bench/statutory_reasoning/sara_scoring.py` before authoring. Run `seal` for `direct`, `extract`, and `reference_facts` with separate inboxes and terminal attempt ledgers. Each ledger covers the issued slots for its role. Blocked cases enter the receipts through the policy lock. Sealing validates the case packet and author bindings and preserves the original response bytes. Formal claims and reference-facts claims use the same locked policy and the installed verifier. Sealing reads the issued case material and leaves reference labels in custody.
+
+```sh
+python -m bench.statutory_reasoning.sara_scoring seal \
+  "$sara_cohort" "$sara_manifest_sha256" policy-lock.json "$sara_policy_lock_sha256" \
+  case-packets "$sara_issuance_sha256" "$sara_role" \
+  "$sara_inbox" "$sara_attempts" "$sara_receipt" --scorer-sha "$sara_scorer_sha256"
+```
+
+Record all three receipt digests before joining the Prolog reference and publication labels. Use the SHA-256 of the selected Prolog receipt and the original issuance digest.
+
+```sh
+python -m bench.statutory_reasoning.sara_scoring score \
+  "$sara_cohort" "$sara_manifest_sha256" policy-lock.json "$sara_policy_lock_sha256" \
+  case-packets "$sara_issuance_sha256" "$sara_reference" "$sara_reference_sha256" \
+  direct.json "$sara_direct_sha256" extract.json "$sara_extract_sha256" \
+  reference-facts.json "$sara_facts_sha256" score --scorer-sha "$sara_scorer_sha256"
+```
+
+The scorer preserves unanswered and inconsistent cases, and withholds correctness judgments on cases whose independent reference disagrees. It reports paired outcomes, coverage, section-level results and overlapping strata. A reference discrepancy pauses the expansion decision. Cost summaries include the policy attempt once per section, and show cumulative consumption for the first 1, 5, 10 and all cases where available. Token and time totals include a measured-record count.
+
+An optional `--billing` file maps author session IDs to measured `currency`, `amount_micros` and `receipt_id` values. Use the three-letter currency code and integer millionths of a currency unit. A monetary comparison requires measured charges for every relevant attempt and matching currencies. An optional `--manual-review` file lists entries with `role`, `slot` and `elapsed_ms`. The report counts review time separately from authoring usage. Keep the sealed receipts, score CSV, policy and claim records, and solver evidence under operator custody.
+
 ## S3 · Decision
 
 Expand to remaining test cases only if formal produces at least as many correct answers and at most as many wrong as direct, with a strict improvement in one of those counts or at least 20% lower measured total cost. Require the favorable direction in at least two sections. Report all regressions. Missing billing data cannot qualify a cost gain.
