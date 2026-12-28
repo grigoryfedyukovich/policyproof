@@ -46,3 +46,18 @@ The R6 suite defines eight fresh synthetic document-policy families. A determini
 Use `python -m bench.policy_disagreement.fresh_trial` with an installed PolicyProof environment and set `PYTHONPATH=backend` in a checkout. Run `freeze RUN` with a fresh path, then `launch RUN --stage author` and `seal RUN --stage author`. For `review1` and `review2` in order, run `prepare`, `launch`, `seal` and `lock`, each with that stage. A proposed change enters the lock only if it corrects one or more guard decisions and preserves every previously correct guard decision. An unavailable or unsuccessful reviewer leaves the last admitted formula in use. Then run `prepare`, `launch` and `seal` for stage `case`, and `python -m bench.policy_disagreement.fresh_score RUN SCORE.json`.
 
 The first endpoint scores all 384 held-out profiles across independent families. The narrative endpoint compares direct answering, the original and guarded policies with shared machine fact extraction, and a reviewed-policy control. Each family has four complete and two incomplete requests. The fixed profiles were withheld from the repair process. The benchmark measures a reference-backed guard and fallback workflow on a synthetic domain.
+
+## Reconstruct and scope-check the archived R6 responses
+
+R7 uses the existing R6 captures as development material. It keeps every completed and failed attempt and reproduces the archived guard comparison against each proposal's exact original parent. The new directory owns its own immutable reconstruction and scope selections. The scoring pass opens the existing R6 reference and mapping receipts afterwards.
+
+```console
+PYTHONPATH=backend python -m bench.policy_disagreement.r7_replay freeze evidence/policy-disagreement/r7/study evidence/policy-disagreement/fresh-study
+PYTHONPATH=backend python -m bench.policy_disagreement.r7_replay score evidence/policy-disagreement/r7/study evidence/policy-disagreement/r7/score.json
+```
+
+Closing-parenthesis candidates are grouped by their complete Boolean behavior. A policy is reconstructed only if the bounded edit yields unique behavior. Partial agreement across ambiguous parses has its own result. One explicitly delimited Boolean conditional can be lowered by rebuilding its typed expression. The lowered expression must agree with the original branch interpretation and the SMT compiler at every input.
+
+The structured authoring format constructs the typed decision from acyclic steps. The host supplies scope-independent rule IDs, resolves exact citation offsets, and preserves both responses during one diagnostic correction. This interface is ready to use in a later generation study.
+
+The scoped replay extracts supported withdrawal conditions from a narrow set of source clause patterns. It separately reports a hand-specified apprentice-bench control. SMT checks both the outside-scope difference and forbidden change directions, and a separate interpreter replays the witness. A restricted candidate also faces the original development guard. Unrecognized scopes and unsuccessful candidates leave the parent formula in use. Per-proposal counterfactual results retain the exact archived parent from each round.
