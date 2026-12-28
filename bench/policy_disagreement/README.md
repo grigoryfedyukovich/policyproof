@@ -61,3 +61,18 @@ Closing-parenthesis candidates are grouped by their complete Boolean behavior. A
 The structured authoring format constructs the typed decision from acyclic steps. The host supplies scope-independent rule IDs, resolves exact citation offsets, and preserves both responses during one diagnostic correction. This interface is ready to use in a later generation study.
 
 The scoped replay extracts supported withdrawal conditions from a narrow set of source clause patterns. It separately reports a hand-specified apprentice-bench control. SMT checks both the outside-scope difference and forbidden change directions, and a separate interpreter replays the witness. A restricted candidate also faces the original development guard. Unrecognized scopes and unsuccessful candidates leave the parent formula in use. Per-proposal counterfactual results retain the exact archived parent from each round.
+
+## Evaluate repair preservation on fresh families
+
+R7.7 freezes eight new Cedar source families, independent Cedar 4.16.0 references, and 16 development and 48 held-out profiles per family. The held-out cases and outcomes remain in operator custody through the treatment lock. The primary comparison is the original and scope-limited guards on identical solver-example proposals. Scope rejection, matched uniform-example review, and separately registered manual scopes are controls. The automatic extractor is the fixed R7 clause-pattern recognizer. Reviewers see the same ordered candidates and source in both examples. Each review returns a single proposed policy from the same author baseline.
+
+Run these Python entry points with the pinned development environment and `PYTHONPATH=backend:.`. Use a fresh private study path for `RUN`.
+
+1. Run `python -m bench.policy_disagreement.r7_transfer freeze RUN`.
+2. Run `launch RUN --stage author`, then `seal RUN --stage author` through the same module.
+3. For each of `correction` and `review` in order, run `prepare RUN --stage STAGE`, `launch RUN --stage STAGE`, then `seal RUN --stage STAGE`.
+4. Run `lock RUN` to freeze each proposal and its source scope, then apply the development guards.
+5. Run `prepare RUN --stage case`, `launch RUN --stage case` and `seal RUN --stage case`.
+6. Run `score RUN --output SCORE.json` through the same module.
+
+The budget is at most 128 isolated medium-reasoning Luna slots. It includes eight structured authors, up to eight fresh sessions correcting captured invalid author responses, sixteen reviews, and 96 narrative direct and shared mapping sessions. Admission is capped at 2,048 metered output tokens per slot. All roles retain failures and abstentions. A claimed interrupted slot is recorded without replacement. The score tracks coverage and paired changes per family, narrative outcomes including open answers, and token usage across roles and families.
