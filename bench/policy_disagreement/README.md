@@ -76,3 +76,17 @@ Run these Python entry points with the pinned development environment and `PYTHO
 6. Run `score RUN --output SCORE.json` through the same module.
 
 The budget is at most 128 isolated medium-reasoning Luna slots. It includes eight structured authors, up to eight fresh sessions correcting captured invalid author responses, sixteen reviews, and 96 narrative direct and shared mapping sessions. Admission is capped at 2,048 metered output tokens per slot. All roles retain failures and abstentions. A claimed interrupted slot is recorded without replacement. The score tracks coverage and paired changes per family, narrative outcomes including open answers, and token usage across roles and families.
+
+## Measure clause-synthesis candidate coverage
+
+R8.0 replays the rejected R7.7 author programs and replacement reviews in a separate directory. The forward review packet has a display question and a host-bound output. Archived replay only normalizes a target that exactly repeats the authenticated question. The diagnostic keeps the original bytes, requires the existing review citation, and preserves unresolved dependencies.
+
+```console
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r8_diagnose evidence/policy-disagreement/r7-transfer/study DIAGNOSIS
+```
+
+R8.1–R8.2 use the existing R6 and R7.7 development families. One isolated Luna author interprets each source paragraph, with up to three distinct ordered readings per normative sentence. The compiler supplies all source spans and identifiers and implements default denial, grants and overriding restrictions. Cross-sentence exceptions must attach to exactly one rule. An unsupported or missing normative sentence withholds the family. Invalid sentences can receive one paragraph-local diagnostic correction while valid siblings are retained.
+
+Run `python -m bench.policy_disagreement.r8_trial freeze RUN` in the locked development environment with `PYTHONPATH=backend:.`, then `launch RUN --stage clauses` and `seal RUN --stage clauses`. Run `correction RUN`, then `launch RUN --stage clause-correction` and `seal RUN --stage clause-correction`. Run `lock RUN` to freeze the candidate inventory before joining reference decisions, then `score RUN --output SCORE.json`.
+
+For each family, the host enumerates up to 1,024 combinations by increasing sum of source-local preference ranks, with a stable tuple tie-break. It keeps every valid tried combination and groups policies by their complete 64-input decision vectors. The first executable combination supplies the label-free selection. Scoring reports the retrospective fixed-profile oracle, unanimous predictions, and narrative behavior against the original archived fact mappings. The oracle is computed only after the candidate lock.
