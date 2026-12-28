@@ -38,3 +38,11 @@ PYTHONPATH=backend python -m bench.policy_disagreement.review_score evidence/pol
 ```
 
 Scoring uses a common reserved input set per task, excluding both displayed profiles. It retains every abstention, invalid response and timeout. Whole-policy agreement is a separate descriptive measure. Compare the paired differences within each source family. Keep the archived Cedar C3 policies, the reviewed Cedar control and the scoped SARA candidate separate.
+
+## Validate a fresh-policy two-round repair pipeline
+
+The R6 suite defines eight fresh synthetic document-policy families. A deterministic split assigns 16 profiles per family to development guards and 48 to evaluation. The freeze qualifies both the reference Cedar policies and reviewed control formulas against the official executable. It retains the guard and held-out decisions in separate operator files. Native reviewers receive the source, two candidate expressions and a scenario sampled from the development profiles. The uniform and distinguishing arms receive the same pair when the current expressions match. Only the operator uses guard decisions to adjudicate proposals.
+
+Use `python -m bench.policy_disagreement.fresh_trial` with an installed PolicyProof environment and set `PYTHONPATH=backend` in a checkout. Run `freeze RUN` with a fresh path, then `launch RUN --stage author` and `seal RUN --stage author`. For `review1` and `review2` in order, run `prepare`, `launch`, `seal` and `lock`, each with that stage. A proposed change enters the lock only if it corrects one or more guard decisions and preserves every previously correct guard decision. An unavailable or unsuccessful reviewer leaves the last admitted formula in use. Then run `prepare`, `launch` and `seal` for stage `case`, and `python -m bench.policy_disagreement.fresh_score RUN SCORE.json`.
+
+The first endpoint scores all 384 held-out profiles across independent families. The narrative endpoint compares direct answering, the original and guarded policies with shared machine fact extraction, and a reviewed-policy control. Each family has four complete and two incomplete requests. The fixed profiles were withheld from the repair process. The benchmark measures a reference-backed guard and fallback workflow on a synthetic domain.
