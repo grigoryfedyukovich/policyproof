@@ -25,3 +25,16 @@ PYTHONPATH=backend python -m bench.policy_disagreement.evaluate evidence/policy-
 The first command enumerates typed local edits and groups them by decision behavior over the registered finite domains. SMT solves the XOR of each representative decision and the original, then selects the lowest feasible values in the registered field order. A separate interpreter replays the assignment and supplies an exhaustive-enumeration comparison. A seeded uniform sample is drawn independently of the oracle. The freeze records both scenarios, presentation order, and the reserved assignments once per pair. Timing observations are stored separately from the reproducible manifest.
 
 The second command opens the independent references and measures original errors exposed by the frozen scenarios, along with corrections and regressions that would follow from taking the alternative. It excludes both displayed scenarios from the reserved comparison. Counts use policies and families as their units, with Cedar signed-request changes kept separate. These development checks measure scenario quality and potential repairs. Reviewer performance requires a separately registered comparison.
+
+## Run the matched development reviewer comparison
+
+Use the offline mutation freeze and previously qualified local native Luna launcher. The source-only, uniform-example and distinguishing-example arms use the identical two candidates in the same anonymous order. The panel takes one alternative per distinct SMT witness per executable natural policy and a small edit-diverse panel for each control. It does not use the retrospective score to select tasks. The review limit is one response per arm and task.
+
+```console
+PYTHONPATH=backend python -m bench.policy_disagreement.review_trial freeze evidence/policy-disagreement/reviewer-study --parent evidence/policy-disagreement/mutation-study
+PYTHONPATH=backend python -m bench.policy_disagreement.review_trial launch evidence/policy-disagreement/reviewer-study
+PYTHONPATH=backend python -m bench.policy_disagreement.review_trial seal evidence/policy-disagreement/reviewer-study
+PYTHONPATH=backend python -m bench.policy_disagreement.review_score evidence/policy-disagreement/reviewer-study evidence/policy-disagreement/reviewer-score.json
+```
+
+Scoring uses a common reserved input set per task, excluding both displayed profiles. It retains every abstention, invalid response and timeout. Whole-policy agreement is a separate descriptive measure. Compare the paired differences within each source family. Keep the archived Cedar C3 policies, the reviewed Cedar control and the scoped SARA candidate separate.
