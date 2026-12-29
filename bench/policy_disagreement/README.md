@@ -146,3 +146,9 @@ Use `python -m bench.policy_disagreement.r86_panel screen CANDIDATES R8_ARCHIVE 
 Run `python -m bench.policy_disagreement.r86_run freeze STUDY PANEL DEVELOPMENT_SCORE.json` to bind the independently screened panel, qualified authoring method, prompts and slot limits. The same module's `author STUDY` step seals policies before `narratives STUDY` issues requests. Use `run STUDY` to execute both steps in order. The direct arm answers every registered narrative. The hybrid preserves formal decisions including OPEN, and uses the same direct reply when formal verification is unavailable. When no policy executes, the hybrid skips mapping.
 
 Run `python -m bench.policy_disagreement.r86_score STUDY SCORE.json` after both stages seal. Scoring reports the paired family-level comparison, policy fidelity, native Cedar witnesses, observed research usage and standalone costs for each actual route.
+
+### R8.7 matched policy authors
+
+Run `python -m bench.policy_disagreement.r87_audit R86_EVIDENCE AUDIT.json` to reconstruct every archived request and replay the wrong formal verdicts over their compatible Cedar profiles. Run `python -m bench.policy_disagreement.r87_trial freeze STUDY R86_EVIDENCE AUDIT.json` to register the 64 source-only author slots. Both arms reuse the byte-identical R8.6 author prompts and share effort, timeout, output cap, and admission rules.
+
+Run `live STUDY` through the same trial module to capture and seal both author arms, then run `python -m bench.policy_disagreement.r87_score STUDY SCORE.json` to compare standalone replacements and agreement routing. The comparison preserves the 32 original direct fallback outcomes, uses the 160 archived accepted mappings, and charges the direct attempts called by each estimated route.
