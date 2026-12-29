@@ -183,3 +183,18 @@ submission with exclusively scope findings, and only after two independent
 source-only readings support the unchanged formula. Preserve the same mapping
 and fallback replies under both routes. Evaluate admission against the full
 enrolled cohort, including families with no executable candidate.
+
+With the trial already frozen, run
+`python -m bench.policy_disagreement.r88c_run prepare STUDY` to seal the receipt
+runner and scorer hashes. Run the module with `source STUDY` to capture authors
+and source readings, or with `run STUDY` to complete the trial. Restarting
+`run` reuses sealed receipts and preserves claimed,
+interrupted slots. Mapping and direct retries are limited to the registered
+eligible failures.
+
+Run the module with `verify STUDY` to attest the full receipt chain offline,
+then run `python -m bench.policy_disagreement.r88c_score STUDY SCORE.json`. The scorer
+opens the Cedar reference after replaying the sealed receipts. The secondary
+agreement method uses formal decisions when both revised authors agree over
+the mapped request and direct Luna otherwise. Both Sol admission checks use
+the same direct Luna fallbacks. Direct Sol is reported independently.
