@@ -166,3 +166,20 @@ Run `python -m bench.policy_disagreement.r88_score STUDY SOL_ERRORS.csv SCORE.js
 to compare the locked findings against Cedar and recompute the archived Sol
 routes and costs. Any recovered formula is the unchanged saved submission.
 The replay preserves the R8.7 captures, scores and reference labels.
+
+### R8.8c prospective scope comparison
+
+Use `r88c_panel.screen` to qualify fresh candidates against native Cedar, the
+development archive and the complete R8.4 and R8.6 screened pools. Provide
+independent prose/reference decisions for every screening survivor to
+`r88c_panel.freeze`. Keep the native Cedar policies, formulas and expected
+decisions in panel custody.
+
+Run `python -m bench.policy_disagreement.r88c_trial STUDY PANEL` to freeze the
+paired study after enrollment. The protocol binds the same author and direct
+packets across models. Use a single saved Sol submission per family for both
+admission checks. Only the revised check can release an otherwise executable
+submission with exclusively scope findings, and only after two independent
+source-only readings support the unchanged formula. Preserve the same mapping
+and fallback replies under both routes. Evaluate admission against the full
+enrolled cohort, including families with no executable candidate.
