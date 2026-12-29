@@ -233,3 +233,20 @@ The diagnostic reports unreachable clearances and incomplete grant coverage
 separately. Eligibility is evaluated before barriers, so a separate barrier
 can still deny an eligible grant. The diagnostic is advisory and leaves the
 reader receipt and the admission decision intact.
+
+### Source-aligned reference for the archived owner-read scope
+
+Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
+to build the source-aligned reference version from the sealed paired review.
+The output is a one-family patch and a manifest bound to the original panel.
+The host derives the narrowed owner grant independently of the submitted Sol
+formula and verifies the complete revised vector in native Cedar.
+The version preserves the enrolled requests, their completions and the
+reserved profiles. Use the same command with `verify` to check the saved
+version against its evidence.
+
+Use `python -m bench.policy_disagreement.r88_source_rescore ARCHIVE FEEDBACK REVIEW VERSION SCORE.json`
+to replay the sealed control and witness admissions on both reference
+versions. The output records the profile and narrative label changes,
+the original and versioned outcomes, and the preserved routes for affected
+requests. Treat the versioned results as an archived reference sensitivity.
