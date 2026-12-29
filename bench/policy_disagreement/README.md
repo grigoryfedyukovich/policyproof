@@ -261,6 +261,33 @@ python -m bench.policy_disagreement.r88_clearance_admission admit AUTHOR.json RE
   READER.json RECEIPT.json --reviewer-1 FIRST.json --reviewer-2 SECOND.json
 ```
 
+### Scoped authoring contract
+
+`r89_scoped_author` issues a self-bound, source-only author packet for one
+complete translation. It reuses the cited grant and barrier structures from the
+source-reader contract. Each barrier explicitly names its affected grant keys
+or declares global scope. Approval can clear a named barrier while other
+barriers and grant prerequisites continue to apply. The host compiles the
+submitted structure into a typed Boolean formula with default denial.
+
+Use the packet JSON as the complete author prompt, including its embedded
+`author` and `packet_sha256`. Use `admit` to validate the saved response and
+compile the decision. Read and edit can use separate grant keys when the
+source gives the two actions different clearance conditions.
+
+```sh
+python -m bench.policy_disagreement.r89_scoped_author packet POLICY.txt AUTHOR_ID PACKET.json
+python -m bench.policy_disagreement.r89_scoped_author admit PACKET.json REPLY.json RECEIPT.json
+```
+
+The receipt preserves the typed response and host-resolved citations. It flags
+unresolved source evidence, unlinked clearance cues, and clearances whose
+affected grants are ineligible on every firing profile. It also lists the
+profiles affected by each clearance, which can expose shadowing by another
+barrier. Compiled formulas from flagged submissions are retained for diagnosis.
+The author checks establish structural validity and some scope properties.
+Source fidelity remains a separate review task.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
