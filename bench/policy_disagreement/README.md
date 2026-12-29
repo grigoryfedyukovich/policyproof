@@ -152,3 +152,17 @@ Run `python -m bench.policy_disagreement.r86_score STUDY SCORE.json` after both 
 Run `python -m bench.policy_disagreement.r87_audit R86_EVIDENCE AUDIT.json` to reconstruct every archived request and replay the wrong formal verdicts over their compatible Cedar profiles. Run `python -m bench.policy_disagreement.r87_trial freeze STUDY R86_EVIDENCE AUDIT.json` to register the 64 source-only author slots. Both arms reuse the byte-identical R8.6 author prompts and share effort, timeout, output cap, and admission rules.
 
 Run `live STUDY` through the same trial module to capture and seal both author arms, then run `python -m bench.policy_disagreement.r87_score STUDY SCORE.json` to compare standalone replacements and agreement routing. The comparison preserves the 32 original direct fallback outcomes, uses the 160 archived accepted mappings, and charges the direct attempts called by each estimated route.
+
+### R8.8 source-scope replay
+
+Run `python -m bench.policy_disagreement.r88_replay seal STUDY R87_EVIDENCE REVIEW_INBOX`
+to bind two blinded Luna readings to the five fixed source policies. The inbox holds
+the exact source packet and source IDs, plus the native event log, prompt and
+reply for each original and schema-correction session. Check all named Boolean
+profiles with `python -m bench.policy_disagreement.r88_replay diagnose STUDY`.
+This command seals each scope decision before the Cedar tables are consulted.
+
+Run `python -m bench.policy_disagreement.r88_score STUDY SOL_ERRORS.csv SCORE.json`
+to compare the locked findings against Cedar and recompute the archived Sol
+routes and costs. Any recovered formula is the unchanged saved submission.
+The replay preserves the R8.7 captures, scores and reference labels.
