@@ -138,3 +138,11 @@ For the paired host-composition test, run `python -m bench.policy_disagreement.r
 To replay context-link rejections from that test, run `python -m bench.policy_disagreement.r85_context_replay STUDY SCORE.json CONTEXT.json`. The replay resolves acyclic context links to their executable sentences and preserves the sealed score alongside the revised admission records.
 
 For the source-check comparison, run `python -m bench.policy_disagreement.r85_source_trial prepare COMPOSED_QUALIFICATION STUDY`. Run `offline STUDY SAVED.json` to apply the checks to the prior replies. Run `live STUDY` and `score STUDY SCORE.json` to qualify the source-annotated prompts on the same families. The checks recognize explicit requirement forms and necessary qualifiers in a closed set of source grant forms. Scores retain the unchecked interpretation, the checked decision and any source-linked findings.
+
+### R8.6 independent hybrid comparison
+
+Use `python -m bench.policy_disagreement.r86_panel screen CANDIDATES R8_ARCHIVE R84_PANEL SCREENED.json` for native reference checks and novelty screening. Supply `--initial-screen FIRST.json` when extending a screened pool so its existing order is preserved. After independent prose review, run `freeze SCREENED.json REVIEWS.json PANEL` through the same module.
+
+Run `python -m bench.policy_disagreement.r86_run freeze STUDY PANEL DEVELOPMENT_SCORE.json` to bind the independently screened panel, qualified authoring method, prompts and slot limits. The same module's `author STUDY` step seals policies before `narratives STUDY` issues requests. Use `run STUDY` to execute both steps in order. The direct arm answers every registered narrative. The hybrid preserves formal decisions including OPEN, and uses the same direct reply when formal verification is unavailable. When no policy executes, the hybrid skips mapping.
+
+Run `python -m bench.policy_disagreement.r86_score STUDY SCORE.json` after both stages seal. Scoring reports the paired family-level comparison, policy fidelity, native Cedar witnesses, observed research usage and standalone costs for each actual route.
