@@ -234,6 +234,33 @@ separately. Eligibility is evaluated before barriers, so a separate barrier
 can still deny an eligible grant. The diagnostic is advisory and leaves the
 reader receipt and the admission decision intact.
 
+### Clearance-aware admission
+
+`r88_clearance_admission.paired_admission` is an opt-in gate for executable
+policies with explicit approval-clearance wording. The source cue carries its
+sentence ID and character span. It routes the whole candidate to review, so a
+denied request can be challenged even when the old necessary-grant check saw
+no suspect allow. The cue recognizer covers a narrow set of positive English
+phrases and does not try to infer their logical scope.
+
+The gate requires two independently captured v2 source-only responses. Every
+retained reading must cover the source, cite each cue in a grant or clearance,
+and agree with the submitted formula on all 64 profiles. A held candidate
+keeps its original formula in the unchecked receipt. The audit records
+disputed allows and denials separately. The caller supplies both saved
+replies and is responsible for capture independence. Policies without a cue
+follow the existing paired gate. Historical replays continue to call their
+registered gate directly.
+
+To inspect source cues or replay a submitted candidate from local captures,
+use the following commands. Omit a reviewer flag to record missing evidence.
+
+```sh
+python -m bench.policy_disagreement.r88_clearance_admission cues POLICY.txt CUES.json
+python -m bench.policy_disagreement.r88_clearance_admission admit AUTHOR.json REPLY.json \
+  READER.json RECEIPT.json --reviewer-1 FIRST.json --reviewer-2 SECOND.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
