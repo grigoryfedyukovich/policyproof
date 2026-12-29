@@ -198,3 +198,24 @@ opens the Cedar reference after replaying the sealed receipts. The secondary
 agreement method uses formal decisions when both revised authors agree over
 the mapped request and direct Luna otherwise. Both Sol admission checks use
 the same direct Luna fallbacks. Direct Sol is reported independently.
+
+### Versioned source-reader contract
+
+The next reader contract uses host-issued sentence IDs for grants, barriers,
+scope and clearances. It records occurrence-specific source spans even when
+text repeats. The response schema requires an explicit action, Boolean terms,
+barrier scope and a clearance list. A reading must account for every
+substantive sentence through cited rules, linked context or an unresolved
+entry. Unresolved entries prevent that reading from supporting release. These
+checks establish structural coverage and provenance. Source fidelity still
+depends on the readings.
+
+Generate a source-only packet with
+`python -m bench.policy_disagreement.r88_reader_contract packet POLICY.txt PACKET.json`.
+Validate a saved reader response with
+`python -m bench.policy_disagreement.r88_reader_contract validate PACKET.json REPLY.json RECEIPT.json`.
+For a future paired study, pass two independently captured reply byte strings
+under `reviewer-1` and `reviewer-2` to `r88_reader_contract.paired_admission`.
+It applies the existing full-profile scope check to the unchanged author
+submission. The R8.8c runner and its sealed trial continue to use the original
+reader contract.
