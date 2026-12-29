@@ -219,3 +219,17 @@ under `reviewer-1` and `reviewer-2` to `r88_reader_contract.paired_admission`.
 It applies the existing full-profile scope check to the unchanged author
 submission. The R8.8c runner and its sealed trial continue to use the original
 reader contract.
+
+### Clearance eligibility diagnostic
+
+Run `python -m bench.policy_disagreement.r88_clearance_check PACKET.json REPLY.json RECEIPT.json`
+to validate a versioned reader reply and check each clearance over all 64
+profiles. A `no_eligible_grant` finding means the clearance can fire, but every
+grant it affects remains ineligible at each firing profile. The receipt links
+the finding to source sentence IDs and includes a firing profile with each
+affected grant's unmet terms.
+
+The diagnostic reports unreachable clearances and incomplete grant coverage
+separately. Eligibility is evaluated before barriers, so a separate barrier
+can still deny an eligible grant. The diagnostic is advisory and leaves the
+reader receipt and the admission decision intact.
