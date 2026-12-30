@@ -308,6 +308,20 @@ the original compiled formula for review.
 python -m bench.policy_disagreement.r89_grant_qualifier_guard PACKET.json REPLY.json RECEIPT.json
 ```
 
+### Chained qualifiers and local barrier scope
+
+`r89_scoped_source_guard` extends the grant-level check to complete clauses
+with supported chains of document, approval and activity qualifiers. It also
+checks a global document barrier cited entirely to one local grant. A finding
+requires a concrete profile where the barrier suppresses an independent,
+explicitly qualified grant after the remaining barriers apply. Ambiguous
+document prohibitions are recorded for review. The receipt retains the
+submitted formula, the two source sentences, and the disputed profiles.
+
+```sh
+python -m bench.policy_disagreement.r89_scoped_source_guard PACKET.json REPLY.json RECEIPT.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
