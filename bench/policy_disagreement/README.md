@@ -443,6 +443,19 @@ python -m bench.policy_disagreement.r89_host_bound_review launch RUN
 python -m bench.policy_disagreement.r89_host_bound_review admit AUTHOR.json REPLY.json RUN RECEIPT.json
 ```
 
+### Archived per-request source-review replay
+
+`r89_request_replay` reconstructs each retained source reading's decisions
+from its validated evidence. It distinguishes reader disagreement, conflict
+with the candidate, and incomplete evidence for each profile. An incomplete
+pair withholds support for all profiles and retains known contradictions for
+diagnosis. This replay describes support relative to the retained readings.
+The archived admission commands keep their whole-policy behavior.
+
+The R8.9a study seals this ledger before comparing it with native Cedar.
+Its local evidence includes the dispute-only diagnostic, strict per-profile
+replay, and scoring-only comparisons of the registered ambiguity controls.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
