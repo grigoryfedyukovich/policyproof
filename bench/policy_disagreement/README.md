@@ -338,6 +338,17 @@ original compiled formula and attach source-linked counterexamples.
 python -m bench.policy_disagreement.r89_scoped_source_guard_v2 PACKET.json REPLY.json RECEIPT.json
 ```
 
+Use the final-decision guard to check whether the compiled policy permits
+any profile that a recognized overriding prohibition denies. It checks all
+64 Cedar profiles, so omissions and barriers scoped too narrowly can
+produce the same source-linked finding. A hold preserves the compiled
+formula and records the violating profiles. The receipt identifies actions
+deferred for review when a possible waiver cannot be linked to a grant.
+
+```sh
+python -m bench.policy_disagreement.r89_global_prohibition_guard PACKET.json REPLY.json RECEIPT.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
