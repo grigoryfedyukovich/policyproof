@@ -529,6 +529,13 @@ later grants and limits the cited waiver to its named action. It also resolves
 an unresolved alias when the reply gives one exact issued citation to a
 supported suspension clause. Both rules operate on unusable frames only.
 
+`r810_frame_roles` checks the source even when enumeration is structurally
+complete. Bounded clause patterns distinguish an approval prerequisite from
+a waiver, preserve independent suspension restrictions, and enumerate one
+local target per reading for a named singular grant. An explicit plural
+clause must cover both antecedents. The checker records a source conflict
+when it cannot establish that scope from the supported construction.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
