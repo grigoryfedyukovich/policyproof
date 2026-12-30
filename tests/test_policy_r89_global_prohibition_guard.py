@@ -1,5 +1,7 @@
 import pytest
 
+from bench.policy_disagreement import r88_reader_contract as reader
+from bench.policy_disagreement import r89_denial_scope_guard as scoped_denial
 from bench.policy_disagreement import r89_global_prohibition_guard as guard
 from bench.policy_disagreement import r89_global_prohibition_guard_v2 as conditional
 from bench.policy_disagreement import r89_scoped_author as author
@@ -321,3 +323,129 @@ def test_conditional_prohibition_respects_a_separate_potential_edit_waiver():
     (check,) = report["checks"]
     assert check["checked_profiles"] == [12, 13, 28, 29, 44, 45, 60, 61]
     assert check["deferred_profiles"] == [14, 15, 30, 31, 46, 47, 62, 63]
+
+
+def test_source_local_denial_distinguishes_independent_owner_and_member_grants():
+    source = (
+        "Members may read restricted documents. Owners may read restricted documents. "
+        "When the requester is suspended, permission under the member grant to read "
+        "restricted documents is blocked, while the independent owner grant is outside this denial."
+    )
+    packet = author.packet(source, "fixture")
+    member, owner, denial = packet["source_sentences"]
+    member_terms = {"member": True, "restricted": True}
+    owner_terms = {"owner": True, "restricted": True}
+    routes = [
+        grant("members", "read", member_terms, member),
+        grant("owners", "read", owner_terms, owner),
+    ]
+    blocked = {"suspended": True, "restricted": True}
+    local = barrier("limit", "read", blocked, denial, ["members"])
+    result = scoped_denial.admit(submission(packet, routes, [local]), packet)
+    assert result["status"] == "accepted"
+    assert result["denial_scope_guard"]["status"] == "equivalent"
+    assert result["denial_scope_guard"]["denials"][0]["grant_sentence"] == member
+
+    links = {denial: context("members")}
+    inline = [grant("members", "read", member_terms | {"suspended": False}, member), routes[1]]
+    result = scoped_denial.admit(submission(packet, inline, context=links), packet)
+    assert result["denial_scope_guard"]["status"] == "equivalent"
+    omitted = scoped_denial.admit(submission(packet, routes, context=links), packet)
+    (finding,) = omitted["denial_scope_guard"]["findings"]
+    assert omitted["status"] == "flagged"
+    assert finding["code"] == "source_policy_false_permission"
+    assert finding["profile_indices"] == [44, 45]
+    assert finding["source_decision"]["blocking_denials"] == [denial]
+
+    globalized = barrier("limit", "read", blocked, denial)
+    held = scoped_denial.admit(submission(packet, routes, [globalized]), packet)
+    (finding,) = held["denial_scope_guard"]["findings"]
+    assert held["status"] == "flagged"
+    assert finding["code"] == "source_policy_false_denial"
+    assert finding["profile_indices"] == [28, 29, 60, 61]
+    assert finding["source_decision"]["surviving_grants"] == [owner]
+
+
+def test_bound_global_edit_waiver_keeps_unapproved_edits_prohibited():
+    packet = author.packet(
+        "Members may read restricted documents. Owners may edit restricted documents. "
+        "Every grant is overridden on a restricted request when the requester is suspended. "
+        "Approval waives the global suspension prohibition on editing restricted documents.",
+        "fixture",
+    )
+    member, owner, denial, waiver = packet["source_sentences"]
+    routes = [
+        grant("members", "read", {"member": True, "restricted": True}, member),
+        grant("owners", "edit", {"owner": True, "restricted": True}, owner),
+    ]
+    blocked = {"restricted": True, "suspended": True}
+    correct = barrier(
+        "limit", "any", blocked, denial, clearances=[condition("edit", {"approved": True}, waiver)]
+    )
+    result = scoped_denial.admit(submission(packet, routes, [correct]), packet)
+    assert result["status"] == "accepted"
+    assert result["denial_scope_guard"]["status"] == "equivalent"
+
+    read_only = barrier("limit", "read", blocked, denial)
+    faulty = submission(packet, routes, [read_only], context={waiver: context("owners")})
+    before = conditional.admit(faulty, packet)
+    assert before["status"] == "accepted"
+    held = scoped_denial.admit(faulty, packet)
+    assert held["status"] == "flagged"
+    assert held["unchecked"]["formula"] == before["formula"]
+    (finding,) = held["denial_scope_guard"]["findings"]
+    assert finding["profile_indices"] == [30, 62]
+
+    no_clearance = barrier("limit", "any", blocked, denial)
+    held = scoped_denial.admit(
+        submission(packet, routes, [no_clearance], context={waiver: context("owners")}), packet
+    )
+    (finding,) = held["denial_scope_guard"]["findings"]
+    assert finding["code"] == "source_policy_false_denial"
+    assert finding["profile_indices"] == [31, 63]
+    assert finding["source_decision"]["applicable_waivers"] == [waiver]
+
+
+def test_waiver_does_not_create_a_grant_or_lift_another_denial():
+    inventory = reader.sentence_inventory(
+        "Members may edit restricted documents. "
+        "For every grant, a suspended requester is denied editing restricted documents "
+        "unless the request has approval. Every request by a suspended owner is denied."
+    )
+    grant_id, waiver_id, other_denial = inventory
+    grants, denials, unresolved = scoped_denial.source_rules(inventory)
+    assert not unresolved
+    facts = {
+        "member": True,
+        "owner": False,
+        "restricted": True,
+        "suspended": True,
+        "edit": True,
+        "approved": True,
+    }
+    eligible = scoped_denial.source_decision(facts, grants, denials)
+    assert eligible["surviving_grants"] == [grant_id]
+    assert eligible["applicable_waivers"] == [waiver_id]
+    assert not scoped_denial.source_decision(facts | {"member": False}, grants, denials)["allowed"]
+    overlaps = scoped_denial.source_decision(facts | {"owner": True}, grants, denials)
+    assert not overlaps["allowed"]
+    assert overlaps["blocking_denials"] == [other_denial]
+
+
+def test_unrecognized_sentence_or_ambiguous_scope_blocks_the_new_comparison():
+    packet, raw, _ = simple()
+    formula = prior.admit(raw, packet)["formula"]
+    cases = [
+        "Only the records supervisor can approve an appeal.",
+        "Owners may read restricted documents. Owner members may read restricted documents. "
+        "When the requester is suspended, permission under the owner grant to read restricted documents is blocked.",
+        "Every grant is overridden on a restricted request when the requester is suspended. "
+        "Suspension denies every request. "
+        "Approval waives the global suspension prohibition on editing restricted documents.",
+    ]
+    for extra in cases:
+        inventory = reader.sentence_inventory(packet["source"] + " " + extra)
+        report = scoped_denial.inspect(formula, inventory)
+        assert report["status"] == "incomplete_source"
+        assert report["unresolved_sentences"] == [list(inventory)[-1]]
+        assert report["findings"] == []

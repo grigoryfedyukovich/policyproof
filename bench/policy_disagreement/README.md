@@ -359,6 +359,20 @@ or a denial scoped to one grant require separate interpretation.
 python -m bench.policy_disagreement.r89_global_prohibition_guard_v2 PACKET.json REPLY.json RECEIPT.json
 ```
 
+### Grant scope and approval predicates
+
+The denial-scope guard builds an independent decision table when the full
+source fits its supported Cedar grammar. A local denial names the matching
+source grant. An approval waiver lifts only the applicable denial and the
+request must still meet a grant's prerequisites. The receipt shows false
+permissions and false denials, including which grants and denials determine
+a source decision. Unrecognized clauses and ambiguous references are reported
+with their source IDs. They leave the earlier guards' disposition in effect.
+
+```sh
+python -m bench.policy_disagreement.r89_denial_scope_guard PACKET.json REPLY.json RECEIPT.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
