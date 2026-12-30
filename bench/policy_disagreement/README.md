@@ -322,6 +322,22 @@ submitted formula, the two source sentences, and the disputed profiles.
 python -m bench.policy_disagreement.r89_scoped_source_guard PACKET.json REPLY.json RECEIPT.json
 ```
 
+### Either-category grants and overriding prohibitions
+
+`r89_scoped_source_guard_v2` includes grants that explicitly cover either
+document category when looking for independent routes suppressed by a local
+barrier. It recognizes supported complete overriding-prohibition clauses as
+denials, so they leave document qualifications on other grants in force. The
+scope check excludes profiles already denied by a recognized source prohibition
+and retains ambiguous exception wording for review.
+
+Use the same scoped author packet and first reply. Both checks preserve the
+original compiled formula and attach source-linked counterexamples.
+
+```sh
+python -m bench.policy_disagreement.r89_scoped_source_guard_v2 PACKET.json REPLY.json RECEIPT.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
