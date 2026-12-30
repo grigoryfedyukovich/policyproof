@@ -373,6 +373,32 @@ with their source IDs. They leave the earlier guards' disposition in effect.
 python -m bench.policy_disagreement.r89_denial_scope_guard PACKET.json REPLY.json RECEIPT.json
 ```
 
+### Structured source review
+
+This gate checks an unchanged scoped-author submission against two typed
+source-only reviews. Use the versioned reader schema to cite each grant,
+denial condition, denial scope, and waiver by its issued sentence ID.
+A local denial names the grant keys it affects. A clearance is the waiver
+for its enclosing denial and leaves the grant's own prerequisites in force.
+
+Each review slot gets a separate, source-bound packet. Supply independently
+captured replies and preserve every plausible interpretation. The gate
+requires operative citations for each non-host sentence and agreement on all
+64 Cedar profiles. Context links may supplement operative citations. Missing,
+invalid, abstaining, incomplete, or disagreeing reviews yield
+`review_required`. A shared reading that disagrees with the candidate yields
+`flagged` and identifies the false permissions and denials. A held submission
+keeps its formula only in `unchecked`. Existing author-side holds still
+apply. Citations establish provenance and coverage. Semantic fidelity depends
+on the supplied source reviews.
+
+```sh
+python -m bench.policy_disagreement.r89_structured_source_review packet POLICY.txt reviewer-1 FIRST-PACKET.json
+python -m bench.policy_disagreement.r89_structured_source_review packet POLICY.txt reviewer-2 SECOND-PACKET.json
+python -m bench.policy_disagreement.r89_structured_source_review admit AUTHOR.json REPLY.json RECEIPT.json \
+  --reviewer-1 FIRST-REPLY.json --reviewer-2 SECOND-REPLY.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
