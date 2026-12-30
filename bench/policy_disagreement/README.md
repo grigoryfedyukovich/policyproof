@@ -421,6 +421,28 @@ python -m bench.policy_disagreement.r89_source_review_capture launch RUN
 python -m bench.policy_disagreement.r89_structured_source_review_v2 AUTHOR.json REPLY.json RECEIPT.json --capture RUN
 ```
 
+### Host-bound source reviews
+
+`r89_host_bound_review` issues content-only reviewer prompts. Each capture has
+a unique ID and a separate registered prompt for each slot. The same prompt
+is used for an eligible startup-timeout retry. Before sealing the capture,
+the host verifies each selected reply against the registered prompt, the
+native session journal, and the first response in the event stream.
+
+Admission uses the sealed capture and rechecks the saved evidence. Each
+review receipt includes the source, packet, prompt, response, and journal
+hashes alongside the slot and session ID. The model supplies the reading and
+its citations. The host supplies the packet binding after verification.
+Keep the capture directory under trusted local custody. Its snapshots allow
+replay after the native sessions end. The older reply-file commands use
+their original packet-hash checks.
+
+```sh
+python -m bench.policy_disagreement.r89_host_bound_review prepare POLICY.txt RUN
+python -m bench.policy_disagreement.r89_host_bound_review launch RUN
+python -m bench.policy_disagreement.r89_host_bound_review admit AUTHOR.json REPLY.json RUN RECEIPT.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
