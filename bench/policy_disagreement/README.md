@@ -550,6 +550,13 @@ only that grant sentence. It preserves independent barriers and defers if a
 separate approval requirement could apply or the waiver has shared references
 or other source evidence.
 
+`r810_frame_scope_preservation` localizes a single global document restriction
+when the source explicitly binds it to the two preceding grants and specifies
+the action its clearance applies to. The rewritten frame must pass the source
+checks, reproduce all 64 decisions, and pass an SMT equivalence check. A
+proposed rewrite that changes a decision leaves the original hold in place and
+records the changed profiles and a counterexample.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
