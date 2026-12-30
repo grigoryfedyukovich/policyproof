@@ -489,6 +489,20 @@ The optional facts file contains the known Boolean fields for one request.
 python -m bench.policy_disagreement.r89_decision_regions PACKET.json REPLY.json CAPTURE FRAMES.json RESULT.json --facts FACTS.json
 ```
 
+### Independent source-frame capture
+
+`r89_frame_review` issues two content-only, source-bound frame packets. Each
+reader describes grants, barriers, and unresolved target references without
+seeing the candidate or reference implementation. The host verifies the slot,
+prompt, source, reply, and native session before sealing. The captured frames
+feed the enumerator and decision-region gate. Frame validation failures remain
+visible and withhold the affected policy's local decisions.
+
+```sh
+python -m bench.policy_disagreement.r89_frame_review prepare POLICY.txt FRAME_CAPTURE
+python -m bench.policy_disagreement.r89_frame_review launch FRAME_CAPTURE
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
