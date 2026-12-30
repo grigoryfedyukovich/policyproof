@@ -523,6 +523,12 @@ The receipt preserves source anchors, the original frame hash and every
 attempted transformation. Complete and truncated enumerations retain their
 original disposition. The paired-review and author gates still apply.
 
+`r810_frame_scope` adds exact binding for an explicit restriction on both
+preceding grants when the source declares one grant per action. It preserves
+later grants and limits the cited waiver to its named action. It also resolves
+an unresolved alias when the reply gives one exact issued citation to a
+supported suspension clause. Both rules operate on unusable frames only.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
