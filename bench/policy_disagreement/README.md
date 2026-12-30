@@ -503,6 +503,15 @@ python -m bench.policy_disagreement.r89_frame_review prepare POLICY.txt FRAME_CA
 python -m bench.policy_disagreement.r89_frame_review launch FRAME_CAPTURE
 ```
 
+### Matched narrative evaluation
+
+`r89_narrative_transfer` shares one observed fact mapping and one direct
+fallback across formal methods. A request with any withheld completion goes
+to fallback. When supported completions disagree, OPEN remains a formal
+answer. `r89_frame_review_recovery` retains malformed JSON as an invalid
+review slot while verifying the original capture seal and retaining the
+other reply. Both helpers are used in the sealed R8.9e narrative replay.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
