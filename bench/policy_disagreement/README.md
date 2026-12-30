@@ -512,6 +512,17 @@ answer. `r89_frame_review_recovery` retains malformed JSON as an invalid
 review slot while verifying the original capture seal and retaining the
 other reply. Both helpers are used in the sealed R8.9e narrative replay.
 
+### Source-grounded frame recovery
+
+`r810_frame_grounding` replays unusable frames against their exact source
+sentences before applying the original validator. It reconstructs a bounded
+literal grant-suspension clause, distinguishes approval independence from a
+waiver, and factors one explicit document clearance into its eligible grant.
+Miswired waiver references can be reopened across all compatible barriers.
+The receipt preserves source anchors, the original frame hash and every
+attempted transformation. Complete and truncated enumerations retain their
+original disposition. The paired-review and author gates still apply.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
