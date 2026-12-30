@@ -536,6 +536,13 @@ local target per reading for a named singular grant. An explicit plural
 clause must cover both antecedents. The checker records a source conflict
 when it cannot establish that scope from the supported construction.
 
+`r810_frame_document` restores an omitted document category on a recognized
+independent grant when its other terms match the source and the grant can
+actually permit requests outside that category. The receipt identifies the
+grant, source sentence and affected profiles. An applicable clearance defers
+the change. If narrowing changes the feasible target bindings, the frame is
+withheld for source review.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
