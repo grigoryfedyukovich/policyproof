@@ -471,6 +471,24 @@ an independent source interpretation and needs its own source-fidelity check.
 python -m bench.policy_disagreement.r89_source_alternatives POLICY.txt FRAME.json ENUMERATION.json
 ```
 
+### Must and may decision regions
+
+`r89_decision_regions` combines trusted, independently sourced frames with the
+complete readings in an attested review capture. It constructs the Boolean
+conjunction and disjunction of the retained decision classes. A local verdict
+requires agreement between all retained readings and the candidate on every
+compatible completion. OPEN represents supported completions with different
+decisions. Disagreement between policy readings requires review and supplies
+a witness with both source-linked classes. An incomplete or truncated frame
+holds all profiles. The original gate must pass for whole-policy release.
+
+The frames file maps each reviewer slot to its validated source-only frame.
+The optional facts file contains the known Boolean fields for one request.
+
+```sh
+python -m bench.policy_disagreement.r89_decision_regions PACKET.json REPLY.json CAPTURE FRAMES.json RESULT.json --facts FACTS.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
