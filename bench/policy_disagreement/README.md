@@ -456,6 +456,21 @@ The R8.9a study seals this ledger before comparing it with native Cedar.
 Its local evidence includes the dispute-only diagnostic, strict per-profile
 replay, and scoring-only comparisons of the registered ambiguity controls.
 
+### Source-target alternatives
+
+`r89_source_alternatives` accepts a typed source-only frame of grants, barriers,
+waivers, and target references. A shared reference uses the same assignment in
+every linked clause. The host considers global and compatible grant scopes,
+and checks that a waiver overlaps its target barrier on an eligible grant.
+Cited exclusions and typed incompatibilities remain in the receipt. Equivalent
+complete readings share a decision class and retain their individual source
+links. Incomplete, empty, and truncated results require review. The frame is
+an independent source interpretation and needs its own source-fidelity check.
+
+```sh
+python -m bench.policy_disagreement.r89_source_alternatives POLICY.txt FRAME.json ENUMERATION.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
