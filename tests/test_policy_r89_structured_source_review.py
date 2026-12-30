@@ -5,6 +5,8 @@ import pytest
 
 from bench.policy_disagreement import r89_scoped_author as author
 from bench.policy_disagreement import r89_structured_source_review as gate
+from bench.policy_disagreement import r89_structured_source_review_v2 as recovered
+from bench.policy_disagreement.authoring import MAX_REPLY_BYTES
 from bench.policy_disagreement.study import digest, read, stable
 
 SOURCE = (
@@ -304,3 +306,58 @@ def test_cli_issues_packet_and_saves_review_required_outcome(tmp_path, monkeypat
     )
     gate.main()
     assert read(released)["status"] == "accepted"
+
+
+@pytest.mark.parametrize("suffix", [b"]", b"]}", b"}}", b"  ] \t } \n"])
+def test_bounded_recovery_preserves_the_complete_object(suffix):
+    original = ' {"note": "Café with literal ]} inside a string"}'.encode()
+    reconstructed, removed = recovered.recover_reply(original + suffix)
+    assert reconstructed == original
+    assert removed == b"".join(suffix.split()).decode()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"ok":true}{}',
+        b'{"ok":true} explanation ]}',
+        b'{"ok":true} ]]]',
+        b'{"truncated":true',
+        b'{"duplicate":1,"duplicate":2}]}',
+        b"[{}]}",
+        b'{"normal":true}\n',
+        b'{"legacy":true}}',
+        b"\xff{}]}",
+    ],
+)
+def test_recovery_leaves_unrelated_and_legacy_inputs_to_the_original_gate(raw):
+    assert recovered.recover_reply(raw) == (raw, None)
+
+
+def test_recovery_does_not_bypass_the_original_byte_limit():
+    raw = b'{"ok":true}' + b" " * MAX_REPLY_BYTES + b"]}"
+    assert recovered.recover_reply(raw) == (raw, None)
+
+
+def test_recovered_review_keeps_raw_hash_and_applies_the_same_binding():
+    packet, reading = fixture()
+    original = review(RIGHT, reading).rstrip()
+    malformed = original + b"]}\n"
+    replies = {LEFT: review(LEFT, reading), RIGHT: malformed}
+    author_reply = translation(packet, reading)
+    assert gate.admit(author_reply, packet, replies)["status"] == "review_required"
+    result = recovered.admit(author_reply, packet, replies)
+    complete = result["reader_evidence"][RIGHT]
+    assert result["status"] == "accepted"
+    assert complete["reply_sha256"] == digest(malformed)
+    assert complete["syntax_recovery"] == {
+        "operation": "surplus_closing_delimiters",
+        "removed_delimiters": "]}",
+        "original_sha256": digest(malformed),
+        "recovered_sha256": digest(original),
+    }
+    wrong = review(LEFT, reading).rstrip() + b"]}"
+    rejected = recovered.admit(author_reply, packet, replies | {RIGHT: wrong})
+    assert rejected["status"] == "review_required" and "formula" not in rejected
+    assert rejected["reader_evidence"][RIGHT]["status"] == "invalid"
+    assert rejected["reader_evidence"][RIGHT]["reply_sha256"] == digest(wrong)

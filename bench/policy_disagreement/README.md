@@ -399,6 +399,28 @@ python -m bench.policy_disagreement.r89_structured_source_review admit AUTHOR.js
   --reviewer-1 FIRST-REPLY.json --reviewer-2 SECOND-REPLY.json
 ```
 
+### Review recovery and timeout retry
+
+The version-two admission command accepts the same review packets. It can
+recover a complete JSON object followed by at most two surplus closing
+delimiters. The original first-response hash and recovered payload hash
+are recorded separately. The recovered object passes the usual schema,
+packet binding, coverage, and agreement checks.
+
+The capture runner registers two separate Luna review slots for one source.
+Each slot has one initial attempt and one optional retry on a timeout with
+startup events alone. Both attempts use the same frozen prompt in separate
+isolated sessions. Each attempt retains its own native events, first response,
+available token telemetry, and disposition. An interrupted claim or a timeout
+after response activity goes to review. The admission command can consume the
+sealed captures directly or take individual reply files.
+
+```sh
+python -m bench.policy_disagreement.r89_source_review_capture prepare POLICY.txt RUN
+python -m bench.policy_disagreement.r89_source_review_capture launch RUN
+python -m bench.policy_disagreement.r89_structured_source_review_v2 AUTHOR.json REPLY.json RECEIPT.json --capture RUN
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
