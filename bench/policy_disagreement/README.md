@@ -288,6 +288,26 @@ barrier. Compiled formulas from flagged submissions are retained for diagnosis.
 The author checks establish structural validity and some scope properties.
 Source fidelity remains a separate review task.
 
+### Grant-level document qualifiers
+
+`r89_grant_qualifier_guard` checks supported source phrases such as an active
+nonmember owner's grant to edit an unrestricted document with or without
+approval. It evaluates the effective permissions of the cited grant on all
+64 profiles, applying its own local barriers and any global barriers. This
+isolates the permissions contributed by the cited grant. A supported
+reading clearance leaves a separate editing qualifier in force. Explicitly
+linked clearance scopes and unresolved exception wording are recorded in the
+receipt so reviewers can see which qualifiers the check deferred.
+
+Use the same scoped author packet and saved reply. The guard holds a grant
+that permits a request outside a protected document qualifier. Its receipt
+includes the cited sentence, offending profile indices, concrete facts and
+the original compiled formula for review.
+
+```sh
+python -m bench.policy_disagreement.r89_grant_qualifier_guard PACKET.json REPLY.json RECEIPT.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
