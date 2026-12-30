@@ -14,10 +14,10 @@ from .witness import cedar_domain
 PROTOCOL = "policyproof-r89-global-prohibition-guard-v1"
 
 
-def inspect(formula, prohibitions, waivers, inventory):
+def inspect(formula, prohibitions, waivers, inventory, *, protocol=PROTOCOL):
     """Enumerate the permitted profiles that match each source prohibition."""
     result = {
-        "protocol": PROTOCOL,
+        "protocol": protocol,
         "status": "no_recognized_prohibition",
         "checks": [],
         "findings": [],
@@ -81,19 +81,27 @@ def inspect(formula, prohibitions, waivers, inventory):
     return result
 
 
-def admit(raw, packet):
+def admit(raw, packet, *, recognize_prohibition=None, protocol=PROTOCOL):
     """Hold a compiled policy that permits a source-prohibited request."""
     base = prior.admit(raw, packet)
     candidate = base if base["status"] == "accepted" else base.get("unchecked", {})
     if "formula" not in candidate:
-        return base | {"global_prohibition_guard": {"protocol": PROTOCOL, "status": "no_candidate"}}
+        return base | {"global_prohibition_guard": {"protocol": protocol, "status": "no_candidate"}}
 
     scope = base["scoped_source_guard_v2"]
+    inventory = base["source_spans"]
+    prohibitions = scope["overriding_prohibitions"].copy()
+    if recognize_prohibition is not None:
+        for sentence, span in inventory.items():
+            if sentence not in prohibitions and (terms := recognize_prohibition(span["text"])):
+                prohibitions[sentence] = terms
+
     report = inspect(
         candidate["formula"],
-        scope["overriding_prohibitions"],
-        scope["possible_waivers"],
-        base["source_spans"],
+        prohibitions,
+        [waiver for waiver in scope["possible_waivers"] if waiver["sentence"] not in prohibitions],
+        inventory,
+        protocol=protocol,
     )
     result = base | {"global_prohibition_guard": report}
     if not report["findings"]:
@@ -103,13 +111,13 @@ def admit(raw, packet):
     return result | {"status": "flagged", "findings": [*base["findings"], *report["findings"]]}
 
 
-def main():
+def main(admission=admit):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packet", type=Path)
     parser.add_argument("reply", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    write(args.output, admit(args.reply.read_bytes(), read(args.packet)))
+    write(args.output, admission(args.reply.read_bytes(), read(args.packet)))
 
 
 if __name__ == "__main__":

@@ -1,4 +1,7 @@
+import pytest
+
 from bench.policy_disagreement import r89_global_prohibition_guard as guard
+from bench.policy_disagreement import r89_global_prohibition_guard_v2 as conditional
 from bench.policy_disagreement import r89_scoped_author as author
 from bench.policy_disagreement import r89_scoped_source_guard_v2 as prior
 from bench.policy_disagreement.study import read, stable, write
@@ -206,3 +209,115 @@ def test_cli_and_abstention_preserve_bound_receipts(tmp_path, monkeypatch):
         result["status"] == "abstain"
         and result["global_prohibition_guard"]["status"] == "no_candidate"
     )
+
+
+@pytest.mark.parametrize(
+    ("document", "restricted"),
+    [("a restricted document", True), ("an unrestricted document", False)],
+)
+def test_conditional_prohibition_uses_the_explicit_document_category(document, restricted):
+    source = (
+        f"If the suspended requester accesses {document}, deny the request regardless of any grant."
+    )
+    assert conditional.conditional_prohibition(source) == {
+        "suspended": True,
+        "restricted": restricted,
+    }
+
+
+@pytest.mark.parametrize(
+    ("premise", "conclusion"),
+    [
+        (
+            "a suspended owner accesses a restricted document",
+            "deny the request regardless of any grant",
+        ),
+        (
+            "an active requester accesses a restricted document",
+            "deny the request regardless of any grant",
+        ),
+        (
+            "a suspended requester reads a restricted document",
+            "deny the request regardless of any grant",
+        ),
+        (
+            "a suspended requester accesses a restricted document without approval",
+            "deny the request regardless of any grant",
+        ),
+        (
+            "a suspended requester accesses a restricted document",
+            "deny the request under the member grant",
+        ),
+        (
+            "a suspended requester accesses a restricted document",
+            "deny the request regardless of any grant unless approved",
+        ),
+        (
+            "a suspended requester accesses a restricted document",
+            "do not deny the request regardless of any grant",
+        ),
+    ],
+)
+def test_conditional_prohibition_requires_a_complete_supported_clause(premise, conclusion):
+    assert conditional.conditional_prohibition(f"If {premise}, {conclusion}.") is None
+
+
+def test_conditional_prohibition_checks_both_actions_and_only_the_stated_category():
+    clause = (
+        "If a suspended requester accesses a restricted document, "
+        "deny the request regardless of any grant."
+    )
+    packet = author.packet(
+        "Members may read restricted documents. Owners may edit restricted documents. "
+        "Members may read unrestricted documents. " + clause,
+        "fixture",
+    )
+    member, owner, public, suspension = packet["source_sentences"]
+    routes = [
+        grant("members", "read", {"member": True, "restricted": True}, member),
+        grant("owners", "edit", {"owner": True, "restricted": True}, owner),
+        grant("public", "read", {"member": True, "restricted": False}, public),
+    ]
+    raw = submission(packet, routes, context={suspension: context("members", "owners")})
+    old = guard.admit(raw, packet)
+    held = conditional.admit(raw, packet)
+    assert old["status"] == "accepted" and held["status"] == "flagged"
+    assert held["unchecked"]["formula"] == old["formula"]
+    report = held["global_prohibition_guard"]
+    assert report["protocol"] == conditional.PROTOCOL
+    (finding,) = report["findings"]
+    assert finding["source_span"]["text"] == clause
+    assert finding["profile_indices"] == [30, 31, 44, 45, 60, 61, 62, 63]
+    (check,) = report["checks"]
+    assert len(check["checked_profiles"]) == 16
+
+    full = barrier("suspension", "any", {"suspended": True, "restricted": True}, suspension)
+    admitted = conditional.admit(submission(packet, routes, [full]), packet)
+    assert admitted["status"] == "accepted"
+    assert admitted["global_prohibition_guard"]["status"] == "satisfied"
+
+
+def test_conditional_prohibition_respects_a_separate_potential_edit_waiver():
+    packet = author.packet(
+        "Members may read or edit restricted documents. "
+        "If a suspended requester accesses a restricted document, "
+        "deny the request regardless of any grant. Approval clears suspension for edits.",
+        "fixture",
+    )
+    member, suspension, approval = packet["source_sentences"]
+    grants = [grant("members", "any", {"member": True, "restricted": True}, member)]
+    blocked = barrier(
+        "suspension",
+        "any",
+        {"suspended": True, "restricted": True},
+        suspension,
+        clearances=[condition("edit", {"approved": True}, approval)],
+    )
+    result = conditional.admit(submission(packet, grants, [blocked]), packet)
+    assert result["status"] == "accepted"
+    report = result["global_prohibition_guard"]
+    assert report["status"] == "deferred"
+    assert report["deferred_waivers_by_action"] == {"edit": [approval]}
+    (check,) = report["checks"]
+    assert check["checked_profiles"] == [12, 13, 28, 29, 44, 45, 60, 61]
+    assert check["deferred_profiles"] == [14, 15, 30, 31, 46, 47, 62, 63]

@@ -349,6 +349,16 @@ deferred for review when a possible waiver cannot be linked to a grant.
 python -m bench.policy_disagreement.r89_global_prohibition_guard PACKET.json REPLY.json RECEIPT.json
 ```
 
+Version two of the final-decision guard also recognizes complete
+conditional clauses that deny a suspended requester's access to a stated
+document category regardless of which grant applies. It checks both
+actions for that category. Clauses with additional conditions, exceptions,
+or a denial scoped to one grant require separate interpretation.
+
+```sh
+python -m bench.policy_disagreement.r89_global_prohibition_guard_v2 PACKET.json REPLY.json RECEIPT.json
+```
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
