@@ -557,6 +557,13 @@ checks, reproduce all 64 decisions, and pass an SMT equivalence check. A
 proposed rewrite that changes a decision leaves the original hold in place and
 records the changed profiles and a counterexample.
 
+`r810_frame_approval_prerequisite` moves a literal “with approval” prerequisite
+onto the cited grant when a reply encoded it as an approval-only waiver. It
+checks that the grant's remaining terms match the source and that the waiver
+and its reference cite that sentence alone. Separately sourced clearances and
+barriers retain their roles. For an already executable frame, the rewrite
+preserves the other target bindings and must add no permissions.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
