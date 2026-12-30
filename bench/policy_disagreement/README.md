@@ -543,6 +543,13 @@ grant, source sentence and affected profiles. An applicable clearance defers
 the change. If narrowing changes the feasible target bindings, the frame is
 withheld for source review.
 
+`r810_frame_approval` handles a literal grant ending in “even without
+approval.” When the existing grant already allows either approval state, it
+removes a redundant waiver conditioned on the absence of approval and citing
+only that grant sentence. It preserves independent barriers and defers if a
+separate approval requirement could apply or the waiver has shared references
+or other source evidence.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
