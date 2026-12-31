@@ -598,6 +598,12 @@ replays every profile to check the restriction's effect. Independently
 authored grants, denials and clearances retain their roles. Competing evidence
 or a clearance with an uncertain target keeps the frame withheld.
 
+`r810_frame_plural_uncertainty` resolves a narrowly identified review note
+about the request's approval or the role of a later independently stated
+grant. It verifies the two preceding grants and action-specific clearance,
+restores a missing literal document category, and checks the whole scoped
+decision table against the clause conditions. Other review doubts stay held.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
