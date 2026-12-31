@@ -604,6 +604,23 @@ grant. It verifies the two preceding grants and action-specific clearance,
 restores a missing literal document category, and checks the whole scoped
 decision table against the clause conditions. Other review doubts stay held.
 
+`r810_frame_source_constraints.recover` applies source constraints to an
+executable frame. Pass `stages=("roles",)`, `("waivers",)`, or `("groups",)`
+to measure one check in isolation, or use the default to run all three.
+
+- Clause roles require an affirmative source grant for eligibility. An explicit
+  approval requirement and its sole exception can restrict and clear an existing
+  grant. The checker independently replays every binding and records the source
+  span and affected profiles. A detected role conflict with no verified repair
+  is held for review.
+- Waiver targets bind the clearance to an identified restriction. The receipt
+  records the waiver, restriction and affected grant spans. This check leaves
+  the restriction's own scope as submitted.
+- Quantified scopes use the affected grant IDs and cardinality. An exclusive
+  reference keeps both singleton alternatives when the source leaves their
+  identity open. The checker preserves independently introduced grants outside
+  a preceding group and holds proposals whose scope cannot be verified.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
