@@ -591,6 +591,13 @@ It can replace an exclusively cited waiver or resolve an anchored note about
 the prerequisite. Executable inputs must preserve the other bindings and
 gain no permissions.
 
+`r810_frame_approval_exception` reconstructs a literal approval requirement
+for the named action and document category together with its adjacent role
+exception. The host binds the waiver to the recovered restriction alone and
+replays every profile to check the restriction's effect. Independently
+authored grants, denials and clearances retain their roles. Competing evidence
+or a clearance with an uncertain target keeps the frame withheld.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
