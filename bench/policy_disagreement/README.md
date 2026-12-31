@@ -577,6 +577,13 @@ that surrounding clauses are separate grants or independently scoped rules for
 the other action. Every surviving target binding must still be feasible, and
 each changed decision must fall within the source-backed change to that grant.
 
+`r810_frame_reference_recovery` repairs an invalid frame when the explicit
+two-grant restriction and action-specific clearance identify the reference
+roles. It uses exact citations to attach uniquely identified references or
+separate a shared alias. It then runs the existing plural binder and checks
+the whole frame. Ambiguous aliases, separate evidence and unresolved source
+conditions keep their prior disposition.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
