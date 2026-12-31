@@ -8,11 +8,13 @@ from . import r89_source_alternatives as targets
 from . import r810_frame_grounding as grounded
 from . import r810_frame_plural_uncertainty as prior
 from . import r810_source_clause_roles as roles
+from . import r810_source_waiver_targets as waivers
 from .study import digest, stable
 
 PROTOCOL = "policyproof-r810-frame-source-constraints-v1"
 STAGES = {
     "roles": roles.apply,
+    "waivers": waivers.apply,
 }
 
 
