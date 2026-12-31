@@ -584,6 +584,13 @@ separate a shared alias. It then runs the existing plural binder and checks
 the whole frame. Ambiguous aliases, separate evidence and unresolved source
 conditions keep their prior disposition.
 
+`r810_frame_separate_approval` binds a separately stated literal approval
+prerequisite to a unique clause with the named action and roles. It checks
+both the source declarations and the submitted grants for competing targets.
+It can replace an exclusively cited waiver or resolve an anchored note about
+the prerequisite. Executable inputs must preserve the other bindings and
+gain no permissions.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
