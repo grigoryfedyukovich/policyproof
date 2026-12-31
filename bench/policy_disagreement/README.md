@@ -621,6 +621,14 @@ to measure one check in isolation, or use the default to run all three.
   identity open. The checker preserves independently introduced grants outside
   a preceding group and holds proposals whose scope cannot be verified.
 
+`r810_frame_typed_reference_repair.recover` also checks unavailable frames
+for source clauses that identify a missing restriction, an approval
+prerequisite, or the typed scope of a waiver. A repaired frame must compile
+and reproduce the decision classes computed directly from its source-backed
+conditions. The receipt records the original failure, the supporting spans
+and the proposed rule changes. An exactly-one restriction with an unresolved
+target retains both supported bindings.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
