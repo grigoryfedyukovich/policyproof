@@ -629,6 +629,25 @@ conditions. The receipt records the original failure, the supporting spans
 and the proposed rule changes. An exactly-one restriction with an unresolved
 target retains both supported bindings.
 
+`r812_frame_validation_audit.inspect` collects validation defects across a
+legacy reply, including the uses and citations of each reference. Its
+`deduplicate` operation collapses repeated sentence IDs within one evidence
+field and records each edited field.
+
+`r812_frame_inline.packet` issues a source-only packet with the inline schema.
+`admit` binds the packet, checks citations, assigns internal IDs and runs the
+existing target enumerator. Restrictions carry grant targets and waivers carry
+barrier targets. A source locator selects a rule by its first cited sentence
+and an occurrence when multiple rules share that sentence. Shared targets
+require their own source evidence. Local references include a global
+alternative only with explicit evidence. Each unresolved note names an issued
+source sentence, and the host indexes the note by that sentence.
+
+`r812_frame_inline_replay` migrates valid legacy frames and verifies their
+complete decision classes, materialized bindings and source links after
+renaming host identities. The legacy capture and scoring entry points remain
+available for historical replay.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
