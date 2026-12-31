@@ -571,6 +571,12 @@ full-scope decision classes and all other reference bindings survive replay.
 References with separate evidence, shared targets or a possible clearance
 remain subject to source review.
 
+`r810_frame_literal_grant` restores an omitted document qualifier or removes
+an unsupported activity condition on one explicitly sourced grant. It checks
+that surrounding clauses are separate grants or independently scoped rules for
+the other action. Every surviving target binding must still be feasible, and
+each changed decision must fall within the source-backed change to that grant.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
