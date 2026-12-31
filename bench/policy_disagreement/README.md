@@ -564,6 +564,13 @@ and its reference cite that sentence alone. Separately sourced clearances and
 barriers retain their roles. For an already executable frame, the rewrite
 preserves the other target bindings and must add no permissions.
 
+`r810_frame_universal_scope` binds an explicit suspension clause such as
+“none of the reading grants applies” to every grant that can authorize the
+named action during suspension. It removes subset readings only when the
+full-scope decision classes and all other reference bindings survive replay.
+References with separate evidence, shared targets or a possible clearance
+remain subject to source review.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
