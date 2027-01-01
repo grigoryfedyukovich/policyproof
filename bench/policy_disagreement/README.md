@@ -522,6 +522,21 @@ PYTHONPATH=backend:. python -m bench.policy_disagreement.r814_structured_capture
 PYTHONPATH=backend:. python -m bench.policy_disagreement.r814_structured_capture reviews CAPTURE
 ```
 
+### Certified direct-waiver review
+
+Use the versioned waiver replay on a sealed structured capture to check
+empty reviews with exact direct targets. It removes a redundant
+`approved:false` restriction term only when existing exact waivers cover
+every newly active grant and profile. Admission also checks that the
+recovered policy matches the submitted decision on all 64 Cedar profiles.
+Uncertain bindings retain their original outcomes. The receipt keeps the
+attested response hash and records the normalized response hash and
+certificates.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r816_waiver_review CAPTURE
+```
+
 ### Matched narrative evaluation
 
 `r89_narrative_transfer` shares one observed fact mapping and one direct
