@@ -503,6 +503,25 @@ python -m bench.policy_disagreement.r89_frame_review prepare POLICY.txt FRAME_CA
 python -m bench.policy_disagreement.r89_frame_review launch FRAME_CAPTURE
 ```
 
+### Schema-constrained inline review
+
+`r814_structured_capture` issues two isolated Luna reviews of a synthetic
+Cedar policy. It registers the response schema before launch and passes it to
+the native Codex CLI. The host attests the first response, validates its JSON,
+and passes the decoded inline frame to the existing target compiler. An
+unstated Boolean condition is represented as `null`. Explicit `false`
+remains a negative condition. A `direct` target applies to every named rule.
+A `one_of` target preserves the named alternatives for enumeration.
+
+Run from the repository root with the development dependencies installed.
+`reviews` replays sealed evidence and reports both slots, including failures.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r814_structured_capture prepare POLICY.txt CAPTURE
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r814_structured_capture launch CAPTURE
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r814_structured_capture reviews CAPTURE
+```
+
 ### Matched narrative evaluation
 
 `r89_narrative_transfer` shares one observed fact mapping and one direct
