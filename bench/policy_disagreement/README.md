@@ -570,6 +570,40 @@ PYTHONPATH=backend:. python -m bench.policy_disagreement.r818_category_capture l
 PYTHONPATH=backend:. python -m bench.policy_disagreement.r818_category_capture reviews CAPTURE
 ```
 
+### Explicit grant activity diagnostics
+
+`r821_activity_review` checks operator-approved activity conditions on a
+sealed category capture. Use the category capture's `inventory` command to
+get the source hash and sentence IDs. Quote the relevant phrase and give the
+action and required Boolean value for `suspended`. Use `false` for a grant
+that requires an active actor and `true` for a grant that requires suspension.
+
+```json
+{
+  "source_sha256": "<source hash from inventory>",
+  "grants": [
+    {"sentence_id": "source:p0001.s01", "phrase": "Active members", "action": "edit", "suspended": false}
+  ]
+}
+```
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r821_activity_review CAPTURE ACTIVITY.json
+```
+
+The host checks the source hash and exact quote. The declaration applies to
+the grant whose first citation uniquely names the issued sentence. Supply
+`any` when the source activity requirement applies to any action in that
+grant. The diagnostic checks each executable binding separately over all
+64 Cedar profiles, including its restrictions and waivers. It records
+omissions, conflicts, and whether existing restrictions mask them. Findings
+include a concrete request the cited grant permits outside its declared
+eligibility. Unresolved bindings and unavailable reviews have distinct
+outcomes. The receipt hashes the canonical declarations and keeps the
+original admission result and capture attestation. Category grounding,
+grant activity review, and approval of the source declaration remain
+separate operations.
+
 ### Matched narrative evaluation
 
 `r89_narrative_transfer` shares one observed fact mapping and one direct
