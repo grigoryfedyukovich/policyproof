@@ -648,6 +648,13 @@ complete decision classes, materialized bindings and source links after
 renaming host identities. The legacy capture and scoring entry points remain
 available for historical replay.
 
+`r812_frame_inline_targets` adds versioned inline `direct`, `one_of`, and
+`shared_use` targets. A direct target applies to the entire named rule set.
+An exactly-one choice names each possible rule. The evaluator holds the frame
+if any asserted choice cannot be materialized. Sharing names another target
+use and preserves that use's binding. Use `admit` or `enumerate_compiled` to
+evaluate the full compiled object, including its exact target sets.
+
 ### Source-aligned reference for the archived owner-read scope
 
 Use `python -m bench.policy_disagreement.r88_source_reference freeze PANEL REVIEW VERSION`
