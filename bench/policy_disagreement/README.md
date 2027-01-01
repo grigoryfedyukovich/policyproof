@@ -537,6 +537,39 @@ certificates.
 PYTHONPATH=backend:. python -m bench.policy_disagreement.r816_waiver_review CAPTURE
 ```
 
+### Explicit document categories
+
+`r818_category_capture` registers operator-approved values for the Cedar
+`restricted` attribute. Each declaration names one issued sentence, quotes
+its category phrase, and supplies the Boolean requirement for one grant
+whose first citation is that sentence. Use `inventory` to get the source
+hash and sentence IDs.
+For a source with a grant for sealed records, a declaration file has this shape.
+
+```json
+{
+  "source_sha256": "<source hash from inventory>",
+  "grants": [
+    {"sentence_id": "source:p0001.s01", "phrase": "sealed records", "restricted": true}
+  ]
+}
+```
+
+The host verifies the source hash and quoted phrase before registration.
+An omitted category condition can be filled from its declaration. A
+conflict, a declaration used as a secondary citation, or a declaration
+that matches zero or multiple grants withholds the review. Use a separate
+source sentence for each declared grant.
+The receipt binds the declaration file, the attested reply, and the
+grounded frame used for certified waiver review.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r818_category_capture inventory POLICY.txt
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r818_category_capture prepare POLICY.txt DECLARATIONS.json CAPTURE
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r818_category_capture launch CAPTURE
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r818_category_capture reviews CAPTURE
+```
+
 ### Matched narrative evaluation
 
 `r89_narrative_transfer` shares one observed fact mapping and one direct
