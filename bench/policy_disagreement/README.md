@@ -537,6 +537,24 @@ certificates.
 PYTHONPATH=backend:. python -m bench.policy_disagreement.r816_waiver_review CAPTURE
 ```
 
+### Certified vacuous local restrictions
+
+`r823_vacuous_scope_review` replays a sealed structured capture with certified
+direct-waiver admission. When admission has no compatible bindings, it can
+recover a restriction with explicit local targets if its condition and each
+named grant condition are disjoint on all 64 Cedar profiles. All local scopes
+and waiver targets in the reply must be explicit and fixed. The recovered reading
+retains the original grants, restriction conditions, source citations and
+attached waivers. Operative restrictions and their waivers still pass the usual
+compatibility checks. A second finite evaluator checks the complete
+decision vector before issuing the certificate. The certificate lists the
+recovered restrictions and their exact grants and binds the decision vector
+alongside the original packet and response hashes.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r823_vacuous_scope_review CAPTURE
+```
+
 ### Explicit document categories
 
 `r818_category_capture` registers operator-approved values for the Cedar
