@@ -570,6 +570,24 @@ Existing successful admissions, including earlier certificates, are reused.
 PYTHONPATH=backend:. python -m bench.policy_disagreement.r825_vacuous_target_review CAPTURE
 ```
 
+### Source-bound approval waiver locators
+
+`r827_waiver_locator_review` can recover a sole approval waiver whose quote
+or rule locator failed source validation. It checks a supported named local
+restriction or an adjacent two-grant suspension restriction. The literal
+grant names and actions must identify the complete submitted direct scope.
+Duplicate declarations, competing restrictions, and uncertain targets leave
+the original admission in place. The candidate keeps the submitted rule
+conditions and proceeds through the existing admission checks.
+
+The `waiver_resolution` receipt records the source spans, original and resolved
+targets, original validation error, and hashes for the resolved reply. The top
+level retains the original captured response and packet hashes.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r827_waiver_locator_review CAPTURE
+```
+
 ### Explicit document categories
 
 `r818_category_capture` registers operator-approved values for the Cedar
