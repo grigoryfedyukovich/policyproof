@@ -555,6 +555,21 @@ alongside the original packet and response hashes.
 PYTHONPATH=backend:. python -m bench.policy_disagreement.r823_vacuous_scope_review CAPTURE
 ```
 
+### Certified targets within joint local restrictions
+
+`r825_vacuous_target_review` extends certified recovery to explicitly bound
+joint restrictions that affect some grants and have zero overlap with others.
+The certificate lists the disjoint grant targets and the overlap count for
+every named grant. The admitted reading retains the complete authored target
+set and its waivers. Any restriction with an operative target still goes
+through the usual waiver-compatibility check on its full scope. An independent
+finite evaluator must agree with the compiled decision on all 64 Cedar profiles.
+Existing successful admissions, including earlier certificates, are reused.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r825_vacuous_target_review CAPTURE
+```
+
 ### Explicit document categories
 
 `r818_category_capture` registers operator-approved values for the Cedar
