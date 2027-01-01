@@ -655,6 +655,31 @@ original admission result and capture attestation. Category grounding,
 grant activity review, and approval of the source declaration remain
 separate operations.
 
+### Opt-in grant activity guard
+
+Run R8.30 on a sealed structured review capture with an independently reviewed
+activity declaration file in the format above.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r830_activity_guard CAPTURE ACTIVITY.json
+```
+
+The guard checks a missing `suspended` condition only when the declaration
+identifies the grant's sole citation and exact action and the diagnostic
+finds an ineligible permit. The finite evaluator verifies that each affected
+grant loses exactly its flagged permits, all other routes keep their decisions,
+and the amended policy agrees with the compiler on all 64 Cedar profiles.
+Conflicts and uncertain bindings can block an amendment.
+
+Each output row contains the original R8.27 admission fields, including its
+attestation and enumeration. The nested `activity_guard` records the diagnostic
+and whether an amendment applied. An applied amendment includes the amended
+enumeration, the original and candidate hashes, and the removed permits for
+each changed binding. In Python, use `r830_activity_guard.reviews` for a capture
+or `admit` for one structured reply. Pass a returned reviewer row to
+`effective_enumeration` to select the guarded decision classes. Verify a
+saved result by replaying its sealed capture and reviewed declarations.
+
 ### Matched narrative evaluation
 
 `r89_narrative_transfer` shares one observed fact mapping and one direct
