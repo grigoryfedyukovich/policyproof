@@ -680,6 +680,22 @@ or `admit` for one structured reply. Pass a returned reviewer row to
 `effective_enumeration` to select the guarded decision classes. Verify a
 saved result by replaying its sealed capture and reviewed declarations.
 
+### Source-only activity declaration proposals
+
+Generate activity declarations for review from a synthetic Cedar policy source.
+
+```sh
+PYTHONPATH=backend:. python -m bench.policy_disagreement.r834_activity_extractor POLICY.txt
+```
+
+The extractor keeps the exact issued sentence and outputs the activity
+manifest format above. It binds `whose account` to the grant subject and
+accepts an explicit requester or requester account in a restrictive
+condition. Pronouns and implicit actor conditions require a simple resource
+clause with a single referent. Clauses about another owner's suspension or
+an unspecified account require source review. Review the proposals against
+the original policy before supplying a declaration file to the activity guard.
+
 ### Matched narrative evaluation
 
 `r89_narrative_transfer` shares one observed fact mapping and one direct
